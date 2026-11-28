@@ -1,6 +1,8 @@
 """Exercise the Sales workflow in Chromium with a synthetic SQLite database."""
 
 import asyncio
+from datetime import datetime, timezone
+import sqlite3
 import re
 import os
 from pathlib import Path
@@ -40,10 +42,19 @@ async def run():
                 headers={"Origin": ORIGIN})
             assert triage.ok, await triage.text()
             triage_id = (await triage.json())["id"]
+            record_id = (await record.json())["id"]
+            contact_at = datetime.now(timezone.utc).isoformat()
+            with sqlite3.connect(harness.folder / "atendimentos.sqlite") as db:
+                db.execute("INSERT INTO chat_provider_conversations(id,instance,remote_jid) VALUES (?,?,?)",
+                           ("qa-contact", "funix_comercial", "qa-contact@lid"))
+                db.executemany("INSERT INTO atendimento_contact_events VALUES (?,?,?,?)", [
+                    (record_id, "qa-contact", "qa-message", contact_at),
+                    (triage_id, "qa-contact", "qa-triage-message", contact_at),
+                ])
             await page.reload()
             selector = page.get_by_role("group", name="Filtrar por etapa")
             await expect(selector.get_by_role("button")).to_have_count(6)
-            assert await selector.locator("button").all_text_contents() == [
+            assert await selector.locator("button").evaluate_all("(buttons) => buttons.map(button => button.ariaLabel)") == [
                 "Todas", "Novo contato", "Aguardando dados", "Em negociação", "Morno", "Frio"]
             filters = page.get_by_role("button", name="Filtros", exact=True)
             await expect(filters).to_have_attribute("aria-expanded", "false")
@@ -54,16 +65,30 @@ async def run():
             first, second = steps.nth(0), steps.nth(1)
             assert (await second.bounding_box())["y"] > (await first.bounding_box())["y"]
             await expect(first.get_by_role("button", name=re.compile(r"^QAQ1A(?:09|10)"))).to_have_count(2)
-            await expect(first.get_by_role("button", name=re.compile(r"^QAQ1A09")).locator("span")).to_have_text("Fiat Punto")
+            active_chip = first.get_by_role("button", name=re.compile(r"^QAQ1A09"))
+            inactive_chip = first.get_by_role("button", name=re.compile(r"^QAQ1A10"))
+            await expect(active_chip.locator("span")).to_have_text("Fiat Punto")
+            await expect(active_chip).to_have_css("border-left-color", "rgb(22, 144, 92)")
+            await expect(inactive_chip).to_have_css("border-left-color", "rgb(157, 170, 187)")
+            await expect(inactive_chip).to_have_attribute("aria-description", "Sem ação programada")
             await expect(page.get_by_role("button", name="Quadro completo")).to_have_count(0)
             await expect(page.get_by_role("button", name="Lista", exact=True)).to_have_count(0)
             launch = page.get_by_role("button", name="Abrir busca de Vendas")
             add = page.get_by_role("button", name="+ Novo Atendimento")
-            assert (await launch.bounding_box())["y"] > (await add.bounding_box())["y"]
+            add_box, launch_box = await add.bounding_box(), await launch.bounding_box()
+            assert launch_box["y"] > add_box["y"]
+            assert (launch_box["width"], launch_box["height"]) == (add_box["width"], add_box["height"])
+            await expect(launch).to_have_css("background-color", "rgb(10, 31, 68)")
             await launch.click()
+            await page.mouse.move(1, 1)
             search = page.get_by_role("searchbox", name="Pesquisar em Vendas")
             submit = page.get_by_role("button", name="Buscar", exact=True)
-            assert (await submit.bounding_box())["x"] > (await search.bounding_box())["x"]
+            submit_box = await submit.bounding_box()
+            assert submit_box["x"] > (await search.bounding_box())["x"]
+            assert (submit_box["width"], submit_box["height"]) == (add_box["width"], add_box["height"])
+            await expect(submit).to_have_css("background-color", "rgb(10, 31, 68)")
+            pill = await page.get_by_role("search", name="Busca de Vendas").bounding_box()
+            assert pill["width"] > 0.85 * 390 and pill["x"] >= 10 and pill["x"] + pill["width"] <= 390 - 10
             assert (await search.bounding_box())["y"] > (await add.bounding_box())["y"]
             requests = []
             page.on("request", lambda req: requests.append(req.url) if "/api/erp/sales/" in req.url or "/api/chat/conversations?" in req.url else None)
@@ -146,7 +171,10 @@ async def run():
             await expect(board.locator(".erp-funnel-arrow")).to_have_count(5)
             await expect(board.get_by_role("region", name="Em negociação")).to_contain_text("QAQ1A09")
             await expect(filters).to_have_attribute("aria-expanded", "false")
-            await board.get_by_role("button", name=re.compile(r"^QAQ1A09")).click()
+            overdue_chip = board.get_by_role("button", name=re.compile(r"^QAQ1A09"))
+            await expect(overdue_chip).to_have_css("border-left-color", "rgb(213, 72, 78)")
+            await expect(overdue_chip).to_have_attribute("aria-description", "Prazo de retorno vencido")
+            await overdue_chip.click()
             await expect(page.get_by_role("navigation", name="Ações do Atendimento")).to_be_visible()
             await page.goto(ORIGIN + "/vendas/desempenho")
             await expect(page.get_by_role("heading", name="Prioridades do dia")).to_be_visible()

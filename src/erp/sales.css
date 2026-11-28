@@ -143,17 +143,32 @@
 }
 
 /* Compact filters and vertical workflow. */
-.erp-funnel-controls { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: .4rem; }
-.erp-funnel-stages { display: flex; align-items: center; gap: .35rem; overflow-x: auto; padding: .15rem .2rem .45rem; }
-.erp-funnel-stages button, .erp-funnel-more { flex: none; white-space: nowrap; }
-.erp-funnel-stages button[aria-pressed="true"], .erp-funnel-more[aria-expanded="true"] { background: #e6eefb; color: var(--sales-navy); border-color: #84a3cb; }
-.erp-sales .erp-funnel-more { display: inline-flex; align-items: center; gap: .25rem; }
-.erp-funnel-more svg { width: 15px; height: 15px; }
+.erp-funnel-controls { display: grid; grid-template-columns: minmax(0, 25rem) 44px; align-items: start; gap: 6px; padding-block: 3px; }
+.erp-funnel-stages { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; min-width: 0; }
+.erp-sales .erp-funnel-stages button, .erp-sales .erp-funnel-more {
+  display: grid; position: relative; place-items: center; min-height: 44px; padding: 0;
+}
+.erp-sales .erp-funnel-stages button {
+  background: color-mix(in srgb, var(--erp-phase) 24%, white);
+  border-block-end: 3px solid var(--erp-phase);
+}
+.erp-sales .erp-funnel-stages button[aria-pressed="true"], .erp-sales .erp-funnel-more[aria-expanded="true"] {
+  background: #1d385d; color: #fff; border-color: #1d385d;
+}
+.erp-funnel-stages svg, .erp-funnel-more svg { width: 20px; height: 20px; }
+.erp-funnel-more span {
+  position: absolute; inset-block-start: 2px; inset-inline-end: 2px; padding-inline: 4px;
+  border-radius: 999px; background: #e6eefb; color: #1d385d; font-size: .65rem; font-weight: 700;
+}
 .sales-filtered-summary { margin: .25rem 0; font-weight: 650; overflow-wrap: anywhere; }
 .erp-funnel-board { display: grid; list-style: none; padding: 0; margin: .65rem 0; }
 .erp-funnel-step { min-width: 0; }
 .erp-funnel-cards { display: flex; gap: .4rem; flex-wrap: wrap; }
-.erp-sales .erp-funnel-chip { min-height: 36px; max-width: 100%; padding: .3rem .6rem; border-radius: .65rem; text-align: start; overflow-wrap: anywhere; }
+.erp-sales .erp-funnel-chip {
+  min-height: 36px; max-width: 100%; padding: .3rem .6rem; border-radius: .65rem; text-align: start; overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--funnel-urgency, #9daabb) 17%, white);
+  border-inline-start: 4px solid var(--funnel-urgency, #9daabb);
+}
 .erp-funnel-chip strong, .erp-funnel-chip span { display: block; }
 .erp-funnel-chip span { color: #4b6079; font-size: .72rem; font-weight: 400; }
 .erp-funnel-arrow { display: block; text-align: center; color: var(--sales-navy); font-size: 1.25rem; line-height: 1.35; }

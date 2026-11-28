@@ -43,6 +43,12 @@ async def run():
                     if href == "funil":
                         selector = page.get_by_role("group", name="Filtrar por etapa")
                         await expect(selector.get_by_role("button")).to_have_count(6)
+                        controls = page.locator(".erp-funnel-controls")
+                        assert await controls.evaluate("""bar => {
+                            const buttons = [...bar.querySelectorAll('button')].map(button => button.getBoundingClientRect())
+                            return buttons.length === 7 && buttons.every(box => box.y === buttons[0].y && box.height >= 44)
+                                && [...bar.children, bar].every(element => element.scrollWidth <= element.clientWidth + 1)
+                        }""")
                         await expect(page.locator(".erp-funnel-board > li")).to_have_count(6)
                         await selector.get_by_role("button", name="Novo contato", exact=True).click()
                         await expect(selector.get_by_role("button", name="Novo contato", exact=True)).to_have_attribute("aria-pressed", "true")

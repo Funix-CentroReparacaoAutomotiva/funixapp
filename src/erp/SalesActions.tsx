@@ -22,13 +22,16 @@ export function SalesActions({term,searchEnabled,onAdd,onSearch}:{term:string;se
         placeholder="Cliente, placa ou modelo" onChange={event=>setDraft(event.target.value)}/>
       <button type="submit" aria-label="Buscar" title="Buscar"><WorkspaceIcon name="search"/></button>
     </form>:<div className="workspace-sales-search-trigger">
-      <button ref={toggle} className={term?'workspace-search-term':'workspace-search-toggle'} type="button"
+      {term&&<div className="workspace-search-term">
+        <span title={term}>{term}</span>
+        <button type="button" className="workspace-search-clear" title="Limpar busca" aria-label="Limpar busca"
+          onClick={()=>{onSearch('');toggle.current?.focus()}}><WorkspaceIcon name="close"/></button>
+      </div>}
+      <button ref={toggle} className="workspace-search-toggle" type="button"
         aria-label={term?'Editar busca: '+term:'Abrir busca de Vendas'}
         onClick={()=>{setDraft(term);setExpanded(true)}}>
-        {term?<span>{term}</span>:<WorkspaceIcon name="search"/>}
+        <WorkspaceIcon name="search"/>
       </button>
-      {term&&<button type="button" className="workspace-search-clear" title="Limpar busca" aria-label="Limpar busca"
-        onClick={()=>{onSearch('');toggle.current?.focus()}}><WorkspaceIcon name="close"/></button>}
     </div>)}
   </div>
 }
