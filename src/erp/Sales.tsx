@@ -1,6 +1,6 @@
 import { useTaskRecord } from './task-record'
 import { useCallback, useEffect, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import type { ComponentProps, FormEvent, ReactNode } from 'react'
 import { AtendimentoForm } from '../AtendimentoForm'
 import type { FunnelCard, SalesContext, SalesMetric, SalesStage, TrackingCard } from '../../shared/sales'
 import type { Atendimento } from '../../shared/contracts'
@@ -9,6 +9,7 @@ import { api } from '../api'
 import { currency } from '../finance-format'
 import { money as formatMoney } from '../money'
 import { WorkspaceIcon } from './Navigation'
+import { contactUrgency, hoursSinceContact } from '../funnel-urgency'
 import './sales.css'
 
 const endpoint='/api/erp/sales'
@@ -84,6 +85,17 @@ function Comments({id,refresh,onSave}:{id:string;refresh:number;onSave:()=>void}
   </section>
 }
 const stageTones:Record<string,string>={'novo-lead':'neutral','aguardando-dados':'blue','em-negociacao':'yellow','morno':'orange','frio':'blue','rejeitados':'neutral'}
+const stageIcons:Record<string,ComponentProps<typeof WorkspaceIcon>['name']>={'':'board','novo-lead':'novo-contato','aguardando-dados':'document','em-negociacao':'conversas','morno':'morno','frio':'frio'}
+const urgencyLabels={
+  closed:'Sem ação programada',unknown:'Último contato sem horário registrado',current:'Contato nas últimas 24 horas',
+  attention:'Mais de 24 horas desde o último contato',late:'Mais de 72 horas desde o último contato',
+  cold:'Mais de 120 horas desde o último contato',overdue:'Prazo de retorno vencido',
+}
+function chipUrgency(card:FunnelCard) {
+  if(!card.nextContactAt)return 'closed'
+  const urgency=contactUrgency(hoursSinceContact(card.record.lastContactAt))
+  return card.overdue&&(urgency==='unknown'||urgency==='current')?'overdue':urgency
+}
 const cardStage=(card:FunnelCard)=>card.lane==='triage'?'novo-lead':card.lane
 function FunnelPreview({card,onClick}:{card:FunnelCard;onClick:()=>void}) {
   const {record,context}=card,amount=record.commercialValue
@@ -129,10 +141,15 @@ function Funnel({openRecord,search,updateFilters}:{openRecord:(id:string)=>void;
     <h1 className="sr-only">Funil de vendas</h1>
     <div className="erp-funnel-controls">
       <div className="erp-funnel-stages" role="group" aria-label="Filtrar por etapa">{quickStages.map(lane=>
-        <button type="button" key={lane.id} aria-pressed={stage===lane.id} onClick={()=>updateFilters({stage:lane.id})}>{lane.label}</button>
+        <button type="button" key={lane.id} className={'erp-phase-'+(stageTones[lane.id]??'neutral')}
+          title={lane.label} aria-label={lane.label} aria-pressed={stage===lane.id} onClick={()=>updateFilters({stage:lane.id})}>
+          <WorkspaceIcon name={stageIcons[lane.id]??'board'}/>
+        </button>
       )}</div>
-      <button type="button" className="erp-funnel-more" aria-expanded={showFilters} aria-controls="funnel-filters"
-        onClick={()=>setShowFilters(!showFilters)}><WorkspaceIcon name="filter"/>Filtros{appliedFilters?(` (${appliedFilters})`):''}</button>
+      <button type="button" className="erp-funnel-more" title="Filtros" aria-label={appliedFilters?`Filtros (${appliedFilters})`:'Filtros'}
+        aria-expanded={showFilters} aria-controls={showFilters?'funnel-filters':undefined} onClick={()=>setShowFilters(!showFilters)}>
+        <WorkspaceIcon name="filter"/>{appliedFilters>0&&<span aria-hidden="true">{appliedFilters}</span>}
+      </button>
     </div>
     {showFilters&&<form id="funnel-filters" className="erp-sales-fields erp-sales-filters" onSubmit={event=>{
       event.preventDefault()
@@ -157,10 +174,13 @@ function Funnel({openRecord,search,updateFilters}:{openRecord:(id:string)=>void;
         <section className="erp-sales-lane" aria-label={lane.label}>
           <h2>{lane.label} <small>{lane.cards.length}</small></h2>
           {lanes.length===1?lane.cards.map(card=><FunnelPreview key={card.record.id} card={card} onClick={()=>openRecord(card.record.id)}/>)
-            :<div className="erp-funnel-cards">{lane.cards.map(({record})=>{
+            :<div className="erp-funnel-cards">{lane.cards.map(card=>{
+              const {record}=card
+              const urgency=chipUrgency(card)
               const label=record.plate||record.displayNumber||record.id
               const model=[record.brand,record.model].filter(Boolean).join(' ')||record.vehicle
-              return <button type="button" key={record.id} className="erp-funnel-chip" aria-label={label+' · '+humanName(record)} onClick={()=>openRecord(record.id)}>
+              return <button type="button" key={record.id} className={'erp-funnel-chip urgency-'+urgency} aria-label={label+' · '+humanName(record)}
+                aria-description={urgencyLabels[urgency]} title={urgencyLabels[urgency]} onClick={()=>openRecord(record.id)}>
                 <strong>{label}</strong>{model&&<span>{model}</span>}
               </button>
             })}</div>}
