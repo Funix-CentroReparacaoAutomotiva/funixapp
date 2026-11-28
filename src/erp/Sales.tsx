@@ -84,8 +84,8 @@ function Comments({id,refresh,onSave}:{id:string;refresh:number;onSave:()=>void}
     </li>)}{read.data?.legacyNotes.map((note,index)=><li key={note.relatedId+":"+index}><small>{note.source==='atendimento'?'Anotação anterior':commentSource[note.source]??note.source}</small><p>{note.body}</p></li>)}</ol>:!read.loading&&<p className="sales-comments-empty">Nenhuma anotação registrada.</p>}
   </section>
 }
-const stageTones:Record<string,string>={'novo-lead':'neutral','aguardando-dados':'blue','em-negociacao':'yellow','morno':'orange','frio':'blue','rejeitados':'neutral'}
-const stageIcons:Record<string,ComponentProps<typeof WorkspaceIcon>['name']>={'':'board','novo-lead':'novo-contato','aguardando-dados':'document','em-negociacao':'conversas','morno':'morno','frio':'frio'}
+const stageTones:Record<string,string>={'novo-lead':'neutral','aguardando-dados':'waiting','em-negociacao':'negotiation','morno':'orange','frio':'cold','rejeitados':'neutral'}
+const stageIcons:Record<string,ComponentProps<typeof WorkspaceIcon>['name']>={'':'board','novo-lead':'novo-contato','aguardando-dados':'documento-pendente','em-negociacao':'conversas','morno':'morno','frio':'frio'}
 const urgencyLabels={
   closed:'Sem ação programada',unknown:'Último contato sem horário registrado',current:'Contato nas últimas 24 horas',
   attention:'Mais de 24 horas desde o último contato',late:'Mais de 72 horas desde o último contato',
@@ -136,7 +136,9 @@ function Funnel({openRecord,search,updateFilters}:{openRecord:(id:string)=>void;
     {key:'channel',label:'Canal',options:read.data?.channels},
     {key:'origin',label:'Origem',options:read.data?.origins},
   ]
-  const appliedFilters=filterFields.filter(({key})=>query.get(key)).length+Number(Boolean(extra||stage==='rejeitados'))
+  const otherStages=[...stages.filter(lane=>lane.id==='rejeitados'),...extraLanes]
+  const otherStage=otherStages.find(lane=>lane.id===stage)
+  const appliedFilters=filterFields.filter(({key})=>query.get(key)).length
   return <>
     <h1 className="sr-only">Funil de vendas</h1>
     <div className="erp-funnel-controls">
@@ -146,14 +148,18 @@ function Funnel({openRecord,search,updateFilters}:{openRecord:(id:string)=>void;
           <WorkspaceIcon name={stageIcons[lane.id]??'board'}/>
         </button>
       )}</div>
-      <button type="button" className="erp-funnel-more" title="Filtros" aria-label={appliedFilters?`Filtros (${appliedFilters})`:'Filtros'}
-        aria-expanded={showFilters} aria-controls={showFilters?'funnel-filters':undefined} onClick={()=>setShowFilters(!showFilters)}>
-        <WorkspaceIcon name="filter"/>{appliedFilters>0&&<span aria-hidden="true">{appliedFilters}</span>}
-      </button>
+      <div className="erp-funnel-filter-row">
+        <button type="button" className="erp-funnel-more" aria-expanded={showFilters} aria-controls={showFilters?'funnel-filters':undefined}
+          onClick={()=>setShowFilters(!showFilters)}>
+          <WorkspaceIcon name="filter"/> {appliedFilters?`Filtros (${appliedFilters})`:'Filtros'}
+        </button>
+        {otherStage&&<span>{otherStage.label}</span>}
+      </div>
     </div>
     {showFilters&&<form id="funnel-filters" className="erp-sales-fields erp-sales-filters" onSubmit={event=>{
       event.preventDefault()
       const values=Object.fromEntries([...formData(event)].map(([key,value])=>[key,String(value)]))
+      if(!values.stage)delete values.stage
       updateFilters(values)
       setShowFilters(false)
     }}>
@@ -163,10 +169,11 @@ function Funnel({openRecord,search,updateFilters}:{openRecord:(id:string)=>void;
         return <label key={key}>{label}<select aria-label={label} name={key} key={selected} defaultValue={selected}><option value="">Todos</option>
           {choices.map(option=><option key={option}>{option}</option>)}</select></label>
       })}
-      <label>Etapa<select aria-label="Etapa" name="stage" key={stage} defaultValue={stage}><option value="">Todas</option>
-        {[...stages,...extraLanes].map(lane=><option key={lane.id} value={lane.id}>{lane.label}</option>)}</select></label>
+      <label>Outras etapas<select aria-label="Outras etapas" name="stage" key={stage} defaultValue={otherStage?.id??''}>
+        <option value="">Manter etapa atual</option>
+        {otherStages.map(lane=><option key={lane.id} value={lane.id}>{lane.label}</option>)}</select></label>
       <button type="submit">Aplicar filtros</button>
-      <button type="button" onClick={()=>{updateFilters({stage:'',owner:'',channel:'',origin:''});setShowFilters(false)}}>Limpar filtros</button>
+      <button type="button" onClick={()=>{updateFilters({owner:'',channel:'',origin:''});setShowFilters(false)}}>Limpar filtros</button>
     </form>}
     <ReadStatus read={read}/>
     {read.data&&<>{lanes.length>0&&<ol className="erp-funnel-board" role="list" aria-label="Fluxo comercial">{lanes.map((lane,index)=>

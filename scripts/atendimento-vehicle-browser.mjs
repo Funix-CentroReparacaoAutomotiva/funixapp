@@ -195,6 +195,12 @@ try{
      'editar nome não deve duplicar contatos')
    assert.equal(await edit.getByRole('button',{name:'Adicionar e-mail',exact:true}).count(),0)
    assert.equal(await edit.locator('input[type="email"]').count(),0)
+   assert.equal(await edit.getByRole('button',{name:'Escrever mensagem opcional'}).locator('svg[aria-hidden="true"]').count(),1)
+   const yearLabel=edit.getByRole('group',{name:'Ano do modelo'}).locator('legend')
+   assert.deepEqual(await yearLabel.evaluate(label=>{
+    const control=label.nextElementSibling.getBoundingClientRect(),bounds=label.getBoundingClientRect()
+    return {font:getComputedStyle(label).fontSize,weight:getComputedStyle(label).fontWeight,above:bounds.bottom<=control.top,left:Math.abs(bounds.left-control.left)<1}
+   }),{font:'12px',weight:'600',above:true,left:true})
    assert.equal(fixture.atendimentos.get(record.id,true).references.contact[0].email,'contato@example.test')
    assert.equal(await edit.getByLabel('Modelo',{exact:true}).evaluate(input=>getComputedStyle(input).backgroundColor),'rgb(255, 255, 255)')
    assert.equal(await edit.getByLabel('Modelo',{exact:true}).inputValue(),'Punto')

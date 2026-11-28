@@ -61,9 +61,9 @@
 .participant-contacts .add-participant-contact { margin-inline-start: 29px; }
 .participant-contacts .first-contact-input { width: calc(100% - 29px); }
 .participant-contacts .add-participant-contact { display: block; text-align: start; }
-.smart-years { grid-template-columns: minmax(65px, 4.2rem) minmax(0, 1fr); align-items: start; }
+.smart-years { grid-template-columns: minmax(65px, 4.2rem) minmax(0, 1fr); align-items: end; }
 .visible-model-year { min-width: 0; margin: 0; padding: 0; border: 0; }
-.visible-model-year legend { padding: 0; margin-bottom: 4px; font: inherit; }
+.visible-model-year legend { padding: 0; margin-bottom: 4px; color: #536985; font-size: 12px; line-height: 1.35; font-weight: 600; }
 .model-year-options {
   display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;min-width:0;
   padding:3px;border:1px solid #cbddeb;border-radius:999px;background:#eef3fa;
