@@ -144,7 +144,7 @@
 
 /* Compact filters and vertical workflow. */
 .erp-funnel-controls { display: grid; justify-items: start; gap: 6px; padding-block: 3px; }
-.erp-funnel-stages { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; width: min(100%,25rem); min-width: 0; }
+.erp-funnel-stages { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; width: 100%; min-width: 0; }
 .erp-sales .erp-funnel-stages button {
   display: grid; place-items: center; min-height: 44px; padding: 0;
   background: color-mix(in srgb, var(--erp-phase) 24%, white);
