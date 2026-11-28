@@ -85,7 +85,7 @@ function Comments({id,refresh,onSave}:{id:string;refresh:number;onSave:()=>void}
   </section>
 }
 const stageTones:Record<string,string>={'novo-lead':'neutral','aguardando-dados':'waiting','em-negociacao':'negotiation','morno':'orange','frio':'cold','rejeitados':'neutral'}
-const stageIcons:Record<string,ComponentProps<typeof WorkspaceIcon>['name']>={'':'board','novo-lead':'novo-contato','aguardando-dados':'documento-pendente','em-negociacao':'conversas','morno':'morno','frio':'frio'}
+const stageIcons:Record<string,ComponentProps<typeof WorkspaceIcon>['name']>={'':'board','novo-lead':'novo-contato','aguardando-dados':'documento-pendente','em-negociacao':'negociacao-fogo','morno':'morno','frio':'frio'}
 const urgencyLabels={
   closed:'Sem ação programada',unknown:'Último contato sem horário registrado',current:'Contato nas últimas 24 horas',
   attention:'Mais de 24 horas desde o último contato',late:'Mais de 72 horas desde o último contato',
