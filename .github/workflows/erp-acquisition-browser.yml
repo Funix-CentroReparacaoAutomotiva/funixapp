@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - 'src/erp/AcquisitionComponents.tsx'
+      - 'src/erp/WorkshopExperience.tsx'
+      - 'src/erp/workshop-experience.css'
+      - 'src/erp/Workshop.tsx'
+      - 'server/erp/workshop.ts'
+      - 'src/App.tsx'
       - 'server/erp/acquisition.ts'
       - 'shared/acquisition.ts'
       - 'tests/browser/erp_acquisition.py'

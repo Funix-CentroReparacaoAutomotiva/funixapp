@@ -78,6 +78,12 @@ test('Pátio separa agendamento, presença, impedimento, saída e fechamento fin
     assert.equal(departed.commercialClosedAt,null)
     assert.equal(departed.phase,'departed')
     assert.equal(call<Yard>('/yard',undefined,instant + 86400000).vehicles.some(vehicle => vehicle.experienceId===experienceId),false)
+    const detail=call<{vehicle:Yard['vehicles'][number];phases:{id:string;tone:string}[];events:{action:string}[]}>('/vehicle?experienceId='+experienceId,undefined,instant+86400000)
+    assert.deepEqual(detail.vehicle,departed)
+    assert.equal(detail.phases.length,12)
+    assert.equal(detail.events[0]?.action,'departure')
+    assert.throws(()=>call('/vehicle?experienceId='+randomUUID()),code(404))
+    assert.throws(()=>call('/vehicle'),code(404))
     assert.equal(db.prepare('SELECT in_operation FROM production_experiences WHERE id=?').get(experienceId)!.in_operation,0)
     assert.ok(send('commercial-close',departed.revision).commercialClosedAt)
     const history = call<{events:{action:string}[]}>('/history?experienceId='+experienceId).events

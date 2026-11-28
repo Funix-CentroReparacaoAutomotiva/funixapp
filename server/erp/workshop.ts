@@ -141,6 +141,11 @@ function savePhaseSettings({db,body}: ErpRequest) {
   })
 }
 
+function workshopHistory(db: DatabaseSync,id: string) {
+  return db.prepare(`SELECT id, happened_at AS happenedAt, action, note, operator, phase FROM erp_workshop_events
+    WHERE experience_id=? ORDER BY sequence DESC`).all(id)
+}
+
 export function handleWorkshop(request: ErpRequest): unknown {
   const {db, method, path, query, now} = request
   if (path === '/phase-mapping') return method === 'GET' ? phaseSettings(db) : savePhaseSettings(request)
@@ -153,12 +158,17 @@ export function handleWorkshop(request: ErpRequest): unknown {
       ORDER BY w.atendimento_id`).all()
     return { today, phases:listWorkshopPhases(db), vehicles, unlinked }
   }
+  if (method === 'GET' && path === '/vehicle') {
+    const id = query.get('experienceId')
+    const vehicle = id && listWorkshopVehicles(db).find(item => item.experienceId === id)
+    if (!vehicle) throw workshopError('Experiência não encontrada.', 404)
+    return { vehicle, phases:listWorkshopPhases(db), events: workshopHistory(db,id!) }
+  }
   if (method === 'GET' && path === '/history') {
     const id = query.get('experienceId')
     if (!id || !db.prepare('SELECT 1 FROM production_experiences WHERE id=?').get(id))
       throw workshopError('Experiência não encontrada.', 404)
-    return { events: db.prepare(`SELECT id, happened_at AS happenedAt, action, note, operator, phase FROM erp_workshop_events
-      WHERE experience_id=? ORDER BY sequence DESC`).all(id) }
+    return { events: workshopHistory(db,id) }
   }
   if (method === 'POST' && path === '/movement') return movement(request)
   return workshopPlanning(request)
