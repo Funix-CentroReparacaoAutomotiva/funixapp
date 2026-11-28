@@ -1,5 +1,8 @@
 import {ApprovedIcon} from './ApprovedIcon'
 import Workshop, { WorkshopPhaseSettings } from './erp/Workshop'
+import WorkshopExperience, { experienceTab } from './erp/WorkshopExperience'
+import { workshopPhases } from '../shared/erp'
+import type { ProductionOverview } from '../shared/production'
 import Sales, { SalesSettings, SalesRecord } from './erp/Sales'
 import { SalesActions } from './erp/SalesActions'
 import Stock from './erp/Stock'
@@ -8,7 +11,7 @@ import Experiences from './erp/Experiences'
 import { WorkspaceDialog, WorkspaceIcon, WorkspacePages, WorkspacePicker, WorkspaceSidebar } from './erp/Navigation'
 import { TaskCenter } from './erp/TaskCenter'
 import { TaskRecordContext } from './erp/task-record'
-import { erpRoute, modules, preferredPage, rememberPage, workspaceFor } from './erp/navigation'
+import { erpRoute, modules, preferredPage, rememberPage, workshopExperienceId, workshopExperiencePath, workspaceFor } from './erp/navigation'
 import {ConversationContext} from './chat/ConversationContext'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {flushSync}from'react-dom'
@@ -59,6 +62,8 @@ function App() {
   const area: Area = isFinance ? 'financeiro' : isOperation ? 'operacao' : (route.path === '/configuracoes' || route.path === '/gestao/configuracoes') ? 'configuracoes' : route.path === '/conversas' ? 'conversas' : route.path === '/atualizacoes' ? 'atualizacoes' : 'funil'
   const mode = params.get('modo') === 'lista' ? 'lista' : 'quadro', query = params.get('q') || ''
   const isDetail = /^\/atendimentos\/[^/]+$/.test(route.path), detailId = isDetail ? route.path.split('/')[2] : ''
+  const workshopId=workshopExperienceId(route.path), isRecordContext=isDetail||Boolean(workshopId)
+  const yardPhase=workshopPhases.find(item=>item.id===params.get('fase'))?.id??null
   const removedRoute = route.path.startsWith('/veiculos') || route.path.startsWith('/experiencias')
   // Mapa descontinuado na interface; componentes preservados para eventual reativação.
   const requestedTab=params.get('aba')||'chat'
@@ -246,11 +251,11 @@ function App() {
     return () => controller.abort()
   }, [session?.authenticated, isDetail, detailId, detailConversation, reload, expireSession])
   useLayoutEffect(() => {
-    if (isDetail || loading) return
+    if (isRecordContext || loading) return
     const position = positions.get(routeKey)
     if (viewport.current) viewport.current.scrollTop = position?.top || 0
     if (board.current) board.current.scrollLeft = position?.left || 0
-  }, [isDetail, loading, routeKey, list, positions])
+  }, [isRecordContext, loading, routeKey, list, positions])
   useEffect(() => {
     pageRequest.current?.abort(); setLoadingMore(false)
     return () => pageRequest.current?.abort()
@@ -341,12 +346,12 @@ function App() {
   const newAtendimento = () => {
     if (canLeaveEditor()) { setSavedMessage(''); setEditor({}) }
   }
-  const showNewAtendimento = Boolean(session?.authenticated) && !isDetail && !editor && module.id === 'vendas' &&
+  const showNewAtendimento = Boolean(session?.authenticated) && !isRecordContext && !editor && module.id === 'vendas' &&
     (workspaceFor(route.path)?.id === 'vendas')
   const login = <Login session={session} error={sessionError} refresh={() => setSessionVersion(value => value + 1)} onSession={setSession} />
   return <div className={`app-shell workspace-shell ${session?.authenticated ? 'workspace-authenticated' : ''}`}>
-    <div className={`workspace-layout ${sidebarCollapsed ? 'is-collapsed' : ''} ${isDetail?'workspace-record-context':''}`} inert={Boolean(editor)}>
-      {session?.authenticated && !isDetail && <>
+    <div className={`workspace-layout ${sidebarCollapsed ? 'is-collapsed' : ''} ${isRecordContext?'workspace-record-context':''}`} inert={Boolean(editor)}>
+      {session?.authenticated && !isRecordContext && <>
         <WorkspaceSidebar module={module} collapsed={sidebarCollapsed} toggle={() => setSidebarCollapsed(value => !value)} navigate={navigate} onAccount={() => setAccountOpen(true)}>
           <WorkspacePages module={module} path={route.path} navigate={navigate} />
         </WorkspaceSidebar>
@@ -370,7 +375,7 @@ function App() {
         </WorkspaceDialog>}
         {pickerOpen && <WorkspacePicker module={module} navigate={navigate} close={() => setPickerOpen(false)} onAccount={() => { setPickerOpen(false); setAccountOpen(true) }} />}
       </>}
-      <div className={`app-viewport ${isDetail ? 'detail-viewport' : ''}`} ref={viewport}
+      <div className={`app-viewport ${isRecordContext ? 'detail-viewport' : ''}`} ref={viewport}
         onClickCapture={mapClickCapture} onTouchStart={touchStart} onTouchEnd={touchEnd} onTouchCancel={()=>{touch.current=null}}
         onClick={event => {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -383,15 +388,24 @@ function App() {
             returnTo: isDetail ? window.history.state?.returnTo || preferredPage(module) : routeKey,
           })
         }} onScroll={event => {
-          if (!isDetail) positions.set(routeKey, { top: event.currentTarget.scrollTop, left: board.current?.scrollLeft || 0 })
+          if (!isRecordContext) positions.set(routeKey, { top: event.currentTarget.scrollTop, left: board.current?.scrollLeft || 0 })
         }}>
       <TaskRecordContext.Provider value={setTaskRecord}>
-      {!isDetail ? <main className="fh-work">
+      {workshopId ? session?.authenticated ? <WorkshopExperience key={workshopId} id={workshopId} tab={experienceTab(params.get('aba'))}
+        onTab={next=>{if(experienceTab(params.get('aba'))!==next)navigate(workshopExperiencePath(workshopId)+'?aba='+next,true,window.history.state)}}
+        onBack={()=>{const target=String(window.history.state?.returnTo??'');navigate((target==='/oficina/patio'||target.startsWith('/oficina/patio?'))?target:'/oficina/patio',true,{})}}
+        onBusy={onBusy} onAuthRequired={expireSession} openTaskRecord={async id=>{
+          const overview=await api<ProductionOverview>('/api/atendimentos/'+encodeURIComponent(id)+'/experiencia')
+          if(routeRef.current.path!==route.path)return false
+          if(!overview.experience)throw Error('O vínculo desta tarefa não possui uma experiência de Oficina.')
+          return navigate(workshopExperiencePath(overview.experience.id)+'?aba=pendencias',true,{returnTo:window.history.state?.returnTo??'/oficina/patio'})
+        }}/>
+        : <div className="detail-content">{login}</div> : !isDetail ? <main className="fh-work">
         {!session?.authenticated && <header className="workspace-login-brand">FUNIX ERP</header>}
         {!session?.authenticated ? login : removedRoute ? <div className="fh-surface"><Notice title="Área fora do aplicativo Comercial" retry={() => navigate('/vendas/funil', true)} actionLabel="Abrir Funil">Os Atendimentos são gerenciados no Funil.</Notice></div> : erp && erp.view !== 'configuracoes' ? <>
           <div key={route.path} className="erp-view">
             {erp.area === 'inicio' && <h1>Início</h1>}
-            {erp.area === 'oficina' && <Workshop view={erp.view} />}
+            {erp.area === 'oficina' && <Workshop view={erp.view} onOpen={id=>{navigate(workshopExperiencePath(id)+'?aba=dados',false,{returnTo:routeKey})}} phase={yardPhase} onPhase={phase=>updateParams({fase:phase??''})}/>}
             {erp.area === 'vendas' && <Sales view={erp.view} openRecord={openCommercial} search={route.search} updateFilters={updateParams}
               dashboardQuery={dashboardQuery} setDashboardQuery={setDashboardQuery}/>}
             {erp.area === 'estoque' && <Stock view={erp.view} />}

@@ -60,8 +60,8 @@ const editorFields: { key: keyof TaskFields; label: string; max?: number; inputM
   { key: 'dueDate', label: 'Prazo', type: 'date' },
 ]
 
-export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId }: {
-  initial: Task; onClose: () => void; onSaved: (task: Task) => void; quick?: boolean; recordId?: string
+export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId, includeSector = false }: {
+  initial: Task; onClose: () => void; onSaved: (task: Task) => void; quick?: boolean; recordId?: string; includeSector?: boolean
 }) {
   const [draft, setDraft] = useState(initial)
   const [failure, setFailure] = useState('')
@@ -101,7 +101,7 @@ export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId 
     <form onSubmit={save}>
       <h2 id="task-editor-heading">{initial.revision ? 'Editar tarefa' : 'Cadastrar tarefa'}</h2>
       <fieldset className="tasks-editor-fields" disabled={busy}>
-        {editorFields.filter(field => !quick || ['title','owner','priority','dueDate'].includes(field.key)).map(({ key, label, max, inputMode, type }) =>
+        {editorFields.filter(field => !quick || (['title','owner','priority','dueDate'].includes(field.key) || includeSector && field.key==='sector')).map(({ key, label, max, inputMode, type }) =>
           <label key={key}>{label}<input required={key === 'title'} type={type} inputMode={inputMode}
             maxLength={max} value={draft[key]} onChange={event => update(key, event.target.value)} /></label>)}
         {!quick && <><label>Situação<select value={draft.status} onChange={event => update('status', event.target.value)}>
