@@ -165,7 +165,7 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
         {!closed&&<button type="button" disabled={disabled||!value.person.length} className="customer-inline-add add-participant-contact" onClick={()=>addPhone(g.key)}><span aria-hidden="true">+ </span>Contato</button>}
       </div>
       {!closed&&groups.length>1&&<button type="button" disabled={disabled} onClick={()=>remove('person',g.index,g.key)}>Remover pessoa do Atendimento</button>}
-    </div>})
+    </div>})}
   {unassigned.some(({contact})=>contact.id||contact.text)&&<details className="customer-secondary">
     <summary>Revisar titular de telefones antigos</summary>
     <p>Estes registros foram preservados. Não pertencem automaticamente à primeira pessoa.</p>
