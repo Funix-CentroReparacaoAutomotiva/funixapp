@@ -174,7 +174,7 @@ function tracking(db:DatabaseSync,query:URLSearchParams,now:number,matching?:Set
     .all().map(row=>[String(row.atendimento_id),String(row.last)]))
   const production=new ProductionRepository(db,()=>now)
   const workshopPhases = new Map(listWorkshopPhases(db).map(phase => [phase.id,phase]))
-  return listWorkshopVehicles(db)
+  return listWorkshopVehicles(db,now)
     .filter(v=>!v.commercialClosedAt&&(!matches||matches.has(v.atendimentoId)))
     .flatMap(vehicle=>{
       const context=contexts.get(vehicle.atendimentoId)??blankContext
@@ -240,7 +240,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
   const range=negotiating.reduce((total,c)=>({
     min:total.min.add(Q.from(c.record.commercialValue!.min)),max:total.max.add(Q.from(c.record.commercialValue!.max)),
   }),{min:ZERO,max:ZERO})
-  const closed=listWorkshopVehicles(db).filter(v=>included(v.atendimentoId)&&v.commercialClosedAt&&within(v.commercialClosedAt))
+  const closed=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&v.commercialClosedAt&&within(v.commercialClosedAt))
   const rejected=source.filter(r=>r.stage==='rejeitados'&&included(r.id))
   const exits=db.prepare(`SELECT atendimento_id,MAX(occurred_at) AS occurred_at FROM erp_sales_stage_events
     WHERE stage='rejeitados' GROUP BY atendimento_id`).all()
@@ -273,7 +273,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
       {label:'Novos contatos',records:cards.filter(c=>c.lane==='novo-lead'||c.lane==='triage').map(c=>c.record.id)},
       {label:'Retornos vencidos',records:cards.filter(c=>c.overdue).map(c=>c.record.id)},
       {label:'Clientes a atualizar',records:tracking(db,query,now,matching).filter(c=>c.context.nextContactAt&&Date.parse(c.context.nextContactAt)<=now).map(c=>c.vehicle.atendimentoId)},
-      {label:'Entregas previstas hoje',records:listWorkshopVehicles(db).filter(v=>v.deliveryDate===today&&!v.departedAt&&included(v.atendimentoId)).map(v=>v.atendimentoId)},
+      {label:'Entregas previstas hoje',records:listWorkshopVehicles(db,now).filter(v=>v.deliveryDate===today&&!v.departedAt&&included(v.atendimentoId)).map(v=>v.atendimentoId)},
     ],
   }
 }

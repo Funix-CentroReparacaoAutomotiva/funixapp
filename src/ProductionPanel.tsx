@@ -36,7 +36,6 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
   const [entryDate,setEntryDate]=useState(''), [entryTime,setEntryTime]=useState(''), [delivery,setDelivery]=useState('')
   const [selections,setSelections]=useState({customer:'',vehicle:'',payer:''})
   const [budgetIds,setBudgetIds]=useState<string[]>([])
-  const [rejection,setRejection]=useState<{budget: ProductionBudget; reason: string}|null>(null)
   const locked=useRef(false)
   const requireAuth=useEffectEvent(onAuthRequired)
 
@@ -91,24 +90,6 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
         expectedAtendimentoRevision:data.atendimentoRevision, expectedExperienceRevision:current?.revision??null,
       })
       setData(result);onScheduleSaved();setEditing(false);setNotice('Agendamento confirmado.')
-    })
-  }
-
-  function authorize(budget: ProductionBudget) {
-    void run(async()=>{
-      const result=await post<{number:string}>('/orcamentos/'+encodeURIComponent(budget.id)+'/autorizacao-tecnica',{confirmed:true})
-      setData(await api<ProductionOverview>(base+'/experiencia'))
-      setNotice(result.number+' gerada.')
-    })
-  }
-
-  function reject(event: FormEvent) {
-    event.preventDefault()
-    if(!rejection)return
-    const action=rejection
-    void run(async()=>{
-      setData(await post<ProductionOverview>('/orcamentos/'+encodeURIComponent(action.budget.id)+'/rejeicao-tecnica',{reason:action.reason}))
-      setRejection(null);setNotice('Rejeição técnica registrada.')
     })
   }
 
@@ -194,14 +175,8 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
       <div><dt>Entrega combinada</dt><dd>{experience.deliveryDate?deliveryDateLabel(experience.deliveryDate):'A combinar'}</dd></div>
     </dl>}
     {experience&&<div className="production-actions production-experience-controls">
-      <label className="production-check">
-        <input type="checkbox" checked={experience.inOperation} disabled={busy} onChange={event=>{
-          const inOperation=event.target.checked
-          void run(async()=>setData(await post<ProductionOverview>('/experiencia/operacao',{inOperation})))
-        }}/>
-        Em operação
-      </label>
-
+      <strong>{experience.inOperation?'Em operação':'Fora da Oficina'}</strong>
+      <a href={'/oficina/experiencias/'+encodeURIComponent(experience.id)+'?aba=dados'}>Consultar experiência na Oficina</a>
     </div>}
     {experience&&<div className="diagnosis-card production-form"><AcquisitionComponents key={experience.id+':'+(data?.budgets.map(b=>b.state).join(',')??'')} experienceId={experience.id}/></div>}
     {experience&&finance&&<section className="diagnosis-card production-form" aria-label="Financeiro da Experiência">
@@ -268,7 +243,7 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
       </div>)}
     </section>}
     {data&&!experience&&!showSchedule&&<p className="at-form-hint">{!candidates.length?'Nenhum orçamento emitido disponível para agendamento.':'Identifique cliente e veículo na ficha do Atendimento para agendar.'}</p>}
-    {showSchedule&&!editing&&<button type="button" className="primary-btn" disabled={busy||!!rejection} onClick={openSchedule}>{experience?'Reagendar ou incluir orçamentos':'Agendar Atendimento'}</button>}
+    {showSchedule&&!editing&&<button type="button" className="primary-btn" disabled={busy} onClick={openSchedule}>{experience?'Reagendar ou incluir orçamentos':'Agendar Atendimento'}</button>}
     {editing&&data&&<form className="production-form diagnosis-card" aria-label="Agendamento" onSubmit={submitSchedule}>
       {!experience&&fields.map(field=>field.options.length<=1
         ? <p className="at-form-hint" key={field.name}>{field.caption} · {field.options[0]?label(field.options[0]):'O mesmo cliente'}</p>
@@ -312,21 +287,7 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
         </div>
         {budget.workOrderNumber&&<button type="button" className="fh-filter" disabled={busy} onClick={()=>onOpenBudget(budget.id)}>Consultar {budget.workOrderNumber}</button>}
         {budget.legacyOrder&&<p className="at-form-hint">OS histórica sem vínculo com Experiência.</p>}
-        {budget.state==='consented'&&<div className="production-actions">
-          <button type="button" className="primary-btn" disabled={busy||editing||!!rejection} onClick={()=>authorize(budget)}>Autorizar e gerar OS</button>
-          <button type="button" className="fh-filter" disabled={busy||editing||!!rejection} onClick={()=>{setError('');setRejection({budget,reason:''})}}>Rejeitar tecnicamente</button>
-        </div>}
-        {budget.state==='consented'&&<p className="at-form-hint">A inspeção de recebimento continua necessária.</p>}
-        {rejection?.budget.id===budget.id&&<form aria-label="Rejeição técnica" onSubmit={reject}>
-          <label className="at-field">Motivo da rejeição técnica
-            <textarea value={rejection.reason} required minLength={5} maxLength={500} disabled={busy}
-              onChange={event=>setRejection({...rejection,reason:event.target.value})}/>
-          </label>
-          <div className="production-actions">
-            <button className="primary-btn" disabled={busy||rejection.reason.trim().length<5}>Confirmar rejeição</button>
-            <button type="button" className="fh-filter" disabled={busy} onClick={()=>{setRejection(null);setError('')}}>Cancelar</button>
-          </div>
-        </form>}
+        {budget.state==='consented'&&experience&&<p className="at-form-hint">Aguardando inspeção técnica do supervisor. <a href={'/oficina/experiencias/'+encodeURIComponent(experience.id)+'?aba=oss'}>Consultar na Oficina</a></p>}
         {!!budget.history.length&&<details><summary>Histórico de transições</summary><ul>
           {budget.history.map((event,index)=><li key={index}>
             {budgetLifecycleLabels[event.to]} · {event.origin==='technical'?'Técnica':'Comercial'} · <time dateTime={event.occurredAt}>{formatEvent(event.occurredAt)}</time> · Sessão autenticada

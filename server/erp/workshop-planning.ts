@@ -45,7 +45,7 @@ export function migrateWorkshopPlanning(db: DatabaseSync) {
 function sources(db: DatabaseSync) {
   const mapping = new Map(db.prepare('SELECT stage_id,phase FROM erp_workshop_mapping').all()
     .map(row => [String(row.stage_id),String(row.phase)]))
-  const rows = db.prepare(`SELECT w.id,w.experience_id,b.snapshot,w.scope_json,
+  const rows = db.prepare(`SELECT w.id,w.experience_id,w.budget_version_id,b.snapshot,w.scope_json,
     (SELECT scope_json FROM work_order_revisions WHERE work_order_id=w.id ORDER BY revision DESC LIMIT 1) AS revised_scope
     FROM work_orders w JOIN budget_versions b ON b.id=w.budget_version_id
     WHERE w.experience_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=b.id)
@@ -53,7 +53,7 @@ function sources(db: DatabaseSync) {
   return rows.flatMap(row => {
     const snapshot = JSON.parse(String(row.snapshot)) as BudgetSnapshot
     const scope = JSON.parse(String(row.revised_scope ?? row.scope_json)) as WorkOrderScope
-    const authorized = new Set(scope.lines.filter(line => line.kind === 'service').map(line => line.id))
+    const authorized = new Set(scope.lines.filter(line => line.kind === 'service' && (line.sourceBudgetId ?? row.budget_version_id) === row.budget_version_id).map(line => line.sourceLineId ?? line.id))
     return snapshot.calculation.lines.filter(line => line.included && line.kind === 'service' && authorized.has(line.id)).flatMap(line => {
       const stages = line.stages.length ? line.stages : [{id:'',name:'Etapa técnica ausente',baseEnergy:null,dimensionEnergy:null}]
       return stages.map((stage, index) => {
@@ -231,7 +231,7 @@ export function workshopPlanning(request: ErpRequest): unknown {
   }
   const end = days.at(-1)!.day, source = sources(db), resources = readResources(db), plans = readPlans(db)
   const bySource = new Map(source.map(item => [item.id,item]))
-  const vehicles = listWorkshopVehicles(db).filter(vehicle => !vehicle.departedAt ||
+  const vehicles = listWorkshopVehicles(db,now()).filter(vehicle => !vehicle.departedAt ||
     plans.some(plan => plan.experienceId === vehicle.experienceId && plan.end >= start && plan.start <= end))
   const priorities = new Map<string,number>()
   for (const plan of plans) {

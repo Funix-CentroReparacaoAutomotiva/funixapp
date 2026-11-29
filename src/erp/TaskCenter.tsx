@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Task } from '../../shared/erp-tasks'
+import {useAutoRefresh} from './useAutoRefresh'
 import { api } from '../api'
 import Tasks, { newTask, saveTask, TaskEditor } from './Tasks'
 import { WorkspaceDialog, WorkspaceIcon } from './Navigation'
@@ -15,13 +16,14 @@ export function TaskCenter({ recordId, openRecord, recordLinkLabel = 'Abrir Aten
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [request, setRequest] = useState(0)
+  const polling=useAutoRefresh(!busy&&!editing)
   useEffect(() => {
     const controller = new AbortController()
     api<{ items: Task[] }>('/api/erp/tasks/items', { signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) { setItems(data.items); setError('') } })
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message) })
     return () => controller.abort()
-  }, [request])
+  }, [request,polling])
   useEffect(() => {
     const refresh = () => setRequest(value => value + 1)
     window.addEventListener('funix:task-saved', refresh)

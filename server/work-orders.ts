@@ -9,6 +9,7 @@ import {inputObject,transaction} from './scenarios.ts'
 import {stagePresentation} from './stage-presentation.ts'
 import {correctOpticalWorkOrderScope} from '../shared/optical-work-order.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
+import {authorizedOrderSources,currentOrder} from './erp/current-order.ts'
 import {parseDeliveryDate,writeDeliveryDate,deliveryReason} from './delivery-date.ts'
 
 function issuedIdentity(version:BudgetVersion):Pick<WorkOrderScope,'customer'|'vehicle'> {
@@ -86,6 +87,11 @@ export class WorkOrderRepository {
     const row=this.db.prepare('SELECT w.*,c.cancelled_at,c.reason AS cancellation_reason FROM work_orders w LEFT JOIN budget_cancellations c ON c.budget_version_id=w.budget_version_id WHERE w.atendimento_id=? AND w.budget_version_id=?').get(at,versionId)
     if(row){
       const original=fromRow(row)
+      if(original.experienceId){
+        const active=currentOrder(this.db,original.experienceId)
+        // Old documents remain readable, but do not authorize execution.
+        original.operationalStatus=active.order?.id===original.id?'current':active.requiresConsolidation&&!original.cancellation?'review-required':'superseded'
+      }
       if(revision===1)return original
       const later=this.db.prepare('SELECT * FROM work_order_revisions WHERE work_order_id=? AND revision=?').get(original.id,revision)
       if(!later)throw new ServiceError(404,'OS_REVISION_NOT_FOUND','Revisão da OS não encontrada.')
@@ -126,7 +132,7 @@ export class WorkOrderRepository {
     return date
   }
   /** Caller holds the transaction and has recorded the technical decision. */
-  createAuthorized(at:string,version:BudgetVersion,experience:Experience,createdAt:string):WorkOrder {
+  createAuthorized(at:string,version:BudgetVersion,experience:Experience,createdAt:string,inspection=false):WorkOrder {
     if(!this.db.isTransaction)throw new Error('Work order creation requires a transaction.')
     assertBudgetIdentity(version,experience)
     const scope=operationalScope(version)
@@ -134,6 +140,28 @@ export class WorkOrderRepository {
     if(!identityText(scope.vehicle.description))scope.vehicle.description=experience.vehicle.text
     if(!plateText(scope.vehicle.plate))scope.vehicle.plate=experience.vehicle.plate??''
     scope.deliveryDate=experience.deliveryDate
+    const previous=authorizedOrderSources(this.db,experience.id)
+    if(previous.length){
+      const diagnostics=new Map<string,WorkOrderScope['diagnostics'][number]>()
+      const lines:WorkOrderScope['lines']=[]
+      for(const source of [...previous.map(row=>({budgetId:row.budgetId,scope:row.scope})),{budgetId:version.id,scope}]){
+        const own=source.scope.lines.filter(line=>(line.sourceBudgetId??source.budgetId)===source.budgetId)
+        for(const item of source.scope.diagnostics)if(own.some(line=>line.pieceId===item.pieceId)){
+          const existing=diagnostics.get(item.pieceId)
+          if(!existing)diagnostics.set(item.pieceId,item)
+          else if(item.notes&&item.notes!==existing.notes&&!existing.notes.split('\n').includes(item.notes))
+            diagnostics.set(item.pieceId,{...existing,notes:[existing.notes,item.notes].filter(Boolean).join('\n')})
+        }
+        for(const line of own){
+          const sourceLineId=line.sourceLineId??line.id
+          lines.push({...line,id:source.budgetId+':'+sourceLineId,sourceBudgetId:source.budgetId,sourceLineId})
+        }
+      }
+      scope.diagnostics=[...diagnostics.values()]
+      scope.lines=lines
+      scope.sourceBudgetIds=[...previous.map(row=>row.budgetId),version.id]
+    }
+    if(inspection&&!scope.sourceBudgetIds)scope.sourceBudgetIds=[version.id]
     const id=randomUUID()
     this.db.prepare(`INSERT INTO work_orders(id,atendimento_id,budget_version_id,created_at,authorized_at,authorization_source,
       authorized_by,budget_number,budget_label,scope_json,experience_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
@@ -151,6 +179,8 @@ export class WorkOrderRepository {
       const version=new BudgetRepository(this.db).get(at,versionId)
       if(version.cancellation)throw new ServiceError(409,'BUDGET_CANCELLED','Orçamento cancelado. Não é possível reemitir OS.')
       const latest=this.listRevisions(at,versionId)[0]!
+      if(latest.scope.sourceBudgetIds||latest.operationalStatus==='superseded'||latest.operationalStatus==='review-required')
+        throw new ServiceError(409,'OS_NEW_BUDGET_REQUIRED','O escopo da OS mudou. Emita e autorize um novo orçamento para gerar um novo número de OS.')
       const revision=latest.revision??1
       if(confirmation.expectedRevision!==revision)
         throw new ServiceError(409,'OS_REVISION_CONFLICT','A OS já possui outra revisão. Atualize a consulta.')

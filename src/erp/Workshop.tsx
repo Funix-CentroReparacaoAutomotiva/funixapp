@@ -3,12 +3,13 @@ import { type WorkshopPhase } from '../../shared/erp'
 import { phaseDetails, workshopApi, type PhasePresentation, type YardVehicle } from './workshop-client'
 import WorkshopPlanning from './workshop-planning'
 import './workshop.css'
+import {useAutoRefresh} from './useAutoRefresh'
 
 type Yard = {today:string; phases:PhasePresentation[]; vehicles:YardVehicle[]; unlinked:{atendimentoId:string}[]}
 function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:WorkshopPhase|null;onPhase:(phase:WorkshopPhase|null)=>void}) {
   const [data,setData] = useState<Yard|null>(null)
   const [error,setError] = useState('')
-  const [version,setVersion] = useState(0)
+  const version = useAutoRefresh()
   const phaseHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {if (phase) phaseHeading.current?.focus()},[phase,Boolean(data)])
   useEffect(() => {
@@ -17,7 +18,6 @@ function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:W
       .catch(error => {if (!abort.signal.aborted) setError(error.message)})
     return () => abort.abort()
   },[version])
-  const reload = () => setVersion(current => current + 1)
   const open = (vehicle:YardVehicle) => onOpen(vehicle.experienceId)
   const vehicles = data?.vehicles ?? []
   return <section className="workshop workshop-yard">
@@ -28,7 +28,7 @@ function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:W
         <li><strong>{vehicles.filter(item => !item.departedAt && (item.phase === 'finished' || item.deliveryDate === data.today)).length}</strong> a entregar</li>
         <li><strong>{vehicles.filter(item => item.blocked).length}</strong> impedimentos</li>
       </ul>}
-      <button type="button" onClick={reload}>Atualizar</button>
+
     </header>
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Carregando Pátio…</p>}
@@ -42,6 +42,7 @@ function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:W
             <ul className="workshop-mini-cards">{inPhase.slice(0,2).map(vehicle =>
               <li key={vehicle.experienceId}><button type="button" onClick={() => open(vehicle)}>
                 <span>{vehicle.model || 'Veículo'}</span><strong>{vehicle.plate || 'Placa pendente'}</strong>
+                {vehicle.phaseProjected&&<span>Fase prevista</span>}
                 {vehicle.blocked && <span className="workshop-alert">Bloqueado</span>}
                 {vehicle.requiresClassification && vehicle.plate && <span className="workshop-alert">Vínculo pendente</span>}
                 {!vehicle.departedAt && vehicle.deliveryDate && vehicle.deliveryDate < data.today &&

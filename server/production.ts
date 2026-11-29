@@ -9,6 +9,8 @@ import {CustomerRepository} from './customers.ts'
 import {parseDeliveryDate, writeDeliveryDate} from './delivery-date.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject, transaction} from './scenarios.ts'
+import {authorizedOrderSources,currentOrder} from './erp/current-order.ts'
+import {requestCommercialReview,requirePhysicalEntry} from './erp/technical-request.ts'
 import {assertBudgetIdentity,WorkOrderRepository} from './work-orders.ts'
 
 type Row = Record<string, SQLOutputValue>
@@ -20,7 +22,7 @@ const transitioned = (row: Row): BudgetTransition => ({
   occurredAt: String(row.occurred_at),
   reason: row.reason as string | null,
   actorSource: 'authenticated-session-confirmation',
-  operatorId: null,
+  operatorId: row.operator_id==null?null:String(row.operator_id),
 })
 const stale = () => new ServiceError(409,'SCHEDULE_CONFLICT','O agendamento ou o Atendimento mudou. Atualize a consulta antes de confirmar.')
 
@@ -62,10 +64,10 @@ export class ProductionRepository {
   }
 
   private append(at: string, version: string, from: BudgetLifecycleState, to: BudgetLifecycleState,
-    origin: BudgetTransition['origin'], occurredAt: string, reason: string | null = null) {
+    origin: BudgetTransition['origin'], occurredAt: string, reason: string | null = null, operator: string|null=null) {
     this.db.prepare(`INSERT INTO production_budget_transitions
-      (atendimento_id,budget_version_id,previous_state,state,origin,occurred_at,reason) VALUES(?,?,?,?,?,?,?)`)
-      .run(at,version,from,to,origin,occurredAt,reason)
+      (atendimento_id,budget_version_id,previous_state,state,origin,occurred_at,reason,operator_id) VALUES(?,?,?,?,?,?,?,?)`)
+      .run(at,version,from,to,origin,occurredAt,reason,operator)
   }
 
   private current(at: string, version: string): BudgetLifecycleState | null {
@@ -86,6 +88,7 @@ export class ProductionRepository {
     const {person,vehicle,payer} = record.references!
     const deliveryDate = record.deliveryDate ?? null
     const row = this.row(at)
+    const active=row?currentOrder(this.db,String(row.id)):null
     const history = new Map<string,BudgetTransition[]>()
     for(const event of this.db.prepare('SELECT * FROM production_budget_transitions WHERE atendimento_id=? ORDER BY id').all(at)){
       const version=String(event.budget_version_id)
@@ -101,7 +104,8 @@ export class ProductionRepository {
         return {
           id, label:String(item.label), total:String(item.total),
           ...(item.documentNumber ? {documentNumber:item.documentNumber} : {}),
-          ...(item.workOrderNumber ? {workOrderNumber:item.workOrderNumber} : {}),
+          ...(item.workOrderNumber ? {workOrderNumber:item.workOrderNumber,
+            ...(active&&item.experienceId===row?.id?{workOrderStatus:active.order?.budgetId===id?'current' as const:active.requiresConsolidation&&!item.cancelledAt?'review-required' as const:'superseded' as const}:{})} : {}),
           legacyOrder:item.work_order_serial!=null && item.experienceId==null,
           state:item.cancelledAt!=null ? 'cancelled' : events.at(-1)?.to ?? (item.work_order_serial==null ? 'negotiating' : null),
           history:events,
@@ -213,27 +217,49 @@ export class ProductionRepository {
     return {customer,vehicle,payer}
   }
 
-  authorize(at: string, versionId: string, input: unknown) {
-    const data=inputObject(input,['confirmed'])
+  authorize(at: string, versionId: string, input: unknown, inspection=false) {
+    const data=inputObject(input,inspection?['confirmed','operator','reason']:['confirmed'])
+    const operator=typeof data.operator==='string'?data.operator.trim():''
+    const reason=typeof data.reason==='string'?data.reason.trim():''
+    if(inspection&&(!operator||operator.length>120))throw new ServiceError(422,'SUPERVISOR_REQUIRED','Informe o supervisor responsável pela aprovação.')
+    if(data.reason!==undefined&&(reason.length<5||reason.length>500))throw new ServiceError(422,'REJECTION_REASON_REQUIRED','Informe as ressalvas de 5 a 500 caracteres.')
     if(data.confirmed!==true)
       throw new ServiceError(422,'OS_AUTHORIZATION_REQUIRED','Confirme a autorização técnica do orçamento emitido.')
     return transaction(this.db,()=>{
       const state=this.current(at,versionId)
       if(state==='cancelled')throw new ServiceError(409,'BUDGET_CANCELLED','O orçamento está cancelado.')
-      if(state==='authorized'||state==='executed')return this.orders.get(at,versionId)
+      if(state==='authorized'||state==='executed'){
+        if(inspection){
+          const prior=this.db.prepare("SELECT reason,operator_id FROM production_budget_transitions WHERE budget_version_id=? AND state='authorized' ORDER BY id DESC LIMIT 1").get(versionId)
+          if(prior?.reason!==(reason||null)||prior?.operator_id!==operator)
+            throw new ServiceError(409,'INSPECTION_ALREADY_DECIDED','Este orçamento já possui uma decisão técnica. Consulte a OS.')
+        }
+        return this.orders.get(at,versionId)
+      }
       const row=this.row(at)
       if(state!=='consented'||!row)
         throw new ServiceError(409,'BUDGET_CONSENT_REQUIRED','Confirme o consentimento comercial no agendamento antes de autorizar.')
+      if(inspection&&!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da aprovação técnica.')
       const version=this.budgets.get(at,versionId)
+      if(inspection){
+        const previous=new Set(authorizedOrderSources(this.db,String(row.id)).flatMap(source=>
+          source.scope.lines.filter(line=>(line.sourceBudgetId??source.budgetId)===source.budgetId).map(line=>line.sourceLineId??line.id)))
+        if(version.snapshot.calculation.lines.some(line=>line.included&&previous.has(line.id)))
+          throw new ServiceError(409,'OS_SCOPE_OVERLAP','O orçamento repete itens já autorizados. Vendas deve emitir um complemento somente com os itens adicionais.')
+      }
       const experience=experienceFrom(row,this.atendimentos.get(at).deliveryDate??null)
       const now=new Date(this.now()).toISOString()
-      this.append(at,versionId,'consented','authorized','technical',now)
-      return this.orders.createAuthorized(at,version,experience,now)
+      this.append(at,versionId,'consented','authorized','technical',now,reason||null,operator||null)
+      const order=this.orders.createAuthorized(at,version,experience,now,inspection)
+      if(reason)requestCommercialReview(this.db,at,'Aprovado com ressalvas: '+reason,now,operator,version.documentNumber??version.label)
+      return order
     })
   }
 
-  reject(at: string, versionId: string, origin: BudgetTransition['origin'], input: unknown) {
-    const data=inputObject(input,['reason'])
+  reject(at: string, versionId: string, origin: BudgetTransition['origin'], input: unknown, inspection=false) {
+    const data=inputObject(input,inspection&&origin==='technical'?['reason','operator']:['reason'])
+    const operator=typeof data.operator==='string'?data.operator.trim():''
+    if(origin==='technical'&&inspection&&(!operator||operator.length>120))throw new ServiceError(422,'SUPERVISOR_REQUIRED','Informe o supervisor responsável pela inspeção.')
     const reason=typeof data.reason==='string'?data.reason.trim():''
     if(reason.length<5 || reason.length>500)
       throw new ServiceError(422,'REJECTION_REASON_REQUIRED','Informe um motivo de 5 a 500 caracteres.')
@@ -241,13 +267,19 @@ export class ProductionRepository {
       const from=origin==='commercial'?'negotiating':'consented'
       const state=this.current(at,versionId)
       if(state==='rejected'){
-        const last=this.db.prepare(`SELECT origin,reason FROM production_budget_transitions
+        const last=this.db.prepare(`SELECT origin,reason,operator_id FROM production_budget_transitions
           WHERE atendimento_id=? AND budget_version_id=? ORDER BY id DESC LIMIT 1`).get(at,versionId)
-        if(last?.origin===origin && last.reason===reason)return this.overview(at)
+        if(last?.origin===origin && last.reason===reason && (!inspection||origin==='commercial'||last.operator_id===operator))return this.overview(at)
       }
       if(state!==from)
         throw new ServiceError(409,'BUDGET_REJECTION_CONFLICT','O orçamento não está no estado exigido para esta rejeição.')
-      this.append(at,versionId,from,'rejected',origin,new Date(this.now()).toISOString(),reason)
+      if(origin==='technical'&&inspection&&!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da inspeção.')
+      const now=new Date(this.now()).toISOString()
+      this.append(at,versionId,from,'rejected',origin,now,reason,operator||null)
+      if(origin==='technical') {
+        const version=this.budgets.get(at,versionId)
+        requestCommercialReview(this.db,at,'Reprovado na inspeção: '+reason,now,operator,version.documentNumber??version.label)
+      }
       return this.overview(at)
     })
   }

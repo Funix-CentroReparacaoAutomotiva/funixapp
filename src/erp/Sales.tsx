@@ -9,6 +9,7 @@ import { api } from '../api'
 import { currency } from '../finance-format'
 import { money as formatMoney } from '../money'
 import { WorkspaceIcon } from './Navigation'
+import { useAutoRefresh } from './useAutoRefresh'
 import { contactUrgency, hoursSinceContact } from '../funnel-urgency'
 import './sales.css'
 
@@ -62,19 +63,23 @@ function recordVehicle(record:Atendimento) {
 }
 type RecordEditCallbacks={onDirty:(value:boolean)=>void;onBusy:(value:boolean)=>void}
 type CommentEntry={id:string;source:string;kind:'comment'|'note'|'event';body:string;occurredAt:string;author:string|null;attachments:{name:string;type:string;data:string}[]}
-const commentSource:Record<string,string>={commercial:'Vendas',atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Experiência'}
-function Comments({id,refresh,onSave}:{id:string;refresh:number;onSave:()=>void}) {
+const commentSource:Record<string,string>={commercial:'Vendas',atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Oficina'}
+export function Comments({id,refresh,onSave,experienceId}:{id:string;refresh:number;onSave:()=>void;experienceId?:string}) {
   const [requestId,setRequestId]=useState(()=>crypto.randomUUID())
-  const read=useRead<{items:CommentEntry[];legacyNotes:{source:string;relatedId:string;body:string}[]}>('/api/erp/experiences/diario?atendimentoId='+encodeURIComponent(id),refresh)
+  const [author,setAuthor]=useState('')
+  const update=useAutoRefresh()
+  const read=useRead<{items:CommentEntry[];legacyNotes:{source:string;relatedId:string;body:string}[]}>('/api/erp/experiences/diario?atendimentoId='+encodeURIComponent(id),refresh+update)
   const write=useWrite(()=>{setRequestId(crypto.randomUUID());onSave()})
   const entries=read.data?.items.filter(entry=>entry.kind!=='event')??[]
-  return <section className="sales-comments">
+  return <section className={'sales-comments'+(experienceId?' experience-section experience-comments':'')}>
     <h2>Anotações</h2>
     <form className="erp-sales-form" key={requestId} onSubmit={event=>{
       event.preventDefault();const form=formData(event)
-      void write.save(endpoint+'/records/'+id+'/comment',{requestId,comment:field(form,'comment')})
+      if(experienceId)void write.save('/api/erp/experiences/diario',{atendimentoId:id,source:'experiencia',relatedId:experienceId,kind:'comment',requestId,body:field(form,'comment'),author:field(form,'author')})
+      else void write.save(endpoint+'/records/'+id+'/comment',{requestId,comment:field(form,'comment')})
     }}>
-      <label className="sales-comment-field"><span className="sr-only">Anotação</span><textarea name="comment" placeholder="Adicionar anotação…" required maxLength={8000} rows={2}/></label>
+      {experienceId&&<label className="experience-comment-author">Seu nome<input name="author" value={author} onChange={event=>setAuthor(event.target.value)} required maxLength={100} autoComplete="name"/></label>}
+      <label className="sales-comment-field"><span className="sr-only">Anotação</span><textarea name="comment" placeholder="Adicionar anotação…" required maxLength={experienceId?2000:8000} rows={2}/></label>
       <button disabled={write.busy}>Registrar anotação</button><WriteStatus write={write}/>
     </form>
     <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>
@@ -206,6 +211,7 @@ function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
   const id=vehicle.atendimentoId
   return <section className="erp-sales-detail">
     <h2>{vehicle.model} · {vehicle.plate||'Placa a conferir'}</h2>
+    {vehicle.phaseProjected&&<p>Fase operacional prevista pelo cronograma.</p>}
     {vehicle.requiresClassification&&<p className="erp-sales-alert">Classificação a conferir</p>}
     {vehicle.blocked&&<p className="erp-sales-alert">Impedimento registrado</p>}
     <dl className="erp-sales-info">
@@ -219,7 +225,7 @@ function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
     </dl>
     <div className="erp-sales-actions"><a href="/oficina/patio">Registrar saída no Pátio</a><a href={'/financeiro/contas-a-receber?experiencia='+encodeURIComponent(vehicle.experienceId)}>Contas a receber</a></div>
     <h3>Orçamentos e autorizações</h3>
-    <ul>{card.budgets.map(b=><li key={b.id}><a href={recordLink(id,'?comercial=1&aba=diagnosticos&tela=orcamentos&versao='+encodeURIComponent(b.id))}>{b.documentNumber??b.label} · {money(b.total)}</a>{b.state?' · '+budgetLabels[b.state]:''}{b.workOrderNumber?' · OS '+b.workOrderNumber:''}</li>)}</ul>
+    <ul>{card.budgets.map(b=><li key={b.id}><a href={recordLink(id,'?comercial=1&aba=diagnosticos&tela=orcamentos&versao='+encodeURIComponent(b.id))}>{b.documentNumber??b.label} · {money(b.total)}</a>{b.state?' · '+budgetLabels[b.state]:''}{b.history.at(-1)?.origin==='technical'&&b.history.at(-1)?.reason?' · '+b.history.at(-1)?.reason:''}{b.workOrderNumber?' · '+b.workOrderNumber+(b.workOrderStatus==='superseded'?' (histórica)':b.workOrderStatus==='review-required'?' (requer consolidação)':b.workOrderStatus==='current'?' (vigente)':''):''}</li>)}</ul>
     {vehicle.departedAt&&<form className="erp-sales-form" onSubmit={event=>{
       event.preventDefault()
       void write.save('/api/erp/workshop/movement',{experienceId:vehicle.experienceId,requestId:closureRequestId,revision:vehicle.revision,action:'commercial-close',operator:field(formData(event),'operator')})
@@ -233,7 +239,8 @@ function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
 const budgetLabels={negotiating:'Negociando',consented:'Consentido',authorized:'Autorizado',rejected:'Rejeitado',executed:'OS emitida',cancelled:'Cancelado'}
 function Tracking({openRecord,term}:{openRecord:(id:string)=>void;term:string}) {
   const [query,setQuery]=useState(''),[selected,setSelected]=useState('')
-  const read=useRead<{cards:TrackingCard[];owners:string[];summary:{approvedValue:string|null;outstanding:string|null;overdue:number}}>(endpoint+'/tracking?'+filteredSearch(query,term))
+  const update=useAutoRefresh()
+  const read=useRead<{cards:TrackingCard[];owners:string[];summary:{approvedValue:string|null;outstanding:string|null;overdue:number}}>(endpoint+'/tracking?'+filteredSearch(query,term),update)
   const cards=read.data?.cards??[]
   const phases=[...new Map(workshopPhases.map(phase=>[phase.commercial,phase.tone])).entries()]
   const owners=read.data?.owners??[]
@@ -241,6 +248,7 @@ function Tracking({openRecord,term}:{openRecord:(id:string)=>void;term:string}) 
     <strong>{card.vehicle.model||'Modelo a conferir'}</strong><span className="erp-sales-plate">{card.vehicle.plate||'Placa a conferir'}</span>
     {card.vehicle.customer&&<span className="erp-sales-customer">{card.vehicle.customer}</span>}
     {card.vehicle.deliveryDate&&<span className="erp-sales-delivery"><WorkspaceIcon name="calendar"/> Entrega {calendarDay(card.vehicle.deliveryDate)}</span>}
+    {card.vehicle.phaseProjected&&<span>Fase prevista</span>}
     {card.vehicle.requiresClassification&&<span className="erp-sales-alert">Classificação a conferir</span>}{card.vehicle.blocked&&<span className="erp-sales-alert">Impedimento</span>}
   </button>
   return <>

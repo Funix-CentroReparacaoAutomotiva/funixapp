@@ -2,6 +2,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import {acquisitionOrigins, acquisitionStatuses, orderComponents, type AcquisitionComponent, type AcquisitionStatus, type ComponentCustody} from '../../shared/acquisition.ts'
 import type {WorkOrderScope} from '../../shared/work-order.ts'
 import {BudgetRepository} from '../budgets.ts'
+import {currentOrder} from './current-order.ts'
 import {operationalScope} from '../work-orders.ts'
 import {ServiceError} from '../errors.ts'
 import {inputObject,transaction} from '../scenarios.ts'
@@ -62,6 +63,7 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
   `).all(experienceId,experienceId,budgetId,budgetId)
   const result:AcquisitionComponent[]=[]
   const repo=new BudgetRepository(db)
+  const activeOrders=new Map<string,ReturnType<typeof currentOrder>>()
   for(const source of sources) {
     const version=repo.get(String(source.atendimento_id),String(source.budget_id))
     const cancelled=source.cancelled_at!==null||source.state==='rejected'
@@ -70,14 +72,21 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
       SELECT ev.* FROM erp_component_events ev WHERE ev.budget_version_id=? AND ev.experience_id=?
       AND ev.sequence=(SELECT MAX(e.sequence) FROM erp_component_events e WHERE e.budget_version_id=ev.budget_version_id AND e.line_id=ev.line_id)
     `).all(version.id,source.experience_id).map(row=>[String(row.line_id),row]))
-    for(const item of orderComponents(scope)) {
+    const experienceId=String(source.experience_id)
+    let active=activeOrders.get(experienceId)
+    if(!active){active=currentOrder(db,experienceId);activeOrders.set(experienceId,active)}
+    const current=active.order&&active.sources.some(order=>order.budgetId===version.id)?active.order:null
+    const items=orderComponents(current?.scope??scope)
+      .filter(item=>(item.sourceBudgetId??(current?.budgetId??version.id))===version.id)
+      .map(item=>({...item,id:item.sourceLineId??item.id}))
+    for(const item of items) {
       const event=latestEvents.get(item.id)
       if(cancelled&&!event)continue
       result.push({
         experienceId:String(source.experience_id),atendimentoId:version.atendimentoId,
         budgetVersionId:version.id,budgetNumber:version.documentNumber??version.label,
-        orderId:source.order_id===null?null:String(source.order_id),
-        orderNumber:source.order_serial===null?null:'OS-'+String(source.order_serial).padStart(6,'0'),
+        orderId:current?.id??(source.order_id===null?null:String(source.order_id)),
+        orderNumber:current?'OS-'+String(current.serial).padStart(6,'0'):source.order_serial===null?null:'OS-'+String(source.order_serial).padStart(6,'0'),
         lineId:item.id,code:item.code,name:item.name,pieceName:item.pieceName,quantity:item.quantity,
         vehicle:String(source.vehicle??''),plate:String(source.plate??''),
         status:(event?.status??'identified') as AcquisitionStatus,origin:String(event?.origin??''),
