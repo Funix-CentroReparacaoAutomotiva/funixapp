@@ -7,11 +7,10 @@ import {api} from './api'
 import {WorkspaceIcon} from './erp/Navigation'
 import {montadoraSuggestions, vehicleSuggestions} from './vehicle-registration'
 import './customer-lines.css'
-function VehicleIdentityFields({row, onChange, disabled, locked=false, onFocus, onBlur}: {
+function VehicleIdentityFields({row, onChange, disabled, onFocus, onBlur}: {
  row: CustomerReference
  onChange: (row: CustomerReference) => void
  disabled?: boolean
- locked?: boolean
  onFocus?: () => void
  onBlur?: () => void
 }) {
@@ -24,23 +23,23 @@ function VehicleIdentityFields({row, onChange, disabled, locked=false, onFocus, 
    ...row, brand: nextBrand, model: nextModel, text: [nextBrand.trim(), nextModel.trim()].filter(Boolean).join(' '),
  })
  return <>
-   <label>Montadora<input list={list+'-brands'} value={brand} maxLength={120} disabled={disabled} readOnly={locked&&!!brand}
+   <label>Montadora<input list={list+'-brands'} value={brand} maxLength={120} disabled={disabled}
      onFocus={onFocus} onBlur={onBlur} onChange={event=>update(event.target.value, model)}/></label>
    <datalist id={list+'-brands'}>{montadoraSuggestions.map(name=><option key={name} value={name}/>)}</datalist>
-   <label>Modelo<input list={list+'-models'} value={model} maxLength={120} disabled={disabled} readOnly={locked&&!!model}
+   <label>Modelo<input list={list+'-models'} value={model} maxLength={120} disabled={disabled}
      onFocus={onFocus} onBlur={onBlur} onChange={event=>update(brand, event.target.value)}/></label>
    <datalist id={list+'-models'}>{vehicleSuggestions(brand).map(name=><option key={name} value={name}/>)}</datalist>
  </>
 }
-function VehicleYear({label,year,onChange,disabled,readOnly}:{label:string;year?:string|null;onChange:(year:string)=>void;disabled?:boolean;readOnly?:boolean}) {
+function VehicleYear({label,year,onChange,disabled}:{label:string;year?:string|null;onChange:(year:string)=>void;disabled?:boolean}) {
  const prefix=year?.startsWith('19')?'19':'20'
  const suffix=year?.startsWith(prefix)?year.slice(2):''
- return <label className="vehicle-year-label">{label}<span className="vehicle-year-control"><span aria-hidden="true">{prefix}</span><input aria-label={label} aria-description={`Prefixo ${prefix}. Informe os dois últimos dígitos.`} inputMode="numeric" pattern="[0-9]{2}" placeholder="__" maxLength={2} value={suffix} disabled={disabled} readOnly={readOnly}
+ return <label className="vehicle-year-label">{label}<span className="vehicle-year-control"><span aria-hidden="true">{prefix}</span><input aria-label={label} aria-description={`Prefixo ${prefix}. Informe os dois últimos dígitos.`} inputMode="numeric" pattern="[0-9]{2}" placeholder="__" maxLength={2} value={suffix} disabled={disabled}
   onChange={e=>{const digits=e.target.value.replace(/[^0-9]/g,'').slice(0,2);onChange(digits?prefix+digits:'')}}
-  onPaste={e=>{const full=e.clipboardData.getData('text').trim();if(/^(19|20)\d{2}$/.test(full)){e.preventDefault();if(!readOnly)onChange(full)}}}/></span></label>
+  onPaste={e=>{const full=e.clipboardData.getData('text').trim();if(/^(19|20)\d{2}$/.test(full)){e.preventDefault();onChange(full)}}}/></span></label>
 }
 function validModelYear(fabrication?:string|null,model?:string|null){return !!fabrication&&/^\d{4}$/.test(fabrication)&&(model===fabrication||model===String(Number(fabrication)+1))}
-function ModelYearChoice({fabrication,year,onChange,disabled,readOnly}:{fabrication?:string|null;year?:string|null;onChange:(v:string)=>void;disabled?:boolean;readOnly?:boolean}){
+function ModelYearChoice({fabrication,year,onChange,disabled}:{fabrication?:string|null;year?:string|null;onChange:(v:string)=>void;disabled?:boolean}){
  const group=useId()
  const known=!!fabrication&&/^(19|20)\d{2}$/.test(fabrication)
  const options=[
@@ -49,7 +48,7 @@ function ModelYearChoice({fabrication,year,onChange,disabled,readOnly}:{fabricat
   {slot:'next',value:known?String(Number(fabrication)+1):'',label:known?String(Number(fabrication)+1):'Ano seguinte',enabled:known&&Number(fabrication)<2099},
  ]
  if(year&&!validModelYear(fabrication,year))options.push({slot:'legacy',value:year,label:year,enabled:true})
- return <fieldset className="visible-model-year" disabled={disabled||readOnly}>
+ return <fieldset className="visible-model-year" disabled={disabled}>
    <legend>Ano do modelo</legend>
    <div className="model-year-options">{options.map(({slot,value,label,enabled})=><label key={slot}>
      <input type="radio" name={group} value={value} disabled={!enabled} checked={enabled&&(year??'')===value}
@@ -59,8 +58,8 @@ function ModelYearChoice({fabrication,year,onChange,disabled,readOnly}:{fabricat
 }
 const titles:Record<ReferenceKind,string>={person:'Pessoas',contact:'Contatos',vehicle:'Veículo',payer:'Pagadores'}
 const registryKind=(kind:ReferenceKind)=>kind==='person'||kind==='payer'?'entity':kind
-export function CustomerLines({value,onChange,disabled,onMessage}:{value:CustomerReferences;onChange:(v:CustomerReferences)=>void;disabled:boolean;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
- const [editing,setEditing]=useState<CustomerRecord|null>(null),[failure,setFailure]=useState(''),[saving,setSaving]=useState(false),[version,setVersion]=useState(0)
+export function CustomerLines({value,onChange,disabled,onMessage,editableVehicleId}:{value:CustomerReferences;editableVehicleId?:string|null;onChange:(v:CustomerReferences)=>void;disabled:boolean;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
+ const [editing,setEditing]=useState<CustomerRecord|null>(null),[version,setVersion]=useState(0)
  const dialog=useRef<HTMLDialogElement>(null)
  const latest=useRef(value)
  latest.current=value
@@ -109,7 +108,7 @@ export function CustomerLines({value,onChange,disabled,onMessage}:{value:Custome
   change({...grouped,contact:[...grouped.contact,{id:null,text:'',participantKey:key}]})
  }
  const line=(kind:ReferenceKind,row:CustomerReference,index:number,key?:string) =>
-  <SmartLine key={index} version={version} kind={kind} row={row} disabled={disabled}
+  <SmartLine key={index} version={version} kind={kind} row={row} disabled={disabled} editLinkedVehicle={!!row.id&&row.id===editableVehicleId}
     onChange={next=>update(kind,index,{...next,...(kind==='payer'&&row.payerType?{payerType:row.payerType}:{})},key)} onEdit={setEditing}
     onMessage={onMessage?cid=>onMessage(cid,index):undefined}
     onRemove={()=>remove(kind,index,key)}/>
@@ -174,7 +173,7 @@ export function CustomerLines({value,onChange,disabled,onMessage}:{value:Custome
  </div>)}
  <button type="button" disabled={disabled||!value.payer.some(r=>r.payerType||r.id||r.text.trim())} onClick={()=>add('payer')}>+ Adicionar pagante</button>
  </section>
- {editing&&<dialog className="customer-record-dialog" onKeyDown={e=>e.stopPropagation()} ref={dialog} aria-label="Editar cadastro selecionado" onClose={()=>setEditing(null)}>{editing.kind==='entity'?<EntityEditor key={editing.id} record={editing} onClose={()=>setEditing(null)} onSaved={record=>{
+ {editing&&<dialog className="customer-record-dialog" onKeyDown={e=>e.stopPropagation()} ref={dialog} aria-label="Editar cadastro selecionado" onClose={()=>setEditing(null)}><EntityEditor key={editing.id} record={editing} onClose={()=>setEditing(null)} onSaved={record=>{
   const next=groupedCustomerReferences(latest.current)
   const index=next.person.findIndex(r=>r.id===record.id)
   if(index>=0){
@@ -185,29 +184,28 @@ export function CustomerLines({value,onChange,disabled,onMessage}:{value:Custome
       next.contact.push({id:sole.id,text:sole.text,entityId:record.id,participantKey:person.participantKey})
   }
   onChange(next);setEditing(null);setVersion(v=>v+1)
- }}/>:<><h3>Cadastro compartilhado</h3><p>Alterações aparecem nos Atendimentos que selecionaram este registro.</p>{editing.kind==='vehicle'?<VehicleIdentityFields row={editing} onChange={row=>setEditing({...editing,...row,id:editing.id})} disabled={saving}/>:<label>Telefone<input value={editing.text} readOnly={!!editing.conversationId} onChange={e=>setEditing({...editing,text:e.target.value})}/></label>}{editing.kind==='vehicle'&&<><label>Placa<input value={editing.plate??''} onChange={e=>setEditing({...editing,plate:e.target.value})}/></label><div className="smart-years"><VehicleYear label="Ano de fabricação" year={editing.fabricationYear} disabled={saving} onChange={fabricationYear=>setEditing({...editing,fabricationYear,modelYear:validModelYear(fabricationYear,editing.modelYear)?editing.modelYear:null})}/><ModelYearChoice fabrication={editing.fabricationYear} year={editing.modelYear} disabled={saving} onChange={modelYear=>setEditing({...editing,modelYear})}/></div></>}
- <button type="button" disabled={saving} onClick={()=>{const kind=Object.keys(titles).find(k=>value[k as ReferenceKind].some(r=>r.id===editing.id))as ReferenceKind|undefined;if(kind)onChange({...value,[kind]:value[kind].map(r=>r.id===editing.id?(kind==='vehicle'?{id:null,text:'',plate:''}:{...r,id:null,entityId:undefined}):r)});setEditing(null)}}>Trocar seleção neste Atendimento</button>
- {failure&&<p role="alert">{failure}</p>}<button type="button" disabled={saving} onClick={()=>setEditing(null)}>Fechar</button><button type="button" disabled={saving} onClick={async()=>{setSaving(true);setFailure('');try{const record=await api<CustomerRecord>('/api/customer-records'+(editing.id?'/'+editing.id:''),{method:editing.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:editing.kind,text:editing.text,revision:editing.revision,...(editing.kind==='vehicle'?{brand:editing.brand,model:editing.model,plate:editing.plate,fabricationYear:editing.fabricationYear,modelYear:editing.modelYear}:{})})});onChange(Object.fromEntries(Object.entries(value).map(([k,rows])=>[k,rows.map((r:CustomerReference)=>r.id===record.id?{...r,id:record.id,text:record.text,...(record.kind==='vehicle'?{brand:record.brand,model:record.model,plate:record.plate,fabricationYear:record.fabricationYear,modelYear:record.modelYear}:{})}:r)]))as CustomerReferences);setEditing(null)}catch(e){setFailure((e as Error).message)}finally{setSaving(false)}}}>Salvar cadastro</button></>}</dialog>}
+ }}/></dialog>}
  </div>
 }
-function SmartLine({kind,row,version,disabled,onChange,onEdit,onRemove,onMessage}:{kind:ReferenceKind;row:CustomerReference;version:number;disabled:boolean;onChange:(v:CustomerReference)=>void;onEdit:(r:CustomerRecord)=>void;onRemove:()=>void;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
+function SmartLine({kind,row,version,disabled,onChange,onEdit,onRemove,onMessage,editLinkedVehicle}:{kind:ReferenceKind;editLinkedVehicle:boolean;row:CustomerReference;version:number;disabled:boolean;onChange:(v:CustomerReference)=>void;onEdit:(r:CustomerRecord)=>void;onRemove:()=>void;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
  const [suggestions,setSuggestions]=useState<Array<CustomerRecord&{ownerName?:string}>>([]),[record,setRecord]=useState<CustomerRecord|null>(null),[error]=useState(''),[focused,setFocused]=useState(false)
- useEffect(()=>{const c=new AbortController();if(row.id){void api<CustomerRecord>('/api/customer-records/'+row.id,{signal:c.signal}).then(r=>{if(!c.signal.aborted)setRecord(r)}).catch(()=>{});return()=>c.abort()}setRecord(null);return()=>c.abort()},[row.id,version])
+ useEffect(()=>{const c=new AbortController();if(row.id&&kind!=='vehicle'){void api<CustomerRecord>('/api/customer-records/'+row.id,{signal:c.signal}).then(r=>{if(!c.signal.aborted)setRecord(r)}).catch(()=>{});return()=>c.abort()}setRecord(null);return()=>c.abort()},[kind,row.id,version])
  const search=kind==='vehicle'&&row.plate?.trim()?row.plate:row.text
  useEffect(()=>{const c=new AbortController();if(row.id||search.trim().length<2){setSuggestions([]);return()=>c.abort()}const timer=setTimeout(()=>{void api<{items:Array<CustomerRecord&{ownerName?:string}>}>('/api/customer-records?kind='+registryKind(kind)+'&q='+encodeURIComponent(search),{signal:c.signal}).then(r=>{if(!c.signal.aborted)setSuggestions(r.items)}).catch(()=>{})},250);return()=>{clearTimeout(timer);c.abort()}},[kind,row.id,search])
  const invalid=kind==='contact'?/[^\d\s+().-]/.test(row.text):kind==='vehicle'?([row.fabricationYear,row.modelYear].some(y=>y&&!/^(19|20)\d{2}$/.test(y))||!!row.plate&&!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/i.test(row.plate)):false
  const observed=kind==='contact'?(record as EntityContact|null)?.whatsapp?.observedPhone:undefined
  const state=row.id?'recognized':invalid?'invalid':suggestions.length?'attention':'unknown',labels={recognized:'Cadastro selecionado; não comprova identidade',invalid:'Formato inválido ou incompleto',attention:'Há sugestões; selecione somente se corresponder',unknown:'Informação livre; nenhum cadastro associado'}
+ const changeVehicle=(next:CustomerReference)=>onChange(editLinkedVehicle?{...next,editVehicle:true}:{...next,id:null,vehicleRevision:undefined})
  return <div className="smart-row"><span className={'reference-state '+state} role="img" aria-label={labels[state]} title={labels[state]}>{row.id?'✓':invalid?'⊗':suggestions.length?'⚠':'?'}</span><div className="smart-main"><div className="smart-fields">
  {kind==='vehicle'?<div className="smart-free vehicle-fields">
-   <label>Placa<input aria-label="Placa" placeholder="ABC1D23" value={row.plate??''} disabled={disabled} readOnly={!!row.id&&!!row.plate}
-     maxLength={7} autoCapitalize="characters" onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>onChange({...row,id:null,plate:e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'')})}/></label>
-   <div className="vehicle-model-fields"><VehicleIdentityFields row={row} onChange={next=>onChange({...next,id:null})} disabled={disabled} locked={!!row.id} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)}/></div>
-   <div className="smart-years"><VehicleYear label="Ano de fabricação" year={row.fabricationYear} disabled={disabled} readOnly={!!row.id&&!!row.fabricationYear} onChange={year=>onChange({...row,id:null,fabricationYear:year,modelYear:validModelYear(year,row.modelYear)?row.modelYear:null})}/><ModelYearChoice fabrication={row.fabricationYear} year={row.modelYear} disabled={disabled} readOnly={!!row.id&&!!row.modelYear} onChange={year=>onChange({...row,id:null,modelYear:year})}/></div>
+   <label>Placa<input aria-label="Placa" placeholder="ABC1D23" value={row.plate??''} disabled={disabled}
+     maxLength={7} autoCapitalize="characters" onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>changeVehicle({...row,plate:e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'')})}/></label>
+   <div className="vehicle-model-fields"><VehicleIdentityFields row={row} onChange={changeVehicle} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)}/></div>
+   <div className="smart-years"><VehicleYear label="Ano de fabricação" year={row.fabricationYear} disabled={disabled} onChange={year=>changeVehicle({...row,fabricationYear:year,modelYear:validModelYear(year,row.modelYear)?row.modelYear:null})}/><ModelYearChoice fabrication={row.fabricationYear} year={row.modelYear} disabled={disabled} onChange={year=>changeVehicle({...row,modelYear:year})}/></div>
  </div>:row.id?<span className="smart-locked">{(record?.text??row.text)||(kind==='contact'?observed||'Telefone não informado':'')}{kind==='contact'&&observed&&!record?.text&&<small> · observado pelo WhatsApp</small>}</span>:<div className="smart-free"><input aria-label={kind==='contact'?'Telefone':kind==='payer'?'Pagador':'Pessoa de referência'} inputMode={kind==='contact'?'tel':'text'} placeholder={kind==='contact'?'Telefone':kind==='payer'?'Selecionar entidade':'Nome informado'} value={row.text} maxLength={250} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>onChange({...row,text:e.target.value})}/></div>}
 
  {kind==='contact'&&<button type="button" disabled={disabled||!onMessage||(!record?.conversationId&&!/^\+[1-9]\d{7,14}$/.test(row.text.replace(/[\s().-]/g,'')))} aria-label="Escrever mensagem opcional" title={record?.conversationId?'Abrir Chat; envio exige confirmação':'Abrir conversa para o telefone salvo com + e DDI; nenhum envio automático'} onClick={()=>onMessage?.(record?.conversationId??null)}><WorkspaceIcon name="conversas"/></button>}
- {row.id&&kind==='contact'?<button type="button" aria-label="Retirar telefone deste Atendimento" disabled={disabled} onClick={onRemove}>×</button>:row.id?<button type="button" aria-label="Editar cadastro selecionado" disabled={disabled||!record} onClick={()=>record&&onEdit(record)}>✎</button>:kind!=='vehicle'?<button type="button" aria-label="Remover linha" disabled={disabled} onClick={onRemove}>×</button>:null}
+ {row.id&&kind==='contact'?<button type="button" aria-label="Retirar telefone deste Atendimento" disabled={disabled} onClick={onRemove}>×</button>:row.id&&kind!=='vehicle'?<button type="button" aria-label="Editar cadastro selecionado" disabled={disabled||!record} onClick={()=>record&&onEdit(record)}>✎</button>:kind!=='vehicle'?<button type="button" aria-label="Remover linha" disabled={disabled} onClick={onRemove}>×</button>:null}
  </div>{!row.id&&focused&&suggestions.length>0&&<div className="smart-suggestions">{suggestions.map(r=><button key={r.id} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange({id:r.id,text:r.text,...(kind==='contact'?{entityId:r.entityId,...(row.email!==undefined?{email:row.email}:{})}:{}),...(kind==='vehicle'?{brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear}:{})});setSuggestions([])}}>{r.text}{r.plate?' · '+r.plate:''}{r.ownerName&&<span aria-hidden="true"> · {r.ownerName}</span>}</button>)}</div>}{error&&<p role="alert">{error}</p>}</div>
  </div>
 }

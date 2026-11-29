@@ -66,26 +66,7 @@ export function createProductionSchema(db: DatabaseSync) {
       )
       BEGIN SELECT RAISE(ABORT,'Work order requires technical authorization for this Experience'); END;
 
-    CREATE TRIGGER production_transition_guard BEFORE INSERT ON production_budget_transitions
-      WHEN NEW.previous_state IS NOT COALESCE(
-        (SELECT t.state FROM production_budget_transitions t
-         WHERE t.atendimento_id=NEW.atendimento_id AND t.budget_version_id=NEW.budget_version_id
-         ORDER BY t.id DESC LIMIT 1),
-        (SELECT 'negotiating' WHERE NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.budget_version_id=NEW.budget_version_id))
-      ) OR CASE NEW.state
-        WHEN 'consented' THEN NOT (NEW.previous_state IS 'negotiating' AND NEW.origin='commercial'
-          AND EXISTS (SELECT 1 FROM production_experiences WHERE atendimento_id=NEW.atendimento_id))
-        WHEN 'authorized' THEN NOT (NEW.previous_state IS 'consented' AND NEW.origin='technical')
-        WHEN 'rejected' THEN NOT ((NEW.previous_state IS 'negotiating' AND NEW.origin='commercial')
-          OR (NEW.previous_state IS 'consented' AND NEW.origin='technical'))
-        WHEN 'executed' THEN NOT (NEW.previous_state IS 'authorized' AND NEW.origin='technical'
-          AND EXISTS (SELECT 1 FROM work_orders w WHERE w.budget_version_id=NEW.budget_version_id AND w.experience_id IS NOT NULL))
-        WHEN 'cancelled' THEN NOT (NEW.origin='commercial' AND EXISTS (
-          SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=NEW.budget_version_id
-            AND c.atendimento_id=NEW.atendimento_id AND c.cancelled_at=NEW.occurred_at AND c.reason=NEW.reason))
-      END OR (NEW.state<>'cancelled' AND EXISTS (
-        SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=NEW.budget_version_id))
-      BEGIN SELECT RAISE(ABORT,'Invalid budget lifecycle transition'); END;
+    ${budgetTransitionGuard(true)}
 
     CREATE TRIGGER production_budget_cancellation AFTER INSERT ON budget_cancellations
       BEGIN
@@ -97,5 +78,53 @@ export function createProductionSchema(db: DatabaseSync) {
                    (SELECT 'negotiating' WHERE NOT EXISTS (SELECT 1 FROM work_orders WHERE budget_version_id=NEW.budget_version_id))),
           'cancelled','commercial',NEW.cancelled_at,NEW.reason);
       END;
+  `)
+}
+
+const budgetTransitionGuard=(requiresExperience:boolean)=>`
+    CREATE TRIGGER production_transition_guard BEFORE INSERT ON production_budget_transitions
+      WHEN NEW.previous_state IS NOT COALESCE(
+        (SELECT t.state FROM production_budget_transitions t
+         WHERE t.atendimento_id=NEW.atendimento_id AND t.budget_version_id=NEW.budget_version_id
+         ORDER BY t.id DESC LIMIT 1),
+        (SELECT 'negotiating' WHERE NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.budget_version_id=NEW.budget_version_id))
+      ) OR CASE NEW.state
+        WHEN 'consented' THEN NOT (NEW.previous_state IS 'negotiating' AND NEW.origin='commercial'
+          ${requiresExperience ? 'AND EXISTS (SELECT 1 FROM production_experiences WHERE atendimento_id=NEW.atendimento_id)' : ''})
+        WHEN 'authorized' THEN NOT (NEW.previous_state IS 'consented' AND NEW.origin='technical'
+          AND EXISTS (SELECT 1 FROM production_experiences WHERE atendimento_id=NEW.atendimento_id))
+        WHEN 'rejected' THEN NOT ((NEW.previous_state IS 'negotiating' AND NEW.origin='commercial')
+          OR (NEW.previous_state IS 'consented' AND NEW.origin='technical'
+            AND EXISTS (SELECT 1 FROM production_experiences WHERE atendimento_id=NEW.atendimento_id)))
+        WHEN 'executed' THEN NOT (NEW.previous_state IS 'authorized' AND NEW.origin='technical'
+          AND EXISTS (SELECT 1 FROM work_orders w WHERE w.budget_version_id=NEW.budget_version_id AND w.experience_id IS NOT NULL))
+        WHEN 'cancelled' THEN NOT (NEW.origin='commercial' AND EXISTS (
+          SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=NEW.budget_version_id
+            AND c.atendimento_id=NEW.atendimento_id AND c.cancelled_at=NEW.occurred_at AND c.reason=NEW.reason))
+      END OR (NEW.state<>'cancelled' AND EXISTS (
+        SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=NEW.budget_version_id))
+      BEGIN SELECT RAISE(ABORT,'Invalid budget lifecycle transition'); END;
+`
+
+export function addCommercialWorkOrders(db:DatabaseSync) {
+  db.exec(`
+    DROP TRIGGER IF EXISTS production_transition_guard;
+    ${budgetTransitionGuard(false)}
+    CREATE TABLE commercial_work_orders (
+      serial INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      atendimento_id TEXT NOT NULL,
+      budget_version_id TEXT NOT NULL UNIQUE,
+      budget_number TEXT NOT NULL,
+      budget_label TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      authorized_at TEXT NOT NULL,
+      scope_json TEXT NOT NULL CHECK(json_valid(scope_json)),
+      FOREIGN KEY(atendimento_id,budget_version_id) REFERENCES budget_versions(atendimento_id,id) ON DELETE RESTRICT
+    );
+    CREATE TRIGGER commercial_work_order_immutable_update BEFORE UPDATE ON commercial_work_orders
+      BEGIN SELECT RAISE(ABORT,'Commercial work order is immutable'); END;
+    CREATE TRIGGER commercial_work_order_immutable_delete BEFORE DELETE ON commercial_work_orders
+      BEGIN SELECT RAISE(ABORT,'Commercial work order is immutable'); END;
   `)
 }

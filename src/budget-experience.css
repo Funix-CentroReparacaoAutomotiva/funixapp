@@ -76,6 +76,8 @@
 }
 
 /* Documento: emitido=verde, cancelado=vermelho, não criado=cinza. */
+.budget-action.budget-action-issue{background:#0d2044;border-color:#0d2044;color:#fff}
+.budget-consent{grid-column:1/-1;justify-self:start;font-size:.85rem}
 .budget-action.budget-action-issued{background:#146d38;border-color:#146d38;color:#fff}
 .budget-action.budget-action-cancelled{background:#a0233d;border-color:#a0233d;color:#fff}
 .budget-action.budget-action-unavailable{background:#66758a;border-color:#66758a;color:#fff}
@@ -111,10 +113,3 @@
 .confirmation-schedule-button{border:1px solid #173456;background:#173456;color:#fff;padding:9px 12px}
 .confirmation-schedule-button:disabled,.confirmation-close-button:disabled{opacity:.55}
 .confirmation-close-form{margin-top:12px}
-.budget-action-menu{position:relative;flex:none}
-.budget-action-more{display:grid;place-items:center;min-height:43px;width:34px;padding:5px;background:transparent;border:1px solid #dce3eb;border-radius:8px;color:#42617d;cursor:pointer;list-style:none}
-.budget-action-more::-webkit-details-marker{display:none}
-.budget-action-more svg{width:22px;height:22px}
-.budget-action-more:focus-visible{outline:2px solid #2067cc;outline-offset:2px}
-.budget-more-popover{position:absolute;right:0;top:calc(100% + 4px);padding:4px;border:1px solid #dce3eb;border-radius:8px;background:white;z-index:5;box-shadow:0 5px 18px #14244225;width:max-content;max-width:220px}
-.budget-more-popover .budget-action{height:auto;min-height:43px;line-height:1.3;font-size:12px;white-space:normal;padding:9px}
