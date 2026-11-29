@@ -268,3 +268,7 @@
 }
 @media(max-width:480px){.sales-comments .erp-sales-form {grid-template-columns:minmax(0,1fr);}.sales-comments .erp-sales-form>button{justify-self:end;}.sales-record-heading strong {font-size:1rem;}}
 .sales-record .sales-comments{background:transparent;border:0;border-top:1px solid #dbe4ed;border-radius:0;padding:12px 0;margin-top:12px}
+
+.sales-handoff h2 { margin: 0; font-size: 1rem; }
+.sales-handoff p { margin: .45rem 0; }
+.sales-handoff .erp-sales-actions { align-items: center; margin-bottom: 0; }

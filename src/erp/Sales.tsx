@@ -1,12 +1,13 @@
 import { useTaskRecord } from './task-record'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, FormEvent, ReactNode } from 'react'
 import { AtendimentoForm } from '../AtendimentoForm'
 import type { FunnelCard, SalesContext, SalesMetric, SalesStage, TrackingCard } from '../../shared/sales'
 import type { Atendimento } from '../../shared/contracts'
 import { workshopPhases } from '../../shared/erp'
-import { api } from '../api'
-import { currency } from '../finance-format'
+import { api, type RequestFailure } from '../api'
+import { currency, todayInSaoPaulo } from '../finance-format'
+import { workshopApi } from './workshop-client'
 import { money as formatMoney } from '../money'
 import { WorkspaceIcon } from './Navigation'
 import { useAutoRefresh } from './useAutoRefresh'
@@ -223,17 +224,92 @@ function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
       <div><dt>Quitado</dt><dd>{receivables?currency(receivables.settledCents):'Sem título registrado'}</dd></div>
       <div><dt>Pendente</dt><dd>{receivables?currency(receivables.outstandingCents):'Sem título registrado'}</dd></div>
     </dl>
-    <div className="erp-sales-actions"><a href="/oficina/patio">Registrar saída no Pátio</a><a href={'/financeiro/contas-a-receber?experiencia='+encodeURIComponent(vehicle.experienceId)}>Contas a receber</a></div>
+    <div className="erp-sales-actions"><a href={'/financeiro/contas-a-receber?experiencia='+encodeURIComponent(vehicle.experienceId)}>Contas a receber</a></div>
     <h3>Orçamentos e autorizações</h3>
     <ul>{card.budgets.map(b=><li key={b.id}><a href={recordLink(id,'?comercial=1&aba=diagnosticos&tela=orcamentos&versao='+encodeURIComponent(b.id))}>{b.documentNumber??b.label} · {money(b.total)}</a>{b.state?' · '+budgetLabels[b.state]:''}{b.history.at(-1)?.origin==='technical'&&b.history.at(-1)?.reason?' · '+b.history.at(-1)?.reason:''}{b.workOrderNumber?' · '+b.workOrderNumber+(b.workOrderStatus==='superseded'?' (histórica)':b.workOrderStatus==='review-required'?' (requer consolidação)':b.workOrderStatus==='current'?' (vigente)':''):''}</li>)}</ul>
-    {vehicle.departedAt&&<form className="erp-sales-form" onSubmit={event=>{
+    {vehicle.departedAt&&!vehicle.commercialClosedAt&&<form className="erp-sales-form" onSubmit={event=>{
       event.preventDefault()
       void write.save('/api/erp/workshop/movement',{experienceId:vehicle.experienceId,requestId:closureRequestId,revision:vehicle.revision,action:'commercial-close',operator:field(formData(event),'operator')})
     }}>
-      <h3>Fechamento comercial</h3><p>Saída confirmada em {dateLabel(vehicle.departedAt)}.</p>
+      <h3>Fechamento comercial</h3><p>Entrega confirmada em {dateLabel(vehicle.departedAt)}.</p>
       <label>Responsável pelo fechamento<input name="operator" required maxLength={120}/></label>
       <button disabled={write.busy}>Registrar fechamento</button><WriteStatus write={write}/>
     </form>}
+  </section>
+}
+type HandoffAction='entry'|'departure'|'forecast'
+
+function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}:{card:TrackingCard;refreshing:boolean;onSave:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
+  const {vehicle,context}=card
+  const [draft,setDraft]=useState<{action:HandoffAction;revision:number;expectedDate:string|null}|null>(null)
+  const [busy,setBusy]=useState(false),[failure,setFailure]=useState('')
+  const request=useRef({id:crypto.randomUUID(),locked:false})
+  const scheduled=vehicle.phase==='scheduled'&&!vehicle.enteredAt
+  const ready=vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected&&!vehicle.blocked
+  const missingDate=vehicle.present&&!vehicle.deliveryDate
+  const action=draft?.action
+  const today=draft?todayInSaoPaulo():''
+
+  function open(action:HandoffAction){
+    setDraft({action,revision:vehicle.revision,expectedDate:vehicle.deliveryDate})
+    setFailure('')
+    request.current.id=crypto.randomUUID()
+  }
+  async function submit(event:FormEvent<HTMLFormElement>){
+    event.preventDefault()
+    if(!draft||request.current.locked)return
+    const form=formData(event)
+    const deliveryDate=field(form,'deliveryDate')
+    request.current.locked=true;setBusy(true);onBusy(true);setFailure('')
+    try{
+      if(draft.action==='forecast'){
+        await workshopApi('/delivery-date',{experienceId:vehicle.experienceId,deliveryDate,expectedDate:draft.expectedDate})
+      }else{
+        await workshopApi('/movement',{
+          experienceId:vehicle.experienceId,revision:draft.revision,requestId:request.current.id,
+          action:draft.action,operator:field(form,'operator'),
+          ...(draft.action==='entry'&&deliveryDate?{deliveryDate,expectedDeliveryDate:draft.expectedDate}:{})
+        })
+      }
+      setDraft(null);onSave()
+    }catch(cause){
+      setFailure(message(cause))
+      const error=cause as RequestFailure
+      if(error.status===401)onAuthRequired()
+      if(error.status===409)onSave()
+    }finally{
+      request.current.locked=false;setBusy(false);onBusy(false)
+    }
+  }
+
+  return <section className="erp-sales-detail sales-handoff" aria-label="Recepção e entrega">
+    <h2>Recepção e entrega</h2>
+    {vehicle.enteredAt?<p>Entrada registrada em {dateLabel(vehicle.enteredAt)}.</p>:<p>Aguardando entrada do veículo</p>}
+    {ready&&<p>Pronto para entrega</p>}
+    {vehicle.departedAt&&<p>Entregue ao cliente em {dateLabel(vehicle.departedAt)}.</p>}
+    {vehicle.deliveryDate&&<p>Entrega prevista para {calendarDay(vehicle.deliveryDate)}.</p>}
+    {scheduled&&!vehicle.plate&&<p className="erp-sales-alert">Informe a placa do veículo em Dados para registrar a entrada.</p>}
+    {missingDate&&<p className="erp-sales-alert">Previsão de entrega pendente. Informe a data quando estiver combinada com o cliente.</p>}
+    {!draft&&<div className="erp-sales-actions">
+      {scheduled&&vehicle.plate&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('entry')}>Registrar entrada</button>}
+      {ready&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('departure')}>Registrar entrega</button>}
+      {missingDate&&<button type="button" disabled={refreshing} onClick={()=>open('forecast')}>Informar previsão de entrega</button>}
+    </div>}
+    {draft&&<form className="erp-sales-form" aria-label={action==='entry'?'Entrada do veículo':action==='departure'?'Entrega ao cliente':'Previsão de entrega'}
+      onSubmit={submit} onChange={()=>{request.current.id=crypto.randomUUID()}}>
+      {action!=='forecast'&&<label>Responsável do Comercial<input name="operator" required maxLength={120} defaultValue={context.owner} disabled={busy}/></label>}
+      {action!=='departure'&&<label>Data prevista de entrega{action==='entry'?' (opcional)':''}
+        <input type="date" name="deliveryDate" defaultValue={draft.expectedDate??''}
+          min={draft.expectedDate&&draft.expectedDate<today?draft.expectedDate:today} required={action==='forecast'} disabled={busy}/>
+      </label>}
+      {action==='entry'&&<small>Se a data ainda estiver em aberto, você pode registrar a entrada e informar a previsão depois.</small>}
+      {action==='departure'&&<small>Confirme quando o veículo for entregue ao cliente.</small>}
+      <div className="erp-sales-actions">
+        <button type="submit" className="primary-btn" disabled={busy}>{busy?'Salvando…':action==='entry'?'Confirmar entrada':action==='departure'?'Confirmar entrega':'Salvar previsão'}</button>
+        <button type="button" disabled={busy} onClick={()=>{setDraft(null);setFailure('')}}>Cancelar</button>
+      </div>
+    </form>}
+    {failure&&<p role="alert">{failure}</p>}
   </section>
 }
 const budgetLabels={negotiating:'Negociando',consented:'Consentido',authorized:'Autorizado',rejected:'Rejeitado',executed:'OS emitida',cancelled:'Cancelado'}
@@ -307,8 +383,9 @@ function LinkExistingAtendimento({record,onSave}:{record:Atendimento;onSave:()=>
 }
 export function SalesRecord({id,scrollNotes,onDirty,onBusy,onOpen,onAutoSaved,onMessage,onAuthRequired}:{id:string;scrollNotes?:boolean;onOpen:(id:string)=>void;onAutoSaved:(record:Atendimento,contactsChanged:boolean)=>void;onMessage:(conversationId:string)=>void;onAuthRequired:()=>void}&RecordEditCallbacks) {
   const [refresh,setRefresh]=useState(0)
-  const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false)
-  const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh)
+  const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[moving,setMoving]=useState(false)
+  const update=useAutoRefresh(!editing&&!saving&&!moving)
+  const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
   const data=read.data, invalidate=()=>setRefresh(count=>count+1)
   useEffect(()=>{if(scrollNotes&&data)document.querySelector('.sales-comments')?.scrollIntoView({block:'start'})},[scrollNotes,Boolean(data)])
   useTaskRecord(id)
@@ -318,10 +395,13 @@ export function SalesRecord({id,scrollNotes,onDirty,onBusy,onOpen,onAutoSaved,on
     <div className="sales-record-heading">
       <div><h1>Dados do Atendimento</h1>{data.record.origin==='rework'&&<span className="erp-sales-alert">Retrabalho</span>}{data.record.origin==='recurrence'&&<span className="sales-origin-tag">Recorrência</span>}</div>
     </div>
-    <AtendimentoForm key={id} record={data.record} inline={{context:data.context,stages:data.stages,scheduled:!!data.experienceId}} onSaved={record=>{onAutoSaved(record,false);invalidate()}}
+    {data.tracking&&<div inert={editing||saving}>
+      <CommercialHandoff card={data.tracking} refreshing={read.loading} onSave={invalidate} onBusy={value=>{setMoving(value);onBusy(value)}} onAuthRequired={onAuthRequired}/>
+    </div>}
+    <div inert={moving}><AtendimentoForm key={id} record={data.record} inline={{context:data.context,stages:data.stages,scheduled:!!data.experienceId}} onSaved={record=>{onAutoSaved(record,false);invalidate()}}
       onAutoSaved={(record,contactsChanged)=>{onAutoSaved(record,contactsChanged);invalidate()}}
-      onDirty={editDirty} onBusy={editBusy} onMessage={onMessage} onAuthRequired={onAuthRequired}/>
-    <div className="sales-record-secondary" inert={editing||saving}>
+      onDirty={editDirty} onBusy={editBusy} onMessage={onMessage} onAuthRequired={onAuthRequired}/></div>
+    <div className="sales-record-secondary" inert={editing||saving||moving}>
       {data.tracking&&<details className="erp-sales-detail"><summary>Acompanhamento · {data.tracking.commercialPhase}</summary><TrackingDetail card={data.tracking} onSave={invalidate}/></details>}
       {!data.experienceId&&!data.record.closedAt&&data.record.purpose!=='non_commercial'&&data.record.origin!=='rework'&&data.record.origin!=='recurrence'&&<LinkExistingAtendimento record={data.record} onSave={invalidate}/>}
       {data.experienceId&&<LinkedAtendimento experienceId={data.experienceId} onOpen={onOpen}/>}

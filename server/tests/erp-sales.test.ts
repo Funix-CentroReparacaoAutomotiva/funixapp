@@ -136,6 +136,9 @@ test('Consentimento qualifica aprovação e projeta veículo agendado sem presum
       action:'commercial-close',experienceId:experience.id,requestId:randomUUID(),revision,operator:'Operador sintético'
     }})
     assert.equal((request('/tracking') as {cards:TrackingCard[]}).cards.length,0)
+    const closed=(request('/records/'+afterDeparture.vehicle.atendimentoId+'/summary') as {tracking:TrackingCard|null}).tracking
+    assert.ok(closed?.vehicle.commercialClosedAt)
+    assert.equal(closed.vehicle.departedAt,afterDeparture.vehicle.departedAt)
     assert.equal((request('/dashboard') as {metrics:SalesMetric[]}).metrics.find(metric=>metric.label==='Experiências encerradas')?.value,'1')
     assert.equal(finance.overview().titles.find(row=>row.id===title)?.balanceCents,1500)
   } finally {db.close()}
