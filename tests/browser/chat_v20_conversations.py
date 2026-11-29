@@ -69,6 +69,22 @@ async def device_case(browser, width, height):
         assert created.status == 201
         atendimento_id = (await created.json())["id"]
 
+        async def expect_above_composer(selector):
+            await page.wait_for_function("""selector => {
+                const element = document.querySelector(selector)
+                const composer = document.querySelector('.chat-page :is(.chat-send-text, .compose)')
+                return element && composer && element.getBoundingClientRect().bottom <= composer.getBoundingClientRect().top
+            }""", arg=selector, timeout=5000)
+
+        await page.goto(ORIGIN + f"/atendimentos/{atendimento_id}?aba=chat")
+        await expect(page.get_by_placeholder("Envio indisponível · somente leitura")).to_be_visible()
+        await expect(page.get_by_role("button", name="Enviar mensagem indisponível")).to_be_disabled()
+        await expect_above_composer(".copilot-fixed")
+        await page.get_by_role("button", name="Abrir Copiloto FUNIX", exact=True).click()
+        await expect_above_composer(".copilot-panel")
+        await page.get_by_role("button", name="Fechar Copiloto", exact=True).click()
+        h.mark(f"{width}px: Copiloto and panel stay above the read-only WhatsApp footer")
+
         async def mock(route):
             parsed = urlparse(route.request.url)
             sent.append(parsed.path)
@@ -185,13 +201,6 @@ async def device_case(browser, width, height):
         for action in [".chat-send-action", ".chat-file-chooser"]:
             box = await page.locator(".chat-evolution " + action).bounding_box()
             assert box and box["height"] >= 44 and box["width"] >= 44, (width, action, box)
-        async def expect_above_composer(selector):
-            await page.wait_for_function("""selector => {
-                const element = document.querySelector(selector)
-                const composer = document.querySelector('.chat-send-text')
-                return element && composer && element.getBoundingClientRect().bottom <= composer.getBoundingClientRect().top
-            }""", arg=selector)
-
         await expect_above_composer(".copilot-fixed")
         await page.get_by_role("button", name="Abrir Copiloto FUNIX", exact=True).click()
         await expect_above_composer(".copilot-panel")

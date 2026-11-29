@@ -270,7 +270,7 @@ function App() {
     const measure=()=>{
       const finance=root.querySelector('.approved-finance')
       const nav=root.querySelector('.workspace-record-pages')
-      const composer=root.querySelector('.chat-with-scenarios .chat-send-text')
+      const composer=root.querySelector('.chat-with-scenarios [data-chat-composer]')
       const targets=new Set([finance,nav,composer].filter((element): element is Element=>element!==null))
       for(const element of observed)if(!targets.has(element))resize.unobserve(element)
       for(const element of targets)if(!observed.has(element))resize.observe(element)

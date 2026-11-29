@@ -112,7 +112,7 @@ function LegacyChatPanel({ atendimentoId, onUnauthorized, children }: { atendime
         {page.items.length > 0 && <ol className="chat-messages">{page.items.map(message => <Message key={message.sequence} message={message} />)}</ol>}
       </section>
     </div><ChatRail /></div>
-    <footer className="compose"><div className="compose-area"><textarea aria-label="Mensagem ao cliente" placeholder="Envio indisponível · somente leitura" disabled rows={1} />
+    <footer className="compose" data-chat-composer><div className="compose-area"><textarea aria-label="Mensagem ao cliente" placeholder="Envio indisponível · somente leitura" disabled rows={1} />
       <button className="compose-button" disabled title="Anexos ainda indisponíveis" aria-label="Anexar arquivo indisponível"><Icon name="attach" /></button>
       <button className="compose-button" disabled title="Áudio ainda indisponível" aria-label="Gravar áudio indisponível"><Icon name="mic" /></button>
       <button className="compose-button send" disabled title="Envio ainda indisponível" aria-label="Enviar mensagem indisponível"><Icon name="send" /></button>
@@ -410,7 +410,7 @@ export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnau
         {localHistory && !contactId && olderProviderPage!==null && !failure && <button type="button" className="fh-filter chat-more" disabled={syncBusy||busy} onClick={()=>void syncHistory(olderProviderPage)}>{syncBusy?'Sincronizando…':'Buscar histórico anterior no WhatsApp'}</button>}
       </section>
     </div></div>
-    {(canSendText||canMedia) && <form className="chat-send-text" onSubmit={event => { event.preventDefault(); if(window.confirm('Enviar esta mensagem à conversa selecionada?')) void (file ? sendMedia() : sendText()) }}>
+    {(canSendText||canMedia) && <form className="chat-send-text" data-chat-composer onSubmit={event => { event.preventDefault(); if(window.confirm('Enviar esta mensagem à conversa selecionada?')) void (file ? sendMedia() : sendText()) }}>
       <label htmlFor="chat-whatsapp-text" className="sr-only">Responder pelo WhatsApp</label>
       <div className="chat-composer-row">
         <textarea id="chat-whatsapp-text" aria-label="Mensagem de texto para o cliente"
