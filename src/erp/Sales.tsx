@@ -9,6 +9,7 @@ import { api } from '../api'
 import { currency } from '../finance-format'
 import { money as formatMoney } from '../money'
 import { WorkspaceIcon } from './Navigation'
+import { useAutoRefresh } from './useAutoRefresh'
 import { contactUrgency, hoursSinceContact } from '../funnel-urgency'
 import './sales.css'
 
@@ -62,19 +63,23 @@ function recordVehicle(record:Atendimento) {
 }
 type RecordEditCallbacks={onDirty:(value:boolean)=>void;onBusy:(value:boolean)=>void}
 type CommentEntry={id:string;source:string;kind:'comment'|'note'|'event';body:string;occurredAt:string;author:string|null;attachments:{name:string;type:string;data:string}[]}
-const commentSource:Record<string,string>={commercial:'Vendas',atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Experiência'}
-function Comments({id,refresh,onSave}:{id:string;refresh:number;onSave:()=>void}) {
+const commentSource:Record<string,string>={commercial:'Vendas',atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Oficina'}
+export function Comments({id,refresh,onSave,experienceId}:{id:string;refresh:number;onSave:()=>void;experienceId?:string}) {
   const [requestId,setRequestId]=useState(()=>crypto.randomUUID())
-  const read=useRead<{items:CommentEntry[];legacyNotes:{source:string;relatedId:string;body:string}[]}>('/api/erp/experiences/diario?atendimentoId='+encodeURIComponent(id),refresh)
+  const [author,setAuthor]=useState('')
+  const update=useAutoRefresh()
+  const read=useRead<{items:CommentEntry[];legacyNotes:{source:string;relatedId:string;body:string}[]}>('/api/erp/experiences/diario?atendimentoId='+encodeURIComponent(id),refresh+update)
   const write=useWrite(()=>{setRequestId(crypto.randomUUID());onSave()})
   const entries=read.data?.items.filter(entry=>entry.kind!=='event')??[]
-  return <section className="sales-comments">
+  return <section className={'sales-comments'+(experienceId?' experience-section experience-comments':'')}>
     <h2>Anotações</h2>
     <form className="erp-sales-form" key={requestId} onSubmit={event=>{
       event.preventDefault();const form=formData(event)
-      void write.save(endpoint+'/records/'+id+'/comment',{requestId,comment:field(form,'comment')})
+      if(experienceId)void write.save('/api/erp/experiences/diario',{atendimentoId:id,source:'experiencia',relatedId:experienceId,kind:'comment',requestId,body:field(form,'comment'),author:field(form,'author')})
+      else void write.save(endpoint+'/records/'+id+'/comment',{requestId,comment:field(form,'comment')})
     }}>
-      <label className="sales-comment-field"><span className="sr-only">Anotação</span><textarea name="comment" placeholder="Adicionar anotação…" required maxLength={8000} rows={2}/></label>
+      {experienceId&&<label className="experience-comment-author">Seu nome<input name="author" value={author} onChange={event=>setAuthor(event.target.value)} required maxLength={100} autoComplete="name"/></label>}
+      <label className="sales-comment-field"><span className="sr-only">Anotação</span><textarea name="comment" placeholder="Adicionar anotação…" required maxLength={experienceId?2000:8000} rows={2}/></label>
       <button disabled={write.busy}>Registrar anotação</button><WriteStatus write={write}/>
     </form>
     <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>

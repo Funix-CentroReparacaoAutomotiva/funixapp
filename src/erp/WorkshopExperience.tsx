@@ -8,6 +8,8 @@ import {api,type RequestFailure} from '../api'
 import AcquisitionComponents from './AcquisitionComponents'
 import {WorkspaceIcon} from './Navigation'
 import {TaskCenter} from './TaskCenter'
+import {Comments} from './Sales'
+import {useAutoRefresh} from './useAutoRefresh'
 import {newTask,saveTask,TaskEditor} from './Tasks'
 import {displayDay,workshopApi,type PhasePresentation,type YardVehicle} from './workshop-client'
 import './workshop-experience.css'
@@ -22,7 +24,8 @@ export type ExperienceTab=typeof experienceTabs[number]['id']
 export function experienceTab(value:string|null):ExperienceTab{return experienceTabs.find(tab=>tab.id===value)?.id??'dados'}
 
 type Movement={id:string;happenedAt:string;action:string;note:string|null;operator:string;phase:WorkshopPhase}
-type VehicleDetails={vehicle:YardVehicle;phases:PhasePresentation[];events:Movement[]}
+type ExperienceIdentity={number:string|null;brand:string;model:string;fabricationYear:string|null;modelYear:string|null;commercialOwner:string}
+type VehicleDetails={vehicle:YardVehicle;identity:ExperienceIdentity;phases:PhasePresentation[];events:Movement[]}
 const actions={entry:'Registrar entrada',phase:'Alterar fase',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','commercial-close':'Encerrar comercialmente'}
 type Action=keyof typeof actions
 const stamp=(iso:string)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(iso))
@@ -47,8 +50,9 @@ function PhaseTracker({vehicle,phases,events}:VehicleDetails){
   </section>
 }
 
-function ExperienceData({details,reload,openOrders,onBusy,onAuthRequired}:{details:VehicleDetails;reload:()=>void;openOrders:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
+function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleDetails;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
   const {vehicle,phases,events}=details
+  const [notesVersion,setNotesVersion]=useState(0)
   const [action,setAction]=useState<Action|''>(''),[pending,setPending]=useState(false),[error,setError]=useState('')
   const key=useRef(crypto.randomUUID()),locked=useRef(false)
   const enabled:Action[]=[]
@@ -69,7 +73,7 @@ function ExperienceData({details,reload,openOrders,onBusy,onAuthRequired}:{detai
   const current=phases.find(item=>item.id===vehicle.phase)
   return <div className="experience-data">
     <section className="experience-section experience-overview" aria-label="Identificação e situação">
-      <div className="experience-section-heading"><h2>Dados do veículo</h2><button className="experience-secondary" onClick={reload} type="button" disabled={pending}>Atualizar</button></div>
+      <h2>Dados do veículo</h2>
       <span className={'experience-phase-badge erp-phase-'+(current?.tone??'neutral')}>{current?.label??vehicle.phase}</span>
       {vehicle.blocked&&<strong className="experience-warning">Impedimento ativo</strong>}
       <dl className="experience-fields">
@@ -85,19 +89,19 @@ function ExperienceData({details,reload,openOrders,onBusy,onAuthRequired}:{detai
         {vehicle.departedAt&&<div><dt>Saída registrada</dt><dd>{stamp(vehicle.departedAt)}</dd></div>}
       </dl>
       {vehicle.requiresClassification&&<p className="experience-warning" role="status">Cadastro ou vínculo de OS pendente. Confira os dados antes de movimentar.</p>}
-      <button className="primary-btn experience-os-shortcut" type="button" onClick={openOrders} disabled={pending}><WorkspaceIcon name="document"/> Consultar ou emitir OS</button>
     </section>
-    {enabled.length>0&&<section className="experience-section"><h2>Movimentar veículo</h2>
+    {enabled.length>0&&<details className="experience-section experience-legacy-control"><summary>Controle físico e exceções</summary>
       <form className="experience-form" onSubmit={submit} onChange={()=>{key.current=crypto.randomUUID()}}>
         <label>Ação<select aria-label="Ação" disabled={pending} value={action} onChange={event=>setAction(event.target.value as Action|'')} required><option value="">Selecione</option>{enabled.map(item=><option key={item} value={item}>{actions[item]}</option>)}</select></label>
         {action==='phase'&&<label>Nova fase<select aria-label="Nova fase" name="phase" required disabled={pending}><option value="">Selecione</option>{phases.filter(item=>!['scheduled','departed',vehicle.phase].includes(item.id)).map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
         {action&&<><label>Responsável<input name="operator" maxLength={120} required disabled={pending}/></label><label>Justificativa ou observação<textarea name="note" maxLength={1000} required={['block','unblock','quality'].includes(action)} disabled={pending}/></label><button className="primary-btn" disabled={pending}>{pending?'Salvando…':'Confirmar'}</button></>}
       </form>{error&&<p role="alert" className="experience-error">{error}</p>}
-    </section>}
+    </details>}
     <PhaseTracker {...details}/>
-    <section className="experience-section"><h2>Movimentações</h2>
+    <Comments id={vehicle.atendimentoId} experienceId={vehicle.experienceId} refresh={notesVersion} onSave={()=>setNotesVersion(v=>v+1)}/>
+    <details className="experience-section experience-legacy-control"><summary>Histórico de movimentações</summary>
       {!events.length?<p>Nenhuma movimentação registrada.</p>:<ul className="experience-history">{events.map(item=><li key={item.id}><strong>{actions[item.action as Action]??item.action}</strong><small>{item.operator} · {stamp(item.happenedAt)}</small>{item.note&&<p>{item.note}</p>}</li>)}</ul>}
-    </section>
+    </details>
   </div>
 }
 
@@ -107,17 +111,18 @@ function ExperienceOrders({vehicle,onBusy,onAuthRequired}:{vehicle:YardVehicle;o
   const [entries,setEntries]=useState<OrderEntry[]|null>(null),[version,setVersion]=useState(0)
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
   const [rejecting,setRejecting]=useState<string|null>(null),[reason,setReason]=useState('')
+  const polling=useAutoRefresh(!busy&&!rejecting)
   const lock=useRef(false)
   const path=(id:string)=>base+'/orcamentos/'+encodeURIComponent(id)
   useEffect(()=>{
-    const ctrl=new AbortController();setError('')
+    const ctrl=new AbortController()
     void api<ProductionOverview>(base+'/experiencia',{signal:ctrl.signal}).then(async overview=>{
       if(overview.experience?.id!==vehicle.experienceId)throw Error('O vínculo da experiência mudou. Volte ao Pátio e consulte novamente.')
       const linked=overview.budgets.filter(b=>!b.legacyOrder&&(b.workOrderNumber||b.state==='consented'))
       return Promise.all(linked.map(async budget=>({budget,revisions:budget.workOrderNumber?await api<WorkOrder[]>(base+'/orcamentos/'+encodeURIComponent(budget.id)+'/os/revisoes',{signal:ctrl.signal}):[]})))
-    }).then(rows=>{if(!ctrl.signal.aborted)setEntries(rows)}).catch(cause=>{if(!ctrl.signal.aborted){setError(cause.message);if(cause.status===401)onAuthRequired()}})
+    }).then(rows=>{if(!ctrl.signal.aborted){setEntries(rows);setError('')}}).catch(cause=>{if(!ctrl.signal.aborted){setError(cause.message);if(cause.status===401)onAuthRequired()}})
     return()=>ctrl.abort()
-  },[base,vehicle.experienceId,version,onAuthRequired])
+  },[base,vehicle.experienceId,version,polling,onAuthRequired])
   async function change(budget:ProductionBudget,kind:'autorizacao-tecnica'|'rejeicao-tecnica'){
     if(lock.current)return
     if(kind==='autorizacao-tecnica'&&!window.confirm('Autorizar tecnicamente o orçamento '+(budget.documentNumber??budget.label)+' e emitir a OS correspondente?'))return
@@ -136,7 +141,7 @@ function ExperienceOrders({vehicle,onBusy,onAuthRequired}:{vehicle:YardVehicle;o
   }
   const pdf=(id:string,rev:number)=>path(id)+'/os'+(rev===1?'':'/revisoes/'+rev)+'/pdf'
   return <section className="experience-section" aria-label="Ordens de serviço">
-    <div className="experience-section-heading"><h2>Ordens de serviço</h2><button type="button" className="experience-secondary" disabled={busy} onClick={()=>{setEntries(null);setVersion(v=>v+1)}}>Atualizar</button></div>
+    <h2>Ordens de serviço</h2>
     {notice&&<p role="status" className="experience-success">{notice}</p>}{error&&<p role="alert" className="experience-error">{error}</p>}
     {!entries&&!error&&<p role="status">Carregando OSs…</p>}
     {entries?.length===0&&<p>Nenhuma OS vinculada ou orçamento consentido para emissão.</p>}
@@ -144,7 +149,7 @@ function ExperienceOrders({vehicle,onBusy,onAuthRequired}:{vehicle:YardVehicle;o
       const order=revisions[0],revision=order?.revision??1
       return <article className="experience-order" key={budget.id}>
         <div className="experience-section-heading"><div><h3>{order?.number??'OS a emitir'}</h3><small>{budget.documentNumber??budget.label}</small></div><span className={'experience-order-status '+(order?.cancellation?'cancelled':order?'issued':'waiting')}>{order?.cancellation?'Cancelada':order?'Emitida':'Aguardando autorização'}</span></div>
-        {order&&<><dl className="experience-fields"><div><dt>Revisão</dt><dd>R{String(revision).padStart(2,'0')}</dd></div><div><dt>Itens</dt><dd>{order.scope.lines.length}</dd></div><div><dt>Entrega da OS</dt><dd>{deliveryDateLabel(order.scope.deliveryDate)}</dd></div></dl>
+        {order&&<><div className="experience-order-meta"><span>{order.scope.lines.length} itens</span><span>Entrega {deliveryDateLabel(order.scope.deliveryDate)}</span>{revisions.length>1&&<span>Documento R{String(revision).padStart(2,'0')}</span>}</div>
           <a className="experience-secondary experience-pdf" href={pdf(budget.id,revision)} target="_blank" rel="noopener noreferrer"><WorkspaceIcon name="document"/> Consultar PDF da OS</a>
           {revisions.length>1&&<details><summary>Emissões anteriores</summary>{revisions.slice(1).map(item=><p key={item.revision??1}><a href={pdf(budget.id,item.revision??1)} target="_blank" rel="noopener noreferrer">R{String(item.revision??1).padStart(2,'0')} · {deliveryDateLabel(item.scope.deliveryDate)}</a></p>)}</details>}
         </>}
@@ -171,25 +176,32 @@ function ExperienceTasks({vehicle,onAuthRequired,onBusy}:{vehicle:YardVehicle;on
 
 export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthRequired,openTaskRecord}:{id:string;tab:ExperienceTab;onTab:(tab:ExperienceTab)=>void;onBack:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openTaskRecord:(id:string)=>boolean|Promise<boolean>}){
   const [details,setDetails]=useState<VehicleDetails|null>(null),[error,setError]=useState(''),[version,setVersion]=useState(0),[busy,setBusy]=useState(false)
+  const polling=useAutoRefresh(!busy)
   useEffect(()=>{
-    const ctrl=new AbortController();setError('')
-    void workshopApi<VehicleDetails>('/vehicle?experienceId='+encodeURIComponent(id),undefined,ctrl.signal).then(data=>{if(!ctrl.signal.aborted)setDetails(data)}).catch(cause=>{if(!ctrl.signal.aborted){setError(cause.message);if(cause.status===401)onAuthRequired()}})
+    const ctrl=new AbortController()
+    void workshopApi<VehicleDetails>('/vehicle?experienceId='+encodeURIComponent(id),undefined,ctrl.signal).then(data=>{if(!ctrl.signal.aborted){setDetails(data);setError('')}}).catch(cause=>{if(!ctrl.signal.aborted){setError(cause.message);if(cause.status===401)onAuthRequired()}})
     return()=>ctrl.abort()
-  },[id,version,onAuthRequired])
-  const vehicle=details?.vehicle,scroll=useRef<HTMLElement>(null),title=useRef<HTMLHeadingElement>(null)
+  },[id,version,polling,onAuthRequired])
+  const vehicle=details?.vehicle,identity=details?.identity,scroll=useRef<HTMLElement>(null),title=useRef<HTMLHeadingElement>(null)
   useEffect(()=>{scroll.current?.scrollTo({top:0});title.current?.focus({preventScroll:true})},[tab,id])
+  const label=vehicle?.model||identity?.model||'Veículo'
+  const model=identity?.brand&&!label.toLocaleLowerCase('pt-BR').includes(identity.brand.toLocaleLowerCase('pt-BR'))?identity.brand+' '+label:label
+  const year=[identity?.fabricationYear,identity?.modelYear].filter(Boolean).join('/')||vehicle?.year
   function lock(value:boolean){setBusy(value);onBusy(value)}
   const refresh=()=>setVersion(value=>value+1)
   return <>
     <header className="detail-header experience-header"><button type="button" className="back-detail" aria-label="Voltar ao Pátio" disabled={busy} onClick={onBack}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m11 5-7 7 7 7M4 12h16"/></svg></button>
-      <div className="experience-heading"><small>Oficina · Experiência</small><h1 ref={title} tabIndex={-1}>{vehicle?.model||'Veículo'}</h1></div>
-      {vehicle&&<><strong className="experience-plate">{vehicle.plate||'Placa pendente'}</strong><TaskCenter recordId={vehicle.atendimentoId} recordLinkLabel="Abrir experiência vinculada" openRecord={taskId=>{if(taskId===vehicle.atendimentoId){if(busy)return false;onTab('pendencias');return true}return openTaskRecord(taskId)}}/></>}
+      <div className="experience-heading"><div className="experience-header-id"><small>{identity?.number??'Oficina · Experiência'}</small>{vehicle&&<strong className="experience-plate">{vehicle.plate||'Placa pendente'}</strong>}</div>
+        <h1 ref={title} tabIndex={-1} title={[model,year].filter(Boolean).join(' · ')}>{model}{year?' · '+year:''}</h1>
+        {vehicle&&<small className="experience-header-owner" title={identity?.commercialOwner||'Não definido'}>Responsável comercial: {identity?.commercialOwner||'Não definido'}</small>}
+      </div>
+      {vehicle&&<><TaskCenter recordId={vehicle.atendimentoId} recordLinkLabel="Abrir experiência vinculada" openRecord={taskId=>{if(taskId===vehicle.atendimentoId){if(busy)return false;onTab('pendencias');return true}return openTaskRecord(taskId)}}/></>}
     </header>
     <main className="experience-content" ref={scroll}>
       {error&&<p className="experience-error" role="alert">{error} <button className="experience-secondary" onClick={refresh}>Tentar novamente</button></p>}
       {!details&&!error&&<p role="status">Carregando experiência…</p>}
       {details&&vehicle&&<>
-        {tab==='dados'&&<ExperienceData details={details} reload={refresh} openOrders={()=>onTab('oss')} onBusy={lock} onAuthRequired={onAuthRequired}/>}
+        {tab==='dados'&&<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>}
         {tab==='oss'&&<ExperienceOrders vehicle={vehicle} onBusy={lock} onAuthRequired={onAuthRequired}/>}
         {tab==='componentes'&&<section className="experience-section"><AcquisitionComponents experienceId={id} readOnly/></section>}
         {tab==='pendencias'&&<ExperienceTasks vehicle={vehicle} onBusy={lock} onAuthRequired={onAuthRequired}/>}

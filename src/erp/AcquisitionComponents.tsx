@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import type {FormEvent} from 'react'
 import {api} from '../api'
+import {useAutoRefresh} from './useAutoRefresh'
 import {acquisitionLabels,acquisitionStatuses,acquisitionOrigins,custodyLabels,type AcquisitionComponent,type AcquisitionStatus} from '../../shared/acquisition'
 import './acquisition.css'
 
@@ -18,6 +19,7 @@ export default function AcquisitionComponents({experienceId,readOnly=false,stock
   const [filter,setFilter]=useState('')
   const [custodyFilter,setCustodyFilter]=useState('')
   const [search,setSearch]=useState('')
+  const polling=useAutoRefresh(readOnly&&!busy)
   const path='/items'+(experienceId?'?'+new URLSearchParams({experienceId}):'')
   useEffect(()=>{
     const abort=new AbortController()
@@ -26,7 +28,7 @@ export default function AcquisitionComponents({experienceId,readOnly=false,stock
       .then(result=>setItems(result.items)).catch(error=>{if(!abort.signal.aborted)setError(error.message)})
       .finally(()=>{if(!abort.signal.aborted)setLoading(false)})
     return ()=>abort.abort()
-  },[path,reload])
+  },[path,reload,polling])
 
   async function update(item:AcquisitionComponent,data:Record<string,unknown>) {
     if(busy)return
@@ -53,7 +55,7 @@ export default function AcquisitionComponents({experienceId,readOnly=false,stock
   return <section className="acquisition" aria-label={stock?'Componentes no Estoque':'Componentes da experiência'}>
     <header className="acquisition-header">
       {stock?<h1>Componentes</h1>:<h2>Componentes</h2>}
-      <button type="button" onClick={()=>{setEdit('');setReload(v=>v+1)}} disabled={busy||loading}>Atualizar</button>
+      {!readOnly&&<button type="button" onClick={()=>{setEdit('');setReload(v=>v+1)}} disabled={busy||loading}>Atualizar</button>}
     </header>
     {stock&&<div className="acquisition-filters">
       <label>Buscar<input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Placa, componente ou OS"/></label>

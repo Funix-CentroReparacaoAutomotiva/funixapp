@@ -162,7 +162,13 @@ export function handleWorkshop(request: ErpRequest): unknown {
     const id = query.get('experienceId')
     const vehicle = id && listWorkshopVehicles(db).find(item => item.experienceId === id)
     if (!vehicle) throw workshopError('Experiência não encontrada.', 404)
-    return { vehicle, phases:listWorkshopPhases(db), events: workshopHistory(db,id!) }
+    const record=db.prepare(`SELECT a.brand,a.model,a.fabrication_year AS fabricationYear,a.model_year AS modelYear,
+      n.number,s.owner FROM atendimentos a LEFT JOIN atendimento_numbers n ON n.atendimento_id=a.id
+      LEFT JOIN erp_sales_context s ON s.atendimento_id=a.id WHERE a.id=?`).get(vehicle.atendimentoId)!
+    const identity={number:record.number==null?null:'AT'+String(record.number).padStart(6,'0'),
+      brand:String(record.brand??''),model:String(record.model??''),fabricationYear:record.fabricationYear as string|null,
+      modelYear:record.modelYear as string|null,commercialOwner:String(record.owner??'')}
+    return { vehicle, identity, phases:listWorkshopPhases(db), events: workshopHistory(db,id!) }
   }
   if (method === 'GET' && path === '/history') {
     const id = query.get('experienceId')
