@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "snapshotId": "funix-portfolio-2026-11-24-v4",
-  "publishedAt": "2026-11-24T11:49:45.775Z",
+  "snapshotId": "funix-portfolio-2026-11-28-v5",
+  "publishedAt": "2026-11-29T01:37:10.137Z",
   "repository": "Funix-CentroReparacaoAutomotiva/funixapp",
   "title": "FUNIX — Central de Orquestração",
   "subtitle": "Projetos, ideias e melhorias da FUNIX; curadoria do ChatGPT sob solicitação da direção.",
@@ -16,17 +16,33 @@
       "parentId": null,
       "type": "Projeto",
       "presentation": "group",
-      "title": "FunixApp → FunixERP",
-      "description": "Evolução modular do aplicativo para o ERP da FUNIX; roadmap proposto na PR #354.",
+      "title": "FunixERP",
+      "description": "Evolução modular do FunixApp para FunixERP. Primeiro MVP horizontal utilizável (#358); roadmap amplo #354 para evolução posterior.",
       "status": "acompanhamento",
-      "statusReason": "Agrupamento de acompanhamento; não representa aceite operacional.",
-      "nextResult": "Revisar roadmap e iniciar os próximos incrementos por frente.",
-      "updatedAt": null,
+      "statusReason": "MVP integrado e visões operacionais com publicações HML registradas de 25 a 28/11; aceite integral e produção não confirmados.",
+      "nextResult": "Homologar o fluxo integrado e os refinamentos mais recentes sem perder entregas anteriores.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "pr",
           "number": 354
+        },
+        {
+          "kind": "issue",
+          "number": 358
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 373
+        },
+        {
+          "kind": "pr",
+          "number": 376
         }
       ]
     },
@@ -37,14 +53,26 @@
       "title": "Comercial",
       "description": "Cadastro, catálogo, orçamentos e negociação.",
       "status": "acompanhamento",
-      "statusReason": "Iniciativa pública em acompanhamento. Não significa trabalho ativo ou homologação.",
-      "nextResult": "Concluir pacote de identidade/cadastro #344, preservando contratos comerciais.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "statusReason": "Cadastro e Vendas evoluíram nos candidatos integrados; outras entregas comerciais precisam de verificação individual.",
+      "nextResult": "Homologar ficha, Funil, orçamento e handoff operacional.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 293
+        },
+        {
+          "kind": "pr",
+          "number": 360
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 375
         }
       ]
     },
@@ -54,10 +82,10 @@
       "type": "subfrente",
       "title": "Cadastro comercial",
       "description": "Entidades, contatos, veículos e identidade comercial.",
-      "status": "nao_verificado",
-      "statusReason": "Issue #344 aberta; PRs #343, #345 e #349 em rascunho; PR #351 é QA combinado, não integrar. Estado operacional não verificado.",
-      "nextResult": "Concluir validação conjunta de nome, telefone, identidade e prevenção de duplicidade; coordenar integração das PRs de origem.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "status": "homologacao",
+      "statusReason": "Entidades, contatos e cadastro de veículos incorporados ao candidato operacional; ajustes de ficha publicados segundo #370/#373. Aceite integral não registrado.",
+      "nextResult": "Validar identidade, duplicidades e cadastro no fluxo integrado.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
@@ -83,6 +111,26 @@
         {
           "kind": "pr",
           "number": 351
+        },
+        {
+          "kind": "pr",
+          "number": 360
+        },
+        {
+          "kind": "pr",
+          "number": 365
+        },
+        {
+          "kind": "pr",
+          "number": 366
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 373
         }
       ]
     },
@@ -93,14 +141,18 @@
       "title": "Catálogo, diagnóstico e precificação",
       "description": "Catálogo, composição, diagnósticos e regras de preço.",
       "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "statusReason": "O candidato integrado preserva orçamento e catálogo; não há nova verificação específica desta frente nesta curadoria.",
+      "nextResult": "Confirmar regras, catálogo e cálculos no candidato atual.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 297
+        },
+        {
+          "kind": "pr",
+          "number": 370
         }
       ]
     },
@@ -111,14 +163,22 @@
       "title": "Orçamento e migração histórica",
       "description": "Orçamentos versionados, histórico e importação controlada.",
       "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "statusReason": "Fluxos de orçamento e PDF passaram nos ensaios relatados; migração histórica e importação real não confirmadas.",
+      "nextResult": "Homologar orçamento e verificar importação separadamente.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 304
+        },
+        {
+          "kind": "pr",
+          "number": 364
+        },
+        {
+          "kind": "pr",
+          "number": 370
         }
       ]
     },
@@ -129,14 +189,26 @@
       "title": "WhatsApp",
       "description": "Conversas, identidade e vínculos com Atendimentos.",
       "status": "acompanhamento",
-      "statusReason": "Iniciativa pública em acompanhamento. Não significa trabalho ativo ou homologação.",
-      "nextResult": "Coordenar correções de vínculo e identidade com Comercial (#289/#344).",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "statusReason": "Vínculos evoluíram no cadastro consolidado; canal externo de Conversas permanece desativado na HML conforme #371.",
+      "nextResult": "Validar Chat com transporte sintético e decidir habilitação separadamente.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 294
+        },
+        {
+          "kind": "pr",
+          "number": 360
+        },
+        {
+          "kind": "pr",
+          "number": 371
+        },
+        {
+          "kind": "pr",
+          "number": 375
         }
       ]
     },
@@ -146,10 +218,10 @@
       "type": "subfrente",
       "title": "Conversas vinculadas ao Atendimento",
       "description": "Identidade, vínculos e navegação entre Chat e Atendimento.",
-      "status": "nao_verificado",
-      "statusReason": "Issues #289 e #344 abertas; correções de identidade e vínculo em PRs de cadastro. Aceite do fluxo Chat–Atendimento não verificado.",
-      "nextResult": "Validar vínculos Chat–Atendimento nos casos de identidade inequívoca e conflito real, em coordenação com cadastro.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "status": "em_revisao",
+      "statusReason": "Candidato #360 consolida identidade e vínculos; busca vinculada e Copiloto foram testados com transporte sintético. Aceite com canal real não comprovado.",
+      "nextResult": "Conferir titularidade e vínculos sem ativar integração externa.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
@@ -159,6 +231,18 @@
         {
           "kind": "issue",
           "number": 344
+        },
+        {
+          "kind": "pr",
+          "number": 360
+        },
+        {
+          "kind": "pr",
+          "number": 371
+        },
+        {
+          "kind": "pr",
+          "number": 375
         }
       ]
     },
@@ -169,14 +253,18 @@
       "title": "Integração WhatsApp e mídia",
       "description": "Evolution, histórico, eventos, mídias e replay.",
       "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "statusReason": "Canal externo desativado na HML segundo publicação #371; histórico e mídia reais não foram verificados.",
+      "nextResult": "Separar homologação sintética de autorização de canal real.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 298
+        },
+        {
+          "kind": "pr",
+          "number": 371
         }
       ]
     },
@@ -187,14 +275,18 @@
       "title": "Segurança de identidade e autorização",
       "description": "Titularidade, permissões, HMAC e contexto de envio.",
       "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "statusReason": "Há testes de proteção de titularidade e vínculos revogados no candidato #360, mas não aceite operacional da segurança do canal.",
+      "nextResult": "Revisar autorização, conflitos de identidade e testes no SHA aplicável.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 311
+        },
+        {
+          "kind": "pr",
+          "number": 360
         }
       ]
     },
@@ -205,14 +297,30 @@
       "title": "Operação",
       "description": "Atendimentos, planejamento e execução dos serviços.",
       "status": "acompanhamento",
-      "statusReason": "Iniciativa pública em acompanhamento. Não significa trabalho ativo ou homologação.",
-      "nextResult": "Próximo pacote proposto no roadmap #354: especificar Pátio V1 sobre Produção V1.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "statusReason": "Pátio, planejamento e fluxo operacional publicados em HML; #376 integrada ao GitHub sem instalação confirmada.",
+      "nextResult": "Homologar Oficina e verificar candidato mais recente.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 292
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 373
+        },
+        {
+          "kind": "pr",
+          "number": 374
+        },
+        {
+          "kind": "pr",
+          "number": 376
         }
       ]
     },
@@ -222,15 +330,27 @@
       "type": "subfrente",
       "title": "Atendimento e ciclo operacional",
       "description": "Entrada, triagem, acompanhamento e saída do veículo.",
-      "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "status": "homologacao",
+      "statusReason": "Pátio, agendamento e saída física integrados; publicação HML e teste do fluxo até Diário registrados na #370. Tela cheia consta na publicação #373.",
+      "nextResult": "Validar ciclo da Experiência e mudanças de estado.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 305
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 374
+        },
+        {
+          "kind": "pr",
+          "number": 373
         }
       ]
     },
@@ -240,15 +360,23 @@
       "type": "subfrente",
       "title": "Planejamento e execução de serviços",
       "description": "Peças, etapas técnicas, responsáveis e progresso.",
-      "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "status": "homologacao",
+      "statusReason": "Planejamento e capacidade constam do candidato #370. Inspeção técnica e planejamento por pontos na #376 estão integrados, mas a publicação dessa revisão não foi confirmada.",
+      "nextResult": "Validar planejamento e verificar instalação da #376 antes do aceite.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 310
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 376
         }
       ]
     },
@@ -259,14 +387,22 @@
       "title": "Documentos",
       "description": "Ordens de Serviço, PDFs e documentos.",
       "status": "acompanhamento",
-      "statusReason": "Iniciativa pública em acompanhamento. Não significa trabalho ativo ou homologação.",
-      "nextResult": "Próximo pacote proposto no roadmap #354: inventariar OS/revisões e especificar vistoria e índice documental.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "statusReason": "PDF de orçamento e OS homologados tecnicamente com dados sintéticos; OS consolidada evoluiu na #376.",
+      "nextResult": "Revisar documentos e versão vigente da OS.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 295
+        },
+        {
+          "kind": "pr",
+          "number": 364
+        },
+        {
+          "kind": "pr",
+          "number": 376
         }
       ]
     },
@@ -276,15 +412,23 @@
       "type": "subfrente",
       "title": "Ordem de Serviço e PDF",
       "description": "Geração, layout, paginação, cache e impressão.",
-      "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "status": "homologacao",
+      "statusReason": "Geração de PDFs de orçamento e OS verificada em HML conforme #364; marca d’água pede inspeção visual. OS consolidada #376 integrada, instalação não confirmada.",
+      "nextResult": "Conferir PDFs e escopo consolidado no candidato aplicável.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 312
+        },
+        {
+          "kind": "pr",
+          "number": 364
+        },
+        {
+          "kind": "pr",
+          "number": 376
         }
       ]
     },
@@ -295,14 +439,18 @@
       "title": "Revisões documentais e comunicação",
       "description": "Documentos versionados e comunicação rastreável.",
       "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "statusReason": "PDFs cancelados e preservação de originais testados segundo #364; comunicação e ciclo documental completo não confirmados.",
+      "nextResult": "Verificar versões, autorização e rastreabilidade documental.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 313
+        },
+        {
+          "kind": "pr",
+          "number": 364
         }
       ]
     },
@@ -313,14 +461,22 @@
       "title": "Integrações e IA",
       "description": "Automação, copilotos e integrações externas.",
       "status": "acompanhamento",
-      "statusReason": "Iniciativa pública em acompanhamento. Não significa trabalho ativo ou homologação.",
-      "nextResult": "Reconciliar iniciativas de voz e integrações com evidências e custos antes de novos pilotos.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "statusReason": "API de trabalho do ERP preparada e integrada tecnicamente; Copiloto de WhatsApp ajustado em HML com simulação.",
+      "nextResult": "Validar ferramentas com conector HML e manter integrações reais isoladas.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 296
+        },
+        {
+          "kind": "pr",
+          "number": 368
+        },
+        {
+          "kind": "pr",
+          "number": 375
         }
       ]
     },
@@ -330,15 +486,23 @@
       "type": "subfrente",
       "title": "Copilotos de voz e comercial",
       "description": "Voz, interpretação, pesquisa de preços e apoio ao orçamento.",
-      "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "status": "em_revisao",
+      "statusReason": "Posicionamento do Copiloto no WhatsApp publicado conforme #373; transporte simulado. Custo, voz e uso real não verificados.",
+      "nextResult": "Homologar experiência do Copiloto e medir custo antes de ampliar.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 306
+        },
+        {
+          "kind": "pr",
+          "number": 375
+        },
+        {
+          "kind": "pr",
+          "number": 373
         }
       ]
     },
@@ -348,15 +512,27 @@
       "type": "subfrente",
       "title": "Workflows n8n e integrações externas",
       "description": "Automações, Coda, ERP, Cilia e integrações reversíveis.",
-      "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "status": "em_revisao",
+      "statusReason": "PRs #363/#368 expõem e integram operações restritas do ERP; testes de API passaram. Uso do conector e escritas em HML não foram confirmados nesta curadoria.",
+      "nextResult": "Verificar acesso por escopo e operação autorizada via n8n.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 309
+        },
+        {
+          "kind": "issue",
+          "number": 362
+        },
+        {
+          "kind": "pr",
+          "number": 363
+        },
+        {
+          "kind": "pr",
+          "number": 368
         }
       ]
     },
@@ -367,14 +543,22 @@
       "title": "Plataforma",
       "description": "Segurança, infraestrutura e governança.",
       "status": "acompanhamento",
-      "statusReason": "Iniciativa pública em acompanhamento. Não significa trabalho ativo ou homologação.",
-      "nextResult": "Validar fluxo HML simplificado e coordenar candidatos autorizados.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "statusReason": "Fluxo simplificado HML utilizado em sucessivas publicações registradas; produção fora do escopo.",
+      "nextResult": "Manter release, backup, identidade das imagens e validação rastreáveis.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 291
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 373
         }
       ]
     },
@@ -384,10 +568,10 @@
       "type": "subfrente",
       "title": "Infraestrutura e operação técnica",
       "description": "Docker, VPS, configuração, recuperação e operação.",
-      "status": "nao_verificado",
-      "statusReason": "Issue #330 encerrada por obsolescência; PR #356 integrada. HML recuperada conforme registros técnicos de 24/11; controlador mTLS legado descontinuado. Não foi feita inspeção direta da VPS nesta curadoria.",
-      "nextResult": "Validar obtenção de novos artefatos e atualização HML pelo procedimento simplificado autorizado; não reativar controlador legado.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "status": "homologacao",
+      "statusReason": "Publicações HML de 28/11 registraram HTTPS, backup e SQLite íntegro; controlador mTLS legado descontinuado. Não houve inspeção direta da VPS nesta curadoria.",
+      "nextResult": "Preservar procedimento simplificado e verificar revisão antes de novas trocas.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
@@ -401,6 +585,14 @@
         {
           "kind": "pr",
           "number": 356
+        },
+        {
+          "kind": "pr",
+          "number": 373
+        },
+        {
+          "kind": "pr",
+          "number": 370
         }
       ]
     },
@@ -410,15 +602,23 @@
       "type": "subfrente",
       "title": "Ambientes, segurança e qualidade",
       "description": "Ambientes, autorização, CI, observabilidade e testes.",
-      "status": "nao_verificado",
-      "statusReason": "Etapa operacional não verificada",
-      "nextResult": null,
-      "updatedAt": null,
+      "status": "homologacao",
+      "statusReason": "CI e Chromium com dados sintéticos registrados nas PRs #370/#373; confirmação independente da revisão mais recente não realizada.",
+      "nextResult": "Verificar CI do SHA de cada candidato e regressões antes do aceite.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 302
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 373
         }
       ]
     },
@@ -428,10 +628,10 @@
       "type": "subfrente",
       "title": "Homologação e release",
       "description": "Critérios de pronto, revisão, aprovação e publicação.",
-      "status": "nao_verificado",
-      "statusReason": "Diretriz de operação simplificada da HML integrada em #356; candidato consolidado do painel #353 tem CI aprovado; publicação ainda não confirmada.",
-      "nextResult": "Aplicar somente candidato autorizado pelo fluxo vigente, verificar procedência, backup, convergência HTTPS e aceite.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "status": "homologacao",
+      "statusReason": "Última publicação registrada na #373 usa Web 33cc339 e API b535c68; são revisões distintas. #376 integrada, sem publicação confirmada.",
+      "nextResult": "Conferir revisão instalada e homologar fluxo completo; não presumir produção.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
@@ -441,6 +641,14 @@
         {
           "kind": "pr",
           "number": 356
+        },
+        {
+          "kind": "pr",
+          "number": 373
+        },
+        {
+          "kind": "pr",
+          "number": 376
         }
       ]
     },
@@ -451,9 +659,9 @@
       "title": "Governança e acompanhamento",
       "description": "Protocolo de execução, evidências, revisões e handoff.",
       "status": "acompanhamento",
-      "statusReason": "Direção assume a orquestração; ChatGPT organiza os dados sob solicitação. Roadmap registrado em #347; proposta de governança multiprojeto em #354.",
-      "nextResult": "Consolidar o procedimento de atualização sob demanda, sem cadastro manual nem execução autônoma.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "statusReason": "Curadoria sob demanda e portfólio multiprojeto documentados; direção mantém orquestração e aceite.",
+      "nextResult": "Preservar IDs, fontes e atualização manual, sem agentes autônomos.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [
         "Direção — orquestração",
         "ChatGPT — curadoria sob demanda"
@@ -474,6 +682,10 @@
         {
           "kind": "pr",
           "number": 354
+        },
+        {
+          "kind": "pr",
+          "number": 357
         }
       ]
     },
@@ -485,14 +697,18 @@
       "title": "Painel de Orquestração",
       "description": "Evolução da ferramenta de acompanhamento de projetos, ideias e acesso a recursos de gestão.",
       "status": "acompanhamento",
-      "statusReason": "Projeto confirmado; evolução da interface e da curadoria acompanhada separadamente do ERP.",
-      "nextResult": "Publicar o mapa multiprojeto e homologar a interface consolidada; planejar acesso aos recursos de gestão.",
-      "updatedAt": "2026-11-24T08:45:56-03:00",
+      "statusReason": "Mapa v4 publicado e atualização v5 prepara nova curadoria; interface consolidada #353 permanece aberta.",
+      "nextResult": "Atualizar dados sob demanda; homologar a interface separadamente.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 347
+        },
+        {
+          "kind": "pr",
+          "number": 353
         }
       ]
     },
@@ -503,9 +719,9 @@
       "title": "Curadoria dos dados",
       "description": "Organizar projetos e demandas por dados, sem cadastro manual; reconciliar projetos confirmados.",
       "status": "acompanhamento",
-      "statusReason": "PR #355 prepara dois projetos confirmados; a fonte publicada ainda contém somente FunixApp. Outros projetos e vínculos privados não foram inventariados.",
-      "nextResult": "Validar e publicar a PR de dados #355 na branch painel-publicado mediante autorização aplicável; depois clicar Atualizar. Inventariar fontes adicionais.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "statusReason": "Mapa v4 com três projetos publicado; proposta #359 incorporada nesta curadoria com evidências recentes e IDs preservados.",
+      "nextResult": "Publicar v5 na branch de dados e conferir leitura de retorno.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
@@ -523,6 +739,10 @@
         {
           "kind": "pr",
           "number": 355
+        },
+        {
+          "kind": "pr",
+          "number": 359
         }
       ]
     },
@@ -532,10 +752,10 @@
       "type": "frente",
       "title": "Visualização e Minha atenção",
       "description": "Interface de leitura e navegação, com agrupamentos definidos pelos dados.",
-      "status": "acompanhamento",
-      "statusReason": "PR #353 aberta e integrável na consulta; 11 workflows aprovados no SHA 019d5c72a04e25a0755d6eb7cf70c3d05f37663d. Reúne indicadores, Minha atenção, frentes registradas e cópia de contexto; instalação e aceite não confirmados.",
-      "nextResult": "Preparar candidato Web HML da PR #353 pelo fluxo simplificado vigente; publicar somente mediante autorização aplicável.",
-      "updatedAt": "2026-11-24T08:32:03-03:00",
+      "status": "em_revisao",
+      "statusReason": "PR #353 permanece aberta; CI informado refere-se a SHA anterior. Instalação da interface consolidada e aceite não confirmados.",
+      "nextResult": "Revalidar SHA atual e preparar candidato Web isolado somente se autorizado.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [
         "Direção — aceite"
       ],
@@ -569,10 +789,10 @@
       "title": "SGF — Sistema de Gestão FUNIX",
       "description": "Assistência à gestão empresarial por meio de assistentes e automações.",
       "status": "planejado",
-      "statusReason": "Projeto confirmado pela direção; implementação não presumida.",
+      "statusReason": "Projeto confirmado pela direção; implementação não presumida. Sem nova evidência pública de implantação nesta revisão.",
       "nextResult": "Organizar assistentes de gestão e automações gerenciais, sem definir a arquitetura dos chats nesta etapa.",
       "presentation": "group",
-      "updatedAt": "2026-11-24T08:45:56-03:00",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
@@ -588,10 +808,10 @@
       "title": "Assistentes de gestão",
       "description": "Recursos de apoio à gestão financeira, operacional, pessoas e demais áreas.",
       "status": "planejado",
-      "statusReason": "Frente aprovada; número, especialização e organização dos assistentes ainda não definidos.",
+      "statusReason": "Frente aprovada; número, especialização e organização dos assistentes ainda não definidos. Sem nova evidência pública de implantação nesta revisão.",
       "nextResult": "Definir arquitetura e responsabilidades em etapa própria.",
       "presentation": "card",
-      "updatedAt": "2026-11-24T08:45:56-03:00",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
@@ -607,10 +827,10 @@
       "title": "Automações gerenciais",
       "description": "Rotinas de apoio à gestão, com fontes verificadas e custos proporcionais.",
       "status": "planejado",
-      "statusReason": "Frente aprovada; automações não declaradas operacionais.",
+      "statusReason": "Frente aprovada; automações não declaradas operacionais. Sem nova evidência pública de implantação nesta revisão.",
       "nextResult": "Delimitar o boletim gerencial diário.",
       "presentation": "card",
-      "updatedAt": "2026-11-24T08:45:56-03:00",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
@@ -626,10 +846,10 @@
       "title": "Boletim gerencial diário",
       "description": "Resumo diário de informações financeiras e operacionais relevantes à gestão.",
       "status": "planejado",
-      "statusReason": "Ideia registrada; indicadores, fontes, canal e implementação ainda não definidos.",
+      "statusReason": "Ideia registrada; indicadores, fontes, canal e implementação ainda não definidos. Sem nova evidência pública de implantação nesta revisão.",
       "nextResult": "Definir escopo e fontes, avaliar solução econômica antes de implementar.",
       "presentation": "card",
-      "updatedAt": "2026-11-24T08:45:56-03:00",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
@@ -645,10 +865,10 @@
       "title": "Acesso a recursos de gestão",
       "description": "Atalhos para assistentes e ferramentas efetivamente disponibilizados.",
       "status": "planejado",
-      "statusReason": "Evolução futura aprovada conceitualmente; sem links privados publicados.",
+      "statusReason": "Evolução futura aprovada conceitualmente; sem links privados publicados. Sem nova evidência pública de implantação nesta revisão.",
       "nextResult": "Definir acesso privado e separar ferramentas disponíveis de trabalhos em desenvolvimento.",
       "presentation": "card",
-      "updatedAt": "2026-11-24T08:45:56-03:00",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
@@ -664,15 +884,266 @@
       "title": "Caixa de ideias",
       "description": "Entrada de novas ideias ainda sem classificação em projeto ou frente.",
       "status": "acompanhamento",
-      "statusReason": "Agrupamento aprovado; não é projeto nem prova de atividade.",
+      "statusReason": "Agrupamento aprovado; não é projeto nem prova de atividade. Sem nova evidência pública de implantação nesta revisão.",
       "nextResult": "Registrar ideias sob solicitação e classificá-las quando houver escopo suficiente.",
       "presentation": "card",
-      "updatedAt": "2026-11-24T08:45:56-03:00",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
       "roles": [],
       "evidence": [
         {
           "kind": "issue",
           "number": 347
+        }
+      ]
+    },
+    {
+      "id": "erp-mvp-integrado",
+      "parentId": "proj-funixapp",
+      "type": "frente",
+      "title": "MVP Integrado — prioridade",
+      "description": "Fluxo essencial de ponta a ponta; financeiro primeiro, sem reprodução completa do legado.",
+      "status": "acompanhamento",
+      "statusReason": "Candidato horizontal e visões operacionais publicados em HML; módulos integrados em teste. Gestão analítica e resumo IA ainda posteriores.",
+      "nextResult": "Homologar as visões e fluxo de ponta a ponta; registrar lacunas.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
+      "roles": [],
+      "evidence": [
+        {
+          "kind": "issue",
+          "number": 358
+        },
+        {
+          "kind": "pr",
+          "number": 361
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 373
+        },
+        {
+          "kind": "pr",
+          "number": 376
+        }
+      ]
+    },
+    {
+      "id": "erp-mvp-financeiro",
+      "parentId": "erp-mvp-integrado",
+      "type": "subfrente",
+      "title": "Financeiro — títulos e caixa",
+      "description": "Receber/pagar, vencimento, baixa e totais; XP opcional.",
+      "status": "homologacao",
+      "statusReason": "Títulos, recebimentos, baixas agrupadas e projeção incluídos em #370; base com forma de pagamento #369. Conciliação bancária e saldos externos não integrados.",
+      "nextResult": "Validar Contas a receber, Contas a pagar, Fluxo de caixa e estornos com dados sintéticos.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
+      "roles": [],
+      "evidence": [
+        {
+          "kind": "issue",
+          "number": 358
+        },
+        {
+          "kind": "pr",
+          "number": 361
+        },
+        {
+          "kind": "pr",
+          "number": 367
+        },
+        {
+          "kind": "pr",
+          "number": 369
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        }
+      ]
+    },
+    {
+      "id": "erp-mvp-agenda-os",
+      "parentId": "erp-mvp-integrado",
+      "type": "subfrente",
+      "title": "Agendamento → Experiência → OS",
+      "description": "Reaproveitar fluxo existente e reduzir atrito.",
+      "status": "homologacao",
+      "statusReason": "Agendamento, Experiência, geração de OS e PDFs integram o candidato #370. Revisão consolidada #376 ainda sem publicação confirmada.",
+      "nextResult": "Homologar agendamento, OS e documentos; verificar a nova inspeção técnica.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
+      "roles": [],
+      "evidence": [
+        {
+          "kind": "issue",
+          "number": 358
+        },
+        {
+          "kind": "pr",
+          "number": 361
+        },
+        {
+          "kind": "pr",
+          "number": 364
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 376
+        }
+      ]
+    },
+    {
+      "id": "erp-mvp-operacao",
+      "parentId": "erp-mvp-integrado",
+      "type": "subfrente",
+      "title": "Operação — sim/não",
+      "description": "Controle manual reversível na Experiência.",
+      "status": "homologacao",
+      "statusReason": "Controle inicial evoluiu para Pátio, Planejamento e fluxo de Experiência; publicação HML registrada.",
+      "nextResult": "Conferir presença física, fases, bloqueios, saída e capacidade.",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
+      "roles": [],
+      "evidence": [
+        {
+          "kind": "issue",
+          "number": 358
+        },
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 374
+        },
+        {
+          "kind": "pr",
+          "number": 373
+        },
+        {
+          "kind": "pr",
+          "number": 376
+        }
+      ]
+    },
+    {
+      "id": "erp-mvp-vendas",
+      "parentId": "erp-mvp-integrado",
+      "type": "subfrente",
+      "title": "Vendas",
+      "description": "Funil, Acompanhamento, Desempenho e Conversas.",
+      "status": "homologacao",
+      "statusReason": "Vendas publicada na HML, incluindo ajustes de ficha, filtros e Copiloto conforme #373. Conversas externas desativadas; testes sintéticos.",
+      "nextResult": "Homologar as quatro abas, busca compartilhada e ficha.",
+      "presentation": "card",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
+      "roles": [],
+      "evidence": [
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 371
+        },
+        {
+          "kind": "pr",
+          "number": 375
+        },
+        {
+          "kind": "pr",
+          "number": 373
+        }
+      ]
+    },
+    {
+      "id": "erp-mvp-estoque",
+      "parentId": "erp-mvp-integrado",
+      "type": "subfrente",
+      "title": "Estoque e Componentes",
+      "description": "Insumos, Tintas, Movimentações, aquisição e custódia.",
+      "status": "homologacao",
+      "statusReason": "Estoque no candidato #370; Componentes integrados e publicados em HML pela #373, com validação de rotas e Chromium registrada.",
+      "nextResult": "Validar movimentos, aquisição e custódia sem saída automática de componente.",
+      "presentation": "card",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
+      "roles": [],
+      "evidence": [
+        {
+          "kind": "pr",
+          "number": 370
+        },
+        {
+          "kind": "pr",
+          "number": 372
+        },
+        {
+          "kind": "pr",
+          "number": 373
+        }
+      ]
+    },
+    {
+      "id": "erp-mvp-tarefas",
+      "parentId": "erp-mvp-integrado",
+      "type": "subfrente",
+      "title": "Tarefas",
+      "description": "Painel, Catálogo e Central de Tarefas.",
+      "status": "homologacao",
+      "statusReason": "Visões de tarefas e Central global incluídas no candidato #370; publicação e roteiro Chromium registrados.",
+      "nextResult": "Conferir catálogo, painel, vínculo opcional e pendências.",
+      "presentation": "card",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
+      "roles": [],
+      "evidence": [
+        {
+          "kind": "pr",
+          "number": 370
+        }
+      ]
+    },
+    {
+      "id": "erp-mvp-experiencias",
+      "parentId": "erp-mvp-integrado",
+      "type": "subfrente",
+      "title": "Experiências",
+      "description": "Biblioteca, Diário e SAC operacional.",
+      "status": "homologacao",
+      "statusReason": "Três visões incluídas no candidato #370; fluxo Pátio para Diário testado. Aceite do SAC não registrado.",
+      "nextResult": "Conferir histórico, documentos, SAC e retrabalho com dados sintéticos.",
+      "presentation": "card",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
+      "roles": [],
+      "evidence": [
+        {
+          "kind": "pr",
+          "number": 370
+        }
+      ]
+    },
+    {
+      "id": "erp-mvp-gestao",
+      "parentId": "erp-mvp-integrado",
+      "type": "subfrente",
+      "title": "Gestão e navegação",
+      "description": "Espaços de trabalho, etapas e De–Para.",
+      "status": "homologacao",
+      "statusReason": "Navegação integrada e gestão de etapas constam da #370. Gestão analítica e resumo IA seguem fora da entrega.",
+      "nextResult": "Conferir navegação desktop/celular e De–Para; manter analytics como evolução posterior.",
+      "presentation": "card",
+      "updatedAt": "2026-11-29T01:37:10.137Z",
+      "roles": [],
+      "evidence": [
+        {
+          "kind": "pr",
+          "number": 370
         }
       ]
     }
@@ -1110,6 +1581,654 @@
       "title": "Diretriz de operação simplificada",
       "context": "Procedimento vigente",
       "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/356"
+    },
+    {
+      "nodeId": "erp-mvp-integrado",
+      "kind": "issue",
+      "number": 358,
+      "title": "FunixERP — MVP integrado horizontal",
+      "context": "Prioridade da direção: escopo e três pacotes",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/issues/358"
+    },
+    {
+      "nodeId": "proj-funixapp",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "proj-funixapp",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "proj-funixapp",
+      "kind": "pr",
+      "number": 376,
+      "title": "Inspeção técnica, OS consolidada e planejamento",
+      "context": "Integrada ao GitHub; instalação HML desta revisão não confirmada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/376"
+    },
+    {
+      "nodeId": "fr-293",
+      "kind": "pr",
+      "number": 360,
+      "title": "Entidades e Contatos",
+      "context": "Candidato consolidado; instalação anterior registrada na #365",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/360"
+    },
+    {
+      "nodeId": "fr-293",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "fr-293",
+      "kind": "pr",
+      "number": 375,
+      "title": "Ajustes de Funil, ficha e Copiloto",
+      "context": "Publicação Web registrada na PR #373",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/375"
+    },
+    {
+      "nodeId": "ep-300",
+      "kind": "pr",
+      "number": 360,
+      "title": "Entidades e Contatos",
+      "context": "Candidato consolidado; instalação anterior registrada na #365",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/360"
+    },
+    {
+      "nodeId": "ep-300",
+      "kind": "pr",
+      "number": 365,
+      "title": "Integração de entidades ao MVP",
+      "context": "Regressões sintéticas",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/365"
+    },
+    {
+      "nodeId": "ep-300",
+      "kind": "pr",
+      "number": 366,
+      "title": "Montadora e modelo",
+      "context": "Separação no cadastro",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/366"
+    },
+    {
+      "nodeId": "ep-300",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "ep-300",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "ep-297",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "ep-304",
+      "kind": "pr",
+      "number": 364,
+      "title": "PDFs reais via jsreport",
+      "context": "Homologação registrada em 25/11; inspeção visual pendente",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/364"
+    },
+    {
+      "nodeId": "ep-304",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "fr-294",
+      "kind": "pr",
+      "number": 360,
+      "title": "Entidades e Contatos",
+      "context": "Candidato consolidado; instalação anterior registrada na #365",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/360"
+    },
+    {
+      "nodeId": "fr-294",
+      "kind": "pr",
+      "number": 371,
+      "title": "Busca única de Vendas",
+      "context": "Conversas externas desativadas em HML",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/371"
+    },
+    {
+      "nodeId": "fr-294",
+      "kind": "pr",
+      "number": 375,
+      "title": "Ajustes de Funil, ficha e Copiloto",
+      "context": "Publicação Web registrada na PR #373",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/375"
+    },
+    {
+      "nodeId": "ep-307",
+      "kind": "pr",
+      "number": 360,
+      "title": "Entidades e Contatos",
+      "context": "Candidato consolidado; instalação anterior registrada na #365",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/360"
+    },
+    {
+      "nodeId": "ep-307",
+      "kind": "pr",
+      "number": 371,
+      "title": "Busca por vínculos",
+      "context": "Testes sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/371"
+    },
+    {
+      "nodeId": "ep-307",
+      "kind": "pr",
+      "number": 375,
+      "title": "Ajustes de Funil, ficha e Copiloto",
+      "context": "Publicação Web registrada na PR #373",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/375"
+    },
+    {
+      "nodeId": "ep-298",
+      "kind": "pr",
+      "number": 371,
+      "title": "Vendas e Conversas",
+      "context": "Canal desativado",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/371"
+    },
+    {
+      "nodeId": "ep-311",
+      "kind": "pr",
+      "number": 360,
+      "title": "Entidades e Contatos",
+      "context": "Candidato consolidado; instalação anterior registrada na #365",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/360"
+    },
+    {
+      "nodeId": "fr-292",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "fr-292",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "fr-292",
+      "kind": "pr",
+      "number": 374,
+      "title": "Experiência operacional em tela cheia",
+      "context": "PR integrada; publicação registrada em #373",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/374"
+    },
+    {
+      "nodeId": "fr-292",
+      "kind": "pr",
+      "number": 376,
+      "title": "Inspeção técnica, OS consolidada e planejamento",
+      "context": "Integrada ao GitHub; instalação HML desta revisão não confirmada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/376"
+    },
+    {
+      "nodeId": "ep-305",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "ep-305",
+      "kind": "pr",
+      "number": 374,
+      "title": "Experiência operacional em tela cheia",
+      "context": "PR integrada; publicação registrada em #373",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/374"
+    },
+    {
+      "nodeId": "ep-305",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "ep-310",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "ep-310",
+      "kind": "pr",
+      "number": 376,
+      "title": "Inspeção técnica, OS consolidada e planejamento",
+      "context": "Integrada ao GitHub; instalação HML desta revisão não confirmada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/376"
+    },
+    {
+      "nodeId": "fr-295",
+      "kind": "pr",
+      "number": 364,
+      "title": "PDFs reais via jsreport",
+      "context": "Homologação registrada em 25/11; inspeção visual pendente",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/364"
+    },
+    {
+      "nodeId": "fr-295",
+      "kind": "pr",
+      "number": 376,
+      "title": "Inspeção técnica, OS consolidada e planejamento",
+      "context": "Integrada ao GitHub; instalação HML desta revisão não confirmada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/376"
+    },
+    {
+      "nodeId": "ep-312",
+      "kind": "pr",
+      "number": 364,
+      "title": "PDFs reais via jsreport",
+      "context": "Homologação registrada em 25/11; inspeção visual pendente",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/364"
+    },
+    {
+      "nodeId": "ep-312",
+      "kind": "pr",
+      "number": 376,
+      "title": "Inspeção técnica, OS consolidada e planejamento",
+      "context": "Integrada ao GitHub; instalação HML desta revisão não confirmada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/376"
+    },
+    {
+      "nodeId": "ep-313",
+      "kind": "pr",
+      "number": 364,
+      "title": "PDFs reais via jsreport",
+      "context": "Homologação registrada em 25/11; inspeção visual pendente",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/364"
+    },
+    {
+      "nodeId": "fr-296",
+      "kind": "pr",
+      "number": 368,
+      "title": "API de trabalho e financeiro",
+      "context": "Integração técnica testada; uso pelo conector não verificado",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/368"
+    },
+    {
+      "nodeId": "fr-296",
+      "kind": "pr",
+      "number": 375,
+      "title": "Ajustes de Funil, ficha e Copiloto",
+      "context": "Publicação Web registrada na PR #373",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/375"
+    },
+    {
+      "nodeId": "ep-306",
+      "kind": "pr",
+      "number": 375,
+      "title": "Ajustes de Funil, ficha e Copiloto",
+      "context": "Publicação Web registrada na PR #373",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/375"
+    },
+    {
+      "nodeId": "ep-306",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "ep-309",
+      "kind": "issue",
+      "number": 362,
+      "title": "FunixERP AI Tools",
+      "context": "MVP HML",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/issues/362"
+    },
+    {
+      "nodeId": "ep-309",
+      "kind": "pr",
+      "number": 363,
+      "title": "Ferramentas ERP via n8n",
+      "context": "Contrato e testes sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/363"
+    },
+    {
+      "nodeId": "ep-309",
+      "kind": "pr",
+      "number": 368,
+      "title": "API de trabalho e financeiro",
+      "context": "Integração técnica testada; uso pelo conector não verificado",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/368"
+    },
+    {
+      "nodeId": "fr-291",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "fr-291",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "ep-299",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "ep-299",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "ep-302",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "ep-302",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "ep-303",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "ep-303",
+      "kind": "pr",
+      "number": 376,
+      "title": "Inspeção técnica, OS consolidada e planejamento",
+      "context": "Integrada ao GitHub; instalação HML desta revisão não confirmada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/376"
+    },
+    {
+      "nodeId": "ep-301",
+      "kind": "pr",
+      "number": 357,
+      "title": "Guia de curadoria",
+      "context": "Diretriz de dados",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/357"
+    },
+    {
+      "nodeId": "proj-painel-desenvolvimento",
+      "kind": "pr",
+      "number": 353,
+      "title": "Interface consolidada",
+      "context": "PR aberta; instalação não confirmada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/353"
+    },
+    {
+      "nodeId": "painel-curadoria",
+      "kind": "pr",
+      "number": 359,
+      "title": "MVP integrado no mapa",
+      "context": "Proposta de dados reaproveitada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/359"
+    },
+    {
+      "nodeId": "erp-mvp-integrado",
+      "kind": "pr",
+      "number": 361,
+      "title": "MVP integrado",
+      "context": "Base das entregas horizontalmente integradas",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/361"
+    },
+    {
+      "nodeId": "erp-mvp-integrado",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "erp-mvp-integrado",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "erp-mvp-integrado",
+      "kind": "pr",
+      "number": 376,
+      "title": "Inspeção técnica, OS consolidada e planejamento",
+      "context": "Integrada ao GitHub; instalação HML desta revisão não confirmada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/376"
+    },
+    {
+      "nodeId": "erp-mvp-financeiro",
+      "kind": "pr",
+      "number": 361,
+      "title": "MVP integrado",
+      "context": "Base das entregas horizontalmente integradas",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/361"
+    },
+    {
+      "nodeId": "erp-mvp-financeiro",
+      "kind": "pr",
+      "number": 367,
+      "title": "Recebimentos na Experiência",
+      "context": "Base integrada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/367"
+    },
+    {
+      "nodeId": "erp-mvp-financeiro",
+      "kind": "pr",
+      "number": 369,
+      "title": "Forma de pagamento na Experiência",
+      "context": "Base incorporada ao candidato #370",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/369"
+    },
+    {
+      "nodeId": "erp-mvp-financeiro",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "erp-mvp-agenda-os",
+      "kind": "pr",
+      "number": 361,
+      "title": "MVP integrado",
+      "context": "Base das entregas horizontalmente integradas",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/361"
+    },
+    {
+      "nodeId": "erp-mvp-agenda-os",
+      "kind": "pr",
+      "number": 364,
+      "title": "PDFs reais via jsreport",
+      "context": "Homologação registrada em 25/11; inspeção visual pendente",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/364"
+    },
+    {
+      "nodeId": "erp-mvp-agenda-os",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "erp-mvp-agenda-os",
+      "kind": "pr",
+      "number": 376,
+      "title": "Inspeção técnica, OS consolidada e planejamento",
+      "context": "Integrada ao GitHub; instalação HML desta revisão não confirmada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/376"
+    },
+    {
+      "nodeId": "erp-mvp-operacao",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "erp-mvp-operacao",
+      "kind": "pr",
+      "number": 374,
+      "title": "Experiência operacional em tela cheia",
+      "context": "PR integrada; publicação registrada em #373",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/374"
+    },
+    {
+      "nodeId": "erp-mvp-operacao",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "erp-mvp-operacao",
+      "kind": "pr",
+      "number": 376,
+      "title": "Inspeção técnica, OS consolidada e planejamento",
+      "context": "Integrada ao GitHub; instalação HML desta revisão não confirmada",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/376"
+    },
+    {
+      "nodeId": "erp-mvp-vendas",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "erp-mvp-vendas",
+      "kind": "pr",
+      "number": 371,
+      "title": "Busca única de Vendas",
+      "context": "Candidato publicado em HML",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/371"
+    },
+    {
+      "nodeId": "erp-mvp-vendas",
+      "kind": "pr",
+      "number": 375,
+      "title": "Ajustes de Funil, ficha e Copiloto",
+      "context": "Publicação Web registrada na PR #373",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/375"
+    },
+    {
+      "nodeId": "erp-mvp-vendas",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "erp-mvp-estoque",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "erp-mvp-estoque",
+      "kind": "pr",
+      "number": 372,
+      "title": "Aquisição e custódia de componentes",
+      "context": "Incluída na publicação integrada #373",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/372"
+    },
+    {
+      "nodeId": "erp-mvp-estoque",
+      "kind": "pr",
+      "number": 373,
+      "title": "Candidato integrado Vendas + Componentes",
+      "context": "Publicação HML registrada em 28/11; sem deploy produtivo",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/373"
+    },
+    {
+      "nodeId": "erp-mvp-tarefas",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "erp-mvp-experiencias",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
+    },
+    {
+      "nodeId": "erp-mvp-gestao",
+      "kind": "pr",
+      "number": 370,
+      "title": "Visões operacionais 0–9",
+      "context": "Candidato publicado em HML; 15 visões testadas com dados sintéticos",
+      "url": "https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/370"
     }
   ],
   "visibility": "public"
