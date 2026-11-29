@@ -1,11 +1,12 @@
 import type {DatabaseSync} from 'node:sqlite'
-import {acquisitionOrigins, acquisitionStatuses, orderComponents, type AcquisitionComponent, type AcquisitionStatus, type ComponentCustody} from '../../shared/acquisition.ts'
+import {acquisitionOrigins, acquisitionActions, orderComponents, type AcquisitionAction, type AcquisitionComponent, type AcquisitionEvent, type AcquisitionStatus, type ComponentCustody} from '../../shared/acquisition.ts'
+import {validDeliveryDate} from '../../shared/delivery-date.ts'
 import type {WorkOrderScope} from '../../shared/work-order.ts'
 import {BudgetRepository} from '../budgets.ts'
 import {currentOrder} from './current-order.ts'
 import {operationalScope} from '../work-orders.ts'
 import {ServiceError} from '../errors.ts'
-import {inputObject,transaction} from '../scenarios.ts'
+import {inputObject,transaction,touchComposition} from '../scenarios.ts'
 import type {ErpRequest} from './contracts.ts'
 
 export function migrateAcquisition(db:DatabaseSync) {
@@ -32,6 +33,15 @@ export function migrateAcquisition(db:DatabaseSync) {
     BEGIN SELECT RAISE(ABORT,'Histórico dos componentes imutável'); END;
   `)
 }
+// V35 is additive: old immutable rows remain intact. The extended workflow status
+// is authoritative when present; the original column remains a compatibility
+// projection for the V33 custody constraint (not a separately editable status).
+export function migrateAcquisitionWorkflow(db:DatabaseSync) {
+  db.exec(`ALTER TABLE erp_component_events ADD COLUMN workflow_status TEXT CHECK(workflow_status IN ('identified','requested','approved','ordered','received','resolved'));
+    ALTER TABLE erp_component_events ADD COLUMN arrival_date TEXT;
+    ALTER TABLE erp_component_events ADD COLUMN operator TEXT NOT NULL DEFAULT '' CHECK(length(operator)<=120);
+    ALTER TABLE erp_component_events ADD COLUMN action TEXT NOT NULL DEFAULT 'legacy' CHECK(action IN ('legacy','request','approve','order','receive','validate','reopen','forecast','annotate','stock-out','stock-in'));`)
+}
 function invalid(message:string):never {throw new ServiceError(422,'COMPONENT_INVALID',message)}
 function identifier(value:unknown):string {
   if(typeof value!=='string'||!value||value.length>160)invalid('Identificação de componente inválida.')
@@ -47,7 +57,8 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
     SELECT e.id experience_id,e.atendimento_id,b.id budget_id,b.created_at,
       json_extract(e.vehicle_json,'$.text') vehicle,json_extract(e.vehicle_json,'$.plate') plate,
       w.id order_id,w.serial order_serial,COALESCE(r.scope_json,w.scope_json) order_scope,
-      c.cancelled_at,
+      c.cancelled_at, COALESCE(s.owner,'') seller,
+      COALESCE((SELECT operator_id FROM production_budget_transitions t WHERE t.atendimento_id=e.atendimento_id AND t.origin='technical' AND t.operator_id IS NOT NULL ORDER BY t.id DESC LIMIT 1),'') supervisor,
       (SELECT t.state FROM production_budget_transitions t
         WHERE t.budget_version_id=b.id AND t.atendimento_id=e.atendimento_id ORDER BY t.id DESC LIMIT 1) state
     FROM production_experiences e JOIN budget_versions b ON b.atendimento_id=e.atendimento_id
@@ -55,6 +66,7 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
     LEFT JOIN work_order_revisions r ON r.work_order_id=w.id
       AND r.revision=(SELECT MAX(revision) FROM work_order_revisions WHERE work_order_id=w.id)
     LEFT JOIN budget_cancellations c ON c.budget_version_id=b.id
+    LEFT JOIN erp_sales_context s ON s.atendimento_id=e.atendimento_id
     WHERE (? IS NULL OR e.id=?) AND (? IS NULL OR b.id=?)
       AND NOT EXISTS(SELECT 1 FROM work_orders legacy WHERE legacy.budget_version_id=b.id AND legacy.experience_id IS NOT e.id)
       AND (w.id IS NOT NULL OR state IN ('consented','authorized','executed') OR EXISTS(
@@ -82,6 +94,7 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
     for(const item of items) {
       const event=latestEvents.get(item.id)
       if(cancelled&&!event)continue
+      const piece=db.prepare('SELECT notes FROM diagnosis_items WHERE id=? AND atendimento_id=?').get(item.pieceId,version.atendimentoId)
       result.push({
         experienceId:String(source.experience_id),atendimentoId:version.atendimentoId,
         budgetVersionId:version.id,budgetNumber:version.documentNumber??version.label,
@@ -89,7 +102,9 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
         orderNumber:current?'OS-'+String(current.serial).padStart(6,'0'):source.order_serial===null?null:'OS-'+String(source.order_serial).padStart(6,'0'),
         lineId:item.id,code:item.code,name:item.name,pieceName:item.pieceName,quantity:item.quantity,
         vehicle:String(source.vehicle??''),plate:String(source.plate??''),
-        status:(event?.status??'identified') as AcquisitionStatus,origin:String(event?.origin??''),
+        status:(event?.workflow_status??event?.status??'identified') as AcquisitionStatus,origin:String(event?.origin??''),
+        seller:String(source.seller),supervisor:String(source.supervisor),identifiedAt:version.createdAt,pieceId:item.pieceId,pieceNotes:String(piece?.notes??scope.diagnostics.find(d=>d.pieceId===item.pieceId)?.notes??''),pieceNotesEditable:!!piece,
+        arrivalDate:event?.arrival_date?String(event.arrival_date):null,
         statusUpdatedAt:String(event?.status_updated_at??version.createdAt),
         custody:(event?.custody??null) as ComponentCustody|null,
         custodyUpdatedAt:event?.custody_updated_at?String(event.custody_updated_at):null,
@@ -101,38 +116,69 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
 }
 
 function updateAcquisition(db:DatabaseSync,body:unknown,now:string) {
-  const data=inputObject(body,['experienceId','budgetVersionId','lineId','revision','status','origin','custody'])
+  const data=inputObject(body,['experienceId','budgetVersionId','lineId','revision','action','origin','arrivalDate','operator','note'])
   const experienceId=identifier(data.experienceId),budgetId=identifier(data.budgetVersionId),lineId=identifier(data.lineId)
   if(typeof data.revision!=='number'||!Number.isSafeInteger(data.revision)||data.revision<0)invalid('Revisão inválida.')
-  if(data.status===undefined&&data.custody===undefined&&data.origin===undefined)invalid('Informe a alteração.')
+  if(typeof data.action!=='string'||!acquisitionActions.includes(data.action as AcquisitionAction))invalid('Informe uma ação de componente válida.')
+  const action=data.action as AcquisitionAction
+  if(typeof data.operator!=='string'||!data.operator.trim()||data.operator.length>120)invalid('Informe quem realizou a ação.')
+  const operator=data.operator.trim()
+  if(data.origin!==undefined&&!['request','order','receive'].includes(action))invalid('A origem só pode ser definida na solicitação, pedido ou recebimento.')
+  if(data.arrivalDate!==undefined&&!['order','forecast'].includes(action))invalid('A previsão só pode ser definida no pedido ou acompanhamento.')
+  if(data.note!==undefined&&!['annotate','reopen'].includes(action))invalid('Utilize a anotação da peça.')
   return transaction(db,()=>{
     const current=listAcquisition(db,experienceId,budgetId).find(item=>item.lineId===lineId)
     if(!current)throw new ServiceError(404,'COMPONENT_NOT_FOUND','Componente não encontrado no escopo vinculado.')
-    const status=(data.status??current.status) as AcquisitionStatus
-    if(!acquisitionStatuses.includes(status))invalid('Status de aquisição inválido.')
-    if(acquisitionStatuses.indexOf(status)<acquisitionStatuses.indexOf(current.status))invalid('Não é possível retroceder o status de aquisição.')
-    if(current.cancelled&&((status!==current.status&&status!=='received')||(data.origin!==undefined&&data.origin!==current.origin)))invalid('A aquisição foi cancelada. Registre somente recebimento já solicitado ou situação física.')
+    if(current.revision!==data.revision)throw new ServiceError(409,'COMPONENT_REVISION_CONFLICT','Componente atualizado em outra tela. Confira antes de continuar.')
+    if(current.cancelled&&!['receive','stock-out','stock-in'].includes(action))invalid('A aquisição foi cancelada. Registre somente chegada já solicitada ou situação física.')
+    let status=current.status,custody=current.custody,arrivalDate=current.arrivalDate
     const origin=data.origin===undefined?current.origin:data.origin
     if(typeof origin!=='string'||(origin!==''&&!acquisitionOrigins.some(value=>value===origin)))invalid('Selecione a origem do fornecimento.')
-    if(status!=='identified'&&!origin)invalid('Defina a origem do fornecimento.')
-    let custody=current.custody
-    if(status==='received'&&current.status!=='received')custody='stored'
-    if(data.custody!==undefined) {
-      if(current.status!=='received'||(data.custody!=='stored'&&data.custody!=='out'))invalid('A situação física só pode ser alterada após o recebimento.')
-      custody=data.custody
+    if(current.cancelled&&origin!==current.origin)invalid('Não é possível alterar a origem de uma aquisição cancelada.')
+    if(data.arrivalDate!==undefined){if(data.arrivalDate!==null&&!validDeliveryDate(data.arrivalDate))invalid('Informe uma data de chegada válida.');arrivalDate=data.arrivalDate as string|null}
+    const requireStatus=(allowed:AcquisitionStatus[])=>{if(!allowed.includes(current.status))invalid('Ação indisponível para o status atual do componente.')}
+    switch(action){
+      case 'request':requireStatus(['identified']);status='requested';break
+      case 'approve':requireStatus(['requested']);status='approved';break
+      case 'order':requireStatus(['approved']);status='ordered';break
+      // Physical arrivals must be registered even if approval/order was not yet recorded.
+      case 'receive':requireStatus(current.cancelled?['requested','approved','ordered']:['identified','requested','approved','ordered']);status='received';custody='stored';break
+      case 'validate':requireStatus(['received']);if(custody!=='stored')invalid('O componente não está armazenado para conferência.');status='resolved';break
+      case 'reopen':requireStatus(['received','resolved']);status='ordered';arrivalDate=null;break
+      case 'forecast':requireStatus(['approved','ordered']);break
+      case 'stock-out':if(custody!=='stored')invalid('O componente não está armazenado.');custody='out';break
+      case 'stock-in':if(custody!=='out')invalid('O componente não consta como saiu.');custody='stored';break
     }
-    if(current.status===status&&current.origin===origin&&current.custody===custody)return current
-    if(current.revision!==data.revision)throw new ServiceError(409,'COMPONENT_REVISION_CONFLICT','Componente atualizado em outra tela. Recarregue antes de continuar.')
-    db.prepare(`INSERT INTO erp_component_events(budget_version_id,line_id,experience_id,status,origin,status_updated_at,custody,custody_updated_at,recorded_at)
-      VALUES(?,?,?,?,?,?,?,?,?)`).run(budgetId,lineId,experienceId,status,origin,
+    if(status!=='identified'&&!origin)invalid('Defina a origem do fornecimento.')
+    if(action==='annotate'||action==='reopen'){
+      if(typeof data.note!=='string'||!data.note.trim()||data.note.length>2000)invalid('Informe a anotação da peça.')
+      const piece=db.prepare('SELECT notes FROM diagnosis_items WHERE id=? AND atendimento_id=?').get(current.pieceId,current.atendimentoId)
+      if(!piece)invalid('A peça não está mais na composição editável. Consulte Vendas antes de anotar.')
+      const date=new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(now))
+      const notes=[String(piece.notes),`${date} · ${current.code} (${current.name}) · ${operator}: ${data.note.trim()}`].filter(Boolean).join('\n')
+      if(notes.length>8000)invalid('A anotação ultrapassa o limite da peça. Revise as anotações existentes.')
+      db.prepare('UPDATE diagnosis_items SET notes=?,revision=revision+1,updated_at=? WHERE id=? AND atendimento_id=?').run(notes,now,current.pieceId,current.atendimentoId)
+      touchComposition(db,current.atendimentoId)
+    }
+    if(action==='forecast'&&current.arrivalDate===arrivalDate)return current
+    // Coarse V33 status only satisfies the original physical custody constraint.
+    const legacyStatus=custody?'received':status==='ordered'?'approved':status
+    db.prepare(`INSERT INTO erp_component_events(budget_version_id,line_id,experience_id,status,origin,status_updated_at,custody,custody_updated_at,recorded_at,workflow_status,arrival_date,operator,action)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(budgetId,lineId,experienceId,legacyStatus,origin,
         current.status===status?current.statusUpdatedAt:now,custody,
-        current.custody===custody?current.custodyUpdatedAt:now,now)
+        current.custody===custody&&action!=='receive'?current.custodyUpdatedAt:now,now,status,arrivalDate,operator,action)
     return listAcquisition(db,experienceId,budgetId).find(item=>item.lineId===lineId)!
   })
 }
 
 export function handleAcquisition({db,method,path,query,body,now}:ErpRequest) {
   if(path==='/items'&&method==='GET')return {items:listAcquisition(db,query.has('experienceId')?identifier(query.get('experienceId')):null)}
+  if(path==='/history'&&method==='GET'){
+    const exp=identifier(query.get('experienceId')),budget=identifier(query.get('budgetVersionId')),line=identifier(query.get('lineId'))
+    if(!listAcquisition(db,exp,budget).some(item=>item.lineId===line))throw new ServiceError(404,'COMPONENT_NOT_FOUND','Componente não encontrado.')
+    const history:AcquisitionEvent[]=db.prepare('SELECT * FROM erp_component_events WHERE experience_id=? AND budget_version_id=? AND line_id=? ORDER BY sequence DESC').all(exp,budget,line).map(row=>({revision:Number(row.sequence),action:row.action as AcquisitionEvent['action'],status:(row.workflow_status??row.status) as AcquisitionStatus,origin:String(row.origin),arrivalDate:row.arrival_date?String(row.arrival_date):null,custody:row.custody as ComponentCustody|null,operator:String(row.operator),recordedAt:String(row.recorded_at)}))
+    return {history}
+  }
   if(path==='/update'&&method==='POST')return updateAcquisition(db,body,new Date(now()).toISOString())
   throw new ServiceError(404,'NOT_FOUND','Operação de componentes indisponível.')
 }

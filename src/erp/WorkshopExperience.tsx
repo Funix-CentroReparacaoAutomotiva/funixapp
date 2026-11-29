@@ -11,6 +11,7 @@ import {Comments} from './Sales'
 import {useAutoRefresh} from './useAutoRefresh'
 import {newTask,saveTask,TaskEditor} from './Tasks'
 import {displayDay,workshopApi,type PhasePresentation,type YardVehicle} from './workshop-client'
+import {calendarWeeks,localWorkshopDay} from './workshop-calendar'
 import './workshop-experience.css'
 
 export const experienceTabs = [
@@ -24,7 +25,7 @@ export function experienceTab(value:string|null):ExperienceTab{return experience
 
 type Movement={id:string;happenedAt:string;action:string;note:string|null;operator:string;phase:WorkshopPhase}
 type ExperienceIdentity={number:string|null;brand:string;model:string;fabricationYear:string|null;modelYear:string|null;commercialOwner:string;supervisor:string}
-type VehicleDetails={vehicle:YardVehicle;identity:ExperienceIdentity;phases:PhasePresentation[];events:Movement[];plan:DeliveryPlan}
+type VehicleDetails={vehicle:YardVehicle;identity:ExperienceIdentity;phases:PhasePresentation[];events:Movement[];plan:DeliveryPlan;holidays?:{day:string;name:string}[]}
 const actions={entry:'Registrar entrada',phase:'Alterar fase',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','commercial-close':'Encerrar comercialmente'}
 type Action=keyof typeof actions
 const stamp=(iso:string)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(iso))
@@ -39,27 +40,75 @@ const planReasons:Record<NonNullable<DeliveryPlan['reason']>,string>={
 function PhaseTracker({vehicle,phases,events,plan}:VehicleDetails){
   const visited=new Map<WorkshopPhase,string>()
   for(const event of [...events].reverse())if(['entry','phase','departure'].includes(event.action))visited.set(event.phase,event.happenedAt)
-  const today= new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
-  return <section className="experience-section" aria-label="Andamento do veículo">
-    <h2>Andamento do veículo</h2>
-    {plan.reason?<small>{planReasons[plan.reason]}</small>:<small>{plan.totalPoints} pontos distribuídos pelos dias úteis · Prazos previstos{plan.overdue&&vehicle.present?' · Entrega vencida':''}</small>}
-    <ol className="experience-tracker">{phases.map(phase=>{
+  const today=localWorkshopDay(new Date().toISOString())
+  const currentPhase=phases.find(phase=>phase.id===vehicle.phase)
+  return <>
+    <div className="experience-section-heading"><h2>Andamento do veículo</h2>
+      <span className={'experience-phase-badge erp-phase-'+(currentPhase?.tone??'neutral')}>{vehicle.phaseProjected?'Prevista · ':''}{currentPhase?.label??vehicle.phase}</span>
+    </div>
+    {plan.reason?<small>{planReasons[plan.reason]}</small>:<small>{plan.totalPoints} pts distribuídos pelos dias úteis · Prazos previstos{plan.overdue&&vehicle.present?' · Entrega vencida':''}</small>}
+    <ol className="experience-tracker" aria-label="Etapas do veículo">{phases.map(phase=>{
       const planned=plan.phases.find(item=>item.phase===phase.id)
       const current=vehicle.phase===phase.id,seen=phase.id==='scheduled'||visited.has(phase.id)
       const past=!!planned&&planned.due<today
-      const state=current?'current':seen?'done':past?'planned-past':'pending'
       const notApplicable=!plan.reason&&!planned&&!['scheduled','entry-inspection','finished','departed'].includes(phase.id)
-      if(notApplicable&&!seen&&!current)return null
-      return <li key={phase.id} className={'erp-phase-'+phase.tone} data-state={state} aria-current={current?'step':undefined}>
-        <span className="experience-tracker-dot" aria-hidden="true">{seen&&!current?'✓':current?'●':past?'–':''}</span>
-        <div><strong>{phase.label}</strong><small>{current?(vehicle.phaseProjected?'Fase prevista':'Fase atual'):seen?'Registrada':past?'Prazo previsto decorrido':'Aguardando'}{planned?' · '+displayDay(planned.due)+' · '+planned.points+' pts':phase.id==='finished'&&vehicle.deliveryDate?' · '+displayDay(vehicle.deliveryDate):visited.has(phase.id)?' · '+stamp(visited.get(phase.id)!):''}</small></div>
+      const state=notApplicable?'not-applicable':current?'current':seen?'done':past?'planned-past':'pending'
+      const recorded=visited.get(phase.id)
+      const day=notApplicable?null:planned?.due??(phase.id==='scheduled'?vehicle.scheduledEntry.slice(0,10):phase.id==='finished'?vehicle.deliveryDate:recorded?localWorkshopDay(recorded):null)
+      const status=notApplicable?'Não prevista na OS vigente':current?(vehicle.phaseProjected?'Fase prevista':'Fase atual'):seen?'Registrada':past?'Prazo previsto decorrido':'Aguardando'
+      const description=phase.label+' · '+status+(day?' · '+displayDay(day):'')+(planned?' · '+planned.points+' pts':'')+(recorded?' · Registro: '+stamp(recorded):'')
+      return <li key={phase.id} className={'erp-phase-'+phase.tone} data-phase={phase.id} data-state={state} aria-current={current?'step':undefined} aria-label={description} title={description}>
+        <span className="experience-tracker-date">{day?<time dateTime={day}><span>{day.slice(8,10)}</span><span>/{day.slice(5,7)}</span></time>:'—'}</span>
+        <span className="experience-tracker-dot" aria-hidden="true">{notApplicable?'×':current?'●':seen?'✓':past?'–':''}</span>
+        <strong className="experience-tracker-label">{phase.label}</strong>
       </li>
     })}</ol>
-  </section>
+    <div className="experience-tracker-legend" aria-label="Legenda"><span>✓ Registrada</span><span>● Atual / prevista</span><span>– Prazo decorrido</span><span className="experience-tracker-disabled">× Não prevista</span></div>
+  </>
+}
+
+const calendarShort:Record<WorkshopPhase,string>={scheduled:'Agend.', 'entry-inspection':'Entrada',disassembly:'Desmont.',bodywork:'Funilaria',preparation:'Prep.',paint:'Pintura','technical-services':'Serv. téc.',detailing:'Estética',cleaning:'Limpeza','exit-inspection':'Insp. saída',finished:'Entrega',departed:'Saiu'}
+function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
+  const start=vehicle.enteredAt?localWorkshopDay(vehicle.enteredAt):vehicle.scheduledEntry.slice(0,10)
+  const end=vehicle.deliveryDate
+  const weeks=end?calendarWeeks(start,end):[]
+  const today=localWorkshopDay(new Date().toISOString())
+  const holidayNames=new Map(holidays.map(holiday=>[holiday.day,holiday.name]))
+  const scheduled=new Map<string,{phase:WorkshopPhase;label:string;short:string}[]>()
+  function place(day:string,phase:WorkshopPhase,label?:string){
+    const name=label??phases.find(item=>item.id===phase)?.label??phase
+    const items=scheduled.get(day)??[]
+    items.push({phase,label:name,short:calendarShort[phase]})
+    scheduled.set(day,items)
+  }
+  place(start,vehicle.enteredAt?'entry-inspection':'scheduled',vehicle.enteredAt?'Entrada registrada':'Entrada agendada')
+  for(const stage of plan.phases)place(stage.due,stage.phase)
+  if(end)place(end,'finished','Entrega prevista')
+  if(vehicle.departedAt)place(localWorkshopDay(vehicle.departedAt),'departed','Saída registrada')
+  return <div className="experience-calendar" aria-label="Calendário operacional">
+    <div className="experience-section-heading"><h3>Planejamento semanal</h3>{end&&<small>Entrega: {displayDay(end)}</small>}</div>
+    {!end?<p>Informe a data de entrega para visualizar o calendário.</p>:!weeks.length?<p>Período de planejamento inválido.</p>:<>
+      <table className="experience-calendar-grid" aria-label="Planejamento semanal do veículo">
+        <thead><tr>{['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].map(day=><th key={day} scope="col">{day}</th>)}</tr></thead>
+        <tbody>{weeks.map((week,index)=><tr key={index}>{week.map((day,column)=>{
+          if(!day)return <td key={column} className="experience-calendar-blank" aria-hidden="true"/>
+          const holiday=holidayNames.get(day)
+          return <td key={column} data-date={day} data-non-working={column>=5||!!holiday?'true':undefined} data-today={day===today?'true':undefined} data-delivery={day===end?'true':undefined} data-before-entry={day<start?'true':undefined} title={holiday??undefined}>
+            <div className="experience-calendar-cell">
+              <time dateTime={day}>{day.slice(8,10)}/{day.slice(5,7)}</time>
+              {holiday&&<span className="experience-calendar-holiday" aria-label={'Feriado: '+holiday}>Feriado</span>}
+              {(scheduled.get(day)??[]).map(item=><span key={item.phase} data-phase={item.phase} className={'experience-calendar-event erp-phase-'+(phases.find(phase=>phase.id===item.phase)?.tone??'neutral')} title={item.label}><span className="experience-calendar-short" aria-hidden="true">{item.short}</span><span className="experience-calendar-full">{item.label}</span></span>)}
+            </div>
+          </td>
+        })}</tr>)}</tbody>
+      </table>
+      <small>Datas de conclusão previstas · Fins de semana e feriados em cinza.</small>
+    </>}
+  </div>
 }
 
 function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleDetails;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
-  const {vehicle,phases,events,identity,plan}=details
+  const {vehicle,events,identity,plan}=details
   const [notesVersion,setNotesVersion]=useState(0)
   const [action,setAction]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState('')
   const [date,setDate]=useState<string|null>(null),[expectedDate,setExpectedDate]=useState<string|null>(null)
@@ -76,11 +125,13 @@ function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleD
     const data=new FormData(event.currentTarget)
     void run(()=>workshopApi('/movement',{experienceId:vehicle.experienceId,revision:vehicle.revision,requestId:key.current,action:'phase',phase:'finished',operator:data.get('operator'),note:'Serviço concluído após conferência da Oficina.'}),()=>{setAction(false);key.current=crypto.randomUUID()})
   }
-  const current=phases.find(item=>item.id===vehicle.phase)
   return <div className="experience-data">
+    <section className="experience-section experience-plan" aria-label="Andamento do veículo">
+      <PhaseTracker {...details}/>
+      <ExperienceCalendar {...details}/>
+    </section>
     <section className="experience-section experience-overview" aria-label="Identificação e situação">
       <h2>Dados do veículo</h2>
-      <span className={'experience-phase-badge erp-phase-'+(current?.tone??'neutral')}>{vehicle.phaseProjected?'Prevista · ':''}{current?.label??vehicle.phase}</span>
       {vehicle.blocked&&<strong className="experience-warning">Impedimento ativo</strong>}
       <dl className="experience-fields">
         <div><dt>Veículo</dt><dd>{vehicle.model||'Não informado'}</dd></div>
@@ -112,7 +163,6 @@ function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleD
       </form>}
       {error&&<p role="alert" className="experience-error">{error}</p>}
     </section>
-    <PhaseTracker {...details}/>
     <Comments id={vehicle.atendimentoId} experienceId={vehicle.experienceId} refresh={notesVersion} onSave={()=>setNotesVersion(v=>v+1)}/>
     <details className="experience-section experience-legacy-control"><summary>Histórico de movimentações</summary>
       {!events.length?<p>Nenhuma movimentação registrada.</p>:<ul className="experience-history">{events.map(item=><li key={item.id}><strong>{actions[item.action as Action]??item.action}</strong><small>{item.operator} · {stamp(item.happenedAt)}</small>{item.note&&<p>{item.note}</p>}</li>)}</ul>}
@@ -222,7 +272,7 @@ function ExperienceTasks({vehicle,supervisor,onAuthRequired,onBusy}:{vehicle:Yar
   </section>
 }
 
-export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthRequired,openTaskRecord}:{id:string;tab:ExperienceTab;onTab:(tab:ExperienceTab)=>void;onBack:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openTaskRecord:(id:string)=>boolean|Promise<boolean>}){
+export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthRequired,openTaskRecord,componentFocus,openComponent}:{id:string;tab:ExperienceTab;onTab:(tab:ExperienceTab)=>void;onBack:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openTaskRecord:(id:string)=>boolean|Promise<boolean>;componentFocus?:string;openComponent:(href:string)=>boolean|Promise<boolean>}){
   const [details,setDetails]=useState<VehicleDetails|null>(null),[error,setError]=useState(''),[version,setVersion]=useState(0),[busy,setBusy]=useState(false)
   const polling=useAutoRefresh(!busy)
   useEffect(()=>{
@@ -243,7 +293,7 @@ export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthReq
         <h1 ref={title} tabIndex={-1} title={[model,year].filter(Boolean).join(' · ')}>{model}{year?' · '+year:''}</h1>
         {vehicle&&<small className="experience-header-owner" title={[identity?.supervisor,identity?.commercialOwner].filter(Boolean).join(' · ')}>{identity?.supervisor?'Supervisor: '+identity.supervisor:'Supervisor não definido'} · Vendas: {identity?.commercialOwner||'Não definido'}</small>}
       </div>
-      {vehicle&&<><TaskCenter recordId={vehicle.atendimentoId} recordLinkLabel="Abrir experiência vinculada" openRecord={taskId=>{if(taskId===vehicle.atendimentoId){if(busy)return false;onTab('pendencias');return true}return openTaskRecord(taskId)}}/></>}
+      {vehicle&&<><TaskCenter recordId={vehicle.atendimentoId} recordLinkLabel="Abrir experiência vinculada" openComponent={openComponent} openRecord={taskId=>{if(taskId===vehicle.atendimentoId){if(busy)return false;onTab('pendencias');return true}return openTaskRecord(taskId)}}/></>}
     </header>
     <main className="experience-content" ref={scroll}>
       {error&&<p className="experience-error" role="alert">{error} <button className="experience-secondary" onClick={refresh}>Tentar novamente</button></p>}
@@ -251,7 +301,7 @@ export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthReq
       {details&&vehicle&&<>
         {tab==='dados'&&<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>}
         {tab==='oss'&&<ExperienceOrders vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>}
-        {tab==='componentes'&&<section className="experience-section"><AcquisitionComponents experienceId={id} readOnly/></section>}
+        {tab==='componentes'&&<section className="experience-section"><AcquisitionComponents experienceId={id} mode="workshop" focusKey={componentFocus} onBusy={onBusy} onRequest={()=>onTab('pendencias')}/></section>}
         {tab==='pendencias'&&<ExperienceTasks vehicle={vehicle} supervisor={identity?.supervisor??''} onBusy={lock} onAuthRequired={onAuthRequired}/>}
       </>}
     </main>

@@ -365,7 +365,7 @@ function App() {
         <header className="workspace-header">
           <div className="workspace-title"><WorkspaceIcon name={module.icon} /><strong>{module.label}</strong></div>
           <div className="workspace-header-actions">
-            <TaskCenter recordId={isDetail ? record?.id : taskRecord || undefined} openRecord={id => {
+            <TaskCenter recordId={isDetail ? record?.id : taskRecord || undefined} openComponent={href=>navigate(href,false,{returnTo:routeKey})} openRecord={id => {
               if (id === detailId) return true
               return navigate('/atendimentos/' + encodeURIComponent(id), false, {
                 returnTo: isDetail ? window.history.state?.returnTo || preferredPage(module) : routeKey,
@@ -401,7 +401,7 @@ function App() {
       {workshopId ? session?.authenticated ? <WorkshopExperience key={workshopId} id={workshopId} tab={experienceTab(params.get('aba'))}
         onTab={next=>{if(experienceTab(params.get('aba'))!==next)navigate(workshopExperiencePath(workshopId)+'?aba='+next,true,window.history.state)}}
         onBack={()=>{const target=String(window.history.state?.returnTo??'');navigate((target==='/oficina/patio'||target.startsWith('/oficina/patio?'))?target:'/oficina/patio',true,{})}}
-        onBusy={onBusy} onAuthRequired={expireSession} openTaskRecord={async id=>{
+        onBusy={onBusy} onAuthRequired={expireSession} componentFocus={params.get('componente')??''} openComponent={href=>navigate(href,false,{returnTo:routeKey})} openTaskRecord={async id=>{
           const overview=await api<ProductionOverview>('/api/atendimentos/'+encodeURIComponent(id)+'/experiencia')
           if(routeRef.current.path!==route.path)return false
           if(!overview.experience)throw Error('O vínculo desta tarefa não possui uma experiência de Oficina.')
@@ -414,8 +414,8 @@ function App() {
             {erp.area === 'inicio' && <h1>Início</h1>}
             {erp.area === 'oficina' && <Workshop view={erp.view} onOpen={id=>{navigate(workshopExperiencePath(id)+'?aba=dados',false,{returnTo:routeKey})}} phase={yardPhase} onPhase={phase=>updateParams({fase:phase??''})}/>}
             {erp.area === 'vendas' && <Sales view={erp.view} openRecord={openCommercial} search={route.search} updateFilters={updateParams}
-              dashboardQuery={dashboardQuery} setDashboardQuery={setDashboardQuery}/>}
-            {erp.area === 'estoque' && <Stock view={erp.view} />}
+              dashboardQuery={dashboardQuery} setDashboardQuery={setDashboardQuery} onBusy={onBusy}/>}
+            {erp.area === 'estoque' && <Stock view={erp.view} onBusy={onBusy}/>}
             {erp.area === 'tarefas' && <Tasks view={erp.view} />}
             {erp.area === 'financeiro' && <FinancePage search={route.search} view={erp.view} onAuthRequired={expireSession} onBusy={onBusy} />}
             {(erp.area === 'biblioteca' || erp.area === 'gestao') && <Experiences view={erp.view} />}
@@ -453,7 +453,7 @@ function App() {
           <div className="detail-identity"><strong>{record?.plate||'—'}</strong><span title={record?vehicleLabel(record):undefined}>{record?vehicleLabel(record)||'Veículo não informado':loading?'Carregando…':''}</span></div>
           {session?.authenticated&&record&&<div className="scenario-slot" ref={setScenarioSlot}/>}
           {session?.authenticated&&record&&<button type="button" className="workspace-icon record-notes-button" aria-label="Anotações" onClick={()=>{if(commercialSummary){document.querySelector('.sales-comments')?.scrollIntoView({block:'start'});return}navigate(route.path+'?aba=resumo&notas=1',true,{returnTo:window.history.state?.returnTo||preferredPage(module)})}}><ApprovedIcon name="note"/></button>}
-          {session?.authenticated&&record&&<TaskCenter recordId={record.id} openRecord={id=>id===detailId||navigate('/atendimentos/'+encodeURIComponent(id)+'?aba=resumo',false,{returnTo:window.history.state?.returnTo||preferredPage(module)})}/>}
+          {session?.authenticated&&record&&<TaskCenter recordId={record.id} openComponent={href=>navigate(href,false,{returnTo:routeKey})} openRecord={id=>id===detailId||navigate('/atendimentos/'+encodeURIComponent(id)+'?aba=resumo',false,{returnTo:window.history.state?.returnTo||preferredPage(module)})}/>}
         </>}</header>
         {!session?.authenticated ? <div className="detail-content">{login}</div> : loading ? <Notice title="Carregando Atendimento…" /> : failure ? <Notice title="Não foi possível abrir o Atendimento" error retry={() => setReload(value => value + 1)}>{failure}</Notice> : record && <>
           {savedMessage && <p className="at-save-success" role="status">{savedMessage}</p>}

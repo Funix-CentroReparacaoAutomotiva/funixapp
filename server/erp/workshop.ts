@@ -195,7 +195,9 @@ export function handleWorkshop(request: ErpRequest): unknown {
       brand:String(record.brand??''),model:String(record.model??''),fabricationYear:record.fabricationYear as string|null,
       modelYear:record.modelYear as string|null,commercialOwner:String(record.owner??'')}
     const plan=deliveryPlan(db,id!,vehicle.enteredAt,vehicle.deliveryDate,workshopDay(now()))
-    return { vehicle, identity, phases:listWorkshopPhases(db), events: workshopHistory(db,id!), plan }
+    const calendarStart=vehicle.enteredAt?workshopDay(Date.parse(vehicle.enteredAt)):vehicle.scheduledEntry.slice(0,10)
+    const holidays=vehicle.deliveryDate?db.prepare('SELECT day,name FROM erp_workshop_holiday WHERE day>=? AND day<=? ORDER BY day').all(calendarStart,vehicle.deliveryDate):[]
+    return { vehicle, identity, phases:listWorkshopPhases(db), events: workshopHistory(db,id!), plan, holidays }
   }
   if (method === 'GET' && path === '/history') {
     const id = query.get('experienceId')
