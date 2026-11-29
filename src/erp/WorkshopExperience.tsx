@@ -90,6 +90,8 @@ function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleD
       </dl>
       {vehicle.requiresClassification&&<p className="experience-warning" role="status">Cadastro ou vínculo de OS pendente. Confira os dados antes de movimentar.</p>}
     </section>
+    <PhaseTracker {...details}/>
+    <Comments id={vehicle.atendimentoId} experienceId={vehicle.experienceId} refresh={notesVersion} onSave={()=>setNotesVersion(v=>v+1)}/>
     {enabled.length>0&&<details className="experience-section experience-legacy-control"><summary>Controle físico e exceções</summary>
       <form className="experience-form" onSubmit={submit} onChange={()=>{key.current=crypto.randomUUID()}}>
         <label>Ação<select aria-label="Ação" disabled={pending} value={action} onChange={event=>setAction(event.target.value as Action|'')} required><option value="">Selecione</option>{enabled.map(item=><option key={item} value={item}>{actions[item]}</option>)}</select></label>
@@ -97,8 +99,6 @@ function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleD
         {action&&<><label>Responsável<input name="operator" maxLength={120} required disabled={pending}/></label><label>Justificativa ou observação<textarea name="note" maxLength={1000} required={['block','unblock','quality'].includes(action)} disabled={pending}/></label><button className="primary-btn" disabled={pending}>{pending?'Salvando…':'Confirmar'}</button></>}
       </form>{error&&<p role="alert" className="experience-error">{error}</p>}
     </details>}
-    <PhaseTracker {...details}/>
-    <Comments id={vehicle.atendimentoId} experienceId={vehicle.experienceId} refresh={notesVersion} onSave={()=>setNotesVersion(v=>v+1)}/>
     <details className="experience-section experience-legacy-control"><summary>Histórico de movimentações</summary>
       {!events.length?<p>Nenhuma movimentação registrada.</p>:<ul className="experience-history">{events.map(item=><li key={item.id}><strong>{actions[item.action as Action]??item.action}</strong><small>{item.operator} · {stamp(item.happenedAt)}</small>{item.note&&<p>{item.note}</p>}</li>)}</ul>}
     </details>
