@@ -185,6 +185,17 @@ async def device_case(browser, width, height):
         for action in [".chat-send-action", ".chat-file-chooser"]:
             box = await page.locator(".chat-evolution " + action).bounding_box()
             assert box and box["height"] >= 44 and box["width"] >= 44, (width, action, box)
+        async def expect_above_composer(selector):
+            await page.wait_for_function("""selector => {
+                const element = document.querySelector(selector)
+                const composer = document.querySelector('.chat-send-text')
+                return element && composer && element.getBoundingClientRect().bottom <= composer.getBoundingClientRect().top
+            }""", arg=selector)
+
+        await expect_above_composer(".copilot-fixed")
+        await page.get_by_role("button", name="Abrir Copiloto FUNIX", exact=True).click()
+        await expect_above_composer(".copilot-panel")
+        await page.get_by_role("button", name="Fechar Copiloto", exact=True).click()
         # Poll with a real browser clock; no artificial network or Evolution calls.
         # Preserve a draft through silent refresh, and do not duplicate existing rows.
         await page.get_by_label("Mensagem de texto para o cliente").fill("Rascunho preservado")
@@ -229,9 +240,11 @@ async def device_case(browser, width, height):
             ("teste.ogg", "audio/ogg", audio_bytes, "audio"),
         ]:
             await picker.set_input_files({"name": name, "mimeType": mime, "buffer": content_bytes})
+            await expect_above_composer(".copilot-fixed")
             await page.get_by_role("button", name="Enviar mídia").click()
             await expect(page.get_by_text("Arquivo aceito pela Evolution.", exact=False)).to_be_visible()
         assert outbound_media == ["image", "video", "audio"], outbound_media
+        h.mark(f"{width}px: Copiloto and panel stay above the composer, including with attachments")
         h.mark(f"{width}px: sends one image/video/audio each with synthetic provider")
         await page.screenshot(path=str(ARTIFACTS / f"{width}-atendimento-chat.png"))
         # Fresh canonical resolver is expected for the unlinked card; no nested
