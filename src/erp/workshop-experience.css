@@ -1,0 +1,96 @@
+/* Same record shell, palette and navigation used by the commercial workspace. */
+.workspace-record-context .experience-header {gap:12px;min-height:64px;height:64px}
+.experience-heading {min-width:0;flex:1;display:grid;gap:3px}
+.experience-heading small {color:#d5e2fa;font-size:.72rem}
+.experience-heading h1 {font-size:clamp(.95rem,2.9vw,1.2rem);line-height:1.2;padding:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.experience-plate {font-size:.83rem;font-weight:750;flex:none;white-space:nowrap;border:1px solid #677c9f;border-radius:6px;padding:6px 7px}
+.experience-content {flex:1;min-height:0;min-width:0;overflow:auto;background:#f4f7fb;color:#152747;padding:clamp(.75rem,2vw,1.4rem);overscroll-behavior:contain}
+.experience-content>* {max-width:1000px;margin-inline:auto}
+.experience-data {display:grid;gap:12px;min-width:0}
+.experience-section {min-width:0;max-width:100%;border:1px solid #dce4ef;border-radius:11px;background:#fff;padding:clamp(.8rem,2vw,1.1rem);display:grid;gap:12px;align-content:start}
+.experience-content>.experience-section {max-width:1000px}
+.experience-section h2,.experience-section h3,.experience-section p {margin:0;overflow-wrap:anywhere}
+.experience-section h2 {font-size:1.05rem;color:#142442;line-height:1.3}
+.experience-section h3 {font-size:.98rem;color:#142442}
+.experience-section p {font-size:.86rem;line-height:1.45;color:#50617e}
+.experience-section small {font-size:.78rem;color:#62728a;overflow-wrap:anywhere}
+.experience-section-heading {display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.experience-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0}
+.experience-fields div {min-width:0;display:grid;gap:3px;align-content:start}
+.experience-fields dt {font-size:.75rem;color:#65748b}
+.experience-fields dd {margin:0;font-size:.88rem;color:#152747;font-weight:650;overflow-wrap:anywhere}
+.experience-phase-badge {justify-self:start;display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border-radius:6px;background:color-mix(in srgb,var(--erp-phase) 24%,white);font-weight:700;font-size:.8rem;color:#142442}
+.experience-phase-badge::before {content:'';width:9px;height:9px;border-radius:50%;background:var(--erp-phase);border:1px solid #33415550}
+.experience-warning,.experience-section .experience-warning {color:#a64a0b;font-size:.83rem}
+.experience-secondary {background:white;color:#203b67;border:1px solid #cbd6e6;border-radius:7px;padding:8px 11px;font-size:.82rem;font-weight:650;min-height:40px;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;text-decoration:none}
+.experience-section .primary-btn {display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:.85rem;min-height:44px}
+.experience-os-shortcut {justify-self:start}
+.experience-form {display:grid;gap:10px;min-width:0;margin:0}
+.experience-form label {display:grid;gap:5px;font-size:.8rem;color:#425674;font-weight:600;min-width:0}
+.experience-form input,.experience-form select,.experience-form textarea {font:inherit;border:1px solid #cbd6e6;color:#152747;background:#fff;border-radius:7px;min-width:0;max-width:100%;width:100%;padding:9px;min-height:43px}
+.experience-form textarea {resize:vertical;min-height:65px}
+.experience-form .primary-btn {justify-self:start}
+.experience-tracker {padding:2px 0 0;margin:0;list-style:none;display:grid;gap:0}
+.experience-tracker li {display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;position:relative;min-height:49px;padding:0 0 10px;align-items:start}
+.experience-tracker li:not(:last-child)::after {content:'';position:absolute;top:22px;bottom:0;left:13px;width:2px;background:#dce4ef}
+.experience-tracker li[data-state=done]::after {background:var(--erp-phase)}
+.experience-tracker-dot {z-index:1;border:2px solid var(--erp-phase);background:white;display:grid;place-items:center;border-radius:50%;width:27px;height:27px;color:#152747;font-size:.75rem;font-weight:800}
+.experience-tracker li[data-state=done] .experience-tracker-dot {background:var(--erp-phase)}
+.experience-tracker li[data-state=current] .experience-tracker-dot {background:color-mix(in srgb,var(--erp-phase) 35%,white);box-shadow:0 0 0 3px color-mix(in srgb,var(--erp-phase) 23%,white)}
+.experience-tracker li[data-state=pending] .experience-tracker-dot {border-color:color-mix(in srgb,var(--erp-phase) 40%,#dce4ef)}
+.experience-tracker li>div {display:grid;gap:3px;padding:3px 0}
+.experience-tracker li strong {font-size:.88rem;font-weight:600}
+.experience-tracker li[data-state=current] strong {font-weight:800}
+.experience-tracker li[data-state=pending] strong {color:#6c7a91}
+.experience-history,.experience-tasks {list-style:none;margin:0;padding:0;display:grid;gap:0}
+.experience-history li,.experience-order,.experience-tasks li {padding:10px 0;border-top:1px solid #e4eaf3;min-width:0;display:grid;gap:5px}
+.experience-history li strong,.experience-tasks strong {font-size:.86rem;overflow-wrap:anywhere}
+.experience-tasks li {display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.experience-tasks li>div:first-child {display:grid;gap:4px;min-width:0;flex:1 1 140px}
+.experience-actions,.experience-task-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.experience-order {gap:10px;padding-top:15px}
+.experience-order-status {border-radius:5px;padding:5px 7px;font-size:.72rem;font-weight:700;background:#edf1f5;color:#46556b;max-width:100%}
+.experience-order-status.issued {background:#dcfce7;color:#166534}
+.experience-order-status.waiting {background:#fef3c7;color:#92400e}
+.experience-order-status.cancelled {background:#fee2e2;color:#991b1b}
+.experience-pdf {justify-self:start}
+.experience-section details {font-size:.83rem;color:#425674}
+.experience-section details summary {cursor:pointer;padding:7px 0;font-weight:600}
+.experience-content .experience-error,.experience-section .experience-error {color:#b91c1c}
+.experience-section .experience-success {color:#166534}
+.workspace-record-context .workspace-record-pages.experience-pages {grid-template-columns:repeat(4,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (min-width:760px){.experience-data{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:start}.experience-data .experience-overview{grid-column:1;grid-row:1}.experience-data .experience-section[aria-label="Andamento do veículo"]{grid-column:2;grid-row:1/span 3}.experience-data .experience-section:not([aria-label="Andamento do veículo"]){grid-column:1}}
+@media (max-width:390px){.workspace-record-context .experience-header{gap:7px;padding-inline:8px}.experience-fields{gap:10px}.experience-plate{font-size:.73rem;padding:5px}.experience-heading small{font-size:.65rem}}
+
+/* Refinamento mobile: identidade persistente, anotações e linhas compactas de OS. */
+.workspace-record-context .experience-header{height:auto;min-height:74px;padding-block:7px;flex-shrink:0}
+.experience-header-id{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.experience-heading .experience-header-id small{color:#ffb36f;font-weight:750;font-size:.74rem}
+.experience-header-id .experience-plate{padding:2px 6px;border-color:#7185a7;font-size:.72rem}
+.experience-heading .experience-header-owner{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.experience-comments .erp-sales-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0;max-width:none;min-width:0;align-items:end}
+.experience-comments .experience-comment-author{grid-column:1/-1;max-width:290px}
+.experience-comments .erp-sales-events{margin:0}
+.experience-comments .erp-sales-events li{padding:.55rem 0}
+.experience-order{gap:6px;padding:9px 0}
+.experience-order-meta{display:flex;gap:10px;flex-wrap:wrap;font-size:.78rem;color:#546581}
+.experience-order .experience-pdf{min-height:36px;padding:5px 9px}
+.experience-order .experience-actions{gap:6px}
+@media(max-width:480px){
+ .experience-comments .erp-sales-form{grid-template-columns:minmax(0,1fr)}
+ .experience-comments .erp-sales-form>button{justify-self:end}
+ .experience-heading .experience-header-owner{font-size:.68rem}
+}
+.experience-section.experience-legacy-control{padding:.35rem .8rem;display:block}
+.experience-section.experience-legacy-control[open]{padding:.6rem .8rem}
+.experience-section.experience-legacy-control summary{min-height:38px;display:list-item;line-height:1.5;color:#576a85;font-size:.82rem}
+.experience-section.experience-legacy-control[open] summary{margin-bottom:8px}
+.experience-comments .erp-sales-form label{display:grid;gap:4px;font-size:.78rem;font-weight:600;color:#425674;min-width:0}
+.experience-comments .erp-sales-form :is(input,textarea){width:100%;min-width:0;max-width:100%;border:1px solid #cbd6e6;border-radius:7px;padding:9px;font:inherit;color:#152747;background:#fff;min-height:40px}
+.experience-comments .erp-sales-form textarea{min-height:65px;resize:vertical}
+.experience-comments .erp-sales-form button{border:1px solid #17345f;border-radius:7px;min-height:44px;padding:8px 11px;font-size:.82rem;cursor:pointer}
+.experience-tracker li[data-state=planned-past] .experience-tracker-dot {background:color-mix(in srgb,var(--erp-phase) 25%,white)}
+.experience-tracker li[data-state=planned-past]::after {background:color-mix(in srgb,var(--erp-phase) 60%,#dce4ef)}
+.experience-delivery-form{padding:.55rem 0;border-top:1px solid #e4eaf3}
+.experience-order .experience-actions .primary-btn,.experience-order .experience-actions .experience-secondary{flex:1 1 auto}
+.experience-task-description{white-space:pre-wrap;overflow-wrap:anywhere}

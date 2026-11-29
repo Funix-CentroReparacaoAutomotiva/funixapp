@@ -157,21 +157,30 @@ db.close()
         assert count_orders() == 0
         mark("reagendamento atualiza a mesma Experiência")
 
+        workshop_url = ORIGIN + "/oficina/experiencias/" + experience_id
+        await page.goto(workshop_url + "?aba=dados")
+        await page.get_by_role("button", name="Registrar entrada", exact=True).click()
+        await page.get_by_label("Responsável", exact=True).fill("Recepção QA")
+        await page.get_by_role("button", name="Confirmar", exact=True).click()
+        await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Inspeção de entrada")
+        await page.get_by_role("button", name="OSs", exact=True).click()
+
         def budget_card(number):
-            return production.locator(".production-budget").filter(
-                has=page.get_by_role("button", name=number, exact=True)
-            )
+            return page.locator(".experience-order").filter(has=page.get_by_role("heading", name=number, exact=True))
 
         rejected = budget_card(ids["rejectedNumber"])
-        await rejected.get_by_role("button", name="Rejeitar tecnicamente").click()
-        await rejected.get_by_label("Motivo da rejeição técnica").fill("Escopo sintético inviável")
-        await rejected.get_by_role("button", name="Confirmar rejeição").click()
-        await expect(rejected.get_by_text("Rejeitado", exact=True)).to_be_visible()
+        await rejected.get_by_role("button", name="Reprovar", exact=True).click()
+        await rejected.get_by_label("Supervisor", exact=True).fill("Supervisor QA")
+        await rejected.get_by_label("Motivo da reprovação").fill("Escopo sintético inviável")
+        await rejected.get_by_role("button", name="Confirmar decisão").click()
+        await expect(page.get_by_text("Orçamento reprovado e devolvido a Vendas.")).to_be_visible()
         assert count_orders() == 0
         mark("rejeição técnica exige motivo e não gera OS")
 
         authorized = budget_card(ids["budgetNumber"])
-        authorize = authorized.get_by_role("button", name="Autorizar e gerar OS")
+        await authorized.get_by_role("button", name="Aprovar e gerar OS").click()
+        await authorized.get_by_label("Supervisor", exact=True).fill("Supervisor QA")
+        authorize = authorized.get_by_role("button", name="Confirmar decisão")
         h.accept_dialogs = True
         if label == "mobile390":
             seen = []
@@ -182,21 +191,18 @@ db.close()
                 await route.abort("failed")
             await page.route("**/orcamentos/*/autorizacao-tecnica", lost_response)
             await authorize.click()
-            await expect(production.get_by_role("alert")).to_contain_text("Não foi possível comunicar")
+            await expect(page.get_by_role("alert")).to_contain_text("Não foi possível comunicar")
             await page.unroute("**/orcamentos/*/autorizacao-tecnica", lost_response)
-            assert seen == [{"confirmed": True}]
+            assert seen == [{"confirmed": True, "operator": "Supervisor QA"}]
             assert count_orders() == 1
             await authorize.click()
             mark("reenvio após resposta perdida retorna a OS do primeiro commit")
         else:
             await authorize.click()
-        await expect(authorized.get_by_role("button", name="Consultar OS-000001")).to_be_visible()
-        await expect(authorized.get_by_text("Autorizado", exact=True)).to_be_visible()
+        await expect(page.get_by_role("heading", name="OS-000001", exact=True)).to_be_visible()
+        await expect(page.get_by_text("Vigente", exact=True)).to_be_visible()
         assert count_orders() == 1
-        assert await production.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         await shot("01b-experiencia")
-        await authorized.get_by_role("button", name="Consultar OS-000001").click()
-        await expect(history.get_by_role("link", name="Visualizar OS", exact=True)).to_be_visible()
         await page.goto(original_url)
         await expect(order_row.locator(".budget-action-os")).to_have_class(re.compile("budget-action-issued"))
         mark("autorização técnica emite uma OS vinculada e permite consultá-la")
@@ -219,19 +225,14 @@ db.close()
         mark("escopo imutável coincide com snapshot emitido, exclui serviços desmarcados e dados financeiros")
 
         await history.get_by_role("button", name="Agendar", exact=True).click()
-        in_operation = production.get_by_role("checkbox", name="Em operação", exact=True)
-        await expect(in_operation).not_to_be_checked()
-        async with page.expect_response(lambda r: r.url.endswith("/experiencia/operacao")) as switched_on:
-            await in_operation.click()
-        assert (await switched_on.value).status == 200
-        await expect(in_operation).to_be_checked()
+        await expect(production.get_by_text("Em operação", exact=True)).to_be_visible()
         await page.goto(ORIGIN + "/operacao")
         await expect(page.get_by_role("heading", name="Em operação", exact=True)).to_be_visible()
         operation_link = page.get_by_role("link", name=re.compile("Veículo sintético"))
         await expect(operation_link).to_be_visible()
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         await operation_link.click()
-        await expect(in_operation).to_be_checked()
+        await expect(production.get_by_text("Em operação", exact=True)).to_be_visible()
         await expect(production.get_by_role("button", name="Gerar título do restante")).to_be_visible()
         await page.goto(ORIGIN + "/financeiro?nova=receber&experiencia=" + experience_id)
         await expect(page.get_by_label("Experiência (opcional)")).to_have_value(experience_id)
@@ -296,18 +297,21 @@ db.close()
         await shot("01c-financeiro")
         mark("XP abre recebível preenchido, baixas parciais e estorno persistem, despesa avulsa pode ser quitada")
 
+        await page.goto(workshop_url + "?aba=dados")
+        future = await page.evaluate("new Date(Date.now()+7*86400000).toISOString().slice(0,10)")
+        await page.get_by_label("Data prevista de entrega", exact=True).fill(future)
+        await page.get_by_role("button", name="Salvar previsão").click()
+        await expect(page.locator(".experience-tracker")).to_contain_text("pts")
+        assert (await get("/api/atendimentos/" + ids["at"]))["deliveryDate"] == future
+        assert (await get(base + "/os")) == order
+        await page.get_by_role("button", name="Confirmar conclusão e saída").click()
+        await page.get_by_label("Responsável", exact=True).fill("Supervisor QA")
+        await page.get_by_role("button", name="Confirmar", exact=True).click()
+        await expect(page.get_by_text("Saiu", exact=True).first).to_be_visible()
         await page.goto(ORIGIN + "/operacao")
-        await operation_link.click()
-        await expect(in_operation).to_be_checked()
-        async with page.expect_response(lambda r: r.url.endswith("/experiencia/operacao")) as switched_off:
-            await in_operation.click()
-        assert (await switched_off.value).status == 200
-        await page.goto(ORIGIN + "/operacao")
-        await expect(page.get_by_role("heading", name="Agendados", exact=True)).to_be_visible()
         await expect(page.get_by_role("heading", name="Em operação", exact=True)).to_have_count(0)
-        await expect(operation_link).to_be_visible()
         await page.goto(original_url)
-        mark("operação aparece na lista global, persiste ao reabrir e pode ser desmarcada")
+        mark("nova previsão recalcula as fases; presença e saída são registradas na Oficina")
 
         pdf = await ctx.request.get(ORIGIN + base + "/os/pdf")
         assert pdf.status == 200
@@ -382,31 +386,7 @@ db.close()
         assert not h.external and not h.page_errors, (h.external, h.page_errors)
         mark("layout sem rolagem horizontal nem colisão dos controles; sem erros JS ou tráfego externo")
 
-        # Full revision workflow using the actual scheduling and issuance UI.
-        at_url = "/api/atendimentos/" + ids["at"]
-
-        async def change_delivery_in_schedule(value):
-            current = await get(at_url)
-            await page.goto(ORIGIN + browse)
-            await history.get_by_role("button", name="Agendar", exact=True).click()
-            await production.get_by_role("button", name="Reagendar ou incluir orçamentos").click()
-            date_input = schedule.get_by_label("Entrega combinada (opcional)")
-            await expect(date_input).to_have_value(current.get("deliveryDate") or "")
-            await date_input.fill(value)
-            async with page.expect_response(
-                lambda r: r.request.method == "POST" and r.url.endswith(at_url + "/agendamento")
-            ) as saved:
-                await schedule.get_by_role("button", name="Confirmar agendamento").click()
-            response = await saved.value
-            assert response.status == 200, await response.text()
-            assert (await response.json()).get("deliveryDate") == (value or None)
-            assert (await get(at_url)).get("deliveryDate") == (value or None)
-            await page.goto(ORIGIN + browse)
-            await expect(history.get_by_text("OS: reemissão necessária", exact=True)).to_be_visible()
-            await history.get_by_role("button", name="Consultar OS desatualizada").click()
-            await expect(history.get_by_role("button", name="Emitir nova revisão")).to_be_enabled()
-            await expect(history.get_by_role("link", name="Visualizar emissão anterior (desatualizada)")).to_be_visible()
-
+        # The new planning date is live. The original OS/PDF is immutable and no R02 is emitted.
         def pdf_text(data):
             with fitz.open(stream=data, filetype="pdf") as document:
                 return " ".join(p.get_text() for p in document)
@@ -415,69 +395,13 @@ db.close()
             assert "02/12/2026" in pdf_text(pdf_bytes)
         else:
             assert "02/12/2026" not in pdf_text(pdf_bytes)
-        assert "R01" in pdf_text(pdf_bytes)
-
-        await change_delivery_in_schedule("2026-12-08")
-        await shot("04-reemissao-necessaria")
-        async with page.expect_response(
-            lambda r: r.request.method == "POST" and r.url.endswith(base + "/os/revisoes")
-        ) as r2_result:
-            await history.get_by_role("button", name="Emitir nova revisão").click()
-        r2_response = await r2_result.value
-        assert r2_response.status == 201, await r2_response.text()
-        r2 = await r2_response.json()
-        assert r2["id"] == order["id"] and r2["revision"] == 2
-        assert r2["scope"] == {**order["scope"], "deliveryDate": "2026-12-08"}
-        await expect(history.get_by_role("button", name="Emitir nova revisão")).to_have_count(0)
-        await expect(history.get_by_role("link", name="Visualizar OS", exact=True)).to_have_attribute("href", base + "/os/revisoes/2/pdf")
-        await history.get_by_text("Histórico de emissões da OS", exact=True).click()
-        await expect(history.get_by_role("link", name=re.compile("^R01"))).to_be_visible()
-        await expect(history.get_by_role("link", name=re.compile("^R02"))).to_be_visible()
-        await expect(history.get_by_text("Substituída", exact=False)).to_be_visible()
-        await shot("05-historico-r02")
-        r2_pdf = await ctx.request.get(ORIGIN + base + "/os/revisoes/2/pdf")
-        assert r2_pdf.status == 200
-        r2_bytes = await r2_pdf.body()
-        assert "08/12/2026" in pdf_text(r2_bytes) and "R02" in pdf_text(r2_bytes)
-        assert hashlib.sha256(await (await ctx.request.get(ORIGIN + base + "/os/pdf")).body()).hexdigest() == pdf_sha
-        assert (await get(base + "/os")) == order
-        mark("alterar previsão pela interface exige reemissão; R02 congela nova data e R01 mantém mesmos bytes")
-
-        await change_delivery_in_schedule("")
-        async with page.expect_response(
-            lambda r: r.request.method == "POST" and r.url.endswith(base + "/os/revisoes")
-        ) as r3_result:
-            await history.get_by_role("button", name="Emitir nova revisão").click()
-            rev_dialog = page.get_by_role("dialog", name="Emitir nova revisão da OS")
-            await expect(rev_dialog).to_be_visible()
-            await expect(rev_dialog.get_by_role("button", name="Emitir com data")).to_be_disabled()
-            await rev_dialog.get_by_role("button", name="Emitir sem data").click()
-        r3_response = await r3_result.value
-        assert r3_response.status == 201, await r3_response.text()
-        r3 = await r3_response.json()
-        assert r3["revision"] == 3 and r3["id"] == order["id"]
-        assert r3["scope"] == {**order["scope"], "deliveryDate": None}
-        await expect(history.get_by_role("button", name="Emitir nova revisão")).to_have_count(0)
-        await history.get_by_text("Histórico de emissões da OS", exact=True).click()
-        await expect(history.get_by_role("link", name=re.compile("^R03"))).to_be_visible()
-        await shot("06-historico-r03")
-        r3_pdf = await ctx.request.get(ORIGIN + base + "/os/revisoes/3/pdf")
-        assert r3_pdf.status == 200
-        r3_bytes = await r3_pdf.body()
-        assert "R03" in pdf_text(r3_bytes)
-        assert "08/12/2026" not in pdf_text(r3_bytes) and "02/12/2026" not in pdf_text(r3_bytes)
-        assert (await (await ctx.request.get(ORIGIN + base + "/os/revisoes/2/pdf")).body()) == r2_bytes
-        assert (await (await ctx.request.get(ORIGIN + base + "/os/pdf")).body()) == pdf_bytes
-        assert [item.get("revision", 1) for item in await get(base + "/os/revisoes")] == [3, 2, 1]
-        assert hashlib.sha256(await (await ctx.request.get(ORIGIN + base + "/pdf")).body()).hexdigest() == ids["originalPdfSha"]
+        assert "R01" not in pdf_text(pdf_bytes)
         assert count_orders() == 1
-        if label == "desktop":
-            (ARTIFACTS / "os-sintetica-r02.pdf").write_bytes(r2_bytes)
-            (ARTIFACTS / "os-sintetica-r03.pdf").write_bytes(r3_bytes)
-        await page.goto(ORIGIN + browse)
-        await expect(history.get_by_role("link", name="Visualizar OS-000001")).to_have_attribute("href", base + "/os/revisoes/3/pdf")
+        assert len(await get(base + "/os/revisoes")) == 1
+        assert (await (await ctx.request.get(ORIGIN + base + "/os/pdf")).body()) == pdf_bytes
+        await expect(history.get_by_role("button", name="Emitir nova revisão")).to_have_count(0)
         assert not h.external and not h.page_errors, (h.external, h.page_errors)
-        mark("limpar previsão permite R03 sem data; histórico R01/R02 preservado, uma única OS e orçamento intacto")
+        mark("replanejamento não cria revisão da OS; PDF e OR preservados")
 
         # Cancel after all immutable-document checks; do not depend on external jsreport.
         async with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(base + "/cancelamento")) as cancelled_response:
