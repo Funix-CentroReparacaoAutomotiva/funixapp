@@ -20,6 +20,7 @@ import {identifyForProduction,scheduleInput} from './server/tests/fixtures/produ
 import {BudgetRepository} from './server/tests/fixtures/budget-renderer.ts'
 import {ComponentRepository} from './server/components.ts'
 import {ProductionRepository} from './server/production.ts'
+import {CustomerRepository} from './server/customers.ts'
 const db=openDatabase(process.env.FUNIX_DATABASE_PATH)
 const f=commercialFixture(db)
 new ComponentRepository(db).save(f.at.id,{pieceId:f.item.id,name:'Farol sintético QA',quantity:'1',manualPrice:'20',notes:''})
@@ -29,6 +30,14 @@ const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
 const version=await budgets.emit(f.at.id,{...input,previewToken:budgets.preview(f.at.id,input).token,idempotencyKey:randomUUID()})
 production.schedule(f.at.id,scheduleInput(db,f.at.id,[version.id]))
 db.prepare("INSERT INTO erp_sales_context VALUES(?,?,?,?,?,1)").run(f.at.id,"Vendedor QA",null,"","")
+// Separate synthetic records for explicit edit/relink without operational side effects.
+const registry=new CustomerRepository(db)
+const v1=registry.save({kind:'vehicle',text:'Fiat Uno',brand:'Fiat',model:'Uno',plate:'QAZ1A01',fabricationYear:'2020',modelYear:'2021'})
+const v2=registry.save({kind:'vehicle',text:'Ford Ka',brand:'Ford',model:'Ka',plate:'QAZ1A02'})
+const ea=registry.save({kind:'entity',text:'Entidade QA Modal Alfa',contacts:[{text:'+5531999999901'}]})
+const eb=registry.save({kind:'entity',text:'Entidade QA Modal Beta',contacts:[{text:'+5531999999902'}]})
+const make=(v,e,key)=>f.atendimentos.create({references:{person:[{id:e.id,text:e.text,participantKey:key}],contact:registry.contacts(e.id).map(c=>({id:c.id,text:c.text,entityId:e.id,participantKey:key})),vehicle:[{id:v.id,text:v.text}],payer:[]}})
+make(v1,ea,'qa-a');make(v1,eb,'qa-shared-v');make(v2,ea,'qa-shared-e')
 db.close()
 """], "seed-acquisition")
         assert await asyncio.to_thread(seed.wait, 12) == 0
@@ -69,6 +78,106 @@ db.close()
                     folder=Path(os.environ["FUNIX_ERP_ACQUISITION_EVIDENCE"])
                     folder.mkdir(parents=True,exist_ok=True)
                     await page.screenshot(path=str(folder/f"componentes-{width}.png"))
+            # The sales overview is collapsible and all six phases stay on one row.
+            await page.goto(ORIGIN+"/vendas/acompanhamento")
+            indicators=page.locator(".erp-tracking-indicators")
+            flow=page.get_by_label("Fluxo de acompanhamento",exact=True)
+            await expect(indicators).to_be_visible()
+            await expect(flow.locator(".erp-tracking-phase")).to_have_count(6)
+            expected_phases=["Agendado","Inspeção","Produção","Acabamento","Finalizado","Fechamento"]
+            for width in (320,390,1366):
+                await page.set_viewport_size({"width":width,"height":844})
+                phases=flow.locator(".erp-tracking-phase")
+                boxes=[await phases.nth(i).bounding_box() for i in range(6)]
+                assert all(box and box["x"]>=0 and box["x"]+box["width"]<=width+1 for box in boxes), boxes
+                assert max(box["y"] for box in boxes)-min(box["y"] for box in boxes)<=2, boxes
+                assert [await phases.nth(i).get_attribute("title") for i in range(6)]==expected_phases
+                assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth + 1")
+                await indicators.locator("summary").click()
+                await expect(indicators.locator("dl")).not_to_be_visible()
+                await expect(flow).to_be_visible()
+                await indicators.locator("summary").click()
+                await expect(indicators.locator("dl")).to_be_visible()
+                if width<761:
+                    await phases.first.click()
+                    await expect(page.locator(".erp-sales-mobile-list-header")).to_contain_text("Agendado")
+                    await page.get_by_role("button",name="Ver todos",exact=True).click()
+                if os.environ.get("FUNIX_ERP_ACQUISITION_EVIDENCE"):
+                    await page.screenshot(path=str(folder/f"acompanhamento-{width}.png"))
+            await page.set_viewport_size({"width":390,"height":844})
+            # Real registry + Atendimento transport, only synthetic data.
+            search=await context.request.get(ORIGIN+"/api/atendimentos?q=QAZ1A01")
+            assert search.ok
+            records=(await search.json())["items"]
+            at=next(r["id"] for r in records if r["name"]=="Entidade QA Modal Alfa")
+            linked=next(r["id"] for r in records if r["name"]=="Entidade QA Modal Beta")
+            async def record(id):
+                response=await context.request.get(ORIGIN+"/api/erp/sales/records/"+id+"/summary")
+                assert response.ok
+                return (await response.json())["record"]
+            original=await record(at)
+            await page.goto(ORIGIN+"/atendimentos/"+at+"?aba=resumo")
+            form=page.get_by_role("form",name="Editar Atendimento")
+            vehicle=form.get_by_role("region",name="Veículo",exact=True)
+            people=form.get_by_role("region",name="Pessoas",exact=True)
+            await expect(vehicle.get_by_text("QAZ1A01",exact=True)).to_be_visible()
+            await expect(vehicle.get_by_role("textbox",name="Placa",exact=True)).to_have_count(0)
+            await expect(people.get_by_role("textbox")).to_have_count(0)
+            async def vehicle_modal(action):
+                await vehicle.get_by_role("button",name="Editar veículo",exact=True).click()
+                await page.get_by_role("button",name=action,exact=True).click()
+                return page.get_by_role("dialog",name="Editar veículo" if action=="Editar este veículo" else "Trocar veículo",exact=True)
+            modal=await vehicle_modal("Editar este veículo")
+            await expect(modal.get_by_role("textbox",name="Placa",exact=True)).to_have_value("QAZ1A01")
+            await modal.get_by_role("textbox",name="Placa",exact=True).fill("QAZ1A03")
+            await page.wait_for_timeout(1000)
+            assert (await record(at))["revision"]==original["revision"]
+            await modal.get_by_role("button",name="Cancelar",exact=True).click()
+            await expect(vehicle.get_by_text("QAZ1A01",exact=True)).to_be_visible()
+            modal=await vehicle_modal("Editar este veículo")
+            await modal.get_by_role("textbox",name="Placa",exact=True).fill("QAZ1A03")
+            await modal.get_by_role("button",name="Salvar veículo",exact=True).click()
+            await expect(modal).to_have_count(0,timeout=12000)
+            assert (await record(linked))["plate"]=="QAZ1A03"
+            assert (await record(at))["references"]["vehicle"][0]["id"]==original["references"]["vehicle"][0]["id"]
+            modal=await vehicle_modal("Trocar de veículo")
+            await expect(modal.get_by_role("textbox",name="Placa",exact=True)).to_have_value("")
+            await modal.get_by_role("textbox",name="Placa",exact=True).fill("QAZ1A02")
+            await modal.get_by_role("button",name=re.compile("QAZ1A02")).click()
+            await modal.get_by_role("button",name="Confirmar troca de veículo",exact=True).click()
+            await expect(modal).to_have_count(0,timeout=12000)
+            await expect(vehicle.get_by_text("QAZ1A02",exact=True)).to_be_visible()
+            assert (await record(linked))["plate"]=="QAZ1A03"
+            assert (await record(at))["references"]["vehicle"][0]["id"]!=original["references"]["vehicle"][0]["id"]
+            async def entity_modal(action):
+                await people.get_by_role("button",name="Editar cadastro selecionado",exact=True).click()
+                await page.get_by_role("button",name=action,exact=True).click()
+                return page.get_by_role("dialog",name="Editar cadastro selecionado" if action=="Editar esta entidade" else "Trocar entidade",exact=True)
+            modal=await entity_modal("Editar esta entidade")
+            name=modal.get_by_role("textbox",name="Nome da Entidade",exact=True)
+            await expect(name).to_have_value("Entidade QA Modal Alfa")
+            await name.fill("Entidade QA Modal Alfa revisada")
+            await modal.get_by_role("button",name="Fechar cadastro",exact=True).click()
+            assert (await record(at))["name"]=="Entidade QA Modal Alfa"
+            modal=await entity_modal("Editar esta entidade")
+            await modal.get_by_role("textbox",name="Nome da Entidade",exact=True).fill("Entidade QA Modal Alfa revisada")
+            await modal.get_by_role("button",name="Salvar pessoa e telefones",exact=True).click()
+            await expect(form).to_have_attribute("data-save-state","saved",timeout=12000)
+            await expect(people.get_by_text("Entidade QA Modal Alfa revisada",exact=True)).to_be_visible()
+            assert (await record(at))["references"]["person"][0]["id"]==original["references"]["person"][0]["id"]
+            modal=await entity_modal("Trocar de entidade")
+            await expect(modal.get_by_role("textbox",name="Pessoa de referência",exact=True)).to_have_value("")
+            await modal.get_by_role("textbox",name="Pessoa de referência",exact=True).fill("Entidade QA Modal Beta")
+            await modal.get_by_role("button",name="Entidade QA Modal Beta",exact=True).click()
+            await modal.get_by_role("button",name="Confirmar troca de entidade",exact=True).click()
+            await expect(modal).to_have_count(0,timeout=12000)
+            assert (await record(at))["references"]["person"][0]["id"]==(await record(linked))["references"]["person"][0]["id"]
+            assert (await record(at))["phone"]=="+5531999999902"
+            assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth + 1")
+            if os.environ.get("FUNIX_ERP_ACQUISITION_EVIDENCE"):
+                await page.screenshot(path=str(folder/"cards-identidade-390.png"))
+            await page.goto(ORIGIN+"/estoque/componentes")
+            await expect(row).to_contain_text("Armazenado")
             await row.get_by_role("button",name="Registrar saída").click()
             await expect(row).to_contain_text("Saiu")
             await expect(row).to_contain_text("Recebido")

@@ -280,6 +280,16 @@ export class AtendimentoRepository {
     const previous=customers.available()?customers.references(id):undefined
     const previousContacts=previous?.contact??[]
     const refs=this.manualReferences(customers,fields,references,manual,previous)
+    if(manual&&references!==undefined&&refs&&previous&&this.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='production_experiences'").get()){
+      const experience=this.db.prepare("SELECT vehicle_json,customer_json FROM production_experiences WHERE atendimento_id=?").get(id)
+      if(experience){
+        const beforeVehicle=previous.vehicle[0],afterVehicle=refs.vehicle[0]
+        const capturedCustomer=JSON.parse(String(experience.customer_json)) as {id?:string|null}
+        const vehicleChanged=!!beforeVehicle?.id&&afterVehicle?.id!==beforeVehicle.id
+        const customerRemoved=!!capturedCustomer.id&&previous.person.some(p=>p.id===capturedCustomer.id)&&!refs.person.some(p=>p.id===capturedCustomer.id)
+        if(vehicleChanged||customerRemoved)throw new ServiceError(409,'EXPERIENCE_IDENTITY_LOCKED','A Experiência já possui veículo e cliente registrados. Corrija o cadastro existente ou trate a troca em uma nova ficha sem alterar a Experiência.')
+      }
+    }
     if(refs)Object.assign(fields,references===undefined?this.identityFields(customers,refs):customers.primaryFields(refs,old))
     const record: Atendimento = { ...old, ...fields, revision: revision + 1, updatedAt: new Date().toISOString() }
     record.phoneNormalized = normalizeCustomerPhone(record.phone)

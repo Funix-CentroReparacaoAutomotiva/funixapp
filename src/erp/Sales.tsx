@@ -313,8 +313,9 @@ function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}:{card:
   </section>
 }
 const budgetLabels={negotiating:'Negociando',consented:'Consentido',authorized:'Autorizado',rejected:'Rejeitado',executed:'OS emitida',cancelled:'Cancelado'}
+const compactTrackingLabels:Record<string,string>={Agendado:'Agend.',Inspeção:'Insp.',Produção:'Prod.',Acabamento:'Acab.',Finalizado:'Final.',Fechamento:'Fech.'}
 function Tracking({openRecord,term}:{openRecord:(id:string)=>void;term:string}) {
-  const [query,setQuery]=useState(''),[selected,setSelected]=useState('')
+  const [query,setQuery]=useState(''),[selected,setSelected]=useState(''),[summaryOpen,setSummaryOpen]=useState(true)
   const update=useAutoRefresh()
   const read=useRead<{cards:TrackingCard[];owners:string[];summary:{approvedValue:string|null;outstanding:string|null;overdue:number}}>(endpoint+'/tracking?'+filteredSearch(query,term),update)
   const cards=read.data?.cards??[]
@@ -334,16 +335,19 @@ function Tracking({openRecord,term}:{openRecord:(id:string)=>void;term:string}) 
       <button className="erp-sales-filter-button"><WorkspaceIcon name="filter"/>Filtrar</button>
     </form><ReadStatus read={read}/>
     {read.data&&<>
-      <dl className="erp-sales-info erp-sales-tracking-summary">
-        <div><dt>Veículos</dt><dd>{cards.length}</dd></div>
-        <div><dt>Aprovado</dt><dd>{money(read.data.summary?.approvedValue)}</dd></div>
-        <div><dt>Retornos vencidos</dt><dd className={read.data.summary?.overdue?"erp-sales-alert":undefined}>{read.data.summary?.overdue??0}</dd></div>
-        <div><dt>A receber</dt><dd>{money(read.data.summary?.outstanding)}</dd></div>
-      </dl>
+      <details className="erp-tracking-indicators" open={summaryOpen} onToggle={event=>setSummaryOpen(event.currentTarget.open)}>
+        <summary><span>Indicadores</span>{!summaryOpen&&<small>{cards.length} {cards.length===1?'veículo':'veículos'}</small>}<span className="erp-tracking-chevron" aria-hidden="true"/></summary>
+        <dl className="erp-sales-info erp-sales-tracking-summary">
+          <div><dt>Veículos</dt><dd>{cards.length}</dd></div>
+          <div><dt>Aprovado</dt><dd>{money(read.data.summary?.approvedValue)}</dd></div>
+          <div className={read.data.summary?.overdue?'tracking-overdue':undefined}><dt>Retornos vencidos</dt><dd className={read.data.summary?.overdue?"erp-sales-alert":undefined}>{read.data.summary?.overdue??0}</dd></div>
+          <div><dt>A receber</dt><dd>{money(read.data.summary?.outstanding)}</dd></div>
+        </dl>
+      </details>
       <div className="erp-tracking-flow" aria-label="Fluxo de acompanhamento">{phases.map(([phase,tone])=>{
         const lane=cards.filter(card=>card.commercialPhase===phase)
         return <section key={phase} className={'erp-sales-lane erp-phase-'+tone}>
-          <button type="button" className="erp-tracking-phase" aria-pressed={selected===phase} onClick={()=>setSelected(selected===phase?'':phase)}><h2>{phase}</h2><strong>{lane.length}</strong></button>
+          <button type="button" className="erp-tracking-phase" aria-label={phase+' · '+lane.length+' '+(lane.length===1?'veículo':'veículos')} title={phase} aria-pressed={selected===phase} onClick={()=>setSelected(selected===phase?'':phase)}><span className="erp-tracking-phase-name"><span className="tracking-full-label">{phase}</span><span className="tracking-compact-label" aria-hidden="true">{compactTrackingLabels[phase]??phase}</span></span><strong>{lane.length}</strong></button>
           <div className="erp-tracking-desktop-cards">{lane.map(preview)}</div>
         </section>
       })}</div>

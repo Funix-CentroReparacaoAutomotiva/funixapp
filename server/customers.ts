@@ -44,7 +44,7 @@ export class CustomerRepository {
     return this.db.prepare("SELECT id FROM customer_records WHERE kind=? AND json_extract(data,'$.canonicalContactId') IS NULL AND data LIKE ? ESCAPE '\\' ORDER BY id LIMIT 20").all(kind,'%'+q.replace(/[\\%_]/g,'\\$&')+'%').map(r=>this.record(String(r.id)))
   }
   validateReference(raw:unknown,kind:ReferenceKind):CustomerReference {
-    const r=inputObject(raw,['id','text','brand','model','plate','fabricationYear','modelYear','entityId','participantKey','payerType','email','vehicleRevision','editVehicle'])
+    const r=inputObject(raw,['id','text','brand','model','plate','fabricationYear','modelYear','entityId','participantKey','payerType','email','vehicleRevision','editVehicle','replaceVehicle','replaceEntity'])
     if(r.id!==null&&(typeof r.id!=='string'||r.id.length>100))invalid()
     if(typeof r.text!=='string'||r.text.length>250)invalid()
     const result:CustomerReference={id:r.id as string|null,text:String(r.text).trim()}
@@ -65,6 +65,8 @@ export class CustomerRepository {
       if(kind!=='vehicle'||r.editVehicle!==true||result.vehicleRevision===undefined)return invalid()
       result.editVehicle=true
     }
+    if(r.replaceVehicle!==undefined){if(kind!=='vehicle'||r.replaceVehicle!==true||r.editVehicle)return invalid();result.replaceVehicle=true}
+    if(r.replaceEntity!==undefined){if(kind!=='person'||r.replaceEntity!==true)return invalid();result.replaceEntity=true}
     if(kind==='vehicle'){
       for(const key of ['brand','model'] as const){
         const value=r[key]
@@ -98,6 +100,14 @@ export class CustomerRepository {
     const [draft,...historical]=refs.vehicle
     if(!draft)return refs
     const plate=normalizedVehiclePlate(draft.plate??'')
+    if(draft.replaceVehicle){
+      const prior=previous?.vehicle[0]
+      if(!prior||(!prior.id&&!prior.plate))return invalid()
+      if(draft.id&&draft.id===prior.id||plate&&plate===normalizedVehiclePlate(prior.plate??''))
+        throw new ServiceError(409,'SAME_VEHICLE','Para corrigir o veículo atual, utilize Editar.')
+      if(!draft.id&&validPlate(plate)&&this.vehiclesByPlate(plate).length)
+        throw new ServiceError(409,'VEHICLE_PLATE_CONFLICT','Selecione explicitamente o veículo já cadastrado.')
+    }
     if(draft.id){
       if(!draft.editVehicle)return refs
       if(draft.id!==previous?.vehicle[0]?.id)return invalid()
@@ -225,6 +235,11 @@ export class CustomerRepository {
       // Resolve each group separately; the legacy resolver can only see this owner.
       const resolved=this.resolveLegacyContactReferences({person:[selected],contact:own,vehicle:[],payer:[]})
       const owner=resolved.person[0]??selected
+      if(person.replaceEntity){
+        const old=previous?.person.find(p=>(p.participantKey??(p.id?'entity:'+p.id:''))===key)
+        if(!old?.id||!owner.id||owner.id===old.id||previous?.person.some(p=>p.id===owner.id))
+          throw new ServiceError(409,'SAME_ENTITY','Selecione uma entidade diferente, ainda não vinculada à ficha.')
+      }
       const already=owner.id?people.find(p=>p.id===owner.id):undefined
       const effectiveKey=already?.participantKey??key
       if(!already)people.push({...owner,participantKey:key})
@@ -302,7 +317,8 @@ export class CustomerRepository {
     this.db.prepare('DELETE FROM atendimento_references WHERE atendimento_id=?').run(at)
     for(const kind of kinds)refs[kind].forEach((r,i)=>{
       const prior=kind==='contact'?previous.find(item=>r.id?item.id===r.id:!item.id&&item.text===r.text&&item.participantKey===r.participantKey):undefined
-      const data=r.email===undefined&&prior?.email?{...r,email:prior.email}:r
+      const data={...(r.email===undefined&&prior?.email?{...r,email:prior.email}:r)}
+      delete data.replaceVehicle;delete data.replaceEntity
       this.db.prepare('INSERT INTO atendimento_references VALUES(?,?,?,?,?)').run(at,kind,i,r.id,JSON.stringify(data))
       // Selecting a known channel Contact is explicit; a textual phone match never reaches here.
       const cid=kind==='contact'&&r.id?this.record(r.id).conversationId:null

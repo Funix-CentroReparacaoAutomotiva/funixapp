@@ -182,6 +182,7 @@ try{
    assert.ok(numberBefore)
    assert.equal(await personBlock.getByText('31999990000').count()>0,true,'telefone principal não deve ficar oculto')
    await personBlock.getByRole('button',{name:'Editar cadastro selecionado'}).first().click()
+   await page.getByRole('button',{name:'Editar esta entidade',exact:true}).click()
    const personDialog=page.getByRole('dialog',{name:'Editar cadastro selecionado'})
    await personDialog.waitFor()
    assert.equal(await personDialog.getByRole('textbox',{name:'Telefone da Entidade 1'}).inputValue(),'31999990000')
