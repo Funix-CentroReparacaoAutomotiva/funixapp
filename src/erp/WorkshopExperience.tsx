@@ -61,7 +61,7 @@ function PhaseTracker({vehicle,phases,events,plan}:VehicleDetails){
 function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleDetails;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
   const {vehicle,phases,events,identity,plan}=details
   const [notesVersion,setNotesVersion]=useState(0)
-  const [action,setAction]=useState<'entry'|'departure'|''>(''),[pending,setPending]=useState(false),[error,setError]=useState('')
+  const [action,setAction]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState('')
   const [date,setDate]=useState<string|null>(null),[expectedDate,setExpectedDate]=useState<string|null>(null)
   const key=useRef(crypto.randomUUID()),locked=useRef(false)
   async function run(work:()=>Promise<unknown>,after:()=>void){
@@ -74,7 +74,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleD
   function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();if(!action)return
     const data=new FormData(event.currentTarget)
-    void run(()=>workshopApi('/movement',{experienceId:vehicle.experienceId,revision:vehicle.revision,requestId:key.current,action,operator:data.get('operator'),note:action==='departure'?'Saída e conclusão confirmadas pelo responsável':undefined}),()=>{setAction('');key.current=crypto.randomUUID()})
+    void run(()=>workshopApi('/movement',{experienceId:vehicle.experienceId,revision:vehicle.revision,requestId:key.current,action:'phase',phase:'finished',operator:data.get('operator'),note:'Serviço concluído após conferência da Oficina.'}),()=>{setAction(false);key.current=crypto.randomUUID()})
   }
   const current=phases.find(item=>item.id===vehicle.phase)
   return <div className="experience-data">
@@ -99,12 +99,16 @@ function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleD
         {date!==null&&<div className="experience-actions"><button className="primary-btn" disabled={pending||!date}>Salvar previsão</button><button type="button" className="experience-secondary" onClick={()=>setDate(null)}>Cancelar</button></div>}
       </form>}
       {vehicle.requiresClassification&&<p className="experience-warning" role="status">Cadastro ou vínculo de OS pendente.</p>}
-      {vehicle.phase==='scheduled'&&vehicle.plate&&!action&&<button className="primary-btn" onClick={()=>setAction('entry')}>Registrar entrada</button>}
-      {vehicle.present&&!vehicle.blocked&&(vehicle.phase==='finished'||!['authorization','consolidation','entry'].includes(plan.reason??''))&&!action&&<button className="experience-secondary" onClick={()=>setAction('departure')}>Confirmar conclusão e saída</button>}
+      {(vehicle.phase==='scheduled'||vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected)&&
+        <a className="experience-secondary" href={'/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)+'?comercial=1&aba=resumo'}>
+          {vehicle.phase==='scheduled'?'Registrar entrada em Vendas':'Registrar entrega em Vendas'}
+        </a>}
+      {vehicle.present&&!vehicle.blocked&&(vehicle.phase!=='finished'||vehicle.phaseProjected)&&!['authorization','consolidation','entry'].includes(plan.reason??'')&&!action&&
+        <button className="experience-secondary" type="button" onClick={()=>setAction(true)}>Marcar serviço concluído</button>}
       {action&&<form className="experience-form" onSubmit={submit} onChange={()=>{key.current=crypto.randomUUID()}}>
-        <strong>{action==='entry'?'Confirmar presença na Oficina':'Confirmar serviço concluído e saída física'}</strong>
+        <strong>Confirmar conclusão do serviço na Oficina</strong>
         <label>Responsável<input name="operator" maxLength={120} required defaultValue={identity.supervisor} disabled={pending}/></label>
-        <div className="experience-actions"><button className="primary-btn" disabled={pending}>{pending?'Salvando…':'Confirmar'}</button><button className="experience-secondary" type="button" onClick={()=>setAction('')} disabled={pending}>Cancelar</button></div>
+        <div className="experience-actions"><button className="primary-btn" disabled={pending}>{pending?'Salvando…':'Confirmar'}</button><button className="experience-secondary" type="button" onClick={()=>setAction(false)} disabled={pending}>Cancelar</button></div>
       </form>}
       {error&&<p role="alert" className="experience-error">{error}</p>}
     </section>

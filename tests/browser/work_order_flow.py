@@ -160,9 +160,20 @@ db.close()
 
         workshop_url = ORIGIN + "/oficina/experiencias/" + experience_id
         await page.goto(workshop_url + "?aba=dados")
-        await page.get_by_role("button", name="Registrar entrada", exact=True).click()
-        await page.get_by_label("Responsável", exact=True).fill("Recepção QA")
-        await page.get_by_role("button", name="Confirmar", exact=True).click()
+        await expect(page.get_by_role("button", name="Registrar entrada", exact=True)).to_have_count(0)
+        await page.get_by_role("link", name="Registrar entrada em Vendas").click()
+        reception = page.get_by_role("region", name="Recepção e entrega")
+        await reception.get_by_role("button", name="Registrar entrada").click()
+        await reception.get_by_label("Responsável do Comercial").fill("Recepção QA")
+        await expect(reception.get_by_label("Data prevista de entrega (opcional)", exact=True)).to_have_value(
+            "" if label == "mobile390" else "2026-12-02"
+        )
+        await reception.get_by_role("button", name="Confirmar entrada").click()
+        await expect(reception.get_by_text("Entrada registrada em")).to_be_visible()
+        if label == "mobile390":
+            await expect(reception.get_by_text("Previsão de entrega pendente.")).to_be_visible()
+        await expect(reception.get_by_role("button", name="Registrar entrega")).to_have_count(0)
+        await page.goto(workshop_url + "?aba=dados")
         await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Inspeção de entrada")
         await page.get_by_role("button", name="OSs", exact=True).click()
 
@@ -305,14 +316,24 @@ db.close()
         await expect(page.locator(".experience-tracker")).to_contain_text("pts")
         assert (await get("/api/atendimentos/" + ids["at"]))["deliveryDate"] == future
         assert (await get(base + "/os")) == order
-        await page.get_by_role("button", name="Confirmar conclusão e saída").click()
+        await page.get_by_role("button", name="Marcar serviço concluído").click()
         await page.get_by_label("Responsável", exact=True).fill("Supervisor QA")
         await page.get_by_role("button", name="Confirmar", exact=True).click()
+        await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Finalizado")
+        await expect(page.get_by_text("Na oficina", exact=True)).to_be_visible()
+        await page.get_by_role("link", name="Registrar entrega em Vendas").click()
+        reception = page.get_by_role("region", name="Recepção e entrega")
+        await expect(reception.get_by_text("Pronto para entrega", exact=True)).to_be_visible()
+        await reception.get_by_role("button", name="Registrar entrega").click()
+        await reception.get_by_label("Responsável do Comercial").fill("Entrega QA")
+        await reception.get_by_role("button", name="Confirmar entrega").click()
+        await expect(reception.get_by_text("Entregue ao cliente em")).to_be_visible()
+        await page.goto(workshop_url + "?aba=dados")
         await expect(page.get_by_text("Saiu", exact=True).first).to_be_visible()
         await page.goto(ORIGIN + "/operacao")
         await expect(page.get_by_role("heading", name="Em operação", exact=True)).to_have_count(0)
         await page.goto(original_url)
-        mark("nova previsão recalcula as fases; presença e saída são registradas na Oficina")
+        mark("Comercial registra presença e entrega, Oficina registra conclusão; previsão recalcula as fases")
 
         pdf = await ctx.request.get(ORIGIN + base + "/os/pdf")
         assert pdf.status == 200

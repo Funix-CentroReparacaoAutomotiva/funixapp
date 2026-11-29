@@ -3,7 +3,6 @@ import { workshopPhases } from '../../shared/erp.ts'
 import {validDeliveryDate} from '../../shared/delivery-date.ts'
 import {writeDeliveryDate} from '../delivery-date.ts'
 import {requestCommercialReview} from './technical-request.ts'
-import {currentOrder} from './current-order.ts'
 import {deliveryPlan} from './delivery-plan.ts'
 import { inputObject, transaction } from '../scenarios.ts'
 import type { ErpRequest } from './contracts.ts'
@@ -48,7 +47,7 @@ export function migrateWorkshop(db: DatabaseSync) {
 }
 
 function movement({ db, body, now }: ErpRequest) {
-  const data = inputObject(body, ['experienceId','requestId','revision','action','phase','note','operator'])
+  const data = inputObject(body, ['experienceId','requestId','revision','action','phase','note','operator','deliveryDate','expectedDeliveryDate'])
   const {experienceId, requestId, revision, action, phase} = data
   const note = typeof data.note === 'string' ? data.note.trim() : ''
   const operator = typeof data.operator === 'string' ? data.operator.trim() : ''
@@ -56,7 +55,15 @@ function movement({ db, body, now }: ErpRequest) {
       !/^[a-z0-9-]{8,100}$/i.test(requestId) || typeof revision !== 'number' ||
       !Number.isSafeInteger(revision) || revision < 0 || note.length > 1000 ||
       !operator || operator.length > 120) throw workshopError('Informe uma movimentação válida e o responsável.')
-  const payload = JSON.stringify([experienceId, revision, action, phase, note, operator])
+  const {deliveryDate,expectedDeliveryDate}=data
+  const setsDeliveryDate=deliveryDate!==undefined
+  if(setsDeliveryDate&&(action!=='entry'||!validDeliveryDate(deliveryDate)||
+    !(expectedDeliveryDate===null||validDeliveryDate(expectedDeliveryDate))))
+    throw workshopError('Informe uma previsão de entrega válida para a entrada.')
+  if(!setsDeliveryDate&&expectedDeliveryDate!==undefined)
+    throw workshopError('Informe a nova previsão de entrega.')
+  const payload = JSON.stringify([experienceId, revision, action, phase, note, operator,
+    ...(setsDeliveryDate?[deliveryDate,expectedDeliveryDate]:[])])
   return transaction(db, () => {
     const previousRequest = db.prepare('SELECT request_json FROM erp_workshop_events WHERE id=?').get(requestId)
     const current = listWorkshopVehicles(db,now()).find(vehicle => vehicle.experienceId === experienceId)
@@ -65,18 +72,27 @@ function movement({ db, body, now }: ErpRequest) {
       if (previousRequest.request_json !== payload) throw workshopError('O identificador já foi usado em outra operação.', 409)
       return current
     }
-    if (current.revision !== revision) throw workshopError('O veículo foi atualizado. Consulte o Pátio e tente novamente.', 409)
+    if (current.revision !== revision) throw workshopError('O veículo foi atualizado. Confira os dados antes de tentar novamente.', 409)
     const timestamp = new Date(now()).toISOString()
     let {phase: nextPhase, blocked, enteredAt, departedAt, commercialClosedAt} = current
     // Never persist the projected phase as an actual phase on unrelated events.
     const actual=db.prepare('SELECT phase FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(experienceId)
     if(current.phaseProjected&&actual)nextPhase=actual.phase as typeof nextPhase
     switch (action) {
-      case 'entry':
+      case 'entry': {
         if (nextPhase !== 'scheduled' || enteredAt || !current.plate) throw workshopError('Confira o agendamento e a placa antes de confirmar a entrada.')
+        if(typeof deliveryDate==='string'){
+          if(expectedDeliveryDate!==current.deliveryDate)
+            throw workshopError('A previsão foi alterada. Confira a nova data antes de registrar a entrada.',409)
+          if(deliveryDate!==current.deliveryDate&&deliveryDate<workshopDay(now()))
+            throw workshopError('A nova previsão de entrega não pode ser anterior a hoje.')
+          writeDeliveryDate(db,current.atendimentoId,current.deliveryDate,deliveryDate,
+            'Previsão informada pelo Comercial na entrada do veículo',timestamp,true)
+        }
         nextPhase = 'entry-inspection'
         enteredAt = timestamp
         break
+      }
       case 'phase': {
         if (!current.present || blocked || !isWorkshopPhase(phase) || phase === 'scheduled' || phase === 'departed')
           throw workshopError('A mudança exige presença confirmada, uma fase válida e a liberação de impedimentos.')
@@ -96,8 +112,8 @@ function movement({ db, body, now }: ErpRequest) {
         if (!current.present || note.length < 5) throw workshopError('Registre o problema de qualidade em um veículo presente.')
         break
       case 'departure':
-        if (!current.present || (nextPhase !== 'finished' && !currentOrder(db,experienceId).order) || blocked)
-          throw workshopError('A saída exige veículo presente, finalizado e sem impedimento.')
+        if (!current.present || nextPhase !== 'finished' || blocked)
+          throw workshopError('A entrega exige veículo presente, serviço concluído pela Oficina e ausência de impedimentos.')
         nextPhase = 'departed'
         departedAt = timestamp
         break
@@ -207,7 +223,7 @@ export function handleWorkshop(request: ErpRequest): unknown {
       if(!vehicle.present||vehicle.departedAt)throw workshopError('A previsão operacional é definida após a entrada do veículo.')
       if(expectedDate!==vehicle.deliveryDate)throw workshopError('A previsão foi alterada. Confira a nova data.',409)
       if(deliveryDate<workshopDay(now()))throw workshopError('A nova previsão de entrega não pode ser anterior a hoje.')
-      writeDeliveryDate(db,vehicle.atendimentoId,vehicle.deliveryDate,deliveryDate,'Previsão de entrega definida pela Oficina',new Date(now()).toISOString(),true)
+      writeDeliveryDate(db,vehicle.atendimentoId,vehicle.deliveryDate,deliveryDate,'Previsão de entrega atualizada na Experiência',new Date(now()).toISOString(),true)
       return {deliveryDate}
     })
   }

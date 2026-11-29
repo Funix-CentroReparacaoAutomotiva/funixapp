@@ -255,3 +255,40 @@ test('edição direta altera o veículo compartilhado e preserva o vínculo, com
     assert.equal(repo.get(first.id,true).plate,'QAT1A03')
   }finally{db.close()}
 })
+
+test('troca explícita de veículo é vínculo, não edição do cadastro compartilhado',()=>{
+ const db=openDatabase(':memory:'),repo=new AtendimentoRepository(db)
+ const create=(plate:string)=>repo.create({references:{person:[],contact:[],vehicle:[{id:null,text:'',plate}],payer:[]}},false,true)
+ try{
+  const first=create('QAZ1A01'),linked=create('QAZ1A01'),other=create('QAZ1A02')
+  const old=first.references!.vehicle[0]!,target=other.references!.vehicle[0]!
+  const swap=(record:typeof first,vehicle:import('../../shared/customer.ts').CustomerReference)=>repo.update(record.id,{revision:record.revision,references:{...record.references!,vehicle:[{...vehicle,replaceVehicle:true}]}},true,true)
+  assert.throws(()=>swap(first,old),{code:'SAME_VEHICLE'})
+  assert.throws(()=>swap(first,{id:null,text:'',plate:'QAZ1A02'}),{code:'VEHICLE_PLATE_CONFLICT'})
+  const swapped=swap(first,target)
+  assert.equal(swapped.references!.vehicle[0]!.id,target.id)
+  assert.equal(swapped.references!.vehicle[0]!.replaceVehicle,undefined)
+  assert.equal(repo.get(linked.id,true).references!.vehicle[0]!.id,old.id)
+  assert.equal(repo.get(linked.id,true).plate,'QAZ1A01')
+  const fresh=swap(swapped,{id:null,text:'Fiat Uno',plate:'QAZ1A03'})
+  assert.notEqual(fresh.references!.vehicle[0]!.id,target.id)
+  assert.equal(repo.get(other.id,true).plate,'QAZ1A02')
+ }finally{db.close()}
+})
+
+test('troca explícita de entidade preserva o titular original e exige outro cadastro',()=>{
+ const db=openDatabase(':memory:'),repo=new AtendimentoRepository(db)
+ const create=(name:string,phone:string,key:string)=>repo.create({references:{person:[{id:null,text:name,participantKey:key}],contact:[{id:null,text:phone,participantKey:key}],vehicle:[],payer:[]}},false,true)
+ try{
+  const first=create('Pessoa Alfa QA','+5531999999911','qa-alfa'),other=create('Pessoa Beta QA','+5531999999912','qa-beta')
+  const original=first.references!,target=other.references!,p=original.person[0]!,c=original.contact[0]!
+  const swap=(person:import('../../shared/customer.ts').CustomerReference,contact:import('../../shared/customer.ts').CustomerReference)=>repo.update(first.id,{revision:first.revision,references:{...original,person:[{...person,participantKey:'qa-alfa',replaceEntity:true}],contact:[{...contact,participantKey:'qa-alfa'}]}},true,true)
+  assert.throws(()=>swap({id:null,text:'Nome diferente'},c),{code:'SAME_ENTITY'})
+  const saved=swap(target.person[0]!,target.contact[0]!)
+  assert.equal(saved.references!.person[0]!.id,target.person[0]!.id)
+  assert.equal(saved.references!.person[0]!.replaceEntity,undefined)
+  assert.equal(saved.references!.contact[0]!.id,target.contact[0]!.id)
+  assert.equal(repo.get(other.id,true).references!.contact[0]!.id,target.contact[0]!.id)
+  assert.equal(db.prepare('SELECT entity_id FROM customer_records WHERE id=?').get(c.id!)!.entity_id,p.id)
+ }finally{db.close()}
+})

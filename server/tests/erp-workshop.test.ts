@@ -168,3 +168,35 @@ test('Correspondências e cores são compartilhadas entre Pátio, Planejamento e
     assert.equal(tracking.cards[0]?.vehicle.phase,'entry-inspection')
   } finally {db.close()}
 })
+
+test('Entrada comercial grava previsão opcional junto ao evento e entrega exige conclusão registrada',()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const call=context(db),experienceId=schedule(db,'QA00123')
+    const vehicle=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!
+    const repo=new AtendimentoRepository(db)
+    const action={action:'entry',experienceId,revision:vehicle.revision,requestId:randomUUID(),
+      operator:'Comercial sintético',deliveryDate:'2026-12-02',expectedDeliveryDate:null}
+    assert.throws(()=>call('/movement',{...action,deliveryDate:'2026-11-26'}),code(422))
+    assert.throws(()=>call('/movement',{...action,expectedDeliveryDate:'2026-12-03'}),code(409))
+    assert.equal(call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)?.enteredAt,null)
+    assert.equal(repo.get(vehicle.atendimentoId).deliveryDate??null,null)
+
+    const entered=call<typeof vehicle>('/movement',action)
+    assert.equal(entered.deliveryDate,'2026-12-02')
+    assert.equal(repo.get(vehicle.atendimentoId).deliveryDate,'2026-12-02')
+    assert.deepEqual(call('/movement',action),entered)
+    assert.throws(()=>call('/movement',{...action,deliveryDate:'2026-12-03'}),code(409))
+    assert.equal(db.prepare('SELECT count(*) AS n FROM atendimento_delivery_date_history WHERE atendimento_id=?').get(vehicle.atendimentoId)?.n,1)
+    const departure={action:'departure',experienceId,revision:entered.revision,requestId:randomUUID(),operator:'Comercial sintético'}
+    assert.throws(()=>call('/movement',departure),code(422))
+    const finished=call<typeof vehicle>('/movement',{action:'phase',phase:'finished',experienceId,revision:entered.revision,
+      requestId:randomUUID(),operator:'Supervisão sintética',note:'Serviço concluído após a conferência técnica.'})
+    assert.equal(finished.present,true)
+    assert.equal(finished.departedAt,null)
+    const delivered=call<typeof vehicle>('/movement',{...departure,revision:finished.revision})
+    assert.ok(delivered.departedAt)
+    assert.equal(delivered.present,false)
+    assert.equal(delivered.commercialClosedAt,null)
+  }finally{db.close()}
+})

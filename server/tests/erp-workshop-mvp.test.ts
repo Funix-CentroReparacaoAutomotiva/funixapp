@@ -53,6 +53,8 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     assert.equal(db.prepare('SELECT COUNT(*) n FROM work_orders').get()!.n,0)
     const order=prod.authorize(f.at.id,first.id,approval,true)
     assert.equal(order.operationalStatus,'current')
+    assert.throws(()=>call('/movement',{experienceId:exp.id,revision:entry.revision,requestId:randomUUID(),
+      action:'departure',operator:'Comercial QA'}),errorCode('WORKSHOP_VALIDATION'))
     assert.deepEqual(order.scope.sourceBudgetIds,[first.id])
     assert.equal(prod.authorize(f.at.id,first.id,approval,true).id,order.id)
     assert.throws(()=>prod.authorize(f.at.id,first.id,{confirmed:true,operator:'Outro'},true),errorCode('INSPECTION_ALREADY_DECIDED'))

@@ -206,34 +206,50 @@
 .sales-chart-legend i {background:#244b79;width:10px;height:10px; border-radius:2px;}
 .sales-chart-legend span+span i {background:#e88128; border-radius:50%;}
 .erp-sales-dashboard-cards section>a {font-size:.74rem;}
-.erp-tracking-flow {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem .85rem; margin:1rem 0;}
-.erp-tracking-flow .erp-sales-lane {position:relative; min-width:0;}
-.erp-tracking-flow .erp-sales-lane:nth-child(4){grid-column:3;grid-row:2;}
-.erp-tracking-flow .erp-sales-lane:nth-child(5){grid-column:2;grid-row:2;}
-.erp-tracking-flow .erp-sales-lane:nth-child(6){grid-column:1;grid-row:2;}
-.erp-tracking-flow .erp-sales-lane:not(:last-child)::after {content:'→';position:absolute;right:-.8rem;top:2rem;z-index:2;color:#536d8c;font-weight:700;}
-.erp-tracking-flow .erp-sales-lane:nth-child(3)::after {content:'↓';top:auto;bottom:-1.0rem;right:48%;}
-.erp-tracking-flow .erp-sales-lane:nth-child(4)::after,.erp-tracking-flow .erp-sales-lane:nth-child(5)::after {content:'←';right:auto;left:-.8rem;}
-.erp-sales .erp-tracking-phase {width:100%; display:flex; align-items:center; justify-content:space-between; gap:.25rem; background:transparent; border:0; text-align:left; padding:.3rem; color:inherit;}
-.erp-tracking-phase h2 {font-size:.85rem; margin:0;}
-.erp-tracking-phase strong {font-size:1.2rem;}
-.erp-tracking-desktop-cards {display:grid; gap:.35rem;}
-.erp-tracking-mobile-cards {display:none;}
-@media(max-width:760px){
-  .erp-tracking-flow {gap:.85rem .65rem;}
-  .erp-tracking-flow .erp-sales-lane {padding:.15rem;}
-  .erp-sales .erp-tracking-phase {min-height:63px; flex-direction:column; align-items:flex-start; justify-content:center;}
-  .erp-tracking-phase h2 {font-size:clamp(.63rem,2.7vw,.8rem);}
-  .erp-tracking-phase strong {font-size:1.4rem;}
-  .erp-tracking-phase[aria-pressed=true] {background:#e5edf8; border-radius:5px;}
-  .erp-tracking-flow .erp-sales-lane:not(:last-child)::after {right:-.65rem;top:1.55rem;}
-  .erp-tracking-flow .erp-sales-lane:nth-child(3)::after {top:auto; bottom:-.9rem; right:45%;}
-  .erp-tracking-flow .erp-sales-lane:nth-child(4)::after,.erp-tracking-flow .erp-sales-lane:nth-child(5)::after {left:-.65rem;right:auto;}
-  .erp-tracking-desktop-cards {display:none;}
-  .erp-tracking-mobile-cards {display:grid;gap:.35rem;}
-  .sales-record {padding:.6rem; }
+.erp-tracking-indicators {background:#fff;border:1px solid var(--sales-border);border-radius:10px;margin:.65rem 0 .8rem;overflow:hidden}
+.erp-tracking-indicators>summary {display:flex;align-items:center;gap:.5rem;padding:.6rem .8rem;list-style:none;color:var(--sales-navy);font-size:.85rem;font-weight:700;min-height:38px;cursor:pointer}
+.erp-tracking-indicators>summary::-webkit-details-marker {display:none}
+.erp-tracking-indicators>summary small {margin-left:auto;color:var(--sales-muted);font-size:.75rem;font-weight:500}
+.erp-tracking-chevron {width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin-left:auto;margin-right:3px;flex:none}
+.erp-tracking-indicators>summary small+.erp-tracking-chevron {margin-left:.25rem}
+.erp-tracking-indicators[open] .erp-tracking-chevron {transform:rotate(225deg);margin-top:5px}
+.erp-tracking-indicators .erp-sales-tracking-summary {margin:0;padding:0 .55rem .55rem;gap:.4rem;grid-template-columns:repeat(4,minmax(0,1fr))}
+.erp-tracking-indicators .erp-sales-tracking-summary>div {padding:.55rem .65rem;min-width:0;border:0;background:#f3f6fb;border-radius:7px}
+.erp-tracking-indicators .erp-sales-tracking-summary dt {font-size:.72rem;line-height:1.25;min-height:1em}
+.erp-tracking-indicators .erp-sales-tracking-summary dd {font-weight:750;font-size:clamp(.92rem,1.6vw,1.45rem);line-height:1.35;letter-spacing:-.025em;margin-top:.2rem;overflow-wrap:anywhere}
+.erp-tracking-indicators .erp-sales-tracking-summary .tracking-overdue {background:#fdf0ef}
+.erp-tracking-flow {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.65rem;margin:.8rem 0;align-items:stretch;min-width:0}
+.erp-tracking-flow .erp-sales-lane {position:relative;min-width:0;padding:.4rem}
+.erp-tracking-flow .erp-sales-lane:not(:last-child)::after {content:'›';position:absolute;right:-.51rem;top:.95rem;color:#536d8c;font-weight:700;z-index:2;pointer-events:none}
+.erp-sales .erp-tracking-phase {width:100%;display:flex;align-items:center;justify-content:space-between;gap:.2rem;background:transparent;border:0;text-align:left;padding:.2rem;color:inherit}
+.erp-tracking-phase-name {font-size:.8rem;font-weight:700;color:#203653;min-width:0;overflow-wrap:anywhere}
+.erp-tracking-phase strong {font-size:1.2rem;font-variant-numeric:tabular-nums;flex:none}
+.erp-tracking-phase[aria-pressed=true] {background:#e5edf8;border-radius:5px}
+.tracking-compact-label {display:none}
+.erp-tracking-desktop-cards {display:grid;gap:.25rem;min-width:0}
+.erp-tracking-mobile-cards {display:none}
+@media(max-width:1050px){
+  .erp-tracking-flow {gap:.35rem}
+  .erp-tracking-flow .erp-sales-lane {padding:.1rem;min-height:0}
+  .erp-sales .erp-tracking-phase {min-height:60px;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+  .erp-tracking-phase-name {font-size:.76rem;line-height:1.1;white-space:nowrap}
+  .erp-tracking-phase strong {font-size:1.25rem}
+  .erp-tracking-flow .erp-sales-lane:not(:last-child)::after {right:-.29rem;top:1.25rem;font-size:.7rem}
+  .erp-tracking-desktop-cards {display:none}
+  .erp-tracking-mobile-cards {display:grid;gap:.35rem}
 }
-
+@media(max-width:760px){
+  .erp-tracking-indicators .erp-sales-tracking-summary {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .erp-tracking-indicators .erp-sales-tracking-summary>div {padding:.45rem .55rem}
+  .erp-tracking-indicators .erp-sales-tracking-summary dd {font-size:1.1rem}
+  .erp-tracking-flow {gap:.2rem}
+  .erp-tracking-flow .erp-sales-lane:not(:last-child)::after {display:none}
+  .erp-sales .erp-tracking-phase {min-height:52px;padding:.1rem .05rem}
+  .erp-tracking-phase-name {font-size:clamp(.57rem,2.5vw,.7rem);letter-spacing:-.015em}
+  .tracking-full-label {display:none}
+  .tracking-compact-label {display:inline}
+  .sales-record {padding:.6rem}
+}
 /* Inline identity, sales context and comments, without a second edit screen. */
 .sales-record {flex:1;min-height:0;overflow-y:auto;max-width:1100px;padding:clamp(.7rem,2vw,1.5rem);align-self:center;background:#f6f8fc;}
 .sales-record-heading {display:flex;align-items:center;justify-content:space-between;gap:.7rem;margin-bottom:.7rem}
@@ -268,3 +284,15 @@
 }
 @media(max-width:480px){.sales-comments .erp-sales-form {grid-template-columns:minmax(0,1fr);}.sales-comments .erp-sales-form>button{justify-self:end;}.sales-record-heading strong {font-size:1rem;}}
 .sales-record .sales-comments{background:transparent;border:0;border-top:1px solid #dbe4ed;border-radius:0;padding:12px 0;margin-top:12px}
+
+.sales-handoff h2 { margin: 0; font-size: 1rem; }
+.sales-handoff p { margin: .45rem 0; }
+.sales-handoff .erp-sales-actions { align-items: center; margin-bottom: 0; }
+
+/* Todos é um seletor, não uma etapa do processo. */
+.erp-tracking-flow .erp-sales-lane:nth-child(6)::after{display:none}
+.erp-tracking-flow .erp-tracking-all {align-self:start;min-height:0;background:#eef3f9;border-top-color:#607894}
+.erp-tracking-flow[data-filtered=true] .erp-sales-lane{min-height:0}
+.erp-tracking-filtered-cards {display:grid;gap:.35rem;grid-template-columns:repeat(auto-fill,minmax(min(16rem,100%),1fr))}
+.erp-tracking-filtered-cards .erp-sales-mobile-list-header{grid-column:1/-1}
+@media(max-width:760px){.erp-tracking-flow{gap:2px}.erp-tracking-flow .erp-sales-lane{padding:1px}.erp-tracking-phase-name{font-size:clamp(.52rem,2.25vw,.68rem)}.erp-tracking-phase strong{font-size:1.1rem}.erp-tracking-flow .erp-tracking-all{align-self:stretch}.erp-tracking-filtered-cards{grid-template-columns:1fr}}

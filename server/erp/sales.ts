@@ -166,7 +166,7 @@ function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listReco
   }).sort((a,b)=>datesInOrder(a.nextContactAt,b.nextContactAt)||a.record.createdAt.localeCompare(b.record.createdAt)||a.record.id.localeCompare(b.record.id))
   return {stages,cards,owners:[...new Set(availableContexts.map(c=>c.owner).filter(Boolean))].sort(),channels:[...new Set(availableContexts.map(c=>c.channel).filter(Boolean))].sort(),origins:[...new Set(availableContexts.map(c=>c.origin).filter(Boolean))].sort()}
 }
-function tracking(db:DatabaseSync,query:URLSearchParams,now:number,matching?:Set<string>):TrackingCard[] {
+function tracking(db:DatabaseSync,query:URLSearchParams,now:number,matching?:Set<string>,includeClosed=false):TrackingCard[] {
   const term=query.get('q')?.trim()
   const matches=matching??(term?new Set(new AtendimentoRepository(db).matchingIds(term)):undefined)
   const contexts=getContexts(db)
@@ -175,7 +175,7 @@ function tracking(db:DatabaseSync,query:URLSearchParams,now:number,matching?:Set
   const production=new ProductionRepository(db,()=>now)
   const workshopPhases = new Map(listWorkshopPhases(db).map(phase => [phase.id,phase]))
   return listWorkshopVehicles(db,now)
-    .filter(v=>!v.commercialClosedAt&&(!matches||matches.has(v.atendimentoId)))
+    .filter(v=>(includeClosed||!v.commercialClosedAt)&&(!matches||matches.has(v.atendimentoId)))
     .flatMap(vehicle=>{
       const context=contexts.get(vehicle.atendimentoId)??blankContext
       if(!criteria(context,query))return []
@@ -318,7 +318,7 @@ export function handleSales({db,method,path,query,body,now}:ErpRequest):unknown 
     if(method==='GET' && action==='summary'){
       const context=getContexts(db).get(id)??blankContext
       const experience=db.prepare('SELECT id FROM production_experiences WHERE atendimento_id=?').get(id)
-      const matching=experience?tracking(db,new URLSearchParams(),clock).find(card=>card.vehicle.atendimentoId===id):null
+      const matching=experience?tracking(db,new URLSearchParams(),clock,new Set([id]),true)[0]:null
       const projected=funnelProjection(db,[repo.get(id,true)])[0]??repo.get(id,true)
       return {record:projected,context,stages:config(db),experienceId:experience?String(experience.id):null,tracking:matching??null}
     }

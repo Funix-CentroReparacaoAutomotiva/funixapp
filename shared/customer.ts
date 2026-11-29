@@ -14,6 +14,9 @@ export type CustomerReference = {
   plate?: string
   vehicleRevision?: number
   editVehicle?: true
+  /** Explicit Atendimento-only operations; stripped before storing references. */
+  replaceVehicle?: true
+  replaceEntity?: true
   fabricationYear?: string | null
   modelYear?: string | null
 }

@@ -78,3 +78,20 @@
 .model-year-options input:checked + span { color:#fff;background:#23456f;font-weight:750; }
 .model-year-options input:focus-visible + span { outline:2px solid #215c98;outline-offset:1px; }
 .model-year-options input:disabled:not(:checked) + span { opacity:.55; }
+
+/* Confirmed identities are information cards, not disabled text boxes. */
+.identity-card-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.identity-card-heading strong{overflow-wrap:anywhere}
+.identity-contact-value{flex:1;min-width:0;align-self:center;overflow-wrap:anywhere;color:#243550;font-size:13px}
+.identity-muted{display:block;color:#536985;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.vehicle-read-card{display:flex;align-items:center;gap:12px;padding:11px;border:1px solid #d8e2ef;border-radius:10px;background:#fff;min-width:0}
+.vehicle-read-card>div{min-width:0;overflow-wrap:anywhere}
+.vehicle-plate-label{flex:none;border:1px solid #cbddeb;border-radius:6px;padding:6px 9px;letter-spacing:.04em}
+.identity-modal .identity-choice{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.identity-modal .identity-choice button{flex:1;min-height:40px;white-space:normal;margin:0}
+.identity-modal .smart-suggestions{position:static;box-shadow:none;margin-top:4px}
+.identity-modal .smart-years{align-items:end}
+.identity-modal .vehicle-model-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+.identity-modal label.identity-contact-checkbox{display:flex;gap:8px;align-items:center}
+.identity-modal .identity-contact-checkbox input{width:auto;min-height:0;margin:0}
+@media(max-width:380px){.identity-modal .vehicle-model-fields{grid-template-columns:minmax(0,1fr)}}

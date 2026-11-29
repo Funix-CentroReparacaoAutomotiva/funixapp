@@ -58,13 +58,27 @@ function ModelYearChoice({fabrication,year,onChange,disabled}:{fabrication?:stri
 }
 const titles:Record<ReferenceKind,string>={person:'Pessoas',contact:'Contatos',vehicle:'Veículo',payer:'Pagadores'}
 const registryKind=(kind:ReferenceKind)=>kind==='person'||kind==='payer'?'entity':kind
-export function CustomerLines({value,onChange,disabled,onMessage,editableVehicleId}:{value:CustomerReferences;editableVehicleId?:string|null;onChange:(v:CustomerReferences)=>void;disabled:boolean;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
+type SaveState='saved'|'pending'|'saving'|'error'
+type IdentityModalState={kind:'vehicle';mode:'choice'|'edit'|'replace';row:CustomerReference}|{kind:'person';mode:'choice'|'edit'|'replace';key:string;person:CustomerReference}
+const emptyVehicle=():CustomerReference=>({id:null,text:'',plate:'',brand:'',model:'',fabricationYear:null,modelYear:null})
+const plateKey=(p?:string)=>String(p??'').toUpperCase().replace(/[^A-Z0-9]/g,'')
+const completePlate=(p?:string)=>/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(plateKey(p))
+const vehicleLabel=(row:CustomerReference)=>[row.brand,row.model].filter(Boolean).join(' ')||row.text||'Modelo não informado'
+const vehicleYears=(row:CustomerReference)=>[row.fabricationYear||'—',row.modelYear||'—'].join('/')
+export function CustomerLines({value,onChange,disabled,onMessage,editableVehicleId,committed,saveState='saved',saveError='',onDiscard}:{value:CustomerReferences;editableVehicleId?:string|null;committed?:CustomerReferences;saveState?:SaveState;saveError?:string;onDiscard?:()=>void;onChange:(v:CustomerReferences)=>void;disabled:boolean;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
  const [editing,setEditing]=useState<CustomerRecord|null>(null),[version,setVersion]=useState(0)
  const dialog=useRef<HTMLDialogElement>(null)
+ const identityDialog=useRef<HTMLDialogElement>(null)
+ const [identity,setIdentity]=useState<IdentityModalState|null>(null)
  const latest=useRef(value)
+ const identityOpen=!!identity
+ useEffect(()=>{if(identityOpen&&!identityDialog.current?.open)identityDialog.current?.showModal()},[identityOpen])
  latest.current=value
  useEffect(()=>{if(editing&&!dialog.current?.open)dialog.current?.showModal()},[editing])
  const {groups,unassigned}=participantGroups(value)
+ const closedVehicle=!!committed?.vehicle[0]?.plate&&(!!committed.vehicle[0].id||completePlate(committed.vehicle[0].plate))
+ const modalReady=(!committed||saveState==='saved')&&!disabled
+ const discardModal=()=>{onDiscard?.();setIdentity(null)}
  const [groupError,setGroupError]=useState('')
  function change(next:CustomerReferences){latest.current=next;onChange(next)}
  function update(kind:ReferenceKind,index:number,next:CustomerReference,participantKey?:string){
@@ -107,28 +121,51 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
   const grouped=groupedCustomerReferences(value)
   change({...grouped,contact:[...grouped.contact,{id:null,text:'',participantKey:key}]})
  }
- const line=(kind:ReferenceKind,row:CustomerReference,index:number,key?:string) =>
-  <SmartLine key={index} version={version} kind={kind} row={row} disabled={disabled} editLinkedVehicle={!!row.id&&row.id===editableVehicleId}
+ function replacePerson(key:string,nextPerson:CustomerReference,nextContacts:CustomerReference[]){
+  const grouped=groupedCustomerReferences(latest.current)
+  const index=grouped.person.findIndex(p=>p.participantKey===key)
+  if(index<0)return
+  const people=grouped.person.map((p,i)=>i===index?{...nextPerson,participantKey:key}:p)
+  const first=grouped.contact.findIndex(c=>c.participantKey===key)
+  const contacts=grouped.contact.filter(c=>c.participantKey!==key)
+  contacts.splice(first<0?contacts.length:first,0,...nextContacts.filter(c=>c.id||c.text.trim()).map(c=>({...c,participantKey:key})))
+  change({...grouped,person:people,contact:contacts})
+ }
+ function editSavedPerson(key:string,record:EntityRecord,added:string[],removed:Set<string>){
+  const grouped=groupedCustomerReferences(latest.current)
+  const person=grouped.person.find(p=>p.participantKey===key)
+  if(!person||person.id!==record.id){setGroupError('O vínculo da entidade mudou; confira a ficha antes de continuar.');return}
+  const selected=grouped.contact.filter(c=>c.participantKey===key&&!removed.has(c.id??'')).map(c=>{
+   const updated=record.contacts.find(n=>n.id===c.id)
+   return updated?{...c,text:updated.text,entityId:record.id}:c
+  })
+  for(const c of record.contacts)if(added.includes(c.id)&&!selected.some(n=>n.id===c.id))selected.push({id:c.id,text:c.text,entityId:record.id,participantKey:key})
+  replacePerson(key,{...person,text:record.text},selected)
+  setIdentity(null);setVersion(v=>v+1)
+ }
+ const line=(kind:ReferenceKind,row:CustomerReference,index:number,key?:string,locked=false) =>
+  <SmartLine key={index} version={version} kind={kind} row={row} disabled={disabled} locked={locked} editLinkedVehicle={!!row.id&&row.id===editableVehicleId}
     onChange={next=>update(kind,index,{...next,...(kind==='payer'&&row.payerType?{payerType:row.payerType}:{})},key)} onEdit={setEditing}
     onMessage={onMessage?cid=>onMessage(cid,index):undefined}
     onRemove={()=>remove(kind,index,key)}/>
  return <div className="customer-lines">
  <section aria-label="Pessoas">
   <header><strong>Cliente</strong><button type="button" disabled={disabled} className="customer-inline-add" onClick={addPerson}>+ Adicionar entidade</button></header>
-  {(groups.length?groups:[{person:{id:null,text:''} as CustomerReference,index:0,key:'legacy:0',contacts:[]}]).map(g=>
-    <div className="customer-primary participant-block" key={g.key} role="group" aria-label={'Pessoa '+(g.index+1)}>
-      <div><label className="customer-field-label">Nome</label>{line('person',g.person,g.index,g.key)}</div>
+  {(groups.length?groups:[{person:{id:null,text:''} as CustomerReference,index:0,key:'legacy:0',contacts:[]}]).map(g=>{
+    const closed=!!g.person.id
+    return <div className="customer-primary participant-block" key={g.key} role="group" aria-label={'Pessoa '+(g.index+1)}>
+      {closed?<div className="identity-card-heading"><strong>{g.person.text||'Entidade sem nome'}</strong><button type="button" disabled={!modalReady} aria-label="Editar cadastro selecionado" title="Editar ou trocar entidade" onClick={()=>setIdentity({kind:'person',mode:'choice',key:g.key,person:g.person})}>✎</button></div>:<div><label className="customer-field-label">Nome</label>{line('person',g.person,g.index,g.key)}</div>}
       <div className="participant-contacts" role="region" aria-label="Contatos"><label className="customer-field-label">Contato</label>
-        {g.contacts.length?g.contacts.map(({contact,index})=>line('contact',contact,index,g.key)):
-          <input className="first-contact-input" aria-label="Telefone" placeholder="Telefone" inputMode="tel" value="" disabled={disabled} onChange={e=>{
+        {g.contacts.length?g.contacts.map(({contact,index})=>line('contact',contact,index,g.key,closed)):
+          closed?<span className="identity-muted">Nenhum contato vinculado</span>:<input className="first-contact-input" aria-label="Telefone" placeholder="Telefone" inputMode="tel" value="" disabled={disabled} onChange={e=>{
             const grouped=groupedCustomerReferences(value)
             const person=grouped.person.length?grouped.person:[{id:null,text:'',participantKey:g.key}]
             change({...grouped,person,contact:[...grouped.contact,{id:null,text:e.target.value,participantKey:g.key}]})
           }}/>}
-        <button type="button" disabled={disabled||!value.person.length} className="customer-inline-add add-participant-contact" onClick={()=>addPhone(g.key)}><span aria-hidden="true">+ </span>Contato</button>
+        {!closed&&<button type="button" disabled={disabled||!value.person.length} className="customer-inline-add add-participant-contact" onClick={()=>addPhone(g.key)}><span aria-hidden="true">+ </span>Contato</button>}
       </div>
-      {groups.length>1&&<button type="button" disabled={disabled} onClick={()=>remove('person',g.index,g.key)}>Remover pessoa do Atendimento</button>}
-    </div>)}
+      {!closed&&groups.length>1&&<button type="button" disabled={disabled} onClick={()=>remove('person',g.index,g.key)}>Remover pessoa do Atendimento</button>}
+    </div>})}
   {unassigned.some(({contact})=>contact.id||contact.text)&&<details className="customer-secondary">
     <summary>Revisar titular de telefones antigos</summary>
     <p>Estes registros foram preservados. Não pertencem automaticamente à primeira pessoa.</p>
@@ -156,8 +193,8 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
   {groupError&&<p role="alert">{groupError}</p>}
  </section>
  <section aria-label="Veículo">
-  <header><strong>Veículo</strong></header>
-  {line('vehicle',value.vehicle[0]??{id:null,text:'',plate:''},0)}
+  <header><strong>Veículo</strong>{closedVehicle&&<button type="button" disabled={!modalReady} aria-label="Editar veículo" title="Editar ou trocar veículo" onClick={()=>setIdentity({kind:'vehicle',mode:'choice',row:committed!.vehicle[0]!})}>✎</button>}</header>
+  {closedVehicle?<div className="vehicle-read-card"><strong className="vehicle-plate-label">{committed!.vehicle[0]!.plate}</strong><div><strong>{vehicleLabel(committed!.vehicle[0]!)}</strong><span className="identity-muted">{vehicleYears(committed!.vehicle[0]!)}</span></div></div>:line('vehicle',value.vehicle[0]??emptyVehicle(),0)}
   {value.vehicle.length>1&&<details className="customer-secondary"><summary>Revisar veículos adicionais antigos ({value.vehicle.length-1})</summary>
     <p>Cada Atendimento possui um veículo. Os vínculos anteriores foram preservados para revisão.</p>
     {value.vehicle.slice(1).map((row,index)=><div className="legacy-vehicle-reference" key={index}><span>{[row.text,row.plate].filter(Boolean).join(' · ')||'Veículo não identificado'}</span><button type="button" disabled={disabled} onClick={()=>remove('vehicle',index+1)}>Retirar vínculo</button></div>)}
@@ -173,6 +210,14 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
  </div>)}
  <button type="button" disabled={disabled||!value.payer.some(r=>r.payerType||r.id||r.text.trim())} onClick={()=>add('payer')}>+ Adicionar pagante</button>
  </section>
+ {identity&&<dialog className="customer-record-dialog identity-modal" ref={identityDialog} aria-label={identity.mode==='choice'?'Editar ou trocar '+(identity.kind==='vehicle'?'veículo':'entidade'):identity.kind==='vehicle'?(identity.mode==='edit'?'Editar veículo':'Trocar veículo'):identity.mode==='edit'?'Editar cadastro selecionado':'Trocar entidade'} onKeyDown={e=>{e.stopPropagation();if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}} onCancel={e=>{e.preventDefault();if(identity.mode==='choice')setIdentity(null)}}>
+  {identity.mode==='choice'?<>
+   <header><h3>{identity.kind==='vehicle'?'Veículo':'Entidade'}</h3><button type="button" aria-label="Cancelar" onClick={()=>setIdentity(null)}>×</button></header>
+   <p>Você quer corrigir este cadastro ou vincular outro ao Atendimento?</p>
+   <div className="identity-choice"><button type="button" onClick={()=>setIdentity({...identity,mode:'edit'})}>{identity.kind==='vehicle'?'Editar este veículo':'Editar esta entidade'}</button><button type="button" onClick={()=>setIdentity({...identity,mode:'replace'})}>{identity.kind==='vehicle'?'Trocar de veículo':'Trocar de entidade'}</button></div>
+   {identity.kind==='person'&&groups.length>1&&<button type="button" onClick={()=>{if(window.confirm('Retirar somente o vínculo desta pessoa e dos seus contatos deste Atendimento?')){const group=groups.find(g=>g.key===identity.key);if(group)remove('person',group.index,group.key);setIdentity(null)}}}>Remover pessoa do Atendimento</button>}
+  </>:identity.kind==='vehicle'?<VehicleModal key={identity.mode} original={identity.row} mode={identity.mode} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={row=>update('vehicle',0,row)}/>:identity.mode==='edit'?<EntityEditModal key={identity.key} person={identity.person} contacts={groups.find(g=>g.key===identity.key)?.contacts.map(c=>c.contact)??[]} onClose={()=>setIdentity(null)} onSaved={(record,added,removed)=>editSavedPerson(identity.key,record,added,removed)}/>:<EntitySwapModal key={identity.key} original={identity.person} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={(person,contacts)=>replacePerson(identity.key,person,contacts)}/>}
+ </dialog>}
  {editing&&<dialog className="customer-record-dialog" onKeyDown={e=>e.stopPropagation()} ref={dialog} aria-label="Editar cadastro selecionado" onClose={()=>setEditing(null)}><EntityEditor key={editing.id} record={editing} onClose={()=>setEditing(null)} onSaved={record=>{
   const next=groupedCustomerReferences(latest.current)
   const index=next.person.findIndex(r=>r.id===record.id)
@@ -187,7 +232,7 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
  }}/></dialog>}
  </div>
 }
-function SmartLine({kind,row,version,disabled,onChange,onEdit,onRemove,onMessage,editLinkedVehicle}:{kind:ReferenceKind;editLinkedVehicle:boolean;row:CustomerReference;version:number;disabled:boolean;onChange:(v:CustomerReference)=>void;onEdit:(r:CustomerRecord)=>void;onRemove:()=>void;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
+function SmartLine({kind,row,version,disabled,onChange,onEdit,onRemove,onMessage,editLinkedVehicle,locked=false}:{kind:ReferenceKind;editLinkedVehicle:boolean;locked?:boolean;row:CustomerReference;version:number;disabled:boolean;onChange:(v:CustomerReference)=>void;onEdit:(r:CustomerRecord)=>void;onRemove:()=>void;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
  const [suggestions,setSuggestions]=useState<Array<CustomerRecord&{ownerName?:string}>>([]),[record,setRecord]=useState<CustomerRecord|null>(null),[error]=useState(''),[focused,setFocused]=useState(false)
  useEffect(()=>{const c=new AbortController();if(row.id&&kind!=='vehicle'){void api<CustomerRecord>('/api/customer-records/'+row.id,{signal:c.signal}).then(r=>{if(!c.signal.aborted)setRecord(r)}).catch(()=>{});return()=>c.abort()}setRecord(null);return()=>c.abort()},[kind,row.id,version])
  const search=kind==='vehicle'&&row.plate?.trim()?row.plate:row.text
@@ -202,10 +247,89 @@ function SmartLine({kind,row,version,disabled,onChange,onEdit,onRemove,onMessage
      maxLength={7} autoCapitalize="characters" onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>changeVehicle({...row,plate:e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'')})}/></label>
    <div className="vehicle-model-fields"><VehicleIdentityFields row={row} onChange={changeVehicle} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)}/></div>
    <div className="smart-years"><VehicleYear label="Ano de fabricação" year={row.fabricationYear} disabled={disabled} onChange={year=>changeVehicle({...row,fabricationYear:year,modelYear:validModelYear(year,row.modelYear)?row.modelYear:null})}/><ModelYearChoice fabrication={row.fabricationYear} year={row.modelYear} disabled={disabled} onChange={year=>changeVehicle({...row,modelYear:year})}/></div>
- </div>:row.id?<span className="smart-locked">{(record?.text??row.text)||(kind==='contact'?observed||'Telefone não informado':'')}{kind==='contact'&&observed&&!record?.text&&<small> · observado pelo WhatsApp</small>}</span>:<div className="smart-free"><input aria-label={kind==='contact'?'Telefone':kind==='payer'?'Pagador':'Pessoa de referência'} inputMode={kind==='contact'?'tel':'text'} placeholder={kind==='contact'?'Telefone':kind==='payer'?'Selecionar entidade':'Nome informado'} value={row.text} maxLength={250} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>onChange({...row,text:e.target.value})}/></div>}
+ </div>:row.id||locked?<span className={locked?'identity-contact-value':'smart-locked'}>{(record?.text??row.text)||(kind==='contact'?observed||'Telefone não informado':'')}{kind==='contact'&&observed&&!record?.text&&<small> · observado pelo WhatsApp</small>}</span>:<div className="smart-free"><input aria-label={kind==='contact'?'Telefone':kind==='payer'?'Pagador':'Pessoa de referência'} inputMode={kind==='contact'?'tel':'text'} placeholder={kind==='contact'?'Telefone':kind==='payer'?'Selecionar entidade':'Nome informado'} value={row.text} maxLength={250} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>onChange({...row,text:e.target.value})}/></div>}
 
  {kind==='contact'&&<button type="button" disabled={disabled||!onMessage||(!record?.conversationId&&!/^\+[1-9]\d{7,14}$/.test(row.text.replace(/[\s().-]/g,'')))} aria-label="Escrever mensagem opcional" title={record?.conversationId?'Abrir Chat; envio exige confirmação':'Abrir conversa para o telefone salvo com + e DDI; nenhum envio automático'} onClick={()=>onMessage?.(record?.conversationId??null)}><WorkspaceIcon name="conversas"/></button>}
- {row.id&&kind==='contact'?<button type="button" aria-label="Retirar telefone deste Atendimento" disabled={disabled} onClick={onRemove}>×</button>:row.id&&kind!=='vehicle'?<button type="button" aria-label="Editar cadastro selecionado" disabled={disabled||!record} onClick={()=>record&&onEdit(record)}>✎</button>:kind!=='vehicle'?<button type="button" aria-label="Remover linha" disabled={disabled} onClick={onRemove}>×</button>:null}
- </div>{!row.id&&focused&&suggestions.length>0&&<div className="smart-suggestions">{suggestions.map(r=><button key={r.id} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange({id:r.id,text:r.text,...(kind==='contact'?{entityId:r.entityId,...(row.email!==undefined?{email:row.email}:{})}:{}),...(kind==='vehicle'?{brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear}:{})});setSuggestions([])}}>{r.text}{r.plate?' · '+r.plate:''}{r.ownerName&&<span aria-hidden="true"> · {r.ownerName}</span>}</button>)}</div>}{error&&<p role="alert">{error}</p>}</div>
+ {!locked&&(row.id&&kind==='contact'?<button type="button" aria-label="Retirar telefone deste Atendimento" disabled={disabled} onClick={onRemove}>×</button>:row.id&&kind!=='vehicle'?<button type="button" aria-label="Editar cadastro selecionado" disabled={disabled||!record} onClick={()=>record&&onEdit(record)}>✎</button>:kind!=='vehicle'?<button type="button" aria-label="Remover linha" disabled={disabled} onClick={onRemove}>×</button>:null)}
+ </div>{!locked&&!row.id&&focused&&suggestions.length>0&&<div className="smart-suggestions">{suggestions.map(r=><button key={r.id} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange({id:r.id,text:r.text,...(kind==='contact'?{entityId:r.entityId,...(row.email!==undefined?{email:row.email}:{})}:{}),...(kind==='vehicle'?{brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear}:{})});setSuggestions([])}}>{r.text}{r.plate?' · '+r.plate:''}{r.ownerName&&<span aria-hidden="true"> · {r.ownerName}</span>}</button>)}</div>}{error&&<p role="alert">{error}</p>}</div>
  </div>
+}
+
+// Modal drafts never reach the Atendimento autosave until an explicit confirmation.
+function useConfirmedModal(persisted:boolean,saveState:SaveState,onClose:()=>void){
+ const [submitted,setSubmitted]=useState(false)
+ useEffect(()=>{if(submitted&&persisted&&saveState==='saved')onClose()},[submitted,persisted,saveState,onClose])
+ return {submitted,pending:submitted&&saveState!=='error',commit:(apply:()=>void)=>{setSubmitted(true);apply();if(!persisted)onClose()}}
+}
+function VehicleModal({onDiscard,original,mode,persisted,saveState,saveError,onClose,onConfirm}:{original:CustomerReference;mode:'edit'|'replace';persisted:boolean;saveState:SaveState;saveError:string;onDiscard:()=>void;onClose:()=>void;onConfirm:(r:CustomerReference)=>void}){
+ const [draft,setDraft]=useState<CustomerReference>(()=>mode==='edit'?{...original}:emptyVehicle())
+ const [error,setError]=useState(''),[checking,setChecking]=useState(false),[matches,setMatches]=useState<CustomerRecord[]>([])
+ const {submitted,pending,commit}=useConfirmedModal(persisted,saveState,onClose)
+ const validYears=[draft.fabricationYear,draft.modelYear].every(y=>!y||/^(19|20)\d{2}$/.test(y))
+ const choose=(r:CustomerRecord)=>{setDraft({id:r.id,text:r.text,brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear,vehicleRevision:r.revision});setMatches([]);setError('')}
+ async function confirm(){
+  setError('');setMatches([])
+  if(!validYears||draft.plate&&!completePlate(draft.plate)){setError('Confira a placa e os anos informados.');return}
+  if(mode==='edit'&&original.id&&!original.vehicleRevision){setError('Reabra o Atendimento para obter a revisão do cadastro.');return}
+  if(mode==='replace'&&(!draft.id&&!draft.plate&&!draft.text.trim()||draft.id&&draft.id===original.id||original.plate&&plateKey(draft.plate)===plateKey(original.plate))){setError('Informe outro veículo. Para corrigir o atual, use Editar.');return}
+  if(mode==='replace'&&!draft.id&&completePlate(draft.plate)){
+   setChecking(true)
+   try{
+    const result=await api<{items:CustomerRecord[]}>('/api/customer-records?kind=vehicle&q='+encodeURIComponent(plateKey(draft.plate)))
+    const existing=result.items.filter(r=>plateKey(r.plate)===plateKey(draft.plate))
+    if(existing.length){setMatches(existing);setError('Já existe cadastro com esta placa. Selecione o veículo para vincular.');return}
+   }catch(e){setError((e as Error).message);return}finally{setChecking(false)}
+  }
+  commit(()=>onConfirm(mode==='edit'&&original.id?{...draft,id:original.id,vehicleRevision:original.vehicleRevision,editVehicle:true}:mode==='replace'?{...draft,replaceVehicle:true}:draft))
+ }
+ return <><header><h3>{mode==='edit'?'Editar veículo':'Trocar veículo'}</h3></header><p className="identity-muted">{mode==='edit'?'Corrige este cadastro também nos outros Atendimentos vinculados.':'Vincula outro veículo sem substituir o cadastro anterior. Confira os documentos já emitidos.'}</p>
+ {mode==='replace'&&draft.id?<><div className="vehicle-read-card"><strong className="vehicle-plate-label">{draft.plate}</strong><div><strong>{vehicleLabel(draft)}</strong><span className="identity-muted">{vehicleYears(draft)}</span></div></div><button type="button" disabled={checking||pending} onClick={()=>{setDraft(emptyVehicle());setError('')}}>Escolher outro veículo</button></>:<SmartLine kind="vehicle" row={draft} version={0} editLinkedVehicle={mode==='edit'&&!!original.id} disabled={checking||pending} onChange={next=>{setDraft(next);setError('');setMatches([])}} onEdit={()=>{}} onRemove={()=>{}}/>}
+ {matches.map(r=><button key={r.id} type="button" disabled={checking||pending} onClick={()=>choose(r)}>Vincular {r.plate} · {vehicleLabel(r)}</button>)}
+ {(error||submitted&&saveState==='error')&&<p role="alert">{error||saveError||'Não foi possível salvar.'}</p>}
+ <div className="identity-choice"><button type="button" disabled={checking||pending} onClick={submitted?onDiscard:onClose}>{submitted?'Descartar rascunho':'Cancelar'}</button><button type="button" disabled={checking||pending} onClick={()=>void confirm()}>{pending?'Salvando…':mode==='edit'?'Salvar veículo':'Confirmar troca de veículo'}</button></div></>
+}
+function EntityEditModal({person,contacts,onClose,onSaved}:{person:CustomerReference;contacts:CustomerReference[];onClose:()=>void;onSaved:(r:EntityRecord,added:string[],removed:Set<string>)=>void}){
+ const [removed,setRemoved]=useState<Set<string>>(()=>new Set())
+ const [loadedEntity,setLoadedEntity]=useState<EntityRecord|null>(null)
+ const [selectedNew,setSelectedNew]=useState<string[]>([])
+ return <><p className="identity-muted">Corrige o cadastro existente. Os telefones com histórico do WhatsApp mantêm sua identidade.</p>
+ {!!contacts.filter(c=>c.id).length&&<details><summary>Contatos vinculados a este Atendimento</summary>{contacts.filter(c=>c.id).map(c=><label key={c.id} className="identity-contact-checkbox"><input type="checkbox" checked={!removed.has(c.id!)} onChange={e=>setRemoved(previous=>{const next=new Set(previous);if(e.target.checked)next.delete(c.id!);else next.add(c.id!);return next})}/>{c.text||'Telefone observado'}</label>)}<small>Desmarcar retira somente o vínculo desta ficha ao salvar.</small></details>}
+ {!!loadedEntity?.contacts.some(c=>!contacts.some(n=>n.id===c.id))&&<details><summary>Vincular outros contatos já cadastrados</summary>{loadedEntity.contacts.filter(c=>!contacts.some(n=>n.id===c.id)).map(c=><label key={c.id} className="identity-contact-checkbox"><input type="checkbox" checked={selectedNew.includes(c.id)} onChange={e=>setSelectedNew(previous=>e.target.checked?[...previous,c.id]:previous.filter(id=>id!==c.id))}/>{c.text||'Telefone observado'}</label>)}</details>}
+ <EntityEditor record={{id:person.id!,kind:'entity',text:person.text,revision:0}} onClose={onClose} onLoaded={setLoadedEntity} onSaved={(r,added)=>onSaved(r,[...added,...selectedNew],removed)}/></>
+}
+function EntitySwapModal({onDiscard,original,persisted,saveState,saveError,onClose,onConfirm}:{original:CustomerReference;persisted:boolean;saveState:SaveState;saveError:string;onDiscard:()=>void;onClose:()=>void;onConfirm:(person:CustomerReference,contacts:CustomerReference[])=>void}){
+ const [person,setPerson]=useState<CustomerReference>({id:null,text:''}),[contact,setContact]=useState<CustomerReference>({id:null,text:''})
+ const [error,setError]=useState(''),[loading,setLoading]=useState(false),[phones,setPhones]=useState<EntityContact[]>([])
+ const {submitted,pending,commit}=useConfirmedModal(persisted,saveState,onClose)
+ const selection=useRef(0)
+ async function selectPerson(next:CustomerReference){
+  const token=++selection.current
+  setPerson(next);if(next.id!==person.id){setContact({id:null,text:''});setPhones([])}setError('');setLoading(!!next.id)
+  if(!next.id)return
+  try{const entity=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(next.id));if(token!==selection.current)return
+   const options=entity.contacts.filter(c=>c.text.trim()&&c.whatsapp.state!=='conflict')
+   setPhones(options);if(options.length===1){const c=options[0]!;setContact({id:c.id,text:c.text,entityId:entity.id})}
+  }catch(e){if(token===selection.current)setError((e as Error).message)}finally{if(token===selection.current)setLoading(false)}
+ }
+ async function selectContact(next:CustomerReference){
+  setError('')
+  if(next.entityId&&person.id&&person.id!==next.entityId){setError('Este telefone pertence a outra entidade. Selecione o titular correto.');return}
+  setContact(next)
+  if(next.entityId&&!person.id){
+   const token=++selection.current;setLoading(true)
+   try{const entity=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(next.entityId));if(token===selection.current){setPerson({id:entity.id,text:entity.text});setPhones(entity.contacts.filter(c=>c.text.trim()&&c.whatsapp.state!=='conflict'))}}catch(e){if(token===selection.current)setError((e as Error).message)}finally{if(token===selection.current)setLoading(false)}
+  }
+ }
+ function confirm(){
+  if(person.id===original.id||contact.entityId===original.id){setError('Para corrigir esta entidade, use Editar. Selecione outra entidade para trocar.');return}
+  if(!person.id&&(!person.text.trim()||!contact.text.trim())){setError('Informe nome e telefone da nova entidade ou selecione um cadastro existente.');return}
+  commit(()=>onConfirm(persisted?{...person,replaceEntity:true}:person,[contact]))
+ }
+ return <><header><h3>Trocar entidade</h3></header><p className="identity-muted">Vincula outra pessoa ou organização. O cadastro e o histórico de conversas anteriores são preservados.</p>
+ <label className="customer-field-label">Nome</label><SmartLine kind="person" row={person} version={0} editLinkedVehicle={false} disabled={pending||loading} onChange={next=>void selectPerson(next)} onEdit={()=>setPerson({id:null,text:''})} onRemove={()=>void selectPerson({id:null,text:''})}/>
+ {!!person.id&&<button type="button" disabled={pending||loading} onClick={()=>void selectPerson({id:null,text:''})}>Escolher outra entidade</button>}
+ <label className="customer-field-label">Contato</label><SmartLine kind="contact" row={contact} version={0} editLinkedVehicle={false} disabled={pending||loading} onChange={next=>void selectContact(next)} onEdit={()=>{}} onRemove={()=>setContact({id:null,text:''})}/>
+ {phones.length>1&&<div className="identity-choice">{phones.map(c=><button key={c.id} type="button" disabled={pending||loading} onClick={()=>setContact({id:c.id,text:c.text,entityId:person.id})}>{c.text}</button>)}</div>}
+ {(error||submitted&&saveState==='error')&&<p role="alert">{error||saveError||'Não foi possível salvar.'}</p>}
+ <div className="identity-choice"><button type="button" disabled={pending||loading} onClick={submitted?onDiscard:onClose}>{submitted?'Descartar rascunho':'Cancelar'}</button><button type="button" disabled={pending||loading} onClick={confirm}>{pending?'Salvando…':'Confirmar troca de entidade'}</button></div></>
 }

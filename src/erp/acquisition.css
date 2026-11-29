@@ -26,3 +26,8 @@
 .acquisition-error {color:#b91c1c}
 @media(min-width:650px){.acquisition-filters {grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr)}.acquisition-edit {grid-template-columns:1fr 1fr auto;align-items:end}.acquisition-edit .acquisition-actions {margin:0}}
 @media(max-width:360px){.acquisition-row {gap:.35rem}.acquisition-code {font-size:.8rem;padding:.35rem}.acquisition-status,.acquisition-custody {font-size:.7rem}.acquisition-desc strong{font-size:.86rem}}
+
+.acquisition-filter-panel{border:1px solid #d6e0ed;border-radius:.55rem;padding:.55rem .7rem;background:#fff;color:#253c5a}
+.acquisition-filter-panel>summary{cursor:pointer;font-size:.84rem;font-weight:650}
+.acquisition-filter-panel[open] .acquisition-filters{margin-top:.65rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:360px){.acquisition-filter-panel[open] .acquisition-filters{grid-template-columns:1fr}}
