@@ -138,7 +138,7 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
         {action==='validate'&&<small>Confirme que o componente está correto e em condições de utilização.</small>}
         {action==='reopen'&&<small>A aquisição volta para Vendas. A situação física do estoque continua independente.</small>}
         {action==='stock-out'&&<small>Confirme que o componente deixou de estar armazenado na FUNIX.</small>}
-        {wantsOrigin&&<label>Origem<select name="origin" defaultValue={item.origin} required><option value="">A definir</option>{acquisitionOrigins.map(origin=><option key={origin}>{origin}</option>)}</select></label>}
+        {wantsOrigin&&<label>Origem<select aria-label="Origem" name="origin" defaultValue={item.origin} required><option value="">A definir</option>{acquisitionOrigins.map(origin=><option key={origin}>{origin}</option>)}</select></label>}
         {wantsDate&&<label>Previsão de chegada<input type="date" name="arrivalDate" defaultValue={item.arrivalDate??''}/></label>}
         {wantsNote&&<label>Anotação da peça<textarea required name="note" maxLength={2000} rows={3} placeholder="Acrescentar à anotação existente da peça"/></label>}
         <label>Registrado por<input required name="operator" maxLength={120} defaultValue={mode==='workshop'?item.supervisor:mode==='sales'?item.seller:''}/></label>
@@ -155,8 +155,8 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
     {onRequest&&<button type="button" onClick={onRequest} disabled={busy}>Solicitar novo componente</button>}
     {global&&<div className="acquisition-filters">
       <label>Buscar<input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Placa, componente ou OS"/></label>
-      <label>Aquisição<select value={filter} onChange={event=>setFilter(event.target.value)}><option value="">Todos</option>{acquisitionStatuses.map(status=><option key={status} value={status}>{acquisitionLabels[status]}</option>)}</select></label>
-      {stock?<label>Situação física<select value={custodyFilter} onChange={event=>setCustodyFilter(event.target.value)}><option value="">Todas</option><option value="stored">Armazenado</option><option value="out">Saiu</option></select></label>:<label>Vendedor<select value={seller} onChange={event=>setSeller(event.target.value)}><option value="">Todos</option>{sellers.map(owner=><option key={owner}>{owner}</option>)}</select></label>}
+      <label>Aquisição<select aria-label="Aquisição" value={filter} onChange={event=>setFilter(event.target.value)}><option value="">Todos</option>{acquisitionStatuses.map(status=><option key={status} value={status}>{acquisitionLabels[status]}</option>)}</select></label>
+      {stock?<label>Situação física<select aria-label="Situação física" value={custodyFilter} onChange={event=>setCustodyFilter(event.target.value)}><option value="">Todas</option><option value="stored">Armazenado</option><option value="out">Saiu</option></select></label>:<label>Vendedor<select aria-label="Vendedor" value={seller} onChange={event=>setSeller(event.target.value)}><option value="">Todos</option>{sellers.map(owner=><option key={owner}>{owner}</option>)}</select></label>}
     </div>}
     {error&&<p role="alert" className="acquisition-error">{error}</p>}
     {loading&&!items&&<p role="status">Carregando componentes…</p>}
