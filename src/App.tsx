@@ -1,13 +1,17 @@
 import {ApprovedIcon} from './ApprovedIcon'
 import Workshop, { WorkshopPhaseSettings } from './erp/Workshop'
+import WorkshopExperience, { experienceTab } from './erp/WorkshopExperience'
+import { workshopPhases } from '../shared/erp'
+import type { ProductionOverview } from '../shared/production'
 import Sales, { SalesSettings, SalesRecord } from './erp/Sales'
+import { SalesActions } from './erp/SalesActions'
 import Stock from './erp/Stock'
 import Tasks from './erp/Tasks'
 import Experiences from './erp/Experiences'
 import { WorkspaceDialog, WorkspaceIcon, WorkspacePages, WorkspacePicker, WorkspaceSidebar } from './erp/Navigation'
 import { TaskCenter } from './erp/TaskCenter'
 import { TaskRecordContext } from './erp/task-record'
-import { erpRoute, modules, preferredPage, rememberPage, workspaceFor } from './erp/navigation'
+import { erpRoute, modules, preferredPage, rememberPage, workshopExperienceId, workshopExperiencePath, workspaceFor } from './erp/navigation'
 import {ConversationContext} from './chat/ConversationContext'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {flushSync}from'react-dom'
@@ -52,11 +56,14 @@ function App() {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
   const [taskRecord, setTaskRecord] = useState('')
+  const [dashboardQuery,setDashboardQuery]=useState('')
   useEffect(() => { rememberPage(route.path) }, [route.path])
   const isFinance = route.path === '/financeiro', isOperation = route.path === '/operacao'
   const area: Area = isFinance ? 'financeiro' : isOperation ? 'operacao' : (route.path === '/configuracoes' || route.path === '/gestao/configuracoes') ? 'configuracoes' : route.path === '/conversas' ? 'conversas' : route.path === '/atualizacoes' ? 'atualizacoes' : 'funil'
   const mode = params.get('modo') === 'lista' ? 'lista' : 'quadro', query = params.get('q') || ''
   const isDetail = /^\/atendimentos\/[^/]+$/.test(route.path), detailId = isDetail ? route.path.split('/')[2] : ''
+  const workshopId=workshopExperienceId(route.path), isRecordContext=isDetail||Boolean(workshopId)
+  const yardPhase=workshopPhases.find(item=>item.id===params.get('fase'))?.id??null
   const removedRoute = route.path.startsWith('/veiculos') || route.path.startsWith('/experiencias')
   // Mapa descontinuado na interface; componentes preservados para eventual reativação.
   const requestedTab=params.get('aba')||'chat'
@@ -116,6 +123,11 @@ function App() {
   }
   function navigate(href: string, replace = false, state?: unknown) {
     const target=new URL(href,window.location.origin)
+    if (query && target.pathname !== route.path && workspaceFor(route.path)?.id === 'vendas' &&
+        workspaceFor(target.pathname)?.id === 'vendas' && !target.searchParams.has('q')) {
+      target.searchParams.set('q',query)
+      href=target.pathname+target.search+target.hash
+    }
     if (!canLeaveEditor(isDetail && target.pathname===route.path)) return false
     const index=historyState.current?.funixIndex??0
     const nextState={...(state??window.history.state),funixIndex:replace?index:index+1}
@@ -239,11 +251,11 @@ function App() {
     return () => controller.abort()
   }, [session?.authenticated, isDetail, detailId, detailConversation, reload, expireSession])
   useLayoutEffect(() => {
-    if (isDetail || loading) return
+    if (isRecordContext || loading) return
     const position = positions.get(routeKey)
     if (viewport.current) viewport.current.scrollTop = position?.top || 0
     if (board.current) board.current.scrollLeft = position?.left || 0
-  }, [isDetail, loading, routeKey, list, positions])
+  }, [isRecordContext, loading, routeKey, list, positions])
   useEffect(() => {
     pageRequest.current?.abort(); setLoadingMore(false)
     return () => pageRequest.current?.abort()
@@ -254,14 +266,21 @@ function App() {
   useEffect(()=>{
     const root=viewport.current,shell=root?.closest<HTMLElement>('.app-shell')
     if(!root||!shell)return
-    let frame=0,observed:Element|null=null
+    let frame=0,observed=new Set<Element>()
     const measure=()=>{
-      const surface=root.querySelector('.approved-finance')
-      if(surface!==observed){if(observed)resize.unobserve(observed);observed=surface;if(surface)resize.observe(surface)}
-      const offset=surface?Math.max(0,shell.getBoundingClientRect().bottom-surface.getBoundingClientRect().top):0
-      shell.style.setProperty('--finance-height',offset+'px')
+      const finance=root.querySelector('.approved-finance')
       const nav=root.querySelector('.workspace-record-pages')
-      shell.style.setProperty('--copilot-anchor-height',Math.max(offset,nav?.getBoundingClientRect().height??0)+'px')
+      const composer=root.querySelector('.chat-with-scenarios [data-chat-composer]')
+      const targets=new Set([finance,nav,composer].filter((element): element is Element=>element!==null))
+      for(const element of observed)if(!targets.has(element))resize.unobserve(element)
+      for(const element of targets)if(!observed.has(element))resize.observe(element)
+      observed=targets
+      const bottom=shell.getBoundingClientRect().bottom
+      const offsetFromBottom=(element:Element|null)=>element?Math.max(0,bottom-element.getBoundingClientRect().top):0
+      const financeOffset=offsetFromBottom(finance)
+      shell.style.setProperty('--finance-height',financeOffset+'px')
+      const anchor=Math.max(financeOffset,nav?.getBoundingClientRect().height??0,offsetFromBottom(composer))
+      shell.style.setProperty('--copilot-anchor-height',anchor+'px')
     }
     const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(measure)}
     const resize=new ResizeObserver(measure);resize.observe(root)
@@ -334,12 +353,12 @@ function App() {
   const newAtendimento = () => {
     if (canLeaveEditor()) { setSavedMessage(''); setEditor({}) }
   }
-  const showNewAtendimento = Boolean(session?.authenticated) && !isDetail && !editor && module.id === 'vendas' &&
+  const showNewAtendimento = Boolean(session?.authenticated) && !isRecordContext && !editor && module.id === 'vendas' &&
     (workspaceFor(route.path)?.id === 'vendas')
   const login = <Login session={session} error={sessionError} refresh={() => setSessionVersion(value => value + 1)} onSession={setSession} />
   return <div className={`app-shell workspace-shell ${session?.authenticated ? 'workspace-authenticated' : ''}`}>
-    <div className={`workspace-layout ${sidebarCollapsed ? 'is-collapsed' : ''} ${isDetail?'workspace-record-context':''}`} inert={Boolean(editor)}>
-      {session?.authenticated && !isDetail && <>
+    <div className={`workspace-layout ${sidebarCollapsed ? 'is-collapsed' : ''} ${isRecordContext?'workspace-record-context':''}`} inert={Boolean(editor)}>
+      {session?.authenticated && !isRecordContext && <>
         <WorkspaceSidebar module={module} collapsed={sidebarCollapsed} toggle={() => setSidebarCollapsed(value => !value)} navigate={navigate} onAccount={() => setAccountOpen(true)}>
           <WorkspacePages module={module} path={route.path} navigate={navigate} />
         </WorkspaceSidebar>
@@ -363,7 +382,7 @@ function App() {
         </WorkspaceDialog>}
         {pickerOpen && <WorkspacePicker module={module} navigate={navigate} close={() => setPickerOpen(false)} onAccount={() => { setPickerOpen(false); setAccountOpen(true) }} />}
       </>}
-      <div className={`app-viewport ${isDetail ? 'detail-viewport' : ''}`} ref={viewport}
+      <div className={`app-viewport ${isRecordContext ? 'detail-viewport' : ''}`} ref={viewport}
         onClickCapture={mapClickCapture} onTouchStart={touchStart} onTouchEnd={touchEnd} onTouchCancel={()=>{touch.current=null}}
         onClick={event => {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -376,25 +395,35 @@ function App() {
             returnTo: isDetail ? window.history.state?.returnTo || preferredPage(module) : routeKey,
           })
         }} onScroll={event => {
-          if (!isDetail) positions.set(routeKey, { top: event.currentTarget.scrollTop, left: board.current?.scrollLeft || 0 })
+          if (!isRecordContext) positions.set(routeKey, { top: event.currentTarget.scrollTop, left: board.current?.scrollLeft || 0 })
         }}>
       <TaskRecordContext.Provider value={setTaskRecord}>
-      {!isDetail ? <main className="fh-work">
+      {workshopId ? session?.authenticated ? <WorkshopExperience key={workshopId} id={workshopId} tab={experienceTab(params.get('aba'))}
+        onTab={next=>{if(experienceTab(params.get('aba'))!==next)navigate(workshopExperiencePath(workshopId)+'?aba='+next,true,window.history.state)}}
+        onBack={()=>{const target=String(window.history.state?.returnTo??'');navigate((target==='/oficina/patio'||target.startsWith('/oficina/patio?'))?target:'/oficina/patio',true,{})}}
+        onBusy={onBusy} onAuthRequired={expireSession} openTaskRecord={async id=>{
+          const overview=await api<ProductionOverview>('/api/atendimentos/'+encodeURIComponent(id)+'/experiencia')
+          if(routeRef.current.path!==route.path)return false
+          if(!overview.experience)throw Error('O vínculo desta tarefa não possui uma experiência de Oficina.')
+          return navigate(workshopExperiencePath(overview.experience.id)+'?aba=pendencias',true,{returnTo:window.history.state?.returnTo??'/oficina/patio'})
+        }}/>
+        : <div className="detail-content">{login}</div> : !isDetail ? <main className="fh-work">
         {!session?.authenticated && <header className="workspace-login-brand">FUNIX ERP</header>}
         {!session?.authenticated ? login : removedRoute ? <div className="fh-surface"><Notice title="Área fora do aplicativo Comercial" retry={() => navigate('/vendas/funil', true)} actionLabel="Abrir Funil">Os Atendimentos são gerenciados no Funil.</Notice></div> : erp && erp.view !== 'configuracoes' ? <>
           <div key={route.path} className="erp-view">
             {erp.area === 'inicio' && <h1>Início</h1>}
-            {erp.area === 'oficina' && <Workshop view={erp.view} />}
-            {erp.area === 'vendas' && <Sales view={erp.view} openRecord={openCommercial}/>}
+            {erp.area === 'oficina' && <Workshop view={erp.view} onOpen={id=>{navigate(workshopExperiencePath(id)+'?aba=dados',false,{returnTo:routeKey})}} phase={yardPhase} onPhase={phase=>updateParams({fase:phase??''})}/>}
+            {erp.area === 'vendas' && <Sales view={erp.view} openRecord={openCommercial} search={route.search} updateFilters={updateParams}
+              dashboardQuery={dashboardQuery} setDashboardQuery={setDashboardQuery}/>}
             {erp.area === 'estoque' && <Stock view={erp.view} />}
             {erp.area === 'tarefas' && <Tasks view={erp.view} />}
             {erp.area === 'financeiro' && <FinancePage search={route.search} view={erp.view} onAuthRequired={expireSession} onBusy={onBusy} />}
             {(erp.area === 'biblioteca' || erp.area === 'gestao') && <Experiences view={erp.view} />}
           </div>
         </> : isFinance ? <><FinancePage key={routeKey} search={route.search} onAuthRequired={expireSession} onBusy={onBusy} /></> : isOperation ? <><OperationPanel onAuthRequired={expireSession} /></> : area==='configuracoes'?<><SettingsPage key={commercialVersion} onDirty={onDirty} onBusy={onBusy}/>{erp && <><SalesSettings /><WorkshopPhaseSettings /></>}</>:area==='atualizacoes'?<><UpdatesPage onUnauthorized={expireSession}/></>:<>
-          <div className="fh-tools"><label className="fh-search"><span aria-hidden="true">⌕</span><input aria-label={area === 'conversas' ? 'Buscar conversas carregadas por nome ou telefone' : 'Buscar nome, telefone, placa ou Atendimento'} autoComplete="off" placeholder={area === 'conversas' ? 'Buscar conversas carregadas…' : 'Buscar nome, telefone, placa…'} value={query} onChange={event => updateParams({ q: event.target.value })} /></label><div className="fh-tools-right">
+          {area !== 'conversas' && <div className="fh-tools"><label className="fh-search"><span aria-hidden="true">⌕</span><input aria-label="Buscar nome, telefone, placa ou Atendimento" autoComplete="off" placeholder="Buscar nome, telefone, placa…" value={query} onChange={event => updateParams({ q: event.target.value })} /></label><div className="fh-tools-right">
             {area === 'funil' && <div className="fh-listtoggle" aria-label="Visualização"><button className={mode === 'quadro' ? 'active' : ''} onClick={() => updateParams({ modo: 'quadro' })} aria-pressed={mode === 'quadro'}>▥ Quadro</button><button className={mode === 'lista' ? 'active' : ''} onClick={() => updateParams({ modo: 'lista' })} aria-pressed={mode === 'lista'}>☷ Lista</button></div>}
-          </div></div>
+          </div></div>}
           {area === 'conversas' ? <EvolutionConversationReader searchTerm={query} onUnauthorized={expireSession} onOpenAtendimento={(id, selectedTab, conversationId, readOnly) => {
               const query = new URLSearchParams({ aba: selectedTab })
               if (selectedTab === 'chat' && conversationId) query.set('conversa', conversationId)
@@ -442,8 +471,8 @@ function App() {
       </TaskRecordContext.Provider>
       </div>
     </div>
-    {showNewAtendimento && <button className="workspace-new-atendimento" type="button" aria-label="+ Novo Atendimento"
-      title="Novo Atendimento" onClick={newAtendimento}><WorkspaceIcon name="plus" /></button>}
+    {showNewAtendimento && <SalesActions key={route.path} term={query} searchEnabled={route.path!=='/funil'}
+      onSearch={value=>updateParams({q:value,visao:''})} onAdd={newAtendimento}/>}
     <VoiceCopilot captureBlocked={voiceCaptureBlocked} onReviewActive={setVoiceReviewActive} onClose={()=>setCopilotOpen(false)} navigationKey={routeKey} context={session?.authenticated&&record&&voiceContext?.atendimentoId===record.id&&(!internalScreen||screen==='peca')?voiceContext:null} open={copilotOpen} onToggle={()=>setCopilotOpen(value=>!value)} onOpen={()=>setCopilotOpen(true)} visible={Boolean(session?.authenticated && isDetail && record && (!internalScreen||screen==='peca'))} disabled={Boolean(editor)} onApplied={()=>{setVoiceRefreshVersion(v=>v+1)}}/>
     {editor && <div className="at-editor-shade" onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); canLeaveEditor() }

@@ -44,17 +44,28 @@ try{
    await brand.fill('Fiat')
    assert.ok(await vehicle.evaluate(input=>Array.from(input.list.options).some(option=>option.value==='Punto')))
    await vehicle.fill('Punto')
+   assert.equal(await fabrication.getAttribute('maxlength'),'2')
    await fabrication.fill('19')
+   const yearGeometry=await fabrication.evaluate(input=>{
+    const prefix=input.previousElementSibling,field=input.getBoundingClientRect()
+    return {text:prefix.textContent,outside:prefix.getBoundingClientRect().right<=field.left,input:input.value,border:getComputedStyle(input).borderLeftWidth}
+   })
+   assert.deepEqual(yearGeometry,{text:'20',outside:true,input:'19',border:'1px'})
    assert.equal(await modelYear.getByRole('radio').count(),3)
-   await modelYear.getByRole('radio',{name:'2020',exact:true}).check()
+   const nextYear=modelYear.getByRole('radio',{name:'2020',exact:true})
+   await nextYear.check()
+   assert.deepEqual(await nextYear.evaluate(option=>{
+    const item=getComputedStyle(option.nextElementSibling),group=getComputedStyle(option.parentElement.parentElement)
+    return {highlight:item.backgroundColor,containerRadius:group.borderTopLeftRadius}
+   }),{highlight:'rgb(35, 69, 111)',containerRadius:'999px'})
    assert.equal(await dialog.getByRole('textbox',{name:'Pessoa de referência',exact:true}).getAttribute('required'),null)
    assert.equal(await dialog.getByRole('textbox',{name:'Telefone',exact:true}).getAttribute('required'),null)
    const phoneInput=dialog.getByRole('textbox',{name:'Telefone',exact:true})
    await phoneInput.fill('31999990000')
    const addContact=dialog.getByRole('button',{name:'Contato',exact:true})
    assert.ok(Math.abs((await addContact.boundingBox()).x-(await phoneInput.boundingBox()).x)<2)
-   await dialog.getByRole('button',{name:'Adicionar e-mail',exact:true}).click()
-   await dialog.getByRole('textbox',{name:'E-mail',exact:true}).fill('contato@example.test')
+   assert.equal(await dialog.getByRole('button',{name:'Adicionar e-mail',exact:true}).count(),0)
+   assert.equal(await dialog.locator('input[type="email"]').count(),0)
    const personInput=dialog.getByRole('textbox',{name:'Pessoa de referência',exact:true})
    await personInput.fill('Contato Sintético')
    // Issue #234: criação não usa autosave. Testar caret, edição intermediária e autocomplete sem perda de foco.
@@ -85,6 +96,10 @@ try{
    assert.equal(record.modelYear,'2020')
    assert.equal(fixture.atendimentos.get(record.id,true).channel,'Balcão')
    assert.equal(fixture.atendimentos.get(record.id,true).origin,'initial')
+   const saved=fixture.atendimentos.get(record.id,true)
+   fixture.atendimentos.update(record.id,{revision:saved.revision,references:{
+    ...saved.references,contact:saved.references.contact.map(contact=>({...contact,email:'contato@example.test'})),
+   }})
    const phoneLine=page.locator('.detail-header .detail-contact-lines .detail-phone')
    await phoneLine.waitFor()
    assert.equal((await phoneLine.innerText()).trim(),'31999990000')
@@ -178,7 +193,16 @@ try{
      'editar nome não pode perder a referência telefônica')
    assert.equal(fixture.atendimentos.get(record.id,true).references.contact.length,1,
      'editar nome não deve duplicar contatos')
-   assert.equal(await edit.getByRole('textbox',{name:'E-mail',exact:true}).inputValue(),'contato@example.test')
+   assert.equal(await edit.getByRole('button',{name:'Adicionar e-mail',exact:true}).count(),0)
+   assert.equal(await edit.locator('input[type="email"]').count(),0)
+   assert.equal(await edit.getByRole('button',{name:'Escrever mensagem opcional'}).locator('svg[aria-hidden="true"]').count(),1)
+   const yearLabel=edit.getByRole('group',{name:'Ano do modelo'}).locator('legend')
+   assert.deepEqual(await yearLabel.evaluate(label=>{
+    const control=label.nextElementSibling.getBoundingClientRect(),bounds=label.getBoundingClientRect()
+    return {font:getComputedStyle(label).fontSize,weight:getComputedStyle(label).fontWeight,above:bounds.bottom<=control.top,left:Math.abs(bounds.left-control.left)<1}
+   }),{font:'12px',weight:'600',above:true,left:true})
+   assert.equal(fixture.atendimentos.get(record.id,true).references.contact[0].email,'contato@example.test')
+   assert.equal(await edit.getByLabel('Modelo',{exact:true}).evaluate(input=>getComputedStyle(input).backgroundColor),'rgb(255, 255, 255)')
    assert.equal(await edit.getByLabel('Modelo',{exact:true}).inputValue(),'Punto')
    assert.equal(await edit.getByRole('textbox',{name:'Ano de fabricação'}).inputValue(),'19')
    assert.equal(await edit.getByRole('group',{name:'Ano do modelo'}).getByRole('radio',{name:'2020',exact:true}).isChecked(),true)

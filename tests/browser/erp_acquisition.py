@@ -1,0 +1,153 @@
+"""Synthetic acquisition flow through the same API and three ERP views."""
+import asyncio
+import os
+import re
+from pathlib import Path
+from playwright.async_api import async_playwright, expect
+from m1_atendimentos import Harness, ORIGIN
+
+
+async def run():
+    harness = Harness()
+    try:
+        harness.check_ports()
+        await harness.start_api()
+        seed = harness.start(["node", "--input-type=module", "-e", """
+import {randomUUID} from 'node:crypto'
+import {openDatabase} from './server/database.ts'
+import {commercialFixture} from './server/tests/fixtures/commercial.ts'
+import {identifyForProduction,scheduleInput} from './server/tests/fixtures/production.ts'
+import {BudgetRepository} from './server/tests/fixtures/budget-renderer.ts'
+import {ComponentRepository} from './server/components.ts'
+import {ProductionRepository} from './server/production.ts'
+const db=openDatabase(process.env.FUNIX_DATABASE_PATH)
+const f=commercialFixture(db)
+new ComponentRepository(db).save(f.at.id,{pieceId:f.item.id,name:'Farol sintético QA',quantity:'1',manualPrice:'20',notes:''})
+identifyForProduction(db,f.at.id)
+const budgets=new BudgetRepository(db), production=new ProductionRepository(db)
+const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
+const version=await budgets.emit(f.at.id,{...input,previewToken:budgets.preview(f.at.id,input).token,idempotencyKey:randomUUID()})
+production.schedule(f.at.id,scheduleInput(db,f.at.id,[version.id]))
+db.close()
+"""], "seed-acquisition")
+        assert await asyncio.to_thread(seed.wait, 12) == 0
+        vite = harness.start(["node", "node_modules/vite/bin/vite.js", "--port", "5173", "--strictPort"], "vite")
+        await harness.ready(ORIGIN, vite)
+        async with async_playwright() as playwright:
+            options={"headless":True,"args":["--no-sandbox"]}
+            if os.environ.get("FUNIX_CHROMIUM"):
+                options["executable_path"]=os.environ["FUNIX_CHROMIUM"]
+            browser=await playwright.chromium.launch(**options)
+            context=await browser.new_context(viewport={"width":390,"height":844},locale="pt-BR")
+            await harness.watch(context)
+            page=await context.new_page()
+            await harness.attach(page)
+            await page.goto(ORIGIN+"/estoque/componentes")
+            await harness.login(page)
+            row=page.locator(".acquisition-list>li").filter(has_text="Farol sintético QA")
+            await expect(row).to_contain_text("A1")
+            await expect(row).to_contain_text("Identificado")
+            await row.get_by_role("button",name="Atualizar aquisição").click()
+            await row.get_by_label("Origem",exact=True).select_option("Seguradora")
+            await row.get_by_label("Status",exact=True).select_option("requested")
+            await row.get_by_role("button",name="Confirmar",exact=True).click()
+            await expect(row).to_contain_text("Solicitado")
+            await row.get_by_role("button",name="Atualizar aquisição").click()
+            await row.get_by_label("Status",exact=True).select_option("approved")
+            await row.get_by_role("button",name="Confirmar",exact=True).click()
+            await expect(row).to_contain_text("Aprovado")
+            await row.get_by_role("button",name="Registrar recebimento").click()
+            await expect(row).to_contain_text("Recebido")
+            await expect(row).to_contain_text("Armazenado")
+            for width in (320,390,1366):
+                await page.set_viewport_size({"width":width,"height":844})
+                rect=await row.bounding_box()
+                assert rect and rect["x"]>=0 and rect["x"]+rect["width"]<=width+1, rect
+                assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth + 1")
+                if os.environ.get("FUNIX_ERP_ACQUISITION_EVIDENCE"):
+                    folder=Path(os.environ["FUNIX_ERP_ACQUISITION_EVIDENCE"])
+                    folder.mkdir(parents=True,exist_ok=True)
+                    await page.screenshot(path=str(folder/f"componentes-{width}.png"))
+            await row.get_by_role("button",name="Registrar saída").click()
+            await expect(row).to_contain_text("Saiu")
+            await expect(row).to_contain_text("Recebido")
+            await page.get_by_label("Situação física").select_option("stored")
+            await expect(row).to_have_count(0)
+            await page.get_by_label("Situação física").select_option("out")
+            await expect(row).to_contain_text("Saiu")
+            data=await (await context.request.get(ORIGIN+"/api/erp/acquisition/items")).json()
+            item=data["items"][0]
+            await page.goto(ORIGIN+"/atendimentos/"+item["atendimentoId"]+"?aba=confirmacao&tela=experiencia")
+            await expect(page.locator(".acquisition-list>li").filter(has_text="Farol sintético QA")).to_contain_text("Recebido")
+            await page.goto(ORIGIN+"/oficina/patio")
+            await page.get_by_role("button",name="Agendado",exact=False).first.click()
+            await expect(page.locator(".workshop-phase-list")).to_be_visible()
+            await page.locator(".workshop-phase-list").get_by_role("button",name="QA-000",exact=False).click()
+            experience_url=ORIGIN+"/oficina/experiencias/"+item["experienceId"]
+            await expect(page).to_have_url(experience_url+"?aba=dados")
+            tabs=page.get_by_role("navigation",name="Abas da experiência")
+            await expect(tabs.get_by_role("button",name="Dados",exact=True)).to_have_attribute("aria-current","page")
+            await expect(page.locator(".workshop-map")).to_have_count(0)
+            await expect(page.locator(".workspace-sidebar")).to_have_count(0)
+            await expect(page.get_by_role("navigation",name="Ações do Atendimento")).to_have_count(0)
+            await expect(page.get_by_role("heading",name="Dados do veículo")).to_be_visible()
+            await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Agendado")
+            await page.get_by_role("combobox",name="Ação",exact=True).select_option("entry")
+            await page.locator(".experience-form input[name=operator]").fill("QA sintético")
+            await page.get_by_role("button",name="Confirmar",exact=True).click()
+            await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Inspeção de entrada")
+            await expect(page.locator(".experience-tracker li[data-state=done]")).to_have_count(1)
+            await page.get_by_role("button",name="Consultar ou emitir OS").click()
+            await expect(page).to_have_url(experience_url+"?aba=oss")
+            await page.get_by_role("button",name="Emitir OS",exact=True).click()
+            await expect(page.get_by_role("link",name="Consultar PDF da OS")).to_be_visible()
+            await expect(page.locator(".experience-order h3")).to_have_text(re.compile(r'^OS-\d+'))
+            pdf=await page.get_by_role("link",name="Consultar PDF da OS").get_attribute("href")
+            assert (await context.request.get(ORIGIN+pdf)).ok
+            await tabs.get_by_role("button",name="Componentes",exact=True).click()
+            await expect(page.locator(".acquisition-list>li").filter(has_text="Farol sintético QA")).to_contain_text("Recebido")
+            await expect(page.locator(".acquisition-list>li").filter(has_text="Farol sintético QA").get_by_role("button")).to_have_count(0)
+            await tabs.get_by_role("button",name="Pendências",exact=True).click()
+            await page.get_by_role("button",name="Nova pendência").click()
+            editor=page.get_by_role("dialog",name="Cadastrar tarefa")
+            await editor.get_by_label("Tarefa",exact=True).fill("Conferir presilhas QA")
+            await editor.get_by_label("Dono / responsável").fill("Equipe QA")
+            await editor.get_by_label("Setor",exact=True).fill("Oficina")
+            await editor.get_by_role("button",name="Salvar tarefa").click()
+            await expect(page.locator(".experience-tasks")).to_contain_text("Conferir presilhas QA")
+            tasks=await (await context.request.get(ORIGIN+"/api/erp/tasks/items")).json()
+            task=next(t for t in tasks["items"] if t["title"]=="Conferir presilhas QA")
+            assert task["atendimentoId"]==item["atendimentoId"] and task["sector"]=="Oficina"
+            await page.get_by_role("button",name="Concluir Conferir presilhas QA").click()
+            await expect(page.get_by_text("Nenhuma pendência em aberto.")).to_be_visible()
+            for width in (320,390,1366):
+                await page.set_viewport_size({"width":width,"height":844})
+                for tab in ("Dados","OSs","Componentes","Pendências"):
+                    await tabs.get_by_role("button",name=tab,exact=True).click()
+                    await expect(tabs.get_by_role("button",name=tab,exact=True)).to_have_attribute("aria-current","page")
+                    await expect(page.locator(".experience-content .experience-section").first).to_be_visible()
+                    assert not await page.locator(".experience-content").evaluate("el => el.scrollWidth > el.clientWidth + 1"), (width,tab)
+                    box=await tabs.bounding_box()
+                    assert box and box["x"]>=0 and box["x"]+box["width"]<=width+1 and box["y"]+box["height"]<=845,box
+                    if os.environ.get("FUNIX_ERP_ACQUISITION_EVIDENCE"):
+                        await page.screenshot(path=str(folder/f"experiencia-{width}-{tab}.png"))
+            await page.reload()
+            await expect(tabs.get_by_role("button",name="Pendências",exact=True)).to_have_attribute("aria-current","page")
+            await expect(page.get_by_text("Nenhuma pendência em aberto.")).to_be_visible()
+            await page.get_by_role("button",name="Voltar ao Pátio").click()
+            await expect(page).to_have_url(ORIGIN+"/oficina/patio?fase=scheduled")
+            await expect(page.locator(".workshop-map")).to_be_visible()
+            assert not harness.external and not harness.page_errors,(harness.external,harness.page_errors)
+            await browser.close()
+            harness.mark("Componentes, experiência da Oficina, emissão de OS, tarefas e navegação a 320/390/1366px")
+    except Exception:
+        for log in harness.logs:
+            log.seek(0)
+            print(log.read()[-3000:])
+        raise
+    finally:
+        harness.cleanup()
+
+
+if __name__=="__main__":
+    asyncio.run(run())

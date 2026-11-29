@@ -7,7 +7,7 @@ import { WorkspaceDialog, WorkspaceIcon } from './Navigation'
 const pendingTask = (task: Task) => task.status !== 'done' && task.status !== 'approved'
 const highPriority = (task: Task) => /^(alt[ao]|urgent[ea]|crític[ao]|imediat[ao]|p0|p1)$/i.test(task.priority.trim())
 
-export function TaskCenter({ recordId, openRecord }: { recordId?: string; openRecord: (id: string) => boolean }) {
+export function TaskCenter({ recordId, openRecord, recordLinkLabel = 'Abrir Atendimento vinculado' }: { recordId?: string; openRecord: (id: string) => boolean | Promise<boolean>; recordLinkLabel?: string }) {
   const [items, setItems] = useState<Task[] | null>(null)
   const [open, setOpen] = useState(false)
   const [view, setView] = useState('rapida')
@@ -38,6 +38,13 @@ export function TaskCenter({ recordId, openRecord }: { recordId?: string; openRe
     catch (cause) { setError((cause as Error).message) }
     finally { setBusy('') }
   }
+  async function openLinked(id: string) {
+    if (busy) return
+    setBusy(id); setError('')
+    try { if (await openRecord(id)) close() }
+    catch (cause) { setError((cause as Error).message) }
+    finally { setBusy('') }
+  }
   function close() {
     setOpen(false)
     setEditing(null)
@@ -64,9 +71,9 @@ export function TaskCenter({ recordId, openRecord }: { recordId?: string; openRe
         <ul className="workspace-task-list">{[...pending].sort((a, b) => Number(highPriority(b)) - Number(highPriority(a))).map(task =>
           <li key={task.id}><div><button className="workspace-task-record" type="button" onClick={() => setEditing(task)}>{task.title}</button>
             {(task.priority || task.owner) && <small>{[task.priority, task.owner].filter(Boolean).join(' · ')}</small>}
-            {task.atendimentoId && <button className="workspace-task-record" type="button" onClick={() => {
-              if (task.atendimentoId && openRecord(task.atendimentoId)) close()
-            }}>Abrir Atendimento vinculado</button>}
+            {task.atendimentoId && <button className="workspace-task-record" type="button" disabled={Boolean(busy)} onClick={() => {
+              if (task.atendimentoId) void openLinked(task.atendimentoId)
+            }}>{recordLinkLabel}</button>}
           </div>
           <button type="button" disabled={Boolean(busy)} aria-label={`Concluir ${task.title}`} onClick={() => void complete(task)}>
             {busy === task.id ? 'Salvando…' : 'Concluir'}
