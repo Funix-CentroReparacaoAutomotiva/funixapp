@@ -217,6 +217,33 @@ export class ProductionRepository {
     return {customer,vehicle,payer}
   }
 
+  confirmCommercialConsent(at:string,versionId:string,input:unknown) {
+    if(inputObject(input,['confirmed']).confirmed!==true)
+      throw new ServiceError(422,'BUDGET_CONSENT_REQUIRED','Confirme o aceite do cliente para este orçamento.')
+    return transaction(this.db,()=>{
+      const state=this.current(at,versionId)
+      if(state==='consented'||state==='authorized'||state==='executed')return this.overview(at)
+      if(state!=='negotiating')
+        throw new ServiceError(409,'BUDGET_NOT_CONSENTABLE','Este orçamento está indisponível para consentimento.')
+      this.append(at,versionId,'negotiating','consented','commercial',new Date(this.now()).toISOString())
+      return this.overview(at)
+    })
+  }
+
+  issueCommercialProvisionalOrder(at:string,versionId:string,input:unknown) {
+    if(inputObject(input,['confirmed']).confirmed!==true)
+      throw new ServiceError(422,'OS_AUTHORIZATION_REQUIRED','Confirme a emissão provisória para o orçamento aprovado.')
+    return transaction(this.db,()=>{
+      const state=this.current(at,versionId)
+      if(state==='cancelled')throw new ServiceError(409,'BUDGET_CANCELLED','O orçamento está cancelado.')
+      const existing=this.orders.getCommercialProvisional(at,versionId)
+      if(existing)return existing
+      if(state!=='consented')
+        throw new ServiceError(409,'OS_PROVISIONAL_NOT_AVAILABLE','A OS provisória exige um orçamento consentido e disponível para autorização.')
+      return this.orders.createCommercialProvisional(at,this.budgets.get(at,versionId),new Date(this.now()).toISOString())
+    })
+  }
+
   authorize(at: string, versionId: string, input: unknown, inspection=false) {
     const data=inputObject(input,inspection?['confirmed','operator','reason']:['confirmed'])
     const operator=typeof data.operator==='string'?data.operator.trim():''
@@ -238,7 +265,7 @@ export class ProductionRepository {
       }
       const row=this.row(at)
       if(state!=='consented'||!row)
-        throw new ServiceError(409,'BUDGET_CONSENT_REQUIRED','Confirme o consentimento comercial no agendamento antes de autorizar.')
+        throw new ServiceError(409,'BUDGET_CONSENT_REQUIRED','Confirme o consentimento comercial e agende a Experiência antes de autorizar.')
       if(inspection&&!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da aprovação técnica.')
       const version=this.budgets.get(at,versionId)
       if(inspection){

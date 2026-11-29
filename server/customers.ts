@@ -44,7 +44,7 @@ export class CustomerRepository {
     return this.db.prepare("SELECT id FROM customer_records WHERE kind=? AND json_extract(data,'$.canonicalContactId') IS NULL AND data LIKE ? ESCAPE '\\' ORDER BY id LIMIT 20").all(kind,'%'+q.replace(/[\\%_]/g,'\\$&')+'%').map(r=>this.record(String(r.id)))
   }
   validateReference(raw:unknown,kind:ReferenceKind):CustomerReference {
-    const r=inputObject(raw,['id','text','brand','model','plate','fabricationYear','modelYear','entityId','participantKey','payerType','email'])
+    const r=inputObject(raw,['id','text','brand','model','plate','fabricationYear','modelYear','entityId','participantKey','payerType','email','vehicleRevision','editVehicle'])
     if(r.id!==null&&(typeof r.id!=='string'||r.id.length>100))invalid()
     if(typeof r.text!=='string'||r.text.length>250)invalid()
     const result:CustomerReference={id:r.id as string|null,text:String(r.text).trim()}
@@ -56,6 +56,14 @@ export class CustomerRepository {
       if(email&&(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||(!result.id&&!result.text)))
         throw new ServiceError(400,'INVALID_CONTACT_EMAIL','Informe um e-mail válido para este contato.')
       result.email=email
+    }
+    if(r.vehicleRevision!==undefined){
+      if(kind!=='vehicle'||!result.id||typeof r.vehicleRevision!=='number'||!Number.isSafeInteger(r.vehicleRevision)||r.vehicleRevision<1)return invalid()
+      result.vehicleRevision=r.vehicleRevision
+    }
+    if(r.editVehicle!==undefined){
+      if(kind!=='vehicle'||r.editVehicle!==true||result.vehicleRevision===undefined)return invalid()
+      result.editVehicle=true
     }
     if(kind==='vehicle'){
       for(const key of ['brand','model'] as const){
@@ -78,17 +86,35 @@ export class CustomerRepository {
     for(const kind of kinds){if(!Array.isArray(source[kind])||source[kind].length>100)invalid();result[kind]=(source[kind] as unknown[]).map(r=>this.validateReference(r,kind))}
     return result
   }
-  /** Resolve a valid plate in the same transaction as the manual Atendimento.
-   * Never create duplicates or overwrite conflicting shared identity data. */
+  private vehiclesByPlate(plate:string) {
+    return this.db.prepare("SELECT id FROM customer_records WHERE kind='vehicle' AND upper(replace(replace(trim(coalesce(json_extract(data,'$.plate'),'')),'-',''),' ',''))=?").all(plate)
+      .map(row=>this.record(String(row.id)))
+  }
+
+  /** Resolve or edit the vehicle in the same transaction as the Atendimento. */
   resolveManualVehicleReference(refs:CustomerReferences,previous?:CustomerReferences):CustomerReferences {
     if(refs.vehicle.length>Math.max(1,previous?.vehicle.length??0))
       throw new ServiceError(400,'SINGLE_VEHICLE','Cada Atendimento admite apenas um veículo.')
     const [draft,...historical]=refs.vehicle
-    if(!draft||draft.id)return refs
+    if(!draft)return refs
     const plate=normalizedVehiclePlate(draft.plate??'')
+    if(draft.id){
+      if(!draft.editVehicle)return refs
+      if(draft.id!==previous?.vehicle[0]?.id)return invalid()
+      const stored=this.record(draft.id)
+      const previousPlate=normalizedVehiclePlate(stored.plate??'')
+      if(plate!==previousPlate&&plate){
+        if(!validPlate(plate))throw new ServiceError(422,'INVALID_VEHICLE_PLATE','Informe uma placa válida.')
+        if(this.vehiclesByPlate(plate).some(match=>match.id!==draft.id))
+          throw new ServiceError(409,'VEHICLE_PLATE_CONFLICT','Essa placa já pertence a outro cadastro de veículo.')
+      }
+      const {text,brand,model,fabricationYear,modelYear}=draft
+      const saved=this.saveRecord({kind:'vehicle',text,brand,model,plate,fabricationYear,modelYear,revision:draft.vehicleRevision},draft.id)
+      return {...refs,vehicle:[{id:saved.id,text:saved.text,brand:saved.brand,model:saved.model,
+        plate:saved.plate,fabricationYear:saved.fabricationYear,modelYear:saved.modelYear,vehicleRevision:saved.revision},...historical]}
+    }
     if(!validPlate(plate))return refs
-    const matches=this.db.prepare("SELECT id FROM customer_records WHERE kind='vehicle' AND upper(replace(replace(trim(coalesce(json_extract(data,'$.plate'),'')),'-',''),' ',''))=?").all(plate)
-      .map(row=>this.record(String(row.id)))
+    const matches=this.vehiclesByPlate(plate)
     if(matches.length>1)throw new ServiceError(409,'VEHICLE_PLATE_CONFLICT','Há mais de um cadastro com essa placa. Selecione o cadastro correto.')
     const found=matches[0]
     const keys=['brand','model','fabricationYear','modelYear'] as const
@@ -318,7 +344,7 @@ export class CustomerRepository {
     const row=this.db.prepare('SELECT * FROM atendimentos WHERE id=?').get(at)!
     const refs:CustomerReferences={person:[{id:null,text:String(row.name)}],contact:[{id:null,text:String(row.phone)}],vehicle:[{id:null,text:String(row.vehicle),plate:String(row.plate),fabricationYear:row.fabrication_year as string|null,modelYear:row.model_year as string|null}],payer:[]}
     const stored=this.db.prepare('SELECT * FROM atendimento_references WHERE atendimento_id=? ORDER BY position').all(at)
-    for(const kind of kinds){const rows=stored.filter(r=>r.kind===kind);if(rows.length)refs[kind]=rows.map(r=>{const data=JSON.parse(String(r.data));if(!r.record_id)return data;const found=this.record(String(r.record_id));return {id:found.id,text:found.text,...(data.participantKey?{participantKey:data.participantKey}:{}),...(kind==='payer'&&data.payerType?{payerType:data.payerType}:{}),...(kind==='contact'&&found.entityId?{entityId:found.entityId}:{}),...(kind==='contact'&&data.email?{email:data.email}:{}),...(kind==='vehicle'?{brand:found.brand,model:found.model,plate:found.plate,fabricationYear:found.fabricationYear,modelYear:found.modelYear}:{})}})}
+    for(const kind of kinds){const rows=stored.filter(r=>r.kind===kind);if(rows.length)refs[kind]=rows.map(r=>{const data=JSON.parse(String(r.data));if(!r.record_id)return data;const found=this.record(String(r.record_id));return {id:found.id,text:found.text,...(data.participantKey?{participantKey:data.participantKey}:{}),...(kind==='payer'&&data.payerType?{payerType:data.payerType}:{}),...(kind==='contact'&&found.entityId?{entityId:found.entityId}:{}),...(kind==='contact'&&data.email?{email:data.email}:{}),...(kind==='vehicle'?{brand:found.brand,model:found.model,plate:found.plate,fabricationYear:found.fabricationYear,modelYear:found.modelYear,vehicleRevision:found.revision}:{})}})}
     return refs
   }
   present(items:Atendimento[]):Atendimento[] {

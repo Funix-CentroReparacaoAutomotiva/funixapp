@@ -109,7 +109,16 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
       const canonical=saved.references?{...snapshot,...identity}:snapshot
       const current=fieldsRef.current
       const referencesUnchanged=JSON.stringify(current.references)===JSON.stringify(snapshot.references)
-      const next=referencesUnchanged&&saved.references?{...current,...identity}:current
+      let next=referencesUnchanged&&saved.references?{...current,...identity}:current
+      const currentVehicle=current.references?.vehicle[0]
+      const savedVehicle=saved.references?.vehicle[0]
+      if(!referencesUnchanged&&current.references&&currentVehicle?.editVehicle&&savedVehicle?.id&&
+          savedVehicle.id===currentVehicle.id&&savedVehicle.id===snapshot.references?.vehicle[0]?.id&&
+          snapshot.references?.vehicle[0]?.editVehicle){
+        next={...next,references:{...current.references,vehicle:[
+          {...currentVehicle,vehicleRevision:savedVehicle.vehicleRevision},...current.references.vehicle.slice(1)
+        ]}}
+      }
       const pending=JSON.stringify(next)!==JSON.stringify(canonical)
       setBaseline(canonical)
       fieldsRef.current=next
@@ -160,7 +169,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
   }
   return <>{reauth&&<section className="commercial-reauth"><p>Entre novamente. Suas alterações foram preservadas.</p><Login session={{authenticated:false,configured:true}} error="" refresh={()=>{}} onSession={()=>{setReauth(false);setFailure('')}}/></section>}<form className={'at-form'+(inline?' at-form-inline':'')} onSubmit={save} inert={reauth} data-save-state={failure||conflict?'error':busy?'saving':dirty?'pending':'saved'} aria-label={record ? 'Editar Atendimento' : 'Novo Atendimento'}>
     <div className="at-form-scroll">{!inline&&<p className="at-form-hint">Comece com as informações disponíveis. Nenhum cadastro completo é obrigatório.</p>}
-      <CustomerLines value={fields.references!} disabled={busy&&!record} onMessage={record?async(cid,index)=>{if(dirty||busy){setFailure('Aguarde o salvamento antes de abrir a conversa.');return}void cid;try{const result=await api<{conversationId:string}>(`/api/atendimentos/${record.id}/prepare-conversation`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contactIndex:index,revision:revisionRef.current})});onMessage?.(result.conversationId)}catch(e){setFailure((e as Error).message)}}:undefined} onChange={(references:CustomerReferences)=>setDraft(previous=>({...previous,references,name:references.person[0]?.text??'',phone:participantGroups(references).groups[0]?.contacts[0]?.contact.text??'',vehicle:references.vehicle[0]?.text??'',brand:references.vehicle[0]?.brand??'',model:references.vehicle[0]?.model??'',plate:references.vehicle[0]?.plate??'',fabricationYear:references.vehicle[0]?.fabricationYear??'',modelYear:references.vehicle[0]?.modelYear??''}))}/>
+      <CustomerLines editableVehicleId={record?baseline.references?.vehicle[0]?.id:undefined} value={fields.references!} disabled={busy&&!record} onMessage={record?async(cid,index)=>{if(dirty||busy){setFailure('Aguarde o salvamento antes de abrir a conversa.');return}void cid;try{const result=await api<{conversationId:string}>(`/api/atendimentos/${record.id}/prepare-conversation`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contactIndex:index,revision:revisionRef.current})});onMessage?.(result.conversationId)}catch(e){setFailure((e as Error).message)}}:undefined} onChange={(references:CustomerReferences)=>setDraft(previous=>({...previous,references,name:references.person[0]?.text??'',phone:participantGroups(references).groups[0]?.contacts[0]?.contact.text??'',vehicle:references.vehicle[0]?.text??'',brand:references.vehicle[0]?.brand??'',model:references.vehicle[0]?.model??'',plate:references.vehicle[0]?.plate??'',fabricationYear:references.vehicle[0]?.fabricationYear??'',modelYear:references.vehicle[0]?.modelYear??''}))}/>
       <section className="at-customer-context" aria-label="Dados comerciais">
         <h3>Dados comerciais</h3>
         <div className="at-field"><label htmlFor="at-channel">Canal de aquisição</label><select id="at-channel" value={inline&&fields.purpose==='non_commercial'?'non_commercial':fields.channel??''} disabled={busy&&!record} onChange={event=>{

@@ -177,7 +177,7 @@ test('Issue #118 migra SQLite V15 para V16 sem alterar registros históricos', (
     assert.equal(restored.vehicle,'Gol 2019/2020')
     assert.equal(restored.fabricationYear,null)
     assert.equal(restored.modelYear,null)
-    assert.equal(Number(db.prepare('SELECT max(version) AS version FROM schema_migrations').get()!.version),33)
+    assert.equal(Number(db.prepare('SELECT max(version) AS version FROM schema_migrations').get()!.version),34)
     db.close()
   } finally { temp.close() }
 })
@@ -232,4 +232,26 @@ test('Contact email belongs to the selected contact on the Atendimento', () => {
     setEmail('')
     assert.equal(repo.get(created.id, true).references?.contact[0]?.email, undefined)
   } finally { db.close() }
+})
+
+test('edição direta altera o veículo compartilhado e preserva o vínculo, com controle de versão e placa',()=>{
+  const db=openDatabase(':memory:'),repo=new AtendimentoRepository(db)
+  const create=(plate:string)=>repo.create({references:{person:[],contact:[],vehicle:[{id:null,text:'',plate}],payer:[]}},false,true)
+  try{
+    const first=create('QAT1A01'), linked=create('QAT1A01'), different=create('QAT1A02')
+    const original=first.references!.vehicle[0]!
+    const edit=(record:typeof first,vehicle:typeof original)=>repo.update(record.id,{
+      revision:record.revision,references:{...record.references!,vehicle:[{...vehicle,editVehicle:true}]}
+    },true,true)
+    const saved=edit(first,{...original,brand:'Fiat',model:'Punto',plate:'QAT1A03',fabricationYear:'2019',modelYear:'2020'})
+    assert.equal(saved.references!.vehicle[0]?.id,original.id)
+    assert.equal(saved.references!.vehicle[0]?.editVehicle,undefined)
+    const updatedLinked=repo.get(linked.id,true)
+    assert.equal(updatedLinked.plate,'QAT1A03')
+    assert.equal(updatedLinked.model,'Punto')
+    assert.equal(updatedLinked.modelYear,'2020')
+    assert.throws(()=>edit(linked,{...original,model:'Ideia',plate:'QAT1A04'}),{code:'VERSION_CONFLICT'})
+    assert.throws(()=>edit(saved,{...saved.references!.vehicle[0]!,plate:different.plate}),{code:'VEHICLE_PLATE_CONFLICT'})
+    assert.equal(repo.get(first.id,true).plate,'QAT1A03')
+  }finally{db.close()}
 })

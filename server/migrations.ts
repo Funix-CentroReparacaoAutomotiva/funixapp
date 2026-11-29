@@ -1,7 +1,7 @@
 import {migrateAcquisition} from './erp/acquisition.ts'
 import { migrateOperationalErp } from './erp/index.ts'
 import {createCustomerIdentitySchema,createShortNumberReviewSchema,registerCustomerPhoneFunction} from './customer-identity-schema.ts'
-import {addExperienceOperation,createProductionSchema} from './production-schema.ts'
+import {addCommercialWorkOrders,addExperienceOperation,createProductionSchema} from './production-schema.ts'
 import {createFinanceSchema} from './finance-schema.ts'
 import {createContactChannelSchema} from './contact-channel-schema.ts'
 import { createCustomerSchema } from './customer-schema.ts'
@@ -393,6 +393,7 @@ const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
     END;
   `)},
   {version:33,apply:migrateAcquisition},
+  {version:34,apply:addCommercialWorkOrders},
 ]
 
 export function migrate(db: DatabaseSync) {

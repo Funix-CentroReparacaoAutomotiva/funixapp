@@ -100,11 +100,11 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
 test('V33 é aditiva, idempotente e mantém atendimentos/OS V32',()=>{
   const db=openDatabase(':memory:')
   try {
-    db.exec('DROP TABLE erp_component_events; DELETE FROM schema_migrations WHERE version=33;')
+    db.exec('DROP TABLE commercial_work_orders; DROP TABLE erp_component_events; DELETE FROM schema_migrations WHERE version>=33;')
     commercialFixture(db)
     const old=db.prepare('SELECT * FROM atendimentos ORDER BY id').all()
     migrate(db);migrate(db)
-    assert.equal(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version,33)
+    assert.equal(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version,34)
     assert.deepEqual(db.prepare('SELECT * FROM atendimentos ORDER BY id').all(),old)
     assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
   }finally{db.close()}

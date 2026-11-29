@@ -3,7 +3,7 @@ import './budget-experience.css'
 
 type Props={
  kind:'or'|'os'|'cancel'
- state?:'view'|'unavailable'
+ state?:'view'|'issue'|'unavailable'
  cancelled?:boolean
  href?:string
  onClick?:()=>void
@@ -25,7 +25,7 @@ export function DocumentButton({kind,state,cancelled=false,href,onClick,disabled
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.7"/></svg>
    </span>}
  </>
- const visualState=kind==='cancel'?'':cancelled?' budget-action-cancelled':state==='view'?' budget-action-issued':' budget-action-unavailable'
+ const visualState=kind==='cancel'?'':cancelled?' budget-action-cancelled':state==='view'?' budget-action-issued':state==='issue'?' budget-action-issue':' budget-action-unavailable'
  const className='budget-action budget-action-'+kind+visualState
  if(href)return <a className={className} href={href} target="_blank" rel="noopener noreferrer" aria-label={title} title={title}>{content}</a>
  const click:MouseEventHandler<HTMLButtonElement>=()=>onClick?.()

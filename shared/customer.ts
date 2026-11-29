@@ -12,6 +12,8 @@ export type CustomerReference = {
   brand?: string
   model?: string
   plate?: string
+  vehicleRevision?: number
+  editVehicle?: true
   fabricationYear?: string | null
   modelYear?: string | null
 }
