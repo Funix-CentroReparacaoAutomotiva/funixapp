@@ -40,19 +40,19 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     const id=items[0]!
     const update=(item:AcquisitionComponent,changes:Record<string,unknown>)=>handleAcquisition({
       db,method:'POST',path:'/update',query:new URLSearchParams(),
-      body:{experienceId:item.experienceId,budgetVersionId:item.budgetVersionId,lineId:item.lineId,revision:item.revision,...changes},
+      body:{experienceId:item.experienceId,budgetVersionId:item.budgetVersionId,lineId:item.lineId,revision:item.revision,operator:"QA",...changes},
       now:()=>now,
     }) as AcquisitionComponent
     const invalid=(error:unknown)=>error instanceof ServiceError&&error.status===422
-    assert.throws(()=>update(id,{status:'requested'}),invalid)
-    assert.throws(()=>update(id,{custody:'stored'}),invalid)
-    const requested=update(id,{status:'requested',origin:'Seguradora'})
+    assert.throws(()=>update(id,{action:'request'}),invalid)
+    assert.throws(()=>update(id,{action:'stock-in'}),invalid)
+    const requested=update(id,{action:'request',origin:'Seguradora'})
     assert.equal(requested.status,'requested')
     assert.equal(requested.custody,null)
     now+=86400000
-    const approved=update(requested,{status:'approved'})
+    const approved=update(requested,{action:'approve'})
     assert.equal(approved.statusUpdatedAt,new Date(now).toISOString())
-    assert.throws(()=>update(id,{status:'received',origin:'Seguradora'}),error=>error instanceof ServiceError&&error.status===409)
+    assert.throws(()=>update(id,{action:'receive',origin:'Seguradora'}),error=>error instanceof ServiceError&&error.status===409)
     production.authorize(f.at.id,issued.id,{confirmed:true})
     items=listAcquisition(db,id.experienceId)
     assert.deepEqual(items.map(item=>item.status),['approved','identified'])
@@ -64,7 +64,9 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
       assert.ok(html.includes('>'+item.code+'</div>'))
     }
     now+=86400000
-    const received=update(items[0]!,{status:'received'})
+    const ordered=update(items[0]!,{action:'order',arrivalDate:'2026-11-28'})
+    assert.equal(ordered.status,'ordered');assert.equal(ordered.arrivalDate,'2026-11-28')
+    const received=update(ordered,{action:'receive'})
     assert.equal(received.custody,'stored')
     assert.equal(received.statusUpdatedAt,new Date(now).toISOString())
     assert.equal(received.custodyUpdatedAt,received.statusUpdatedAt)
@@ -75,23 +77,33 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     move('entry');move('phase',{phase:'finished',note:'Etapas sintéticas concluídas'});move('departure')
     assert.equal(listAcquisition(db).find(item=>item.lineId===received.lineId)?.custody,'stored')
     now+=86400000
-    const out=update(received,{custody:'out'})
-    assert.equal(out.status,'received')
-    assert.equal(out.statusUpdatedAt,received.statusUpdatedAt)
+    const resolved=update(received,{action:'validate'})
+    assert.equal(resolved.status,'resolved');assert.equal(resolved.custody,'stored')
+    const out=update(resolved,{action:'stock-out'})
+    assert.equal(out.status,'resolved')
+    assert.equal(out.statusUpdatedAt,resolved.statusUpdatedAt)
     assert.equal(out.custodyUpdatedAt,new Date(now).toISOString())
     assert.equal(listAcquisition(db).find(item=>item.lineId===out.lineId)?.custody,'out')
-    assert.equal(update(out,{custody:'out'}).revision,out.revision)
-    const returned=update(out,{custody:'stored'})
-    assert.equal(returned.status,'received')
+    assert.throws(()=>update(out,{action:'stock-out'}),invalid)
+    const returned=update(out,{action:'stock-in'})
+    assert.equal(returned.status,'resolved')
     assert.equal(returned.custody,'stored')
     assert.ok(!listAcquisition(db).some(item=>item.budgetVersionId===unlinked.id))
-    assert.throws(()=>update(returned,{status:'approved'}),invalid)
-    const pending=update(items[1]!,{status:'requested',origin:'Cliente'})
+    assert.throws(()=>update(returned,{action:'approve'}),invalid)
+    const original=budgetRepo.get(f.at.id,issued.id).snapshot.composition.items.find(p=>p.id===returned.pieceId)!.notes
+    const reopened=update(returned,{action:'reopen',note:'Componente incorreto QA'})
+    assert.equal(reopened.status,'ordered');assert.equal(reopened.custody,'stored')
+    assert.match(reopened.pieceNotes,/A1.*Componente incorreto QA/)
+    assert.equal(budgetRepo.get(f.at.id,issued.id).snapshot.composition.items.find(p=>p.id===returned.pieceId)!.notes,original)
+    const history=handleAcquisition({db,method:'GET',path:'/history',query:new URLSearchParams({experienceId:returned.experienceId,budgetVersionId:returned.budgetVersionId,lineId:returned.lineId}),now:()=>now,body:null}) as {history:{action:string;operator:string}[]}
+    assert.equal(history.history[0]?.action,'reopen');assert.equal(history.history[0]?.operator,'QA')
+    const replacement=update(reopened,{action:'receive'});assert.equal(update(replacement,{action:'validate'}).status,'resolved')
+    const pending=update(items[1]!,{action:'request',origin:'Cliente'})
     new BudgetCancellationRepository(db,()=>now).cancel(f.at.id,issued.id,{reason:'Cancelamento sintético'})
     assert.equal(listAcquisition(db).find(item=>item.lineId===returned.lineId)?.custody,'stored')
     const late=listAcquisition(db).find(item=>item.lineId===pending.lineId)!
     assert.ok(late.cancelled)
-    assert.equal(update(late,{status:'received'}).custody,'stored')
+    assert.equal(update(late,{action:'receive'}).custody,'stored')
     assert.throws(()=>db.exec("UPDATE erp_component_events SET origin='Cliente'"),/imutável/)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   } finally {db.close()}
@@ -100,12 +112,37 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
 test('V33 é aditiva, idempotente e mantém atendimentos/OS V32',()=>{
   const db=openDatabase(':memory:')
   try {
-    db.exec('DROP TABLE erp_component_events; DELETE FROM schema_migrations WHERE version=33;')
+    db.exec('DROP TABLE erp_component_events; DELETE FROM schema_migrations WHERE version IN (33,34);')
     commercialFixture(db)
     const old=db.prepare('SELECT * FROM atendimentos ORDER BY id').all()
     migrate(db);migrate(db)
-    assert.equal(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version,33)
+    assert.equal(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version,34)
     assert.deepEqual(db.prepare('SELECT * FROM atendimentos ORDER BY id').all(),old)
     assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
   }finally{db.close()}
+})
+
+test('V34 preserva eventos V33, histórico, previsão opcional e vínculo com a peça',async()=>{
+  const db=openDatabase(':memory:')
+  try {
+    db.exec('ALTER TABLE erp_component_events DROP COLUMN action; ALTER TABLE erp_component_events DROP COLUMN operator; ALTER TABLE erp_component_events DROP COLUMN arrival_date; ALTER TABLE erp_component_events DROP COLUMN workflow_status; DELETE FROM schema_migrations WHERE version=34;')
+    const f=commercialFixture(db)
+    new ComponentRepository(db).save(f.at.id,{pieceId:f.item.id,name:'Farol legado',quantity:'1',manualPrice:'10',notes:''})
+    identifyForProduction(db,f.at.id)
+    const now='2026-11-28T12:00:00.000Z',budgets=new BudgetRepository(db),production=new ProductionRepository(db,()=>Date.parse(now))
+    const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+    const version=await budgets.emit(f.at.id,{...input,previewToken:budgets.preview(f.at.id,input).token,idempotencyKey:randomUUID()})
+    const experience=production.schedule(f.at.id,scheduleInput(db,f.at.id,[version.id])).experience!
+    const line=version.snapshot.calculation.lines.find(item=>item.kind==='component')!
+    db.prepare('INSERT INTO erp_component_events(budget_version_id,line_id,experience_id,status,origin,status_updated_at,custody,custody_updated_at,recorded_at) VALUES(?,?,?,?,?,?,?,?,?)').run(version.id,line.id,experience.id,'received','FUNIX',now,'stored',now,now)
+    const old=db.prepare('SELECT sequence,status,origin,custody,recorded_at FROM erp_component_events').all()
+    migrate(db);migrate(db)
+    assert.deepEqual(db.prepare('SELECT sequence,status,origin,custody,recorded_at FROM erp_component_events').all(),old)
+    const item=listAcquisition(db)[0]!
+    assert.equal(item.status,'received');assert.equal(item.custody,'stored');assert.equal(item.arrivalDate,null)
+    const resolved=handleAcquisition({db,method:'POST',path:'/update',query:new URLSearchParams(),now:()=>Date.parse(now),body:{experienceId:item.experienceId,budgetVersionId:item.budgetVersionId,lineId:item.lineId,revision:item.revision,action:'validate',operator:'Supervisor QA'}}) as AcquisitionComponent
+    assert.equal(resolved.status,'resolved');assert.equal(resolved.custody,'stored')
+    assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,34)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  } finally {db.close()}
 })

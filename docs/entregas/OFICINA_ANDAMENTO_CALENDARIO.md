@@ -1,0 +1,6 @@
+# Oficina — andamento e calendário semanal
+
+- A aba Dados começa com o andamento em uma única linha de 12 etapas. No celular os nomes giram 90°; em tela larga ficam na horizontal. A legenda diferencia registro real, fase atual/prevista, prazo decorrido e etapa não contemplada na OS vigente (cinza). Quando o cálculo ainda não está disponível, não se presume que uma etapa esteja excluída.
+- O planejamento mantém os prazos calculados no servidor por pontos e dias úteis. As datas aparecem em um calendário de segunda a domingo com sete posições por semana. A primeira semana contém a entrada real (ou agendada); a última data visível é a entrega prevista. As posições posteriores permanecem vazias, inclusive nas viradas de mês/ano. Fins de semana e feriados cadastrados ficam cinza; etapas com mesma data aparecem juntas.
+- O detalhe operacional expõe somente os feriados cadastrados no intervalo do veículo. Não há mudança na fórmula, emissão de OS, fluxo de aprovação, persistência ou migração.
+- Validação sintética automatizada: datas de fronteira, intervalo inválido, calendário de 7 colunas, última data, fases sem escopo, feriado e disposição em 320/390/1366 px. O fixture usa o banco isolado do Harness e não acessa dados reais.

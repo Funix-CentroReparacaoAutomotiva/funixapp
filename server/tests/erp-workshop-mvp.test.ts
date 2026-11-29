@@ -79,7 +79,7 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     assert.throws(()=>new WorkOrderRepository(db,now).reissue(f.at.id,first.id,{authorized:true,deliveryChoice:'with',expectedRevision:1}),errorCode('OS_NEW_BUDGET_REQUIRED'))
 
     const component=listAcquisition(db,exp.id).find(item=>item.budgetVersionId===first.id)!
-    handleAcquisition({db,path:'/update',method:'POST',query:new URLSearchParams(),body:{experienceId:exp.id,budgetVersionId:first.id,lineId:component.lineId,revision:0,status:'received',origin:'Seguradora'},now})
+    handleAcquisition({db,path:'/update',method:'POST',query:new URLSearchParams(),body:{experienceId:exp.id,budgetVersionId:first.id,lineId:component.lineId,revision:0,action:'receive',operator:'QA',origin:'Seguradora'},now})
     // A separate consented OR adds a new scope. Existing event identity is unchanged.
     cr.save(f.at.id,{pieceId:f.item.id,name:'Suporte QA',quantity:'1',manualPrice:'5',notes:''})
     const duplicated=await emit()

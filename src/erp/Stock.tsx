@@ -114,8 +114,8 @@ function MovementsTable({ rows }: { rows: StockMovement[] }) {
   </table></div></>
 }
 
-export default function Stock({ view }: { view: string }) {
-  return view==='componentes' ? <AcquisitionComponents stock/> : <StockView key={view} view={view}/>
+export default function Stock({ view,onBusy }: { view: string;onBusy?:(busy:boolean)=>void }) {
+  return view==='componentes' ? <AcquisitionComponents mode="stock" onBusy={onBusy}/> : <StockView key={view} view={view}/>
 }
 
 function StockView({ view }: { view: string }) {

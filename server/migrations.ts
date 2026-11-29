@@ -1,4 +1,4 @@
-import {migrateAcquisition} from './erp/acquisition.ts'
+import {migrateAcquisition,migrateAcquisitionWorkflow} from './erp/acquisition.ts'
 import { migrateOperationalErp } from './erp/index.ts'
 import {createCustomerIdentitySchema,createShortNumberReviewSchema,registerCustomerPhoneFunction} from './customer-identity-schema.ts'
 import {addExperienceOperation,createProductionSchema} from './production-schema.ts'
@@ -393,6 +393,7 @@ const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
     END;
   `)},
   {version:33,apply:migrateAcquisition},
+  {version:34,apply:migrateAcquisitionWorkflow},
 ]
 
 export function migrate(db: DatabaseSync) {

@@ -1,3 +1,4 @@
+import {ComponentPendencies} from './ComponentPendencies'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { taskRiceScales, taskStatuses } from '../../shared/erp-tasks'
@@ -179,6 +180,7 @@ export default function Tasks({ view, recordId }: { view: string; recordId?: str
       <h1>{board ? 'Painel de tarefas' : 'Catálogo de tarefas'}</h1>
       <button className="primary-btn" onClick={() => { setConfirmation(''); setEditing(newTask()) }}>Nova tarefa</button>
     </header>
+    {board&&<ComponentPendencies recordId={recordId}/>}
     {confirmation && <p className="tasks-confirmation" role="status">{confirmation}</p>}
     <button type="button" className="tasks-filter-toggle" aria-controls="tasks-filters" aria-expanded={filtersRevealed}
       onClick={() => setFiltersRevealed(value => !value)}>{hasFilters ? 'Filtros ativos' : 'Filtros'}{!board && ' e ordenação'}</button>
