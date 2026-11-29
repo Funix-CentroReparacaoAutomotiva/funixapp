@@ -1,3 +1,4 @@
+import {ComponentPendencies} from './ComponentPendencies'
 import { useEffect, useState } from 'react'
 import type { Task } from '../../shared/erp-tasks'
 import {useAutoRefresh} from './useAutoRefresh'
@@ -8,7 +9,7 @@ import { WorkspaceDialog, WorkspaceIcon } from './Navigation'
 const pendingTask = (task: Task) => task.status !== 'done' && task.status !== 'approved'
 const highPriority = (task: Task) => /^(alt[ao]|urgent[ea]|crític[ao]|imediat[ao]|p0|p1)$/i.test(task.priority.trim())
 
-export function TaskCenter({ recordId, openRecord, recordLinkLabel = 'Abrir Atendimento vinculado' }: { recordId?: string; openRecord: (id: string) => boolean | Promise<boolean>; recordLinkLabel?: string }) {
+export function TaskCenter({ recordId, openRecord, recordLinkLabel = 'Abrir Atendimento vinculado', openComponent }: { recordId?: string; openRecord: (id: string) => boolean | Promise<boolean>; recordLinkLabel?: string; openComponent?: (href:string)=>boolean | Promise<boolean> }) {
   const [items, setItems] = useState<Task[] | null>(null)
   const [open, setOpen] = useState(false)
   const [view, setView] = useState('rapida')
@@ -69,7 +70,8 @@ export function TaskCenter({ recordId, openRecord, recordLinkLabel = 'Abrir Aten
         <button className="primary-btn" onClick={() => setEditing(newTask())}>Nova tarefa</button>
         {error && <p role="alert">{error} <button onClick={() => setRequest(value => value + 1)}>Atualizar</button></p>}
         {!items && !error && <p role="status">Carregando tarefas…</p>}
-        {items && !pending.length && <p>Nenhuma tarefa pendente.</p>}
+        {items && !pending.length && <p>Nenhuma tarefa manual pendente.</p>}
+        <ComponentPendencies onOpen={openComponent?async href=>{if(await openComponent(href)){close();return true}return false}:undefined}/>
         <ul className="workspace-task-list">{[...pending].sort((a, b) => Number(highPriority(b)) - Number(highPriority(a))).map(task =>
           <li key={task.id}><div><button className="workspace-task-record" type="button" onClick={() => setEditing(task)}>{task.title}</button>
             {(task.priority || task.owner) && <small>{[task.priority, task.owner].filter(Boolean).join(' · ')}</small>}

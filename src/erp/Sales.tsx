@@ -1,3 +1,4 @@
+import AcquisitionComponents from './AcquisitionComponents'
 import { useTaskRecord } from './task-record'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, FormEvent, ReactNode } from 'react'
@@ -492,11 +493,22 @@ export function SalesSettings() {
     </form>)}
   </section>
 }
-export default function Sales({view,openRecord,search,updateFilters,dashboardQuery,setDashboardQuery}:{
+function SalesTracking({openRecord,search,updateFilters,term,onBusy}:{openRecord:(id:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void;term:string;onBusy?:(busy:boolean)=>void}){
+  const params=new URLSearchParams(search),components=params.get('visao')==='componentes',experience=params.get('experiencia')??undefined
+  return <>
+    <nav className="acquisition-view-toggle" aria-label="Visões de acompanhamento">
+      <button type="button" aria-pressed={!components} onClick={()=>updateFilters({visao:'',experiencia:'',componente:''})}>Veículos</button>
+      <button type="button" aria-pressed={components} onClick={()=>updateFilters({visao:'componentes',experiencia:'',componente:''})}>Componentes</button>
+    </nav>
+    {components?<>{experience&&<button type="button" className="acquisition-all" onClick={()=>updateFilters({experiencia:'',componente:''})}>Todos os veículos</button>}<AcquisitionComponents mode="sales" experienceId={experience} term={term} focusKey={params.get('componente')??''} onOpenRecord={openRecord} onBusy={onBusy}/></>:<Tracking openRecord={openRecord} term={term}/>}
+  </>
+}
+
+export default function Sales({view,openRecord,search,updateFilters,dashboardQuery,setDashboardQuery,onBusy}:{
   view:string;openRecord:(id:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void
-  dashboardQuery:string;setDashboardQuery:(query:string)=>void
+  dashboardQuery:string;setDashboardQuery:(query:string)=>void;onBusy?:(busy:boolean)=>void
 }) {
   const term=new URLSearchParams(search).get('q')?.trim()??''
-  const views:Record<string,ReactNode>={funil:<Funnel openRecord={openRecord} search={search} updateFilters={updateFilters}/>,acompanhamento:<Tracking openRecord={openRecord} term={term}/>,desempenho:<Dashboard term={term} query={dashboardQuery} setQuery={setDashboardQuery}/>}
+  const views:Record<string,ReactNode>={funil:<Funnel openRecord={openRecord} search={search} updateFilters={updateFilters}/>,acompanhamento:<SalesTracking openRecord={openRecord} search={search} updateFilters={updateFilters} term={term} onBusy={onBusy}/>,desempenho:<Dashboard term={term} query={dashboardQuery} setQuery={setDashboardQuery}/>}
   return <main className="erp-sales">{views[view]??<p>Visão de Vendas indisponível.</p>}</main>
 }
