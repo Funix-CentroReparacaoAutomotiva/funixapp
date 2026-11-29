@@ -97,7 +97,7 @@ export interface OrderPrintTemplate{content:string;headerTemplate:string;footerT
 
 export function renderOrderV1(order:WorkOrder):OrderPrintTemplate{
  const vehicle=[order.scope.vehicle.description,order.scope.vehicle.plate?'('+order.scope.vehicle.plate+')':''].filter(Boolean).join(' ')||'Veículo não informado'
- const number=order.number+(order.scope.deliveryDate!==undefined||order.revision?' R'+String(order.revision??1).padStart(2,'0'):'')
+ const number=order.number+(!order.scope.sourceBudgetIds&&(order.scope.deliveryDate!==undefined||order.revision)?' R'+String(order.revision??1).padStart(2,'0'):'')
  const delivery=deliveryDateLabel(order.scope.deliveryDate)
  const headerHtml=fill(header,{
   VEHICLE_CLASS:vehicle.length>=55?' vehicle-field--long':'',

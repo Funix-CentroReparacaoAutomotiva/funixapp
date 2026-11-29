@@ -204,6 +204,7 @@ function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
   const id=vehicle.atendimentoId
   return <section className="erp-sales-detail">
     <h2>{vehicle.model} · {vehicle.plate||'Placa a conferir'}</h2>
+    {vehicle.phaseProjected&&<p>Fase operacional prevista pelo cronograma.</p>}
     {vehicle.requiresClassification&&<p className="erp-sales-alert">Classificação a conferir</p>}
     {vehicle.blocked&&<p className="erp-sales-alert">Impedimento registrado</p>}
     <dl className="erp-sales-info">
@@ -217,7 +218,7 @@ function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
     </dl>
     <div className="erp-sales-actions"><a href="/oficina/patio">Registrar saída no Pátio</a><a href={'/financeiro/contas-a-receber?experiencia='+encodeURIComponent(vehicle.experienceId)}>Contas a receber</a></div>
     <h3>Orçamentos e autorizações</h3>
-    <ul>{card.budgets.map(b=><li key={b.id}><a href={recordLink(id,'?comercial=1&aba=diagnosticos&tela=orcamentos&versao='+encodeURIComponent(b.id))}>{b.documentNumber??b.label} · {money(b.total)}</a>{b.state?' · '+budgetLabels[b.state]:''}{b.workOrderNumber?' · OS '+b.workOrderNumber:''}</li>)}</ul>
+    <ul>{card.budgets.map(b=><li key={b.id}><a href={recordLink(id,'?comercial=1&aba=diagnosticos&tela=orcamentos&versao='+encodeURIComponent(b.id))}>{b.documentNumber??b.label} · {money(b.total)}</a>{b.state?' · '+budgetLabels[b.state]:''}{b.history.at(-1)?.origin==='technical'&&b.history.at(-1)?.reason?' · '+b.history.at(-1)?.reason:''}{b.workOrderNumber?' · '+b.workOrderNumber+(b.workOrderStatus==='superseded'?' (histórica)':b.workOrderStatus==='review-required'?' (requer consolidação)':b.workOrderStatus==='current'?' (vigente)':''):''}</li>)}</ul>
     {vehicle.departedAt&&<form className="erp-sales-form" onSubmit={event=>{
       event.preventDefault()
       void write.save('/api/erp/workshop/movement',{experienceId:vehicle.experienceId,requestId:closureRequestId,revision:vehicle.revision,action:'commercial-close',operator:field(formData(event),'operator')})
@@ -231,7 +232,8 @@ function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
 const budgetLabels={negotiating:'Negociando',consented:'Consentido',authorized:'Autorizado',rejected:'Rejeitado',executed:'OS emitida',cancelled:'Cancelado'}
 function Tracking({openRecord,term}:{openRecord:(id:string)=>void;term:string}) {
   const [query,setQuery]=useState(''),[selected,setSelected]=useState('')
-  const read=useRead<{cards:TrackingCard[];owners:string[];summary:{approvedValue:string|null;outstanding:string|null;overdue:number}}>(endpoint+'/tracking?'+filteredSearch(query,term))
+  const update=useAutoRefresh()
+  const read=useRead<{cards:TrackingCard[];owners:string[];summary:{approvedValue:string|null;outstanding:string|null;overdue:number}}>(endpoint+'/tracking?'+filteredSearch(query,term),update)
   const cards=read.data?.cards??[]
   const phases=[...new Map(workshopPhases.map(phase=>[phase.commercial,phase.tone])).entries()]
   const owners=read.data?.owners??[]
@@ -239,6 +241,7 @@ function Tracking({openRecord,term}:{openRecord:(id:string)=>void;term:string}) 
     <strong>{card.vehicle.model||'Modelo a conferir'}</strong><span className="erp-sales-plate">{card.vehicle.plate||'Placa a conferir'}</span>
     {card.vehicle.customer&&<span className="erp-sales-customer">{card.vehicle.customer}</span>}
     {card.vehicle.deliveryDate&&<span className="erp-sales-delivery"><WorkspaceIcon name="calendar"/> Entrega {calendarDay(card.vehicle.deliveryDate)}</span>}
+    {card.vehicle.phaseProjected&&<span>Fase prevista</span>}
     {card.vehicle.requiresClassification&&<span className="erp-sales-alert">Classificação a conferir</span>}{card.vehicle.blocked&&<span className="erp-sales-alert">Impedimento</span>}
   </button>
   return <>

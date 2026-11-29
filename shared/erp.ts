@@ -14,6 +14,11 @@ export const workshopPhases = [
 ] as const
 
 export type WorkshopPhase = typeof workshopPhases[number]['id']
+export type DeliveryPlan = {
+  reason:'authorization'|'entry'|'date'|'points'|'mapping'|'interval'|'consolidation'|null
+  phases:{phase:WorkshopPhase;points:string;due:string}[]
+  start:string|null;totalPoints:string;phase:WorkshopPhase|null;overdue:boolean
+}
 export type WorkshopVehicle = {
   experienceId: string
   atendimentoId: string
@@ -24,6 +29,7 @@ export type WorkshopVehicle = {
   scheduledEntry: string
   deliveryDate: string | null
   phase: WorkshopPhase
+  phaseProjected?:boolean
   present: boolean
   blocked: boolean
   departedAt: string | null

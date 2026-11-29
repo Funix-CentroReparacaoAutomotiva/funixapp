@@ -892,8 +892,8 @@ export function createRequestHandler(options: AppOptions) {
         if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a confirmação.')
         if(scheduleRoute)return send(200,production.schedule(scheduleRoute[1]!,body))
         const [,at,versionId,action]=productionBudgetRoute!
-        if(action==='autorizacao-tecnica')return send(200,production.authorize(at!,versionId!,body))
-        return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body))
+        if(action==='autorizacao-tecnica')return send(200,production.authorize(at!,versionId!,body,true))
+        return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body,true))
       }
       if (url.pathname === '/api/workspace' || url.pathname.startsWith('/api/experiencias')) {
         return fail(req.method === 'GET' ? 410 : 405, 'FEATURE_UNAVAILABLE', 'Esta função operacional não pertence ao MVP Comercial. Nenhum acesso ao Coda foi realizado.')

@@ -89,3 +89,8 @@
 .experience-comments .erp-sales-form :is(input,textarea){width:100%;min-width:0;max-width:100%;border:1px solid #cbd6e6;border-radius:7px;padding:9px;font:inherit;color:#152747;background:#fff;min-height:40px}
 .experience-comments .erp-sales-form textarea{min-height:65px;resize:vertical}
 .experience-comments .erp-sales-form button{border:1px solid #17345f;border-radius:7px;min-height:44px;padding:8px 11px;font-size:.82rem;cursor:pointer}
+.experience-tracker li[data-state=planned-past] .experience-tracker-dot {background:color-mix(in srgb,var(--erp-phase) 25%,white)}
+.experience-tracker li[data-state=planned-past]::after {background:color-mix(in srgb,var(--erp-phase) 60%,#dce4ef)}
+.experience-delivery-form{padding:.55rem 0;border-top:1px solid #e4eaf3}
+.experience-order .experience-actions .primary-btn,.experience-order .experience-actions .experience-secondary{flex:1 1 auto}
+.experience-task-description{white-space:pre-wrap;overflow-wrap:anywhere}

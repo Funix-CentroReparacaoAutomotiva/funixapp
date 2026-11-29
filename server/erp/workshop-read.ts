@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { workshopPhases, type WorkshopPhase, type WorkshopVehicle } from '../../shared/erp.ts'
+import { deliveryPlan } from './delivery-plan.ts'
 import { ServiceError } from '../errors.ts'
 
 export const phaseIds = workshopPhases.map(phase => phase.id)
@@ -12,7 +13,7 @@ export const workshopDay = (ms: number) => new Intl.DateTimeFormat('sv-SE', {
 export const workshopError = (message: string, status = 422) => new ServiceError(status, 'WORKSHOP_VALIDATION', message)
 
 type YardVehicle = WorkshopVehicle & { revision: number; enteredAt: string|null; year: string|null; requiresClassification: boolean }
-export function listWorkshopVehicles(db: DatabaseSync): YardVehicle[] {
+export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehicle[] {
   return db.prepare(`
     SELECT e.id, e.atendimento_id, e.scheduled_entry, e.in_operation, a.delivery_date,
       COALESCE(NULLIF(json_extract(e.vehicle_json,'$.text'),''),NULLIF(a.vehicle,''),a.model) AS model,
@@ -37,7 +38,11 @@ export function listWorkshopVehicles(db: DatabaseSync): YardVehicle[] {
     commercialClosedAt: row.commercial_closed_at as string|null,
     revision: Number(row.sequence ?? 0), year: row.year === null ? null : String(row.year),
     requiresClassification: !row.plate || ((row.legacy_order === 1 || row.in_operation === 1) && row.sequence === null),
-  }))
+  })).map(vehicle=>{
+    if(!vehicle.present||vehicle.blocked||vehicle.phase==='finished')return vehicle
+    const plan=deliveryPlan(db,vehicle.experienceId,vehicle.enteredAt,vehicle.deliveryDate,workshopDay(now))
+    return plan.phase?{...vehicle,phase:plan.phase,phaseProjected:true}:vehicle
+  })
 }
 
 

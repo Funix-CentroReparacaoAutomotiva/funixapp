@@ -20,7 +20,7 @@ export type BudgetTransition = {
   occurredAt: string
   reason: string | null
   actorSource: 'authenticated-session-confirmation'
-  operatorId: null
+  operatorId: string|null
 }
 
 export type ExperienceParties = {customer: CustomerReference; vehicle: CustomerReference; payer: CustomerReference}
@@ -44,6 +44,7 @@ export type ProductionBudget = {
   state: BudgetLifecycleState | null
   legacyOrder: boolean
   workOrderNumber?: string
+  workOrderStatus?: import('./work-order.ts').WorkOrder['operationalStatus']
   history: BudgetTransition[]
 }
 
