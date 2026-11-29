@@ -83,25 +83,27 @@ db.close()
             indicators=page.locator(".erp-tracking-indicators")
             flow=page.get_by_label("Fluxo de acompanhamento",exact=True)
             await expect(indicators).to_be_visible()
-            await expect(flow.locator(".erp-tracking-phase")).to_have_count(6)
-            expected_phases=["Agendado","Inspeção","Produção","Acabamento","Finalizado","Fechamento"]
+            await expect(flow.locator(".erp-tracking-phase")).to_have_count(7)
+            await expect(page.get_by_label("Vendedor",exact=True)).to_have_count(0)
+            expected_phases=["Agendado","Inspeção","Produção","Acabamento","Finalizado","Fechamento","Todos"]
             for width in (320,390,1366):
                 await page.set_viewport_size({"width":width,"height":844})
                 phases=flow.locator(".erp-tracking-phase")
-                boxes=[await phases.nth(i).bounding_box() for i in range(6)]
+                boxes=[await phases.nth(i).bounding_box() for i in range(7)]
                 assert all(box and box["x"]>=0 and box["x"]+box["width"]<=width+1 for box in boxes), boxes
                 assert max(box["y"] for box in boxes)-min(box["y"] for box in boxes)<=2, boxes
-                assert [await phases.nth(i).get_attribute("title") for i in range(6)]==expected_phases
+                assert [await phases.nth(i).get_attribute("title") for i in range(7)]==expected_phases
                 assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth + 1")
                 await indicators.locator("summary").click()
                 await expect(indicators.locator("dl")).not_to_be_visible()
                 await expect(flow).to_be_visible()
                 await indicators.locator("summary").click()
                 await expect(indicators.locator("dl")).to_be_visible()
-                if width<761:
-                    await phases.first.click()
-                    await expect(page.locator(".erp-sales-mobile-list-header")).to_contain_text("Agendado")
-                    await page.get_by_role("button",name="Ver todos",exact=True).click()
+                await phases.first.click()
+                await expect(page.locator(".erp-sales-mobile-list-header")).to_contain_text("Agendado")
+                await expect(page.locator(".erp-tracking-filtered-cards")).to_be_visible()
+                await phases.last.click()
+                await expect(phases.last).to_have_attribute("aria-pressed","true")
                 if os.environ.get("FUNIX_ERP_ACQUISITION_EVIDENCE"):
                     await page.screenshot(path=str(folder/f"acompanhamento-{width}.png"))
             await page.set_viewport_size({"width":390,"height":844})
@@ -181,6 +183,16 @@ db.close()
             await row.get_by_role("button",name="Registrar saída").click()
             await expect(row).to_contain_text("Saiu")
             await expect(row).to_contain_text("Recebido")
+            filters=page.locator(".acquisition-filter-panel")
+            await expect(filters).not_to_have_attribute("open","")
+            await expect(page.get_by_role("searchbox")).to_have_count(0)
+            await page.get_by_role("button",name="Abrir busca de Componentes").click()
+            await page.get_by_role("searchbox",name="Pesquisar em Componentes").fill("termo-inexistente-qa")
+            await page.get_by_role("search",name="Busca de Componentes").get_by_role("button",name="Buscar",exact=True).click()
+            await expect(row).to_have_count(0)
+            await page.get_by_role("button",name="Limpar busca",exact=True).click()
+            await expect(row).to_contain_text("Saiu")
+            await filters.locator("summary").click()
             await page.get_by_label("Situação física").select_option("stored")
             await expect(row).to_have_count(0)
             await page.get_by_label("Situação física").select_option("out")

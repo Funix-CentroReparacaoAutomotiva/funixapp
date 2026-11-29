@@ -9,7 +9,7 @@ const endpoint='/api/erp/acquisition'
 const formatDate=(value:string)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(value))
 const keyFor=(item:AcquisitionComponent)=>item.budgetVersionId+':'+item.lineId
 
-export default function AcquisitionComponents({experienceId,readOnly=false,stock=false}:{experienceId?:string;readOnly?:boolean;stock?:boolean}) {
+export default function AcquisitionComponents({experienceId,readOnly=false,stock=false,searchTerm=''}:{experienceId?:string;readOnly?:boolean;stock?:boolean;searchTerm?:string}) {
   const [items,setItems]=useState<AcquisitionComponent[]|null>(null)
   const [error,setError]=useState('')
   const [loading,setLoading]=useState(false)
@@ -18,7 +18,6 @@ export default function AcquisitionComponents({experienceId,readOnly=false,stock
   const [edit,setEdit]=useState('')
   const [filter,setFilter]=useState('')
   const [custodyFilter,setCustodyFilter]=useState('')
-  const [search,setSearch]=useState('')
   const polling=useAutoRefresh(readOnly&&!busy)
   const path='/items'+(experienceId?'?'+new URLSearchParams({experienceId}):'')
   useEffect(()=>{
@@ -51,21 +50,20 @@ export default function AcquisitionComponents({experienceId,readOnly=false,stock
   }
   const normalized=(text:string)=>text.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('pt-BR')
   const visible=items?.filter(item=>(!filter||filter===item.status)&&(!custodyFilter||custodyFilter===item.custody)&&
-    (!search||normalized([item.code,item.name,item.pieceName,item.plate,item.vehicle,item.orderNumber,item.budgetNumber,item.origin].join(' ')).includes(normalized(search))))??[]
+    (!searchTerm.trim()||normalized([item.code,item.name,item.pieceName,item.plate,item.vehicle,item.orderNumber,item.budgetNumber,item.origin].join(' ')).includes(normalized(searchTerm.trim()))))??[]
   return <section className="acquisition" aria-label={stock?'Componentes no Estoque':'Componentes da experiência'}>
     <header className="acquisition-header">
       {stock?<h1>Componentes</h1>:<h2>Componentes</h2>}
       {!readOnly&&<button type="button" onClick={()=>{setEdit('');setReload(v=>v+1)}} disabled={busy||loading}>Atualizar</button>}
     </header>
-    {stock&&<div className="acquisition-filters">
-      <label>Buscar<input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Placa, componente ou OS"/></label>
+    {stock&&<details className="acquisition-filter-panel"><summary>Filtros{(filter||custodyFilter)&&' · ativos'}</summary><div className="acquisition-filters">
       <label>Aquisição<select value={filter} onChange={event=>setFilter(event.target.value)}>
         <option value="">Todos</option>{acquisitionStatuses.map(status=><option key={status} value={status}>{acquisitionLabels[status]}</option>)}
       </select></label>
       <label>Situação física<select aria-label="Situação física" value={custodyFilter} onChange={event=>setCustodyFilter(event.target.value)}>
         <option value="">Todas</option><option value="stored">Armazenado</option><option value="out">Saiu</option>
       </select></label>
-    </div>}
+    </div></details>}
     {error&&<p role="alert" className="acquisition-error">{error}</p>}
     {loading&&!items&&<p role="status">Carregando componentes…</p>}
     {items&&!visible.length&&<p>Nenhum componente corresponde à consulta.</p>}

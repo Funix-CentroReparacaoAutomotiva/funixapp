@@ -415,7 +415,7 @@ function App() {
             {erp.area === 'oficina' && <Workshop view={erp.view} onOpen={id=>{navigate(workshopExperiencePath(id)+'?aba=dados',false,{returnTo:routeKey})}} phase={yardPhase} onPhase={phase=>updateParams({fase:phase??''})}/>}
             {erp.area === 'vendas' && <Sales view={erp.view} openRecord={openCommercial} search={route.search} updateFilters={updateParams}
               dashboardQuery={dashboardQuery} setDashboardQuery={setDashboardQuery}/>}
-            {erp.area === 'estoque' && <Stock view={erp.view} />}
+            {erp.area === 'estoque' && <Stock view={erp.view} searchTerm={query} />}
             {erp.area === 'tarefas' && <Tasks view={erp.view} />}
             {erp.area === 'financeiro' && <FinancePage search={route.search} view={erp.view} onAuthRequired={expireSession} onBusy={onBusy} />}
             {(erp.area === 'biblioteca' || erp.area === 'gestao') && <Experiences view={erp.view} />}
@@ -473,6 +473,7 @@ function App() {
     </div>
     {showNewAtendimento && <SalesActions key={route.path} term={query} searchEnabled={route.path!=='/funil'}
       onSearch={value=>updateParams({q:value,visao:''})} onAdd={newAtendimento}/>}
+    {session?.authenticated&&!isRecordContext&&!editor&&erp?.area==='estoque'&&erp.view==='componentes'&&<SalesActions key={route.path} term={query} searchEnabled scope="Componentes" placeholder="Placa, peça ou OS" onSearch={value=>updateParams({q:value})}/>}
     <VoiceCopilot captureBlocked={voiceCaptureBlocked} onReviewActive={setVoiceReviewActive} onClose={()=>setCopilotOpen(false)} navigationKey={routeKey} context={session?.authenticated&&record&&voiceContext?.atendimentoId===record.id&&(!internalScreen||screen==='peca')?voiceContext:null} open={copilotOpen} onToggle={()=>setCopilotOpen(value=>!value)} onOpen={()=>setCopilotOpen(true)} visible={Boolean(session?.authenticated && isDetail && record && (!internalScreen||screen==='peca'))} disabled={Boolean(editor)} onApplied={()=>{setVoiceRefreshVersion(v=>v+1)}}/>
     {editor && <div className="at-editor-shade" onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); canLeaveEditor() }
