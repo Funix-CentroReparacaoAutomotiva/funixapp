@@ -2,7 +2,9 @@
 import asyncio
 import os
 import re
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from playwright.async_api import async_playwright, expect
 from m1_atendimentos import Harness, ORIGIN
 
@@ -93,6 +95,8 @@ db.close()
             await expect(page.get_by_role("navigation",name="Ações do Atendimento")).to_have_count(0)
             await expect(page.get_by_role("heading",name="Dados do veículo")).to_be_visible()
             await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Agendado")
+            await expect(page.locator(".experience-tracker li")).to_have_count(12)
+            await expect(page.locator(".experience-tracker li[data-state=not-applicable]")).to_have_count(0)
             await expect(page.get_by_role("combobox",name="Ação",exact=True)).not_to_be_visible()
             await page.get_by_role("button",name="Registrar entrada",exact=True).click()
             await page.locator(".experience-form input[name=operator]").fill("QA sintético")
@@ -125,10 +129,44 @@ db.close()
             await expect(page.get_by_text("Vigente",exact=True)).to_be_visible()
             await expect(page.locator(".experience-header-owner")).to_contain_text("Supervisor QA")
             await tabs.get_by_role("button",name="Dados",exact=True).click()
-            future=await page.evaluate("new Date(Date.now()+7*86400000).toISOString().slice(0,10)")
+            today=datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+            future_day=today+timedelta(days=(2-today.weekday())%7+7)
+            future=future_day.isoformat()
+            holiday=(future_day-timedelta(days=2)).isoformat()
+            response=await context.request.post(ORIGIN+"/api/erp/workshop/planning/setup",headers={"Origin":ORIGIN},data={"action":"holiday","day":holiday,"name":"Feriado sintético QA"})
+            assert response.ok, await response.text()
             await page.get_by_label("Data prevista de entrega",exact=True).fill(future)
             await page.get_by_role("button",name="Salvar previsão").click()
-            await expect(page.locator(".experience-tracker")).to_contain_text("15 pts")
+            await expect(page.locator(".experience-plan")).to_contain_text("15 pts")
+            details=await (await context.request.get(ORIGIN+"/api/erp/workshop/vehicle?experienceId="+item["experienceId"])).json()
+            planned={stage["phase"] for stage in details["plan"]["phases"]}
+            assert planned and details["holidays"]==[{"day":holiday,"name":"Feriado sintético QA"}]
+            steps=page.locator(".experience-tracker li")
+            await expect(steps).to_have_count(12)
+            for step in await steps.all():
+                phase=await step.get_attribute("data-phase")
+                if phase not in planned and phase not in ("scheduled","entry-inspection","finished","departed"):
+                    await expect(step).to_have_attribute("data-state","not-applicable")
+            calendar=page.locator(".experience-calendar-grid")
+            await expect(calendar.locator(f'td[data-date="{future}"]')).to_have_attribute("data-delivery","true")
+            await expect(calendar.locator(f'td[data-date="{holiday}"]')).to_have_attribute("data-non-working","true")
+            await expect(calendar.locator("tbody tr:last-child td.experience-calendar-blank")).to_have_count(4)
+            dates=await calendar.locator("tbody td[data-date]").evaluate_all("cells=>cells.map(c=>c.dataset.date)")
+            assert dates[-1]==future and date.fromisoformat(dates[0]).weekday()==0
+            assert dates==[(date.fromisoformat(dates[0])+timedelta(days=i)).isoformat() for i in range(len(dates))]
+            assert all(await calendar.locator("tbody tr").evaluate_all("rows=>rows.map(row=>row.cells.length===7)"))
+            for stage in details["plan"]["phases"]:
+                await expect(calendar.locator(f'td[data-date="{stage["due"]}"] [data-phase="{stage["phase"]}"]')).to_have_count(1)
+            for width in (320,390,1366):
+                await page.set_viewport_size({"width":width,"height":844})
+                await page.locator(".experience-content").evaluate("el=>el.scrollTop=0")
+                geometry=await page.locator(".experience-tracker li").evaluate_all("els=>els.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom}})")
+                assert len(geometry)==12 and max(g['y'] for g in geometry)-min(g['y'] for g in geometry)<=1,geometry
+                assert geometry[0]['x']>=0 and geometry[-1]['right']<=width+1 and geometry[-1]['bottom']<=844,geometry
+                assert not await page.locator(".experience-content").evaluate("el=>el.scrollWidth>el.clientWidth+1")
+                if os.environ.get("FUNIX_ERP_ACQUISITION_EVIDENCE"):
+                    await page.screenshot(path=str(folder/f"planejamento-{width}.png"))
+            await page.set_viewport_size({"width":390,"height":844})
             await tabs.get_by_role("button",name="OSs",exact=True).click()
             pdf=await page.get_by_role("link",name="Consultar PDF da OS").get_attribute("href")
             assert (await context.request.get(ORIGIN+pdf)).ok
