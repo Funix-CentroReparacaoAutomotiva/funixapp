@@ -45,8 +45,14 @@ async def run():
                         await expect(selector.get_by_role("button")).to_have_count(6)
                         controls = page.locator(".erp-funnel-controls")
                         assert await controls.evaluate("""bar => {
-                            const buttons = [...bar.querySelectorAll('button')].map(button => button.getBoundingClientRect())
-                            return buttons.length === 7 && buttons.every(box => box.y === buttons[0].y && box.height >= 44)
+                            const stages = [...bar.querySelectorAll('.erp-funnel-stages button')].map(button => button.getBoundingClientRect())
+                            const filter = bar.querySelector('.erp-funnel-more').getBoundingClientRect()
+                            const width = bar.getBoundingClientRect().width
+                            const stageWidth = bar.querySelector('.erp-funnel-stages').getBoundingClientRect().width
+                            return stages.length === 6 && stages.every(box => box.y === stages[0].y && box.height >= 44)
+                                && Math.abs(width - stageWidth) < 1
+                                && stages.every(box => Math.abs(box.width - stages[0].width) < 1)
+                                && filter.y >= stages[0].bottom
                                 && [...bar.children, bar].every(element => element.scrollWidth <= element.clientWidth + 1)
                         }""")
                         await expect(page.locator(".erp-funnel-board > li")).to_have_count(6)

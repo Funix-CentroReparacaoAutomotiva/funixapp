@@ -266,14 +266,21 @@ function App() {
   useEffect(()=>{
     const root=viewport.current,shell=root?.closest<HTMLElement>('.app-shell')
     if(!root||!shell)return
-    let frame=0,observed:Element|null=null
+    let frame=0,observed=new Set<Element>()
     const measure=()=>{
-      const surface=root.querySelector('.approved-finance')
-      if(surface!==observed){if(observed)resize.unobserve(observed);observed=surface;if(surface)resize.observe(surface)}
-      const offset=surface?Math.max(0,shell.getBoundingClientRect().bottom-surface.getBoundingClientRect().top):0
-      shell.style.setProperty('--finance-height',offset+'px')
+      const finance=root.querySelector('.approved-finance')
       const nav=root.querySelector('.workspace-record-pages')
-      shell.style.setProperty('--copilot-anchor-height',Math.max(offset,nav?.getBoundingClientRect().height??0)+'px')
+      const composer=root.querySelector('.chat-with-scenarios .chat-send-text')
+      const targets=new Set([finance,nav,composer].filter((element): element is Element=>element!==null))
+      for(const element of observed)if(!targets.has(element))resize.unobserve(element)
+      for(const element of targets)if(!observed.has(element))resize.observe(element)
+      observed=targets
+      const bottom=shell.getBoundingClientRect().bottom
+      const offsetFromBottom=(element:Element|null)=>element?Math.max(0,bottom-element.getBoundingClientRect().top):0
+      const financeOffset=offsetFromBottom(finance)
+      shell.style.setProperty('--finance-height',financeOffset+'px')
+      const anchor=Math.max(financeOffset,nav?.getBoundingClientRect().height??0,offsetFromBottom(composer))
+      shell.style.setProperty('--copilot-anchor-height',anchor+'px')
     }
     const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(measure)}
     const resize=new ResizeObserver(measure);resize.observe(root)
