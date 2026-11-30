@@ -51,6 +51,7 @@ const planReasons:Record<NonNullable<DeliveryPlan['reason']>,string>={
   mapping:'Existem etapas técnicas sem correspondência operacional.',interval:'O intervalo não contém dias úteis válidos.',
   consolidation:'O escopo autorizado mudou. É necessária uma nova OS consolidada.',remaining:'Nenhuma fase com energia restante prevista; a conclusão precisa ser confirmada.' ,
 }
+const detailsStartAfterOriginal=(plan:DeliveryPlan,enteredAt:string|null)=>!!enteredAt&&!!plan.start&&plan.start>localWorkshopDay(enteredAt)
 function PhaseTracker({vehicle,phases,events,plan}:VehicleDetails){
   const visited=new Map<WorkshopPhase,string>()
   for(const event of [...events].reverse())if(['phase','observe','departure'].includes(event.action))visited.set(event.phase,event.happenedAt)
@@ -58,12 +59,13 @@ function PhaseTracker({vehicle,phases,events,plan}:VehicleDetails){
   const currentPhase=phases.find(phase=>phase.id===vehicle.phase)
   return <>
     <div className="experience-section-heading"><h2>Andamento do veículo</h2>
-      <span className={'experience-phase-badge erp-phase-'+(currentPhase?.tone??'neutral')}>{vehicle.awaitingStart?'Aguardando início':<>{vehicle.phaseProjected?'Prevista · ':vehicle.observedAt?'Último registro · ':''}{currentPhase?.label??vehicle.phase}</>}</span>
+      <span className={'experience-phase-badge erp-phase-'+(currentPhase?.tone??'neutral')}>{vehicle.awaitingStart?'Aguardando início':<>{vehicle.phaseProjected?'Prevista · ':vehicle.observedAt?'Último registro · ':''}{vehicle.present&&!vehicle.phaseProjected&&!vehicle.observedAt&&vehicle.phase!=='finished'?'Sem etapa informada':currentPhase?.label??vehicle.phase}</>}</span>
     </div>
     {vehicle.observedAt&&<small>Última atualização: {stamp(vehicle.observedAt)}</small>}
     {plan.replanned&&<small>Previsão replanejada pelo último registro · Energia restante estimada; não garante o prazo.</small>}
+    {plan.replanned&&plan.start&&detailsStartAfterOriginal(plan,vehicle.enteredAt)&&<small>O trabalho restante foi redistribuído em uma janela mais curta.</small>}
     {plan.phase&&vehicle.observedAt&&<small>Fase prevista: {phases.find(item=>item.id===plan.phase)?.label??plan.phase}</small>}
-    {plan.reason?<small>{planReasons[plan.reason]}</small>:<small>{plan.totalPoints} pts distribuídos pelos dias úteis · Prazos previstos{plan.overdue&&vehicle.present?' · Entrega vencida':''}</small>}
+    {plan.reason?<small>{planReasons[plan.reason]}{plan.overdue&&vehicle.present?' · Entrega vencida':''}</small>:<small>{plan.totalPoints} pts distribuídos pelos dias úteis · Prazos previstos{plan.overdue&&vehicle.present?' · Entrega vencida':''}</small>}
     <ol className="experience-tracker" aria-label="Etapas do veículo">{phases.map(phase=>{
       const planned=plan.phases.find(item=>item.phase===phase.id)
       const current=vehicle.phase===phase.id,seen=phase.id==='scheduled'||visited.has(phase.id)
@@ -76,11 +78,11 @@ function PhaseTracker({vehicle,phases,events,plan}:VehicleDetails){
       const description=phase.label+' · '+status+(day?' · '+displayDay(day):'')+(planned?' · '+planned.points+' pts':'')+(recorded?' · Registro: '+stamp(recorded):'')
       return <li key={phase.id} className={'erp-phase-'+phase.tone} data-phase={phase.id} data-state={state} aria-current={current?'step':undefined} aria-label={description} title={description}>
         <span className="experience-tracker-date">{day?<time dateTime={day}><span>{day.slice(8,10)}</span><span>/{day.slice(5,7)}</span></time>:'—'}</span>
-        <span className="experience-tracker-dot" aria-hidden="true">{notApplicable?'×':current?'●':seen?'✓':past?'–':''}</span>
+        <span className="experience-tracker-dot" aria-hidden="true">{notApplicable?'×':current?'●':seen?'•':past?'–':''}</span>
         <strong className="experience-tracker-label">{phase.label}</strong>
       </li>
     })}</ol>
-    <div className="experience-tracker-legend" aria-label="Legenda"><span>✓ Registrada</span><span>● Atual / prevista</span><span>– Prazo decorrido</span><span className="experience-tracker-disabled">× Não prevista</span></div>
+    <div className="experience-tracker-legend" aria-label="Legenda"><span>• Registrada (não confirma conclusão)</span><span>● Atual / prevista</span><span>– Prazo decorrido</span><span className="experience-tracker-disabled">× Não prevista</span></div>
   </>
 }
 
