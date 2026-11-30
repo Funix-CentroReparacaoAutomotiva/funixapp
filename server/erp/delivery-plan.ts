@@ -15,15 +15,23 @@ const clusterPhases:Record<string,WorkshopPhase>={
   'Pintura e acabamento':'paint','Estética e revitalização':'detailing',
   'Serviços complementares':'technical-services',
 }
+export function latestObservation(db:DatabaseSync,experienceId:string) {
+  return db.prepare(`SELECT phase,happened_at,action FROM erp_workshop_events WHERE experience_id=?
+    AND (action IN ('observe','awaiting-start') OR (action='phase' AND phase<>'finished'))
+    ORDER BY sequence DESC LIMIT 1`).get(experienceId)
+}
+
 export function deliveryPlan(db:DatabaseSync,experienceId:string,enteredAt:string|null,deliveryDate:string|null,today:string):DeliveryPlan {
   const active=currentOrder(db,experienceId)
-  const empty=(reason:DeliveryPlan['reason']):DeliveryPlan=>({reason,phases:[],start:null,totalPoints:'0',phase:null,overdue:false})
+  const empty=(reason:DeliveryPlan['reason']):DeliveryPlan=>({reason,phases:[],start:null,totalPoints:'0',phase:null,overdue:!!deliveryDate&&today>deliveryDate})
   if(active.requiresConsolidation)return empty('consolidation')
   if(!active.order)return empty('authorization')
   if(!enteredAt)return empty('entry')
   if(!deliveryDate)return empty('date')
   const localDay=(iso:string)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(iso))
-  const start=[localDay(enteredAt),localDay(active.sources[0]!.authorizedAt)].sort().at(-1)!
+  const observation=latestObservation(db,experienceId)
+  const originalStart=[localDay(enteredAt),localDay(active.sources[0]!.authorizedAt)].sort().at(-1)!
+  const start=observation?[originalStart,localDay(String(observation.happened_at))].sort().at(-1)!:originalStart
   const diff=Math.round((dateAt(deliveryDate)-dateAt(start))/86400000)
   if(diff<0||diff>366)return empty('interval')
   const holidays=new Set(db.prepare('SELECT day FROM erp_workshop_holiday').all().map(row=>String(row.day)))
@@ -48,8 +56,13 @@ export function deliveryPlan(db:DatabaseSync,experienceId:string,enteredAt:strin
       }
     }
   }
+  const scopePhases=[...points.keys()]
+  if(observation&&observation.action!=='awaiting-start') {
+    const index=workshopPhases.findIndex(item=>item.id===observation.phase)
+    for(const phase of points.keys()) if(workshopPhases.findIndex(item=>item.id===phase)<index)points.delete(phase)
+  }
   const total=[...points.values()].reduce((sum,point)=>sum.add(point),ZERO)
-  if(!total.n)return empty('points')
+  if(!total.n)return {...empty('points'),scopePhases,replanned:!!observation}
   let cumulative=ZERO
   const phases=workshopPhases.flatMap(({id})=>{
     const energy=points.get(id)
@@ -59,6 +72,6 @@ export function deliveryPlan(db:DatabaseSync,experienceId:string,enteredAt:strin
     return [{phase:id,points:energy.toString(),due:days[index]!}]
   })
   // Deadlines are inclusive; phases sharing one date need no artificial hours.
-  const phase=phases.find(item=>item.due>=today)?.phase??'finished'
-  return {reason:null,phases,start,totalPoints:total.toString(),phase,overdue:today>deliveryDate}
+  const phase=phases.find(item=>item.due>=today)?.phase??null
+  return {reason:null,phases,start,totalPoints:total.toString(),phase,overdue:today>deliveryDate,scopePhases,replanned:!!observation}
 }
