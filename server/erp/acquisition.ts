@@ -56,6 +56,8 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
   const sources=db.prepare(`
     SELECT e.id experience_id,e.atendimento_id,b.id budget_id,b.created_at,
       json_extract(e.vehicle_json,'$.text') vehicle,json_extract(e.vehicle_json,'$.plate') plate,
+      json_extract(e.vehicle_json,'$.fabricationYear') fabrication_year,json_extract(e.vehicle_json,'$.modelYear') model_year,
+      json_extract(e.payer_json,'$.text') experience_payer,
       w.id order_id,w.serial order_serial,COALESCE(r.scope_json,w.scope_json) order_scope,
       c.cancelled_at, COALESCE(s.owner,'') seller,
       COALESCE((SELECT operator_id FROM production_budget_transitions t WHERE t.atendimento_id=e.atendimento_id AND t.origin='technical' AND t.operator_id IS NOT NULL ORDER BY t.id DESC LIMIT 1),'') supervisor,
@@ -101,7 +103,7 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
         orderId:current?.id??(source.order_id===null?null:String(source.order_id)),
         orderNumber:current?'OS-'+String(current.serial).padStart(6,'0'):source.order_serial===null?null:'OS-'+String(source.order_serial).padStart(6,'0'),
         lineId:item.id,code:item.code,name:item.name,pieceName:item.pieceName,quantity:item.quantity,
-        vehicle:String(source.vehicle??''),plate:String(source.plate??''),
+        vehicle:String(source.vehicle??''),plate:String(source.plate??''),vehicleYear:[source.fabrication_year,source.model_year].filter(Boolean).join('/'),experiencePayer:String(source.experience_payer??''),
         status:(event?.workflow_status??event?.status??'identified') as AcquisitionStatus,origin:String(event?.origin??''),
         seller:String(source.seller),supervisor:String(source.supervisor),identifiedAt:version.createdAt,pieceId:item.pieceId,pieceNotes:String(piece?.notes??scope.diagnostics.find(d=>d.pieceId===item.pieceId)?.notes??''),pieceNotesEditable:!!piece,
         arrivalDate:event?.arrival_date?String(event.arrival_date):null,

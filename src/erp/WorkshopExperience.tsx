@@ -9,7 +9,7 @@ import {WorkspaceIcon} from './Navigation'
 import {TaskCenter} from './TaskCenter'
 import {Comments,CommercialHandoff,TrackingDetail} from './Sales'
 import type {TrackingCard} from '../../shared/sales'
-import type {Scenario} from '../../shared/commercial'
+import {scenarioLabel,type Scenario,type CommercialWorkspace} from '../../shared/commercial'
 import {money} from '../money'
 import {useAutoRefresh} from './useAutoRefresh'
 import {newTask,saveTask,TaskEditor} from './Tasks'
@@ -299,8 +299,9 @@ function SalesExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,r
  const base='/api/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)
  const [data,setData]=useState<ProductionOverview|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[version,setVersion]=useState(0),[refusal,setRefusal]=useState<string|null>(null),[reason,setReason]=useState('')
  const locked=useRef(false)
+ const [drafts,setDrafts]=useState<Scenario[]>([])
  const polling=useAutoRefresh(!busy&&!refusal)
- useEffect(()=>{const ctrl=new AbortController();api<ProductionOverview>(base+'/experiencia',{signal:ctrl.signal}).then(r=>{if(!ctrl.signal.aborted){if(r.experience?.id!==vehicle.experienceId)throw Error('Experiência vinculada mudou.');setData(r);setError('')}}).catch(e=>{if(!ctrl.signal.aborted){setError(e.message);if(e.status===401)onAuthRequired()}});return()=>ctrl.abort()},[base,vehicle.experienceId,version,polling,onAuthRequired])
+ useEffect(()=>{const ctrl=new AbortController();Promise.all([api<ProductionOverview>(base+'/experiencia',{signal:ctrl.signal}),api<CommercialWorkspace>(base+'/cenarios',{signal:ctrl.signal})]).then(([r,w])=>{if(!ctrl.signal.aborted){if(r.experience?.id!==vehicle.experienceId)throw Error('Experiência vinculada mudou.');setData(r);setDrafts(w.scenarios.filter(s=>!r.budgets.some(b=>b.scenarioId===s.id)));setError('')}}).catch(e=>{if(!ctrl.signal.aborted){setError(e.message);if(e.status===401)onAuthRequired()}});return()=>ctrl.abort()},[base,vehicle.experienceId,version,polling,onAuthRequired])
  async function run(action:()=>Promise<void>){
   if(locked.current)return
   locked.current=true;setBusy(true);onBusy(true);setError('')
@@ -322,8 +323,9 @@ function SalesExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,r
   {error&&<p role="alert" className="experience-error">{error}</p>}
   {!data&&!error&&<p role="status">Carregando orçamentos…</p>}
   {data&&!data.budgets.length&&<p>Nenhum orçamento emitido.</p>}
+  {!vehicle.commercialClosedAt&&drafts.length>0&&<details className="experience-budget"><summary>Cenários sem emissão ({drafts.length})</summary>{drafts.map(s=><div key={s.id} className="experience-actions"><span>{scenarioLabel(s)} · {s.name}</span><button type="button" className="experience-secondary" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,s.id)}>Retomar edição</button></div>)}</details>}
   {data?.budgets.map(b=><article key={b.id} className="experience-budget">
-   <div className="experience-section-heading"><strong>{b.documentNumber??b.label}</strong><strong>{money(b.total)}</strong></div>
+   <div className="experience-section-heading"><strong>{b.documentNumber??b.label}{b.complementary?' · Complementar':''}</strong><strong>{money(b.total)}</strong></div>
    <p>{b.state==='negotiating'?'Em negociação':b.state==='rejected'&&b.history.at(-1)?.origin==='commercial'?'Recusado pelo cliente':b.state==='rejected'?'Reprovado tecnicamente':b.state==='consented'?'Consentido · aguardando Oficina':b.state==='authorized'?'Autorizado':b.state==='executed'?'Executado':b.state==='cancelled'?'Cancelado':'Histórico'}</p>
    {b.history.at(-1)?.reason&&<small>{b.history.at(-1)?.reason}</small>}
    <div className="experience-actions"><button className="experience-secondary" type="button" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'confirmacao',b.id)}>Consultar orçamento</button>

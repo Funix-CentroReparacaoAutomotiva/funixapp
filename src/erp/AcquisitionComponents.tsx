@@ -96,6 +96,7 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
     }finally{locked.current=false;setBusy(false);onBusy?.(false)}
   }
   const stock=mode==='stock',global=!experienceId||stock||!!onOpenRecord||!!onOpenExperience
+  const compact=mode==='sales'&&!!onOpenExperience
   const sellers=[...new Set(items?.map(item=>item.seller).filter(Boolean)??[])].sort((a,b)=>a.localeCompare(b,'pt-BR'))
   const visible=items?.filter(item=>(!filter||filter===item.status)&&(!custodyFilter||custodyFilter===item.custody)&&(!seller||seller===item.seller)&&
     (stock||!item.cancelled||item.custody!==null)&&
@@ -110,8 +111,19 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
     const wantsOrigin=action==='request'||action==='order'||action==='receive'&&!item.origin
     const wantsDate=action==='order'||action==='forecast'
     const wantsNote=action==='annotate'||action==='reopen'
-    return <li key={key} id={'component-'+key} className={focusKey===key?'acquisition-focused':undefined}>
-      <div className="acquisition-row">
+    const available=actionsFor(item,mode)
+    const choices:AcquisitionAction[]=compact?['request','receive','annotate']:available
+    return <li key={key} id={'component-'+key} className={(focusKey===key?'acquisition-focused ':'')+(compact?'acquisition-compact-card':'')}>
+      {compact?<div className="acquisition-compact-main">
+        <button type="button" className="acquisition-open-card" disabled={busy||!!edit} onClick={()=>onOpenExperience?.(item.experienceId,key)} aria-label={'Abrir componente '+item.name}>
+          <small>{item.orderNumber??item.budgetNumber} / {item.code}{!item.orderNumber?' · OS pendente':''}</small>
+          <span>{[item.vehicle,item.vehicleYear,item.plate].filter(Boolean).join(' · ')}</span>
+          <strong>{item.name}</strong>
+          <small>Pagador da Experiência: {item.experiencePayer||'Não informado'}</small>
+          <small>Custeio específico da peça: não registrado</small>
+        </button>
+        <div className="acquisition-state"><span className={'acquisition-status status-'+item.status}>{acquisitionLabels[item.status]}</span><small>{formatDate(item.statusUpdatedAt)}</small>{item.cancelled&&<small>Escopo cancelado</small>}</div>
+      </div>:<div className="acquisition-row">
         <span className="acquisition-code" title={item.orderNumber?'Código na OS':'Código previsto na OS'}>{item.code}</span>
         <div className="acquisition-desc">
           {onOpenExperience?<button type="button" className="acquisition-link" onClick={()=>onOpenExperience(item.experienceId,key)}>{item.name}</button>:<strong>{item.name}</strong>}
@@ -127,9 +139,9 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
           {stock&&item.custody&&<><span className={'acquisition-custody custody-'+item.custody}>{custodyLabels[item.custody]}</span>
             {item.custodyUpdatedAt&&<small>{formatDate(item.custodyUpdatedAt)}</small>}</>}
         </div>
-      </div>
+      </div>}
       <div className="acquisition-actions">
-        {actionsFor(item,mode).map((choice,index)=><button type="button" key={choice} className={index===0?'acquisition-primary':undefined} disabled={busy||loading} aria-expanded={action===choice} onClick={()=>setEdit(current=>current?.key===key&&current.action===choice?null:{key,action:choice,revision:item.revision})}>{acquisitionActionLabels[choice]}</button>)}
+        {choices.map((choice,index)=><button type="button" key={choice} className={index===0?'acquisition-primary':undefined} disabled={busy||loading||!available.includes(choice)} aria-expanded={action===choice} onClick={()=>setEdit(current=>current?.key===key&&current.action===choice?null:{key,action:choice,revision:item.revision})}>{compact&&choice==='annotate'?'Adicionar anotação':acquisitionActionLabels[choice]}</button>)}
       </div>
       {action&&<form className="acquisition-edit" key={key+':'+action} onSubmit={event=>void submit(event,item,action)}>
         <strong>{acquisitionActionLabels[action]}</strong>
@@ -143,10 +155,10 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
         <label>Registrado por<input required name="operator" maxLength={120} defaultValue={mode==='workshop'?item.supervisor:mode==='sales'?item.seller:''}/></label>
         <div className="acquisition-actions"><button className="acquisition-primary" type="submit" disabled={busy||loading}>Confirmar</button><button type="button" disabled={busy} onClick={()=>{setEdit(null);setReload(v=>v+1)}}>Cancelar</button></div>
       </form>}
-      <div className="acquisition-details">
-        {mode!=='stock'&&<details className="acquisition-history"><summary>Anotações da peça</summary><p className="acquisition-note">{item.pieceNotes||'Sem anotações.'}</p>{!item.pieceNotesEditable&&<small>Peça histórica do orçamento emitido.</small>}</details>}
+      {!compact&&<div className="acquisition-details">
+        {mode!=='stock'&&<details className="acquisition-history" open={focusKey===key?true:undefined}><summary>Anotações da peça</summary><p className="acquisition-note">{item.pieceNotes||'Sem anotações.'}</p>{!item.pieceNotesEditable&&<small>Peça histórica do orçamento emitido.</small>}</details>}
         <ComponentHistory item={item}/>
-      </div>
+      </div>}
     </li>
   }
   return <section className="acquisition" aria-label={stock?'Componentes no Estoque':experienceId?'Componentes da experiência':'Acompanhamento de componentes'}>
@@ -159,7 +171,7 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
     {error&&<p role="alert" className="acquisition-error">{error}</p>}
     {loading&&!items&&<p role="status">Carregando componentes…</p>}
     {items&&!visible.length&&<p>Nenhum componente corresponde à consulta.</p>}
-    {experienceId&&!stock&&!onOpenRecord&&!onOpenExperience?<ul className="acquisition-list">{visible.map(render)}</ul>:[...groups.entries()].map(([id,rows])=><section key={id} className="acquisition-vehicle-group">
+    {compact||experienceId&&!stock&&!onOpenRecord&&!onOpenExperience?<ul className="acquisition-list">{visible.map(render)}</ul>:[...groups.entries()].map(([id,rows])=><section key={id} className="acquisition-vehicle-group">
       <div className="acquisition-vehicle-heading"><strong>{[rows[0]?.vehicle,rows[0]?.plate].filter(Boolean).join(' · ')||'Veículo'}</strong>{mode==='sales'&&rows[0]?.seller&&<small>{rows[0].seller}</small>}{onOpenExperience?<button type="button" onClick={()=>onOpenExperience(id)}>Abrir experiência</button>:onOpenRecord&&<button type="button" onClick={()=>onOpenRecord(rows[0]!.atendimentoId)}>Abrir atendimento</button>}</div>
       <ul className="acquisition-list">{rows.map(render)}</ul>
     </section>)}

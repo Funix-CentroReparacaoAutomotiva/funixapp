@@ -38,8 +38,8 @@ const kindNames: Record<CatalogKind, string> = { peca: 'Peças', diagnostico: 'D
 function stateLabel(item?: CatalogItem) { return !item || (item.kind === 'peca' && !item.code?.trim()) ? 'Sem código · indisponível' : item.active ? 'Ativo' : 'Inativo' }
 const fold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
-export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioContext, scenarioSlot, emitSlot, emissionBlocked, pieceHeaderSlot, diagnosisNoteSlot, chat, data, onNegotiationDirty, screen, pieceId, versionId, onView, onBack, onTitle, scrollPositions, onVoiceContext, refreshVersion, voiceReviewActive, onScheduleSaved,onExperienceScheduled }: {
-  onScheduleSaved:()=>void;onExperienceScheduled?:(id:string)=>void;refreshVersion:number;voiceReviewActive:boolean;onVoiceContext:(context:VoiceCaptureContext|null)=>void; atendimentoId: string; tab: string; onDirty: (value: boolean) => void; onBusy: (value: boolean) => void; scenarioContext: Map<string,string>; scenarioSlot: HTMLElement | null; emitSlot:HTMLElement|null;emissionBlocked:boolean; pieceHeaderSlot:HTMLElement|null; diagnosisNoteSlot:HTMLElement|null; chat: ReactNode; data:ReactNode; onNegotiationDirty:(value:boolean)=>void; screen:DetailScreen|null;pieceId:string|null;versionId:string|null;onView:(screen:DetailScreen,id?:string)=>boolean;onBack:()=>void;onTitle:(title:string)=>void;scrollPositions:Map<string,{top:number;left:number}>
+export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioContext, initialScenario, scenarioSlot, emitSlot, emissionBlocked, pieceHeaderSlot, diagnosisNoteSlot, chat, data, onNegotiationDirty, screen, pieceId, versionId, onView, onBack, onTitle, scrollPositions, onVoiceContext, refreshVersion, voiceReviewActive, onScheduleSaved,onExperienceScheduled }: {
+  onScheduleSaved:()=>void;onExperienceScheduled?:(id:string)=>void;refreshVersion:number;voiceReviewActive:boolean;onVoiceContext:(context:VoiceCaptureContext|null)=>void; atendimentoId: string; tab: string; onDirty: (value: boolean) => void; onBusy: (value: boolean) => void; scenarioContext: Map<string,string>; initialScenario?:string; scenarioSlot: HTMLElement | null; emitSlot:HTMLElement|null;emissionBlocked:boolean; pieceHeaderSlot:HTMLElement|null; diagnosisNoteSlot:HTMLElement|null; chat: ReactNode; data:ReactNode; onNegotiationDirty:(value:boolean)=>void; screen:DetailScreen|null;pieceId:string|null;versionId:string|null;onView:(screen:DetailScreen,id?:string)=>boolean;onBack:()=>void;onTitle:(title:string)=>void;scrollPositions:Map<string,{top:number;left:number}>
 }) {
   const [emissionRevision,setEmissionRevision]=useState(0)
   const [dealState,setDealState] = useState<NegotiationState>(emptyNegotiationState)
@@ -61,7 +61,7 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
   const viewKey=atendimentoId+':'+(screen==='peca'?'peca:'+pieceId:screen==='orcamentos'?'orcamentos:'+(versionId??'lista'):screen??tab)
   const loaded=Boolean(workspace)
   useLayoutEffect(()=>{if(body.current&&loaded)body.current.scrollTop=scrollPositions.get(viewKey)?.top??0},[viewKey,loaded,scrollPositions])
-  const [scenarios,setScenarios] = useState<Scenario[]>([]), [scenarioId,setScenarioId] = useState(scenarioContext.get(atendimentoId) ?? '')
+  const [scenarios,setScenarios] = useState<Scenario[]>([]), [scenarioId,setScenarioId] = useState(initialScenario??scenarioContext.get(atendimentoId)??'')
   const catalogCache=useRef<CatalogResponse|null>(null)
   const selection = useRef(scenarioId)
   const loadVersion = useRef(0), mutationInFlight = useRef(false)
@@ -125,6 +125,11 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
       })
       setWorkspace(workspace);setItems(workspace.items);setScenarios(workspace.scenarios);setScenarioId(workspace.selectedId)
       selection.current=workspace.selectedId;scenarioContext.set(atendimentoId,workspace.selectedId)
+      // Preserve the selected complement on reload without discarding unsaved data or adding history entries.
+      const url=new URL(window.location.href)
+      if(url.pathname==='/atendimentos/'+encodeURIComponent(atendimentoId)&&url.searchParams.has('cenario')&&(!preferred||preferred===workspace.selectedId)){
+        url.searchParams.set('cenario',workspace.selectedId);window.history.replaceState(window.history.state,'',url)
+      }
   },[atendimentoId,scenarioContext])
   const {queue:selectionQueue,state:selectionState}=usePieceSelection(atendimentoId,{
     read:async id=>{const version=++loadVersion.current,w=await api<CommercialWorkspace>(`/api/atendimentos/${atendimentoId}/cenarios?scenarioId=${encodeURIComponent(id)}`);if(version!==loadVersion.current)throw new Error('Atualização substituída. Confira os dados antes de retomar.');return w},
