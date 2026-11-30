@@ -218,7 +218,7 @@
 .erp-tracking-indicators .erp-sales-tracking-summary dt {font-size:.72rem;line-height:1.25;min-height:1em}
 .erp-tracking-indicators .erp-sales-tracking-summary dd {font-weight:750;font-size:clamp(.92rem,1.6vw,1.45rem);line-height:1.35;letter-spacing:-.025em;margin-top:.2rem;overflow-wrap:anywhere}
 .erp-tracking-indicators .erp-sales-tracking-summary .tracking-overdue {background:#fdf0ef}
-.erp-tracking-flow {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.65rem;margin:.8rem 0;align-items:stretch;min-width:0}
+.erp-tracking-flow {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.65rem;margin:.8rem 0;align-items:stretch;min-width:0}
 .erp-tracking-flow .erp-sales-lane {position:relative;min-width:0;padding:.4rem}
 .erp-tracking-flow .erp-sales-lane:not(:last-child)::after {content:'›';position:absolute;right:-.51rem;top:.95rem;color:#536d8c;font-weight:700;z-index:2;pointer-events:none}
 .erp-sales .erp-tracking-phase {width:100%;display:flex;align-items:center;justify-content:space-between;gap:.2rem;background:transparent;border:0;text-align:left;padding:.2rem;color:inherit}
@@ -288,3 +288,11 @@
 .sales-handoff h2 { margin: 0; font-size: 1rem; }
 .sales-handoff p { margin: .45rem 0; }
 .sales-handoff .erp-sales-actions { align-items: center; margin-bottom: 0; }
+
+/* Todos é um seletor, não uma etapa do processo. */
+.erp-tracking-flow .erp-sales-lane:nth-child(6)::after{display:none}
+.erp-tracking-flow .erp-tracking-all {align-self:start;min-height:0;background:#eef3f9;border-top-color:#607894}
+.erp-tracking-flow[data-filtered=true] .erp-sales-lane{min-height:0}
+.erp-tracking-filtered-cards {display:grid;gap:.35rem;grid-template-columns:repeat(auto-fill,minmax(min(16rem,100%),1fr))}
+.erp-tracking-filtered-cards .erp-sales-mobile-list-header{grid-column:1/-1}
+@media(max-width:760px){.erp-tracking-flow{gap:2px}.erp-tracking-flow .erp-sales-lane{padding:1px}.erp-tracking-phase-name{font-size:clamp(.52rem,2.25vw,.68rem)}.erp-tracking-phase strong{font-size:1.1rem}.erp-tracking-flow .erp-tracking-all{align-self:stretch}.erp-tracking-filtered-cards{grid-template-columns:1fr}}

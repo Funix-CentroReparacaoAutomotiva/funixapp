@@ -61,7 +61,6 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
   const [edit,setEdit]=useState<{key:string;action:AcquisitionAction;revision:number}|null>(null)
   const [filter,setFilter]=useState('')
   const [custodyFilter,setCustodyFilter]=useState('')
-  const [search,setSearch]=useState('')
   const [seller,setSeller]=useState('')
   const polling=useAutoRefresh(!busy&&!edit)
   const path='/items'+(experienceId?'?'+new URLSearchParams({experienceId}):'')
@@ -100,7 +99,7 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
   const sellers=[...new Set(items?.map(item=>item.seller).filter(Boolean)??[])].sort((a,b)=>a.localeCompare(b,'pt-BR'))
   const visible=items?.filter(item=>(!filter||filter===item.status)&&(!custodyFilter||custodyFilter===item.custody)&&(!seller||seller===item.seller)&&
     (stock||!item.cancelled||item.custody!==null)&&
-    [term,search].every(text=>!text||normalized([item.code,item.name,item.pieceName,item.plate,item.vehicle,item.orderNumber,item.budgetNumber,item.origin,item.seller].join(' ')).includes(normalized(text))))??[]
+    (!term.trim()||normalized([item.code,item.name,item.pieceName,item.plate,item.vehicle,item.orderNumber,item.budgetNumber,item.origin,item.seller].join(' ')).includes(normalized(term))))??[]
   const groups=new Map<string,AcquisitionComponent[]>()
   for(const item of visible){
     const entries=groups.get(item.experienceId)??[]
@@ -153,11 +152,10 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
   return <section className="acquisition" aria-label={stock?'Componentes no Estoque':experienceId?'Componentes da experiência':'Acompanhamento de componentes'}>
     <header className="acquisition-header">{stock?<h1>Componentes</h1>:<h2>Componentes</h2>}<small>{visible.length} componente(s)</small></header>
     {onRequest&&<button type="button" onClick={onRequest} disabled={busy}>Solicitar novo componente</button>}
-    {global&&<div className="acquisition-filters">
-      <label>Buscar<input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Placa, componente ou OS"/></label>
+    {global&&<details className="acquisition-filter-panel"><summary>Filtros{(filter||custodyFilter||seller)&&' · ativos'}</summary><div className="acquisition-filters">
       <label>Aquisição<select aria-label="Aquisição" value={filter} onChange={event=>setFilter(event.target.value)}><option value="">Todos</option>{acquisitionStatuses.map(status=><option key={status} value={status}>{acquisitionLabels[status]}</option>)}</select></label>
       {stock?<label>Situação física<select aria-label="Situação física" value={custodyFilter} onChange={event=>setCustodyFilter(event.target.value)}><option value="">Todas</option><option value="stored">Armazenado</option><option value="out">Saiu</option></select></label>:<label>Vendedor<select aria-label="Vendedor" value={seller} onChange={event=>setSeller(event.target.value)}><option value="">Todos</option>{sellers.map(owner=><option key={owner}>{owner}</option>)}</select></label>}
-    </div>}
+    </div></details>}
     {error&&<p role="alert" className="acquisition-error">{error}</p>}
     {loading&&!items&&<p role="status">Carregando componentes…</p>}
     {items&&!visible.length&&<p>Nenhum componente corresponde à consulta.</p>}

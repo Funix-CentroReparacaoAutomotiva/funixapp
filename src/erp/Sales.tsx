@@ -316,12 +316,11 @@ function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}:{card:
 const budgetLabels={negotiating:'Negociando',consented:'Consentido',authorized:'Autorizado',rejected:'Rejeitado',executed:'OS emitida',cancelled:'Cancelado'}
 const compactTrackingLabels:Record<string,string>={Agendado:'Agend.',Inspeção:'Insp.',Produção:'Prod.',Acabamento:'Acab.',Finalizado:'Final.',Fechamento:'Fech.'}
 function Tracking({openRecord,term}:{openRecord:(id:string)=>void;term:string}) {
-  const [query,setQuery]=useState(''),[selected,setSelected]=useState(''),[summaryOpen,setSummaryOpen]=useState(true)
+  const [selected,setSelected]=useState(''),[summaryOpen,setSummaryOpen]=useState(true)
   const update=useAutoRefresh()
-  const read=useRead<{cards:TrackingCard[];owners:string[];summary:{approvedValue:string|null;outstanding:string|null;overdue:number}}>(endpoint+'/tracking?'+filteredSearch(query,term),update)
+  const read=useRead<{cards:TrackingCard[];summary:{approvedValue:string|null;outstanding:string|null;overdue:number}}>(endpoint+'/tracking?'+filteredSearch('',term),update)
   const cards=read.data?.cards??[]
   const phases=[...new Map(workshopPhases.map(phase=>[phase.commercial,phase.tone])).entries()]
-  const owners=read.data?.owners??[]
   const preview=(card:TrackingCard)=><button className="erp-sales-card erp-sales-tracking-card" type="button" key={card.vehicle.experienceId} onClick={()=>openRecord(card.vehicle.atendimentoId)}>
     <strong>{card.vehicle.model||'Modelo a conferir'}</strong><span className="erp-sales-plate">{card.vehicle.plate||'Placa a conferir'}</span>
     {card.vehicle.customer&&<span className="erp-sales-customer">{card.vehicle.customer}</span>}
@@ -331,10 +330,7 @@ function Tracking({openRecord,term}:{openRecord:(id:string)=>void;term:string}) 
   </button>
   return <>
     <h1 className="sr-only">Acompanhamento de veículos</h1>
-    <form className="erp-sales-fields erp-sales-filters" onSubmit={event=>{event.preventDefault();setQuery(new URLSearchParams([...formData(event)].map(([key,value])=>[key,String(value)])).toString())}}>
-      <label>Vendedor<select name="owner"><option value="">Todos</option>{owners.map(owner=><option key={owner}>{owner}</option>)}</select></label>
-      <button className="erp-sales-filter-button"><WorkspaceIcon name="filter"/>Filtrar</button>
-    </form><ReadStatus read={read}/>
+    <ReadStatus read={read}/>
     {read.data&&<>
       <details className="erp-tracking-indicators" open={summaryOpen} onToggle={event=>setSummaryOpen(event.currentTarget.open)}>
         <summary><span>Indicadores</span>{!summaryOpen&&<small>{cards.length} {cards.length===1?'veículo':'veículos'}</small>}<span className="erp-tracking-chevron" aria-hidden="true"/></summary>
@@ -345,14 +341,16 @@ function Tracking({openRecord,term}:{openRecord:(id:string)=>void;term:string}) 
           <div><dt>A receber</dt><dd>{money(read.data.summary?.outstanding)}</dd></div>
         </dl>
       </details>
-      <div className="erp-tracking-flow" aria-label="Fluxo de acompanhamento">{phases.map(([phase,tone])=>{
+      <div className="erp-tracking-flow" data-filtered={!!selected} aria-label="Fluxo de acompanhamento">{phases.map(([phase,tone])=>{
         const lane=cards.filter(card=>card.commercialPhase===phase)
         return <section key={phase} className={'erp-sales-lane erp-phase-'+tone}>
           <button type="button" className="erp-tracking-phase" aria-label={phase+' · '+lane.length+' '+(lane.length===1?'veículo':'veículos')} title={phase} aria-pressed={selected===phase} onClick={()=>setSelected(selected===phase?'':phase)}><span className="erp-tracking-phase-name"><span className="tracking-full-label">{phase}</span><span className="tracking-compact-label" aria-hidden="true">{compactTrackingLabels[phase]??phase}</span></span><strong>{lane.length}</strong></button>
-          <div className="erp-tracking-desktop-cards">{lane.map(preview)}</div>
+          {!selected&&<div className="erp-tracking-desktop-cards">{lane.map(preview)}</div>}
         </section>
-      })}</div>
-      <div className="erp-tracking-mobile-cards"><div className="erp-sales-mobile-list-header"><h2>{selected||'Todos os veículos'}</h2>{selected&&<button onClick={()=>setSelected('')}>Ver todos</button>}</div>
+      })}
+      <section className="erp-sales-lane erp-tracking-all"><button type="button" className="erp-tracking-phase" title="Todos" aria-label={'Todos · '+cards.length+' '+(cards.length===1?'veículo':'veículos')} aria-pressed={!selected} onClick={()=>setSelected('')}><span className="erp-tracking-phase-name">Todos</span><strong>{cards.length}</strong></button></section>
+      </div>
+      <div className={'erp-tracking-mobile-cards'+(selected?' erp-tracking-filtered-cards':'')}><div className="erp-sales-mobile-list-header"><h2>{selected||'Todos os veículos'}</h2></div>
         {cards.filter(card=>!selected||card.commercialPhase===selected).map(preview)}
         {!cards.filter(card=>!selected||card.commercialPhase===selected).length&&<p>Nenhum veículo nesta etapa.</p>}
       </div>
