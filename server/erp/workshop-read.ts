@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { workshopPhases, type WorkshopPhase, type WorkshopVehicle } from '../../shared/erp.ts'
-import { deliveryPlan } from './delivery-plan.ts'
+import { deliveryPlan, latestObservation } from './delivery-plan.ts'
 import { ServiceError } from '../errors.ts'
 
 export const phaseIds = workshopPhases.map(phase => phase.id)
@@ -39,7 +39,10 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
     revision: Number(row.sequence ?? 0), year: row.year === null ? null : String(row.year),
     requiresClassification: !row.plate || ((row.legacy_order === 1 || row.in_operation === 1) && row.sequence === null),
   })).map(vehicle=>{
-    if(!vehicle.present||vehicle.blocked||vehicle.phase==='finished')return vehicle
+    if(!vehicle.present||vehicle.phase==='finished')return vehicle
+    const observed=latestObservation(db,vehicle.experienceId)
+    if(observed)return {...vehicle,observedAt:String(observed.happened_at),awaitingStart:observed.action==='awaiting-start'}
+    if(vehicle.blocked)return vehicle
     const plan=deliveryPlan(db,vehicle.experienceId,vehicle.enteredAt,vehicle.deliveryDate,workshopDay(now))
     return plan.phase?{...vehicle,phase:plan.phase,phaseProjected:true}:vehicle
   })
