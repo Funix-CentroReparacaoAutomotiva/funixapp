@@ -10,6 +10,7 @@ import {parseDeliveryDate, writeDeliveryDate} from './delivery-date.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject, transaction} from './scenarios.ts'
 import {authorizedOrderSources,currentOrder} from './erp/current-order.ts'
+import {capturePlansForAtendimento} from './erp/delivery-plan.ts'
 import {requestCommercialReview,requirePhysicalEntry} from './erp/technical-request.ts'
 import {assertBudgetIdentity,WorkOrderRepository} from './work-orders.ts'
 
@@ -280,6 +281,7 @@ export class ProductionRepository {
       const now=new Date(this.now()).toISOString()
       this.append(at,versionId,'consented','authorized','technical',now,reason||null,operator||null)
       const order=this.orders.createAuthorized(at,version,experience,now,inspection)
+      capturePlansForAtendimento(this.db,at,now,operator||'Sistema','autorização de OS')
       if(reason)requestCommercialReview(this.db,at,'Aprovado com ressalvas: '+reason,now,operator,version.documentNumber??version.label)
       return order
     })

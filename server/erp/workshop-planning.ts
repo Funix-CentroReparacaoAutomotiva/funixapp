@@ -5,6 +5,7 @@ import type { WorkOrderScope } from '../../shared/work-order.ts'
 import { Q, ZERO } from '../exact.ts'
 import { inputObject, transaction } from '../scenarios.ts'
 import type { ErpRequest } from './contracts.ts'
+import {captureDeliveryPlan} from './delivery-plan.ts'
 import { isWorkshopPhase, listWorkshopPhases, listWorkshopVehicles, workshopDay, workshopError } from './workshop-read.ts'
 
 const scale = 1_000_000_000_000n
@@ -104,7 +105,7 @@ function readResources(db: DatabaseSync) {
 }
 const text = (input: unknown, max: number) => typeof input === 'string' && input.trim() && input.trim().length <= max ? input.trim() : null
 
-function setup({db,body}: ErpRequest) {
+function setup({db,body,now}: ErpRequest) {
   const data = inputObject(body,['action','id','name','dailyEnergy','exclusive','day','stageId','phase'])
   return transaction(db, () => {
     switch (data.action) {
@@ -148,6 +149,8 @@ function setup({db,body}: ErpRequest) {
       default:
         throw workshopError('Configuração desconhecida.')
     }
+    if(data.action!=='resource')for(const vehicle of listWorkshopVehicles(db,now()).filter(item=>item.present))
+      captureDeliveryPlan(db,vehicle.experienceId,new Date(now()).toISOString(),'Sistema','alteração de calendário ou correspondência')
     return {saved:true}
   })
 }
