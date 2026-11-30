@@ -42,7 +42,7 @@ function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:W
             <ul className="workshop-mini-cards">{inPhase.slice(0,2).map(vehicle =>
               <li key={vehicle.experienceId}><button type="button" onClick={() => open(vehicle)}>
                 <span>{vehicle.model || 'Veículo'}</span><strong>{vehicle.plate || 'Placa pendente'}</strong>
-                {vehicle.phaseProjected&&<span>Fase prevista</span>}
+                {vehicle.awaitingStart?<span>Aguardando início</span>:vehicle.observedAt?<span>Última etapa informada</span>:vehicle.phaseProjected?<span>Fase prevista</span>:null}
                 {vehicle.blocked && <span className="workshop-alert">Bloqueado</span>}
                 {vehicle.requiresClassification && vehicle.plate && <span className="workshop-alert">Vínculo pendente</span>}
                 {!vehicle.departedAt && vehicle.deliveryDate && vehicle.deliveryDate < data.today &&
