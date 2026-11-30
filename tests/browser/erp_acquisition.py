@@ -260,6 +260,18 @@ db.close()
             await expect(page.get_by_role("region",name="Calendário operacional")).to_have_count(0)
             assert await page.locator(".experience-data > section").first.get_attribute("aria-label")=="Identificação e situação"
             await expect(page.get_by_role("region",name="Recepção e entrega")).to_be_visible()
+            # Regression: verify rendered geometry, not just DOM order. Desktop used
+            # to explicitly position the technical tracker above the identity card.
+            for width in (320,390,759,760,1024,1366):
+                await page.set_viewport_size({"width":width,"height":844})
+                identity=await page.get_by_role("region",name="Identificação e situação").bounding_box()
+                progress=await page.get_by_role("region",name="Andamento do veículo").bounding_box()
+                actions=await page.get_by_role("region",name="Ações comerciais da experiência").bounding_box()
+                assert identity and progress and actions,(width,identity,progress,actions)
+                assert identity["y"]+identity["height"]<=progress["y"]+1,(width,identity,progress)
+                assert progress["y"]+progress["height"]<=actions["y"]+1,(width,progress,actions)
+                assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth + 1")
+            await page.set_viewport_size({"width":390,"height":844})
             await expect(page.get_by_role("button",name="Marcar serviço concluído")).to_have_count(0)
             await expect(page.get_by_role("region",name="Copiloto de acompanhamento")).to_have_count(0)
             launcher=page.get_by_role("button",name="Abrir Copiloto FUNIX",exact=True)

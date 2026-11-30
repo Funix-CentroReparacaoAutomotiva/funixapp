@@ -91,7 +91,11 @@
 .experience-content .experience-error,.experience-section .experience-error {color:#b91c1c}
 .experience-section .experience-success {color:#166534}
 .workspace-record-context .workspace-record-pages.experience-pages {grid-template-columns:repeat(4,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom,0px)}
-@media (min-width:760px){.experience-data{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.experience-data .experience-plan{grid-column:1/-1;grid-row:1}.experience-data .experience-overview{grid-column:1;grid-row:2}.experience-data .experience-comments{grid-column:2;grid-row:2}.experience-data .experience-legacy-control{grid-column:1/-1}}
+@media (min-width:760px){.experience-data:not(.sales-experience-data){grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.experience-data:not(.sales-experience-data) .experience-plan{grid-column:1/-1;grid-row:1}.experience-data:not(.sales-experience-data) .experience-overview{grid-column:1;grid-row:2}.experience-data:not(.sales-experience-data) .experience-comments{grid-column:2;grid-row:2}.experience-data:not(.sales-experience-data) .experience-legacy-control{grid-column:1/-1}}
+/* Sales uses the same visual and DOM order at every breakpoint. */
+.experience-data.sales-experience-data{grid-template-columns:minmax(0,1fr)}
+.experience-data.sales-experience-data>*{grid-column:1;grid-row:auto;min-width:0}
+@media(min-width:760px){.sales-experience-data .experience-fields{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (max-width:390px){.workspace-record-context .experience-header{gap:7px;padding-inline:8px}.experience-fields{gap:10px}.experience-plate{font-size:.73rem;padding:5px}.experience-heading small{font-size:.65rem}}
 
 /* Refinamento mobile: identidade persistente, anotações e linhas compactas de OS. */
