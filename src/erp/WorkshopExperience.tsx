@@ -147,7 +147,7 @@ function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
   </div>
 }
 
-function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commercialActions}:{details:VehicleDetails;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;sales?:boolean;commercialActions?:ReactNode}){
+function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commercialActions,editIdentity}:{details:VehicleDetails;editIdentity?:()=>void;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;sales?:boolean;commercialActions?:ReactNode}){
   const {vehicle,events,identity,plan}=details
   const [notesVersion,setNotesVersion]=useState(0)
   const [observing,setObserving]=useState(false)
@@ -192,7 +192,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
       {!sales&&details.planning?.closure&&<p>{planningStatus[details.planning.closure.status]??details.planning.closure.status}</p>}
     </section>
   const overview=<section className="experience-section experience-overview" aria-label="Identificação e situação">
-      <h2>Dados do veículo</h2>
+      <div className="experience-section-heading"><h2>Dados cadastrais e do veículo</h2>{sales&&editIdentity&&<button type="button" className="experience-secondary" onClick={editIdentity}>Editar dados cadastrais</button>}</div>
       {vehicle.blocked&&<strong className="experience-warning">Impedimento ativo</strong>}
       <dl className="experience-fields">
         <div><dt>Veículo</dt><dd>{vehicle.model||'Não informado'}</dd></div>
@@ -340,14 +340,13 @@ type OpenAtendimento=(id:string,aba:string,version?:string,scenario?:string)=>bo
 async function createComplement(atendimentoId:string){
  return api<Scenario>('/api/atendimentos/'+encodeURIComponent(atendimentoId)+'/cenarios',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Complemento'})})
 }
-function SalesExperienceControls({vehicle,reload,onBusy,onAuthRequired,openAtendimento}:{vehicle:YardVehicle;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openAtendimento:OpenAtendimento}){
+function SalesExperienceControls({vehicle,reload,onBusy,onAuthRequired}:{vehicle:YardVehicle;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
  const [card,setCard]=useState<TrackingCard|null>(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false)
  const polling=useAutoRefresh(!busy)
  useEffect(()=>{const ctrl=new AbortController();api<{tracking:TrackingCard|null}>('/api/erp/sales/records/'+encodeURIComponent(vehicle.atendimentoId)+'/summary',{signal:ctrl.signal}).then(r=>{if(!ctrl.signal.aborted){setCard(r.tracking);setError('')}}).catch(e=>{if(!ctrl.signal.aborted){setError(e.message);if(e.status===401)onAuthRequired()}});return()=>ctrl.abort()},[vehicle.atendimentoId,refresh,polling,onAuthRequired])
  const invalidate=()=>{setRefresh(v=>v+1);reload()}
  return <section className="experience-section erp-sales" aria-label="Ações comerciais da experiência">
    {error&&<p role="alert">{error}</p>}
-   <button type="button" className="experience-secondary" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'resumo')}>Editar dados cadastrais</button>
    {card&&<><CommercialHandoff card={card} refreshing={false} onSave={invalidate} onBusy={v=>{setBusy(v);onBusy(v)}} onAuthRequired={onAuthRequired}/>{card.vehicle.departedAt&&<TrackingDetail card={card} onSave={invalidate}/>}</>}
  </section>
 }
@@ -428,7 +427,7 @@ export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthReq
       {error&&<p className="experience-error" role="alert">{error} <button className="experience-secondary" onClick={refresh}>Tentar novamente</button></p>}
       {!details&&!error&&<p role="status">Carregando experiência…</p>}
       {details&&vehicle&&<>
-        {tab==='dados'&&<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales} commercialActions={sales&&openAtendimento?<SalesExperienceControls vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>:undefined}/>}
+        {tab==='dados'&&<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales} editIdentity={sales&&openAtendimento?()=>{if(!busy)openAtendimento(vehicle.atendimentoId,'resumo')}:undefined} commercialActions={sales?<SalesExperienceControls vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>:undefined}/>}
         {sales&&tab==='chat'&&renderChat&&renderChat(vehicle.atendimentoId)}
         {sales&&tab==='orcamentos'&&openAtendimento&&<SalesExperienceBudgets vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}
         {!sales&&tab==='oss'&&<ExperienceOrders vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>}

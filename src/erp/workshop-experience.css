@@ -139,8 +139,8 @@
 .commercial-phase-short{display:none}
 .commercial-progress-date{font-size:.78rem;font-weight:650;text-align:right}
 @media(max-width:520px){.commercial-phase-full{display:none}.commercial-phase-short{display:inline}.commercial-progress-date{font-size:.72rem}}
-.app-shell>.experience-copilot-launcher{position:absolute;right:var(--funix-safe-right,0px);bottom:var(--copilot-bottom,0px);width:var(--copilot-size,62px);height:var(--copilot-size,62px)}
-.app-shell>.experience-copilot{right:12px;bottom:calc(var(--copilot-bottom,0px) + 76px);max-height:min(520px,calc(100% - var(--copilot-bottom,0px) - 140px));color:#152747}
+.app-shell>.experience-copilot-launcher{position:absolute;right:var(--funix-safe-right,0px);bottom:calc(60px + var(--funix-safe-bottom,0px));width:var(--copilot-size,62px);height:var(--copilot-size,62px)}
+.app-shell>.experience-copilot{right:12px;bottom:calc(136px + var(--funix-safe-bottom,0px));max-height:min(520px,calc(100% - var(--funix-safe-bottom,0px) - 200px));color:#152747}
 .experience-copilot-body{padding:12px;overflow:auto;min-height:0;display:grid;gap:10px;font-size:.84rem}
 .experience-copilot-body p{margin:0}
 .experience-copilot-body .experience-form{padding:0;border-top:0}
@@ -151,3 +151,5 @@
 .experience-chat-surface .chat-page{min-height:0;flex:1}
 .workspace-record-context:has(.sales-experience-pages) .experience-content:not(.sales-experience-chat){padding-bottom:76px}
 .workspace-record-context:has(.sales-experience-pages) .experience-chat-surface .chat-send-text{padding-right:76px}
+
+.app-shell>.experience-copilot-launcher{right:calc(10px + var(--funix-safe-right,0px));border-radius:50%;box-shadow:0 4px 16px #14244238}
