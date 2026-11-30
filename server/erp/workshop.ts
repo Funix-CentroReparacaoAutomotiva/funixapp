@@ -3,7 +3,7 @@ import { workshopPhases } from '../../shared/erp.ts'
 import {validDeliveryDate} from '../../shared/delivery-date.ts'
 import {writeDeliveryDate} from '../delivery-date.ts'
 import {requestCommercialReview} from './technical-request.ts'
-import {deliveryPlan} from './delivery-plan.ts'
+import {deliveryPlan,captureDeliveryPlan,capturePlanningClosure,planningHistory} from './delivery-plan.ts'
 import { inputObject, transaction } from '../scenarios.ts'
 import type { ErpRequest } from './contracts.ts'
 import { migrateWorkshopPlanning, workshopPlanning } from './workshop-planning.ts'
@@ -78,6 +78,8 @@ function movement({ db, body, now }: ErpRequest) {
     // Never persist the projected phase as an actual phase on unrelated events.
     const actual=db.prepare('SELECT phase FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(experienceId)
     if(current.phaseProjected&&actual)nextPhase=actual.phase as typeof nextPhase
+    if (['observe','awaiting-start','phase'].includes(String(action)))
+      captureDeliveryPlan(db,experienceId,timestamp,operator,'antes da atualização de fase')
     switch (action) {
       case 'entry': {
         if (nextPhase !== 'scheduled' || enteredAt || !current.plate) throw workshopError('Confira o agendamento e a placa antes de confirmar a entrada.')
@@ -138,6 +140,9 @@ function movement({ db, body, now }: ErpRequest) {
     if (action === 'entry' || action === 'departure')
       db.prepare('UPDATE production_experiences SET in_operation=?,updated_at=? WHERE id=?')
         .run(Number(action === 'entry'),timestamp,experienceId)
+    if (['entry','observe','awaiting-start','phase'].includes(String(action)))
+      captureDeliveryPlan(db,experienceId,timestamp,operator,String(action))
+    if(action==='commercial-close')capturePlanningClosure(db,experienceId,timestamp,operator)
     return listWorkshopVehicles(db,now()).find(vehicle => vehicle.experienceId === experienceId)
   })
 }
@@ -174,7 +179,7 @@ function savePhaseSettings({db,body}: ErpRequest) {
 
 function workshopHistory(db: DatabaseSync,id: string) {
   return db.prepare(`SELECT id, happened_at AS happenedAt, action, note, operator, phase FROM erp_workshop_events
-    WHERE experience_id=? ORDER BY sequence DESC`).all(id)
+    WHERE experience_id=? AND action NOT IN ('plan-snapshot','planning-close') ORDER BY sequence DESC`).all(id)
 }
 
 export function handleWorkshop(request: ErpRequest): unknown {
@@ -204,7 +209,7 @@ export function handleWorkshop(request: ErpRequest): unknown {
     const plan=deliveryPlan(db,id!,vehicle.enteredAt,vehicle.deliveryDate,workshopDay(now()))
     const calendarStart=vehicle.enteredAt?workshopDay(Date.parse(vehicle.enteredAt)):vehicle.scheduledEntry.slice(0,10)
     const holidays=vehicle.deliveryDate?db.prepare('SELECT day,name FROM erp_workshop_holiday WHERE day>=? AND day<=? ORDER BY day').all(calendarStart,vehicle.deliveryDate):[]
-    return { vehicle, identity, phases:listWorkshopPhases(db), events: workshopHistory(db,id!), plan, holidays }
+    return { vehicle, identity, phases:listWorkshopPhases(db), events: workshopHistory(db,id!), plan, holidays, planning:planningHistory(db,id!) }
   }
   if (method === 'GET' && path === '/history') {
     const id = query.get('experienceId')
