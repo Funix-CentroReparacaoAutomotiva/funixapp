@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { BudgetSnapshot } from '../../shared/pricing.ts'
 import { workshopPhases, type DeliveryPlan, type WorkshopPhase } from '../../shared/erp.ts'
@@ -29,7 +30,10 @@ export function deliveryPlan(db:DatabaseSync,experienceId:string,enteredAt:strin
   if(!enteredAt)return empty('entry')
   if(!deliveryDate)return empty('date')
   const localDay=(iso:string)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(iso))
-  const observation=latestObservation(db,experienceId)
+  const latest=latestObservation(db,experienceId)
+  // A newly authorized supplement may add work before the last observed phase.
+  // Keep all phases in the forecast until a fresh observation confirms the position.
+  const observation=latest&&active.sources.every(source=>source.authorizedAt<=String(latest.happened_at))?latest:undefined
   const originalStart=[localDay(enteredAt),localDay(active.sources[0]!.authorizedAt)].sort().at(-1)!
   const start=observation?[originalStart,localDay(String(observation.happened_at))].sort().at(-1)!:originalStart
   const diff=Math.round((dateAt(deliveryDate)-dateAt(start))/86400000)
@@ -62,7 +66,7 @@ export function deliveryPlan(db:DatabaseSync,experienceId:string,enteredAt:strin
     for(const phase of points.keys()) if(workshopPhases.findIndex(item=>item.id===phase)<index)points.delete(phase)
   }
   const total=[...points.values()].reduce((sum,point)=>sum.add(point),ZERO)
-  if(!total.n)return {...empty('points'),scopePhases,replanned:!!observation}
+  if(!total.n)return {...empty(scopePhases.length?'remaining':'points'),scopePhases,replanned:!!observation}
   let cumulative=ZERO
   const phases=workshopPhases.flatMap(({id})=>{
     const energy=points.get(id)
@@ -74,4 +78,63 @@ export function deliveryPlan(db:DatabaseSync,experienceId:string,enteredAt:strin
   // Deadlines are inclusive; phases sharing one date need no artificial hours.
   const phase=phases.find(item=>item.due>=today)?.phase??null
   return {reason:null,phases,start,totalPoints:total.toString(),phase,overdue:today>deliveryDate,scopePhases,replanned:!!observation}
+}
+
+// Plans and close classifications are immutable operational events, not actual
+// phase observations. No schema bump, no writes on read, no legacy backfill.
+type PlanRecord={recordedAt:string;operator:string;origin:string;deliveryDate:string|null;plan:DeliveryPlan}
+type PlanningStatus='unplanned'|'unplanned-with-observations'|'planned-untracked'|'partial'|'complete'
+type CloseRecord={recordedAt:string;status:PlanningStatus;observedPhases:WorkshopPhase[]}
+function eventTable(db:DatabaseSync) {
+  return !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='erp_workshop_events'").get()
+}
+function lastMovement(db:DatabaseSync,id:string) {
+  return db.prepare('SELECT * FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(id)
+}
+function appendPlanningEvent(db:DatabaseSync,id:string,action:string,timestamp:string,operator:string,payload:PlanRecord|CloseRecord) {
+  const prior=lastMovement(db,id)
+  if(!prior)return
+  db.prepare(`INSERT INTO erp_workshop_events
+    (id,experience_id,happened_at,action,note,operator,phase,blocked,entered_at,departed_at,commercial_closed_at,request_json)
+    VALUES (?,?,?,?,NULL,?,?,?,?,?,?,?)`).run(randomUUID(),id,timestamp,action,operator,
+      prior.phase!,prior.blocked!,prior.entered_at??null,prior.departed_at??null,prior.commercial_closed_at??null,JSON.stringify(payload))
+}
+export function planningHistory(db:DatabaseSync,id:string) {
+  const plans=db.prepare("SELECT request_json FROM erp_workshop_events WHERE experience_id=? AND action='plan-snapshot' ORDER BY sequence").all(id)
+    .map(row=>JSON.parse(String(row.request_json)) as PlanRecord)
+  const close=db.prepare("SELECT request_json FROM erp_workshop_events WHERE experience_id=? AND action='planning-close' ORDER BY sequence DESC LIMIT 1").get(id)
+  return {original:plans.find(item=>!item.plan.reason)??null,revisions:plans,closure:close?JSON.parse(String(close.request_json)) as CloseRecord:null}
+}
+export function captureDeliveryPlan(db:DatabaseSync,id:string,timestamp:string,operator:string,origin:string) {
+  if(!eventTable(db))return
+  const prior=lastMovement(db,id)
+  if(!prior?.entered_at||prior.departed_at||prior.phase==='finished')return
+  const xp=db.prepare(`SELECT a.delivery_date FROM production_experiences e JOIN atendimentos a ON a.id=e.atendimento_id WHERE e.id=?`).get(id)
+  if(!xp)return
+  const deliveryDate=xp.delivery_date as string|null
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(timestamp))
+  const plan=deliveryPlan(db,id,String(prior.entered_at),deliveryDate,today)
+  const history=planningHistory(db,id)
+  if(plan.reason&&!history.original)return
+  const previous=history.revisions.at(-1)
+  const comparable=(p:DeliveryPlan)=>JSON.stringify([p.reason,p.phases,p.start,p.totalPoints,p.scopePhases,p.replanned])
+  if(previous&&previous.deliveryDate===deliveryDate&&comparable(previous.plan)===comparable(plan))return
+  appendPlanningEvent(db,id,'plan-snapshot',timestamp,operator,{recordedAt:timestamp,operator,origin,deliveryDate,plan})
+}
+export function capturePlansForAtendimento(db:DatabaseSync,at:string,timestamp:string,operator:string,origin:string) {
+  if(!eventTable(db))return
+  for(const row of db.prepare('SELECT id FROM production_experiences WHERE atendimento_id=?').all(at))
+    captureDeliveryPlan(db,String(row.id),timestamp,operator,origin)
+}
+export function capturePlanningClosure(db:DatabaseSync,id:string,timestamp:string,operator:string) {
+  const history=planningHistory(db,id)
+  const rows=db.prepare(`SELECT DISTINCT phase FROM erp_workshop_events WHERE experience_id=?
+    AND (action='observe' OR (action='phase' AND phase<>'finished'))`).all(id)
+  const observedPhases=rows.map(row=>row.phase as WorkshopPhase)
+  const waiting=!!db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='awaiting-start'").get(id)
+  const observed=waiting||observedPhases.length>0
+  const scope=history.revisions.at(-1)?.plan.scopePhases??[]
+  const status:PlanningStatus=!history.original?(observed?'unplanned-with-observations':'unplanned'):
+    !observed?'planned-untracked':scope.length&&scope.every(phase=>observedPhases.includes(phase))?'complete':'partial'
+  appendPlanningEvent(db,id,'planning-close',timestamp,operator,{recordedAt:timestamp,status,observedPhases})
 }
