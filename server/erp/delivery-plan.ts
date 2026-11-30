@@ -34,13 +34,11 @@ export function deliveryPlan(db:DatabaseSync,experienceId:string,enteredAt:strin
   // A newly authorized supplement may add work before the last observed phase.
   // Keep all phases in the forecast until a fresh observation confirms the position.
   const observation=latest&&active.sources.every(source=>source.authorizedAt<=String(latest.happened_at))?latest:undefined
-  const originalStart=[localDay(enteredAt),localDay(active.sources[0]!.authorizedAt)].sort().at(-1)!
+  const originalStart=[localDay(enteredAt),...active.sources.map(source=>localDay(source.authorizedAt))].sort().at(-1)!
   const start=observation?[originalStart,localDay(String(observation.happened_at))].sort().at(-1)!:originalStart
   const diff=Math.round((dateAt(deliveryDate)-dateAt(start))/86400000)
-  if(diff<0||diff>366)return empty('interval')
   const holidays=new Set(db.prepare('SELECT day FROM erp_workshop_holiday').all().map(row=>String(row.day)))
-  const days=Array.from({length:diff+1},(_,n)=>addDay(start,n)).filter(day=>![0,6].includes(new Date(dateAt(day)).getUTCDay())&&!holidays.has(day))
-  if(!days.length)return empty('interval')
+  const days=diff<0||diff>366?[]:Array.from({length:diff+1},(_,n)=>addDay(start,n)).filter(day=>![0,6].includes(new Date(dateAt(day)).getUTCDay())&&!holidays.has(day))
   const mappings=new Map(db.prepare('SELECT stage_id,phase FROM erp_workshop_mapping').all().map(row=>[String(row.stage_id),String(row.phase)]))
   const points=new Map<WorkshopPhase,Q>()
   for(const source of active.sources){
@@ -67,6 +65,7 @@ export function deliveryPlan(db:DatabaseSync,experienceId:string,enteredAt:strin
   }
   const total=[...points.values()].reduce((sum,point)=>sum.add(point),ZERO)
   if(!total.n)return {...empty(scopePhases.length?'remaining':'points'),scopePhases,replanned:!!observation}
+  if(!days.length)return {...empty('interval'),scopePhases,start,totalPoints:total.toString(),replanned:!!observation}
   let cumulative=ZERO
   const phases=workshopPhases.flatMap(({id})=>{
     const energy=points.get(id)
