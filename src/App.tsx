@@ -183,6 +183,7 @@ function App() {
   function goBack() {
     if(internalScreen){
       if(window.history.state?.detailParent && historyState.current?.funixIndex>0)window.history.back()
+      else if(salesExperienceId(String(window.history.state?.returnTo??'').split('?')[0]??''))navigate(window.history.state.returnTo,true)
       else {const search=parentDetail(route.search);navigate(route.path+(search?'?'+search:''),true)}
       return
     }

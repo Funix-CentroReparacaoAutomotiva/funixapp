@@ -42,6 +42,21 @@ export function migrateAcquisitionWorkflow(db:DatabaseSync) {
     ALTER TABLE erp_component_events ADD COLUMN operator TEXT NOT NULL DEFAULT '' CHECK(length(operator)<=120);
     ALTER TABLE erp_component_events ADD COLUMN action TEXT NOT NULL DEFAULT 'legacy' CHECK(action IN ('legacy','request','approve','order','receive','validate','reopen','forecast','annotate','stock-out','stock-in'));`)
 }
+// V36: independent, append-only responsibility; never infer from supplier or alter financial titles.
+export function migrateComponentPayers(db:DatabaseSync) {
+  db.exec(`CREATE TABLE erp_component_payer_events (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    budget_version_id TEXT NOT NULL REFERENCES budget_versions(id) ON DELETE RESTRICT,
+    line_id TEXT NOT NULL,
+    experience_id TEXT NOT NULL REFERENCES production_experiences(id) ON DELETE RESTRICT,
+    payer TEXT NOT NULL CHECK(length(payer)<=120),
+    operator TEXT NOT NULL CHECK(length(operator) BETWEEN 1 AND 120),
+    recorded_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX erp_component_payer_line ON erp_component_payer_events(experience_id,budget_version_id,line_id,sequence DESC);
+  CREATE TRIGGER erp_component_payer_update BEFORE UPDATE ON erp_component_payer_events BEGIN SELECT RAISE(ABORT,'Histórico de custeio imutável'); END;
+  CREATE TRIGGER erp_component_payer_delete BEFORE DELETE ON erp_component_payer_events BEGIN SELECT RAISE(ABORT,'Histórico de custeio imutável'); END;`)
+}
 function invalid(message:string):never {throw new ServiceError(422,'COMPONENT_INVALID',message)}
 function identifier(value:unknown):string {
   if(typeof value!=='string'||!value||value.length>160)invalid('Identificação de componente inválida.')
@@ -95,6 +110,7 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
       .map(item=>({...item,id:item.sourceLineId??item.id}))
     for(const item of items) {
       const event=latestEvents.get(item.id)
+      const responsibility=db.prepare('SELECT sequence,payer FROM erp_component_payer_events WHERE experience_id=? AND budget_version_id=? AND line_id=? ORDER BY sequence DESC LIMIT 1').get(experienceId,version.id,item.id)
       if(cancelled&&!event)continue
       const piece=db.prepare('SELECT notes FROM diagnosis_items WHERE id=? AND atendimento_id=?').get(item.pieceId,version.atendimentoId)
       result.push({
@@ -103,7 +119,7 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
         orderId:current?.id??(source.order_id===null?null:String(source.order_id)),
         orderNumber:current?'OS-'+String(current.serial).padStart(6,'0'):source.order_serial===null?null:'OS-'+String(source.order_serial).padStart(6,'0'),
         lineId:item.id,code:item.code,name:item.name,pieceName:item.pieceName,quantity:item.quantity,
-        vehicle:String(source.vehicle??''),plate:String(source.plate??''),vehicleYear:[source.fabrication_year,source.model_year].filter(Boolean).join('/'),experiencePayer:String(source.experience_payer??''),
+        vehicle:String(source.vehicle??''),plate:String(source.plate??''),vehicleYear:[source.fabrication_year,source.model_year].filter(Boolean).join('/'),experiencePayer:String(source.experience_payer??''),componentPayer:String(responsibility?.payer??''),payerRevision:Number(responsibility?.sequence??0),
         status:(event?.workflow_status??event?.status??'identified') as AcquisitionStatus,origin:String(event?.origin??''),
         seller:String(source.seller),supervisor:String(source.supervisor),identifiedAt:version.createdAt,pieceId:item.pieceId,pieceNotes:String(piece?.notes??scope.diagnostics.find(d=>d.pieceId===item.pieceId)?.notes??''),pieceNotesEditable:!!piece,
         arrivalDate:event?.arrival_date?String(event.arrival_date):null,
@@ -173,14 +189,33 @@ function updateAcquisition(db:DatabaseSync,body:unknown,now:string) {
   })
 }
 
+function updatePayer(db:DatabaseSync,body:unknown,now:string){
+  const data=inputObject(body,['experienceId','budgetVersionId','lineId','payerRevision','payer','operator'])
+  const experienceId=identifier(data.experienceId),budgetVersionId=identifier(data.budgetVersionId),lineId=identifier(data.lineId)
+  if(typeof data.payerRevision!=='number'||!Number.isSafeInteger(data.payerRevision)||data.payerRevision<0)invalid('Revisão de custeio inválida.')
+  if(typeof data.payer!=='string'||data.payer.trim().length>120)invalid('Identifique quem arca com a peça (até 120 caracteres).')
+  if(typeof data.operator!=='string'||!data.operator.trim()||data.operator.trim().length>120)invalid('Identifique quem registrou o custeio.')
+  const payer=data.payer.trim(),operator=data.operator.trim()
+  return transaction(db,()=>{
+    const current=listAcquisition(db,experienceId,budgetVersionId).find(item=>item.lineId===lineId)
+    if(!current)throw new ServiceError(404,'COMPONENT_NOT_FOUND','Componente não encontrado na Experiência.')
+    if(current.cancelled)invalid('Não altere o custeio de um escopo cancelado.')
+    if(current.payerRevision!==data.payerRevision)throw new ServiceError(409,'COMPONENT_PAYER_CONFLICT','Custeio atualizado em outra tela. Confira antes de continuar.')
+    if(current.componentPayer===payer)return current
+    db.prepare('INSERT INTO erp_component_payer_events(experience_id,budget_version_id,line_id,payer,operator,recorded_at) VALUES(?,?,?,?,?,?)').run(experienceId,budgetVersionId,lineId,payer,operator,now)
+    return listAcquisition(db,experienceId,budgetVersionId).find(item=>item.lineId===lineId)!
+  })
+}
 export function handleAcquisition({db,method,path,query,body,now}:ErpRequest) {
   if(path==='/items'&&method==='GET')return {items:listAcquisition(db,query.has('experienceId')?identifier(query.get('experienceId')):null)}
   if(path==='/history'&&method==='GET'){
     const exp=identifier(query.get('experienceId')),budget=identifier(query.get('budgetVersionId')),line=identifier(query.get('lineId'))
     if(!listAcquisition(db,exp,budget).some(item=>item.lineId===line))throw new ServiceError(404,'COMPONENT_NOT_FOUND','Componente não encontrado.')
     const history:AcquisitionEvent[]=db.prepare('SELECT * FROM erp_component_events WHERE experience_id=? AND budget_version_id=? AND line_id=? ORDER BY sequence DESC').all(exp,budget,line).map(row=>({revision:Number(row.sequence),action:row.action as AcquisitionEvent['action'],status:(row.workflow_status??row.status) as AcquisitionStatus,origin:String(row.origin),arrivalDate:row.arrival_date?String(row.arrival_date):null,custody:row.custody as ComponentCustody|null,operator:String(row.operator),recordedAt:String(row.recorded_at)}))
-    return {history}
+    const payerHistory=db.prepare('SELECT sequence,payer,operator,recorded_at FROM erp_component_payer_events WHERE experience_id=? AND budget_version_id=? AND line_id=? ORDER BY sequence DESC').all(exp,budget,line).map(row=>({revision:Number(row.sequence),payer:String(row.payer),operator:String(row.operator),recordedAt:String(row.recorded_at)}))
+    return {history,payerHistory}
   }
+  if(path==='/payer'&&method==='POST')return updatePayer(db,body,new Date(now()).toISOString())
   if(path==='/update'&&method==='POST')return updateAcquisition(db,body,new Date(now()).toISOString())
   throw new ServiceError(404,'NOT_FOUND','Operação de componentes indisponível.')
 }

@@ -13,10 +13,11 @@ export type AcquisitionSurface='sales'|'workshop'|'stock'
 export type AcquisitionEvent={revision:number; action:AcquisitionAction|'legacy';status:AcquisitionStatus;origin:string;arrivalDate:string|null;custody:ComponentCustody|null;operator:string;recordedAt:string}
 export const custodyLabels: Record<ComponentCustody,string> = {stored:'Armazenado',out:'Saiu'}
 export const acquisitionOrigins = ['FUNIX','Cliente','Seguradora','Associação','Estoque próprio','Outro'] as const
+export type ComponentPayerEvent={revision:number;payer:string;operator:string;recordedAt:string}
 export type AcquisitionComponent = {
   experienceId:string; atendimentoId:string; budgetVersionId:string; budgetNumber:string
   orderId:string|null; orderNumber:string|null; lineId:string; code:string; name:string; pieceName:string
-  quantity:string; vehicle:string; plate:string; vehicleYear?:string; experiencePayer?:string; status:AcquisitionStatus; origin:string
+  quantity:string; vehicle:string; plate:string; vehicleYear?:string; experiencePayer?:string; componentPayer:string; payerRevision:number; status:AcquisitionStatus; origin:string
   seller:string; supervisor:string; identifiedAt:string; pieceId:string; pieceNotes:string; pieceNotesEditable:boolean; arrivalDate:string|null
   statusUpdatedAt:string; custody:ComponentCustody|null; custodyUpdatedAt:string|null
   revision:number; cancelled:boolean
