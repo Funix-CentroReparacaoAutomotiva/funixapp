@@ -20,12 +20,13 @@ const formatEvent = (iso: string) => new Date(iso).toLocaleString('pt-BR', {
   timeZone:'America/Sao_Paulo', dateStyle:'short', timeStyle:'short',
 })
 
-export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onScheduleSaved}: {
+export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onScheduleSaved,onExperienceScheduled}: {
   at: string
   onBusy: (busy: boolean) => void
   onAuthRequired: () => void
   onOpenBudget: (id: string) => void
   onScheduleSaved: () => void
+  onExperienceScheduled?: (id:string)=>void
 }) {
   const [finance,setFinance]=useState<ExperienceFinance|null>(null)
   const [financeForm,setFinanceForm]=useState<{action:'receive'|'title';id:string;date:string;amount:string;titleId?:string;discount?:string;iss?:string}|null>(null)
@@ -84,13 +85,15 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
     const parties=Object.fromEntries(Object.entries(selections)
       .filter(([,selection])=>selection)
       .map(([kind,selection])=>[kind,JSON.parse(selection)]))
+    let newExperienceId:string|undefined
     void run(async()=>{
       const result=await post<ProductionOverview>('/agendamento',{
         parties, budgetIds, scheduledEntry:entryTime?entryDate+'T'+entryTime:entryDate, deliveryDate:delivery||null,
         expectedAtendimentoRevision:data.atendimentoRevision, expectedExperienceRevision:current?.revision??null,
       })
       setData(result);onScheduleSaved();setEditing(false);setNotice('Agendamento confirmado.')
-    })
+      if(!current)newExperienceId=result.experience?.id
+    }).then(()=>{if(newExperienceId)onExperienceScheduled?.(newExperienceId)})
   }
 
   useEffect(()=>{

@@ -29,15 +29,19 @@ const legacyPages = new Map([
 export const selectedPage = (path: string) => legacyPages.get(path) ?? path
 
 export const workshopExperienceId = (path: string) => /^\/oficina\/experiencias\/([a-zA-Z0-9-]{1,100})$/.exec(path)?.[1] ?? null
+export const salesExperienceId = (path:string) => /^\/vendas\/experiencias\/([a-zA-Z0-9-]{1,100})$/.exec(path)?.[1] ?? null
+export const salesExperiencePath = (id:string) => '/vendas/experiencias/'+encodeURIComponent(id)
 export const workshopExperiencePath = (id: string) => '/oficina/experiencias/' + encodeURIComponent(id)
 
 export function workspaceFor(path: string) {
+  if (salesExperienceId(path)) return modules.find(module => module.id === 'vendas')
   if (workshopExperienceId(path)) return modules.find(module => module.id === 'oficina')
   return modules.find(module => module.links.some(([href]) => href === selectedPage(path)))
 }
 
 export function erpRoute(path: string) {
   const [, area, view = ''] = path.split('/')
+  if (salesExperienceId(path)) return { area: 'vendas', view: 'experiencia' }
   if (workshopExperienceId(path)) return { area: 'oficina', view: 'experiencia' }
   if (extraPages.has(path) || (view && workspaceFor(path) && !legacyPages.has(path))) return { area, view }
   return null
@@ -53,7 +57,7 @@ function readMemory(): WorkspaceMemory {
 }
 
 export function rememberPage(path: string) {
-  if (workshopExperienceId(path)) return
+  if (workshopExperienceId(path)||salesExperienceId(path)) return
   const module = workspaceFor(path)
   if (!module) return
   try {

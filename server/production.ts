@@ -103,6 +103,8 @@ export class ProductionRepository {
         const id=String(item.id), events=history.get(id)??[]
         return {
           id, label:String(item.label), total:String(item.total),
+          ...(typeof item.scenarioId==='string'?{scenarioId:item.scenarioId}:{}),
+          ...(row&&item.complementaryExperienceId===row.id?{complementary:true}:{}),
           ...(item.documentNumber ? {documentNumber:item.documentNumber} : {}),
           ...(item.workOrderNumber ? {workOrderNumber:item.workOrderNumber,
             ...(active&&item.experienceId===row?.id?{workOrderStatus:active.order?.budgetId===id?'current' as const:active.requiresConsolidation&&!item.cancelledAt?'review-required' as const:'superseded' as const}:{})} : {}),

@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
 import {api} from '../api'
 import {useAutoRefresh} from './useAutoRefresh'
-import {acquisitionLabels,acquisitionStatuses,acquisitionOrigins,acquisitionActionLabels,custodyLabels,type AcquisitionComponent,type AcquisitionAction,type AcquisitionEvent,type AcquisitionSurface} from '../../shared/acquisition'
+import {acquisitionLabels,acquisitionStatuses,acquisitionOrigins,acquisitionActionLabels,custodyLabels,type AcquisitionComponent,type AcquisitionAction,type AcquisitionEvent,type AcquisitionSurface,type ComponentPayerEvent} from '../../shared/acquisition'
 import {deliveryDateLabel} from '../../shared/delivery-date'
 import './acquisition.css'
 
@@ -32,16 +32,16 @@ function actionsFor(item:AcquisitionComponent,mode:AcquisitionSurface):Acquisiti
 }
 function ComponentHistory({item}:{item:AcquisitionComponent}){
   const [open,setOpen]=useState(false)
-  const [history,setHistory]=useState<AcquisitionEvent[]|null>(null)
+  const [history,setHistory]=useState<AcquisitionEvent[]|null>(null),[payerHistory,setPayerHistory]=useState<ComponentPayerEvent[]>([])
   const [error,setError]=useState('')
   useEffect(()=>{
     if(!open)return
     const controller=new AbortController()
-    api<{history:AcquisitionEvent[]}>(endpoint+'/history?'+new URLSearchParams(identity(item)),{signal:controller.signal})
-      .then(data=>{if(!controller.signal.aborted){setHistory(data.history);setError('')}})
+    api<{history:AcquisitionEvent[];payerHistory:ComponentPayerEvent[]}>(endpoint+'/history?'+new URLSearchParams(identity(item)),{signal:controller.signal})
+      .then(data=>{if(!controller.signal.aborted){setHistory(data.history);setPayerHistory(data.payerHistory);setError('')}})
       .catch(cause=>{if(!controller.signal.aborted)setError(cause.message)})
     return()=>controller.abort()
-  },[open,item.experienceId,item.budgetVersionId,item.lineId,item.revision])
+  },[open,item.experienceId,item.budgetVersionId,item.lineId,item.revision,item.payerRevision])
   return <details className="acquisition-history" onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>Histórico</summary>
     {error&&<p role="alert">{error}</p>}
@@ -49,9 +49,10 @@ function ComponentHistory({item}:{item:AcquisitionComponent}){
     {history&&<ol>{history.map(event=><li key={event.revision}><strong>{event.action==='legacy'?'Registro anterior':acquisitionActionLabels[event.action]}</strong><small>{formatStamp(event.recordedAt)} · {event.operator||'Autor não registrado'} · {acquisitionLabels[event.status]}{event.custody?' · '+custodyLabels[event.custody]:''}{event.arrivalDate?' · Prev. '+deliveryDateLabel(event.arrivalDate):''}</small></li>)}
       <li><strong>Identificado no orçamento</strong><small>{formatStamp(item.identifiedAt)} · {item.budgetNumber}</small></li>
     </ol>}
+    {payerHistory.length>0&&<><strong>Histórico de custeio</strong><ol>{payerHistory.map(event=><li key={event.revision}><strong>{event.payer||'Custeio a definir'}</strong><small>{formatStamp(event.recordedAt)} · {event.operator}</small></li>)}</ol></>}
   </details>
 }
-export default function AcquisitionComponents({experienceId,mode='sales',term='',focusKey='',onOpenRecord,onBusy,onRequest}:{experienceId?:string;mode?:AcquisitionSurface;term?:string;focusKey?:string;onOpenRecord?:(id:string)=>void;onBusy?:(busy:boolean)=>void;onRequest?:()=>void}) {
+export default function AcquisitionComponents({experienceId,mode='sales',term='',focusKey='',onOpenRecord,onOpenExperience,onBusy,onRequest}:{experienceId?:string;mode?:AcquisitionSurface;term?:string;focusKey?:string;onOpenRecord?:(id:string)=>void;onOpenExperience?:(id:string,componentKey?:string)=>void;onBusy?:(busy:boolean)=>void;onRequest?:()=>void}) {
   const [items,setItems]=useState<AcquisitionComponent[]|null>(null)
   const [error,setError]=useState('')
   const [loading,setLoading]=useState(false)
@@ -59,10 +60,11 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
   const locked=useRef(false)
   const [reload,setReload]=useState(0)
   const [edit,setEdit]=useState<{key:string;action:AcquisitionAction;revision:number}|null>(null)
+  const [payerEdit,setPayerEdit]=useState<{key:string;revision:number}|null>(null)
   const [filter,setFilter]=useState('')
   const [custodyFilter,setCustodyFilter]=useState('')
   const [seller,setSeller]=useState('')
-  const polling=useAutoRefresh(!busy&&!edit)
+  const polling=useAutoRefresh(!busy&&!edit&&!payerEdit)
   const path='/items'+(experienceId?'?'+new URLSearchParams({experienceId}):'')
   useEffect(()=>{
     const abort=new AbortController()
@@ -95,7 +97,18 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
       if((cause as {status?:number}).status===409){setError((cause as Error).message+' Cancele e reabra a ação para conferir a versão mais recente.')}
     }finally{locked.current=false;setBusy(false);onBusy?.(false)}
   }
-  const stock=mode==='stock',global=!experienceId||stock||!!onOpenRecord
+  async function savePayer(event:FormEvent<HTMLFormElement>,item:AcquisitionComponent){
+    event.preventDefault();if(locked.current||!payerEdit)return
+    const form=new FormData(event.currentTarget)
+    locked.current=true;setBusy(true);onBusy?.(true);setError('')
+    try{
+      const updated=await api<AcquisitionComponent>(endpoint+'/payer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...identity(item),payerRevision:payerEdit.revision,payer:form.get('payer'),operator:form.get('operator')})})
+      setItems(previous=>previous?.map(row=>keyFor(row)===keyFor(updated)?updated:row)??null);setPayerEdit(null)
+    }catch(cause){setError((cause as Error).message)}
+    finally{locked.current=false;setBusy(false);onBusy?.(false)}
+  }
+  const stock=mode==='stock',global=!experienceId||stock||!!onOpenRecord||!!onOpenExperience
+  const compact=mode==='sales'&&!!onOpenExperience
   const sellers=[...new Set(items?.map(item=>item.seller).filter(Boolean)??[])].sort((a,b)=>a.localeCompare(b,'pt-BR'))
   const visible=items?.filter(item=>(!filter||filter===item.status)&&(!custodyFilter||custodyFilter===item.custody)&&(!seller||seller===item.seller)&&
     (stock||!item.cancelled||item.custody!==null)&&
@@ -110,13 +123,25 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
     const wantsOrigin=action==='request'||action==='order'||action==='receive'&&!item.origin
     const wantsDate=action==='order'||action==='forecast'
     const wantsNote=action==='annotate'||action==='reopen'
-    return <li key={key} id={'component-'+key} className={focusKey===key?'acquisition-focused':undefined}>
-      <div className="acquisition-row">
+    const available=actionsFor(item,mode)
+    const choices:AcquisitionAction[]=compact?['request','receive','annotate']:available
+    return <li key={key} id={'component-'+key} className={(focusKey===key?'acquisition-focused ':'')+(compact?'acquisition-compact-card':'')}>
+      {compact?<div className="acquisition-compact-main">
+        <button type="button" className="acquisition-open-card" disabled={busy||!!edit} onClick={()=>onOpenExperience?.(item.experienceId,key)} aria-label={'Abrir componente '+item.name}>
+          <small>{item.orderNumber??item.budgetNumber} / {item.code}{!item.orderNumber?' · OS pendente':''}</small>
+          <span>{[item.vehicle,item.vehicleYear,item.plate].filter(Boolean).join(' · ')}</span>
+          <strong>{item.name}</strong>
+          <small>Custeado por: {item.componentPayer||'A definir'}</small>
+        </button>
+        <div className="acquisition-state"><span className={'acquisition-status status-'+item.status}>{acquisitionLabels[item.status]}</span><small>{formatDate(item.statusUpdatedAt)}</small>{item.cancelled&&<small>Escopo cancelado</small>}</div>
+      </div>:<div className="acquisition-row">
         <span className="acquisition-code" title={item.orderNumber?'Código na OS':'Código previsto na OS'}>{item.code}</span>
         <div className="acquisition-desc">
-          <strong>{item.name}</strong>
+          {onOpenExperience?<button type="button" className="acquisition-link" onClick={()=>onOpenExperience(item.experienceId,key)}>{item.name}</button>:<strong>{item.name}</strong>}
           <small>{item.pieceName} · {item.quantity} un.</small>
-          <small>{item.origin||'Origem a definir'}</small>
+          <small>Fornecedor: {item.origin||'A definir'}</small>
+          <small>Custeado por: {item.componentPayer||'A definir'}</small>
+          {mode==='sales'&&<small>Pagador da Experiência: {item.experiencePayer||'Não informado'}</small>}
           <small>{item.orderNumber??item.budgetNumber}{!item.orderNumber?' · OS ainda não emitida':''}</small>
           {item.arrivalDate&&<small>Chegada prevista: {deliveryDateLabel(item.arrivalDate)}</small>}
           {item.cancelled&&<small>Escopo cancelado · estoque preservado</small>}
@@ -127,9 +152,9 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
           {stock&&item.custody&&<><span className={'acquisition-custody custody-'+item.custody}>{custodyLabels[item.custody]}</span>
             {item.custodyUpdatedAt&&<small>{formatDate(item.custodyUpdatedAt)}</small>}</>}
         </div>
-      </div>
+      </div>}
       <div className="acquisition-actions">
-        {actionsFor(item,mode).map((choice,index)=><button type="button" key={choice} className={index===0?'acquisition-primary':undefined} disabled={busy||loading} aria-expanded={action===choice} onClick={()=>setEdit(current=>current?.key===key&&current.action===choice?null:{key,action:choice,revision:item.revision})}>{acquisitionActionLabels[choice]}</button>)}
+        {choices.map((choice,index)=><button type="button" key={choice} className={index===0?'acquisition-primary':undefined} disabled={busy||loading||!!payerEdit||!available.includes(choice)} aria-expanded={action===choice} onClick={()=>setEdit(current=>current?.key===key&&current.action===choice?null:{key,action:choice,revision:item.revision})}>{compact&&choice==='annotate'?'Adicionar anotação':acquisitionActionLabels[choice]}</button>)}
       </div>
       {action&&<form className="acquisition-edit" key={key+':'+action} onSubmit={event=>void submit(event,item,action)}>
         <strong>{acquisitionActionLabels[action]}</strong>
@@ -143,10 +168,14 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
         <label>Registrado por<input required name="operator" maxLength={120} defaultValue={mode==='workshop'?item.supervisor:mode==='sales'?item.seller:''}/></label>
         <div className="acquisition-actions"><button className="acquisition-primary" type="submit" disabled={busy||loading}>Confirmar</button><button type="button" disabled={busy} onClick={()=>{setEdit(null);setReload(v=>v+1)}}>Cancelar</button></div>
       </form>}
-      <div className="acquisition-details">
-        {mode!=='stock'&&<details className="acquisition-history"><summary>Anotações da peça</summary><p className="acquisition-note">{item.pieceNotes||'Sem anotações.'}</p>{!item.pieceNotesEditable&&<small>Peça histórica do orçamento emitido.</small>}</details>}
+      {!compact&&mode==='sales'&&experienceId&&!item.cancelled&&<div className="acquisition-details">
+        {!payerEdit&&<button type="button" disabled={busy||loading||!!edit} onClick={()=>setPayerEdit({key,revision:item.payerRevision})}>Definir quem arca com a peça</button>}
+        {payerEdit?.key===key&&<form className="acquisition-edit" onSubmit={event=>void savePayer(event,item)}><label>Custeado por<input name="payer" defaultValue={item.componentPayer} maxLength={120} placeholder="Ex.: FUNIX, cliente ou associação"/></label><small>Registro informativo independente da origem do fornecimento e dos títulos financeiros. Em branco: a definir.</small><label>Registrado por<input name="operator" required maxLength={120} defaultValue={item.seller}/></label><div className="acquisition-actions"><button className="acquisition-primary" disabled={busy}>Salvar custeio</button><button type="button" disabled={busy} onClick={()=>{setPayerEdit(null);setReload(v=>v+1)}}>Cancelar</button></div></form>}
+      </div>}
+      {!compact&&<div className="acquisition-details">
+        {mode!=='stock'&&<details className="acquisition-history" open={focusKey===key?true:undefined}><summary>Anotações da peça</summary><p className="acquisition-note">{item.pieceNotes||'Sem anotações.'}</p>{!item.pieceNotesEditable&&<small>Peça histórica do orçamento emitido.</small>}</details>}
         <ComponentHistory item={item}/>
-      </div>
+      </div>}
     </li>
   }
   return <section className="acquisition" aria-label={stock?'Componentes no Estoque':experienceId?'Componentes da experiência':'Acompanhamento de componentes'}>
@@ -159,8 +188,8 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
     {error&&<p role="alert" className="acquisition-error">{error}</p>}
     {loading&&!items&&<p role="status">Carregando componentes…</p>}
     {items&&!visible.length&&<p>Nenhum componente corresponde à consulta.</p>}
-    {experienceId&&!stock&&!onOpenRecord?<ul className="acquisition-list">{visible.map(render)}</ul>:[...groups.entries()].map(([id,rows])=><section key={id} className="acquisition-vehicle-group">
-      <div className="acquisition-vehicle-heading"><strong>{[rows[0]?.vehicle,rows[0]?.plate].filter(Boolean).join(' · ')||'Veículo'}</strong>{mode==='sales'&&rows[0]?.seller&&<small>{rows[0].seller}</small>}{onOpenRecord&&<button type="button" onClick={()=>onOpenRecord(rows[0]!.atendimentoId)}>Abrir atendimento</button>}</div>
+    {compact||experienceId&&!stock&&!onOpenRecord&&!onOpenExperience?<ul className="acquisition-list">{visible.map(render)}</ul>:[...groups.entries()].map(([id,rows])=><section key={id} className="acquisition-vehicle-group">
+      <div className="acquisition-vehicle-heading"><strong>{[rows[0]?.vehicle,rows[0]?.plate].filter(Boolean).join(' · ')||'Veículo'}</strong>{mode==='sales'&&rows[0]?.seller&&<small>{rows[0].seller}</small>}{onOpenExperience?<button type="button" onClick={()=>onOpenExperience(id)}>Abrir experiência</button>:onOpenRecord&&<button type="button" onClick={()=>onOpenRecord(rows[0]!.atendimentoId)}>Abrir atendimento</button>}</div>
       <ul className="acquisition-list">{rows.map(render)}</ul>
     </section>)}
   </section>
