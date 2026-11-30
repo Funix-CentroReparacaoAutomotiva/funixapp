@@ -18,6 +18,8 @@ export type DeliveryPlan = {
   reason:'authorization'|'entry'|'date'|'points'|'mapping'|'interval'|'consolidation'|null
   phases:{phase:WorkshopPhase;points:string;due:string}[]
   start:string|null;totalPoints:string;phase:WorkshopPhase|null;overdue:boolean
+  replanned?:boolean
+  scopePhases?:WorkshopPhase[]
 }
 export type WorkshopVehicle = {
   experienceId: string
@@ -30,6 +32,8 @@ export type WorkshopVehicle = {
   deliveryDate: string | null
   phase: WorkshopPhase
   phaseProjected?:boolean
+  observedAt?:string
+  awaitingStart?:boolean
   present: boolean
   blocked: boolean
   departedAt: string | null
