@@ -273,3 +273,22 @@ test('Previsão por energia mantém plano registrado, replaneja trabalho restant
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })
+
+test('Gestão à Vista: projeção mínima de leitura, conserva veículos presentes e não grava eventos',()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const call=context(db),experienceId=schedule(db,'QA00009')
+    const entered=call<Yard['vehicles'][number]>('/movement',{experienceId,action:'entry',revision:0,operator:'Equipe sintética',requestId:randomUUID()})
+    const before=db.prepare('SELECT COUNT(*) AS n FROM erp_workshop_events').get()?.n
+    const result=call<import('../../shared/visual-management.ts').VisualBoard>('/visual-management')
+    const row=result.vehicles.find(v=>v.id===experienceId)!
+    assert.ok(entered.present);assert.equal(row.plate,'QA00009');assert.equal(result.days.length,7)
+    assert.equal(row.cells[1]?.activities.some(item=>item.phase==='entry-inspection'&&item.observed),true)
+    assert.equal(row.deadline,'unknown')
+    assert.equal(JSON.stringify(result).includes('Cliente sintético'),false)
+    assert.equal(JSON.stringify(result).includes('Pagador sintético'),false)
+    assert.equal(JSON.stringify(result).includes('Equipe sintética'),false)
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM erp_workshop_events').get()?.n,before)
+    assert.throws(()=>call('/visual-management',{}),code(404))
+  }finally{db.close()}
+})

@@ -8,6 +8,7 @@ import { SalesActions } from './erp/SalesActions'
 import Stock from './erp/Stock'
 import Tasks from './erp/Tasks'
 import Experiences from './erp/Experiences'
+import VisualManagement from './erp/VisualManagement'
 import { WorkspaceDialog, WorkspaceIcon, WorkspacePages, WorkspacePicker, WorkspaceSidebar } from './erp/Navigation'
 import { TaskCenter } from './erp/TaskCenter'
 import { TaskRecordContext } from './erp/task-record'
@@ -369,6 +370,7 @@ function App() {
   const showNewAtendimento = Boolean(session?.authenticated) && !isRecordContext && !editor && module.id === 'vendas' &&
     (workspaceFor(route.path)?.id === 'vendas')
   const login = <Login session={session} error={sessionError} refresh={() => setSessionVersion(value => value + 1)} onSession={setSession} />
+  if (session?.authenticated && route.path === '/gestao/gestao-a-vista' && params.get('tv') === '1') return <VisualManagement tv onAuthRequired={expireSession}/>
   return <div className={`app-shell workspace-shell ${session?.authenticated ? 'workspace-authenticated' : ''}`}>
     <div className={`workspace-layout ${sidebarCollapsed ? 'is-collapsed' : ''} ${isRecordContext?'workspace-record-context':''}`} inert={Boolean(editor)}>
       {session?.authenticated && !isRecordContext && <>
@@ -433,7 +435,7 @@ function App() {
             {erp.area === 'estoque' && <Stock view={erp.view} onBusy={onBusy} term={query}/>}
             {erp.area === 'tarefas' && <Tasks view={erp.view} />}
             {erp.area === 'financeiro' && <FinancePage search={route.search} view={erp.view} onAuthRequired={expireSession} onBusy={onBusy} />}
-            {(erp.area === 'biblioteca' || erp.area === 'gestao') && <Experiences view={erp.view} />}
+            {erp.area === 'gestao' && erp.view === 'gestao-a-vista' ? <VisualManagement onAuthRequired={expireSession}/> : (erp.area === 'biblioteca' || erp.area === 'gestao') && <Experiences view={erp.view} />}
           </div>
         </> : isFinance ? <><FinancePage key={routeKey} search={route.search} onAuthRequired={expireSession} onBusy={onBusy} /></> : isOperation ? <><OperationPanel onAuthRequired={expireSession} /></> : area==='configuracoes'?<><SettingsPage key={commercialVersion} onDirty={onDirty} onBusy={onBusy}/>{erp && <><SalesSettings /><WorkshopPhaseSettings /></>}</>:area==='atualizacoes'?<><UpdatesPage onUnauthorized={expireSession}/></>:<>
           {area !== 'conversas' && <div className="fh-tools"><label className="fh-search"><span aria-hidden="true">⌕</span><input aria-label="Buscar nome, telefone, placa ou Atendimento" autoComplete="off" placeholder="Buscar nome, telefone, placa…" value={query} onChange={event => updateParams({ q: event.target.value })} /></label><div className="fh-tools-right">
