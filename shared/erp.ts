@@ -15,7 +15,7 @@ export const workshopPhases = [
 
 export type WorkshopPhase = typeof workshopPhases[number]['id']
 export type DeliveryPlan = {
-  reason:'authorization'|'entry'|'date'|'points'|'mapping'|'interval'|'consolidation'|null
+  reason:'authorization'|'entry'|'date'|'points'|'mapping'|'interval'|'consolidation'|'remaining'|null
   phases:{phase:WorkshopPhase;points:string;due:string}[]
   start:string|null;totalPoints:string;phase:WorkshopPhase|null;overdue:boolean
   replanned?:boolean
