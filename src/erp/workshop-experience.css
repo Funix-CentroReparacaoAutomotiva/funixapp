@@ -130,3 +130,26 @@
 .workspace-record-context .workspace-record-pages.sales-experience-pages{grid-template-columns:repeat(5,minmax(0,1fr))}.sales-experience-pages button span{font-size:clamp(.62rem,2.3vw,.8rem)}.sales-experience-budgets .experience-budget{border-top:1px solid #d6e0ed;padding:.8rem 0;display:grid;gap:.45rem}.sales-experience-budgets .experience-budget p{margin:0}.sales-experience-budgets .experience-section-heading{flex-wrap:wrap}
 
 .experience-copilot p{margin:.4rem 0}.experience-copilot-answer{border:1px solid #d6e0ed;border-radius:.55rem;padding:.65rem}.experience-copilot-answer p{white-space:pre-wrap;overflow-wrap:anywhere}.experience-copilot .experience-actions button{white-space:normal;text-align:left}
+
+/* Commercial experience has the same six macro phases as the sales tracking board. */
+.commercial-experience-tracker{grid-template-columns:repeat(6,minmax(0,1fr))}
+.commercial-experience-tracker li{grid-template-rows:24px auto;gap:6px}
+.commercial-experience-tracker li:not(:last-child)::after{top:11px}
+.commercial-experience-tracker .experience-tracker-label{writing-mode:horizontal-tb;transform:none;align-self:start;text-align:center;white-space:normal;font-size:clamp(.68rem,1.8vw,.85rem)}
+.commercial-phase-short{display:none}
+.commercial-progress-date{font-size:.78rem;font-weight:650;text-align:right}
+@media(max-width:520px){.commercial-phase-full{display:none}.commercial-phase-short{display:inline}.commercial-progress-date{font-size:.72rem}}
+.app-shell>.experience-copilot-launcher{position:absolute;right:var(--funix-safe-right,0px);bottom:calc(60px + var(--funix-safe-bottom,0px));width:var(--copilot-size,62px);height:var(--copilot-size,62px)}
+.app-shell>.experience-copilot{right:12px;bottom:calc(136px + var(--funix-safe-bottom,0px));max-height:min(520px,calc(100% - var(--funix-safe-bottom,0px) - 200px));color:#152747}
+.experience-copilot-body{padding:12px;overflow:auto;min-height:0;display:grid;gap:10px;font-size:.84rem}
+.experience-copilot-body p{margin:0}
+.experience-copilot-body .experience-form{padding:0;border-top:0}
+.experience-copilot-launcher:hover{filter:brightness(.95)}
+.experience-content.sales-experience-chat{display:flex;flex-direction:column;padding:0;overflow:hidden}
+.experience-chat-surface{width:100%;max-width:none!important;flex:1;min-height:0;overflow:hidden}
+.experience-chat-surface .conversation-context{flex:none}
+.experience-chat-surface .chat-page{min-height:0;flex:1}
+.workspace-record-context:has(.sales-experience-pages) .experience-content:not(.sales-experience-chat){padding-bottom:76px}
+.workspace-record-context:has(.sales-experience-pages) .experience-chat-surface .chat-send-text{padding-right:76px}
+
+.app-shell>.experience-copilot-launcher{right:calc(10px + var(--funix-safe-right,0px));border-radius:50%;box-shadow:0 4px 16px #14244238}
