@@ -50,3 +50,8 @@
 .acquisition-view-toggle button {border:0;border-radius:6px;min-height:40px;background:transparent;color:#435875;font-weight:650;cursor:pointer}
 .acquisition-view-toggle button[aria-pressed=true] {background:white;color:#142442;box-shadow:0 1px 3px #14244220}
 .acquisition-all {margin-bottom:.6rem}
+
+.acquisition-filter-panel{border:1px solid #d6e0ed;border-radius:.55rem;padding:.55rem .7rem;background:#fff;color:#253c5a}
+.acquisition-filter-panel>summary{cursor:pointer;font-size:.84rem;font-weight:650}
+.acquisition-filter-panel[open] .acquisition-filters{margin-top:.65rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:360px){.acquisition-filter-panel[open] .acquisition-filters{grid-template-columns:1fr}}
