@@ -37,7 +37,7 @@ export function experienceTab(value:string|null,sales=false):ExperienceTab{retur
 type Movement={id:string;happenedAt:string;action:string;note:string|null;operator:string;phase:WorkshopPhase}
 type ExperienceIdentity={number:string|null;brand:string;model:string;fabricationYear:string|null;modelYear:string|null;commercialOwner:string;supervisor:string}
 type VehicleDetails={vehicle:YardVehicle;identity:ExperienceIdentity;phases:PhasePresentation[];events:Movement[];plan:DeliveryPlan;holidays?:{day:string;name:string}[]}
-const actions={entry:'Registrar entrada',phase:'Alterar fase',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','commercial-close':'Encerrar comercialmente'}
+const actions={entry:'Registrar entrada',phase:'Alterar fase',observe:'Etapa informada','awaiting-start':'Aguardando início',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','commercial-close':'Encerrar comercialmente'}
 type Action=keyof typeof actions
 const stamp=(iso:string)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(iso))
 const pendingTask=(task:Task)=>task.status!=='done'&&task.status!=='approved'
@@ -50,23 +50,26 @@ const planReasons:Record<NonNullable<DeliveryPlan['reason']>,string>={
 }
 function PhaseTracker({vehicle,phases,events,plan}:VehicleDetails){
   const visited=new Map<WorkshopPhase,string>()
-  for(const event of [...events].reverse())if(['entry','phase','departure'].includes(event.action))visited.set(event.phase,event.happenedAt)
+  for(const event of [...events].reverse())if(['phase','observe','departure'].includes(event.action))visited.set(event.phase,event.happenedAt)
   const today=localWorkshopDay(new Date().toISOString())
   const currentPhase=phases.find(phase=>phase.id===vehicle.phase)
   return <>
     <div className="experience-section-heading"><h2>Andamento do veículo</h2>
-      <span className={'experience-phase-badge erp-phase-'+(currentPhase?.tone??'neutral')}>{vehicle.phaseProjected?'Prevista · ':''}{currentPhase?.label??vehicle.phase}</span>
+      <span className={'experience-phase-badge erp-phase-'+(currentPhase?.tone??'neutral')}>{vehicle.awaitingStart?'Aguardando início':<>{vehicle.phaseProjected?'Prevista · ':vehicle.observedAt?'Último registro · ':''}{currentPhase?.label??vehicle.phase}</>}</span>
     </div>
+    {vehicle.observedAt&&<small>Última atualização: {stamp(vehicle.observedAt)}</small>}
+    {plan.replanned&&<small>Previsão replanejada pelo último registro · Energia restante estimada; não garante o prazo.</small>}
+    {plan.phase&&vehicle.observedAt&&<small>Fase prevista: {phases.find(item=>item.id===plan.phase)?.label??plan.phase}</small>}
     {plan.reason?<small>{planReasons[plan.reason]}</small>:<small>{plan.totalPoints} pts distribuídos pelos dias úteis · Prazos previstos{plan.overdue&&vehicle.present?' · Entrega vencida':''}</small>}
     <ol className="experience-tracker" aria-label="Etapas do veículo">{phases.map(phase=>{
       const planned=plan.phases.find(item=>item.phase===phase.id)
       const current=vehicle.phase===phase.id,seen=phase.id==='scheduled'||visited.has(phase.id)
       const past=!!planned&&planned.due<today
-      const notApplicable=!plan.reason&&!planned&&!['scheduled','entry-inspection','finished','departed'].includes(phase.id)
+      const notApplicable=!plan.reason&&!planned&&!plan.scopePhases?.includes(phase.id)&&!seen&&!current&&!['scheduled','entry-inspection','finished','departed'].includes(phase.id)
       const state=notApplicable?'not-applicable':current?'current':seen?'done':past?'planned-past':'pending'
       const recorded=visited.get(phase.id)
       const day=notApplicable?null:planned?.due??(phase.id==='scheduled'?vehicle.scheduledEntry.slice(0,10):phase.id==='finished'?vehicle.deliveryDate:recorded?localWorkshopDay(recorded):null)
-      const status=notApplicable?'Não prevista na OS vigente':current?(vehicle.phaseProjected?'Fase prevista':'Fase atual'):seen?'Registrada':past?'Prazo previsto decorrido':'Aguardando'
+      const status=notApplicable?'Não prevista na OS vigente':current?(vehicle.phaseProjected?'Fase prevista':'Fase atual'):seen?'Registrada (não comprova conclusão)':past?'Prazo previsto decorrido':plan.replanned&&!planned?'Sem registro de execução':'Aguardando'
       const description=phase.label+' · '+status+(day?' · '+displayDay(day):'')+(planned?' · '+planned.points+' pts':'')+(recorded?' · Registro: '+stamp(recorded):'')
       return <li key={phase.id} className={'erp-phase-'+phase.tone} data-phase={phase.id} data-state={state} aria-current={current?'step':undefined} aria-label={description} title={description}>
         <span className="experience-tracker-date">{day?<time dateTime={day}><span>{day.slice(8,10)}</span><span>/{day.slice(5,7)}</span></time>:'—'}</span>
@@ -121,6 +124,8 @@ function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
 function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false}:{details:VehicleDetails;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;sales?:boolean}){
   const {vehicle,events,identity,plan}=details
   const [notesVersion,setNotesVersion]=useState(0)
+  const [observing,setObserving]=useState(false)
+  const observationKey=useRef(crypto.randomUUID())
   const [action,setAction]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState('')
   const [date,setDate]=useState<string|null>(null),[expectedDate,setExpectedDate]=useState<string|null>(null)
   const key=useRef(crypto.randomUUID()),locked=useRef(false)
@@ -139,6 +144,20 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false}:{deta
   return <div className="experience-data">
     <section className="experience-section experience-plan" aria-label="Andamento do veículo">
       <PhaseTracker {...details}/>
+      {!sales&&vehicle.present&&vehicle.phase!=='finished'&&!observing&&<button type="button" className="experience-secondary" onClick={()=>setObserving(true)}>Atualizar etapa atual</button>}
+      {observing&&<form className="experience-form" onChange={()=>{observationKey.current=crypto.randomUUID()}} onSubmit={event=>{
+        event.preventDefault()
+        const data=new FormData(event.currentTarget),phase=data.get('phase')
+        void run(()=>workshopApi('/movement',{experienceId:vehicle.experienceId,revision:vehicle.revision,requestId:observationKey.current,action:phase==='waiting'?'awaiting-start':'observe',...(phase==='waiting'?{}:{phase}),operator:data.get('operator'),note:data.get('note')}),()=>{setObserving(false);observationKey.current=crypto.randomUUID()})
+      }}>
+        <label>Etapa real<select name="phase" defaultValue={vehicle.awaitingStart?'waiting':vehicle.phaseProjected?'waiting':vehicle.phase} required disabled={pending}>
+          <option value="waiting">Aguardando início</option>
+          {details.phases.filter(item=>!['scheduled','finished','departed'].includes(item.id)).map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+        </select></label>
+        <label>Responsável<input name="operator" maxLength={120} required defaultValue={identity.supervisor} disabled={pending}/></label>
+        <label>Observação (opcional)<input name="note" maxLength={1000} disabled={pending}/></label>
+        <div className="experience-actions"><button className="primary-btn" disabled={pending}>Atualizar e replanejar</button><button type="button" className="experience-secondary" onClick={()=>setObserving(false)} disabled={pending}>Cancelar</button></div>
+      </form>}
       <ExperienceCalendar {...details}/>
     </section>
     <section className="experience-section experience-overview" aria-label="Identificação e situação">
@@ -165,7 +184,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false}:{deta
         <a className="experience-secondary" href={'/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)+'?comercial=1&aba=resumo'}>
           {vehicle.phase==='scheduled'?'Registrar entrada em Vendas':'Registrar entrega em Vendas'}
         </a>}
-      {!sales&&vehicle.present&&!vehicle.blocked&&(vehicle.phase!=='finished'||vehicle.phaseProjected)&&!['authorization','consolidation','entry'].includes(plan.reason??'')&&!action&&
+      {!sales&&vehicle.present&&!vehicle.blocked&&(vehicle.phase!=='finished'||vehicle.phaseProjected)&&!['authorization','consolidation'].includes(plan.reason??'')&&!action&&
         <button className="experience-secondary" type="button" onClick={()=>setAction(true)}>Marcar serviço concluído</button>}
       {action&&<form className="experience-form" onSubmit={submit} onChange={()=>{key.current=crypto.randomUUID()}}>
         <strong>Confirmar conclusão do serviço na Oficina</strong>
@@ -176,7 +195,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false}:{deta
     </section>
     <Comments id={vehicle.atendimentoId} experienceId={sales?undefined:vehicle.experienceId} refresh={notesVersion} onSave={()=>setNotesVersion(v=>v+1)}/>
     <details className="experience-section experience-legacy-control"><summary>Histórico de movimentações</summary>
-      {!events.length?<p>Nenhuma movimentação registrada.</p>:<ul className="experience-history">{events.map(item=><li key={item.id}><strong>{actions[item.action as Action]??item.action}</strong><small>{item.operator} · {stamp(item.happenedAt)}</small>{item.note&&<p>{item.note}</p>}</li>)}</ul>}
+      {!events.length?<p>Nenhuma movimentação registrada.</p>:<ul className="experience-history">{events.map(item=><li key={item.id}><strong>{actions[item.action as Action]??item.action}{item.action==='observe'?' · '+(details.phases.find(phase=>phase.id===item.phase)?.label??item.phase):''}</strong><small>{item.operator} · {stamp(item.happenedAt)}</small>{item.note&&<p>{item.note}</p>}</li>)}</ul>}
     </details>
   </div>
 }
