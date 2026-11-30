@@ -7,7 +7,10 @@ import {api,type RequestFailure} from '../api'
 import AcquisitionComponents from './AcquisitionComponents'
 import {WorkspaceIcon} from './Navigation'
 import {TaskCenter} from './TaskCenter'
-import {Comments} from './Sales'
+import {Comments,CommercialHandoff,TrackingDetail} from './Sales'
+import type {TrackingCard} from '../../shared/sales'
+import type {Scenario} from '../../shared/commercial'
+import {money} from '../money'
 import {useAutoRefresh} from './useAutoRefresh'
 import {newTask,saveTask,TaskEditor} from './Tasks'
 import {displayDay,workshopApi,type PhasePresentation,type YardVehicle} from './workshop-client'
@@ -20,8 +23,15 @@ export const experienceTabs = [
   {id:'componentes',label:'Componentes',icon:'estoque'},
   {id:'pendencias',label:'Solicitações',icon:'tarefas'},
 ] as const
-export type ExperienceTab=typeof experienceTabs[number]['id']
-export function experienceTab(value:string|null):ExperienceTab{return experienceTabs.find(tab=>tab.id===value)?.id??'dados'}
+const salesTabs = [
+  {id:'dados',label:'Dados',icon:'conta'},
+  {id:'orcamentos',label:'Orçamentos',icon:'document'},
+  {id:'componentes',label:'Componentes',icon:'estoque'},
+  {id:'pendencias',label:'Solicitações',icon:'tarefas'},
+  {id:'chat',label:'WhatsApp',icon:'conversas'},
+] as const
+export type ExperienceTab=typeof experienceTabs[number]['id']|typeof salesTabs[number]['id']
+export function experienceTab(value:string|null,sales=false):ExperienceTab{return (sales?salesTabs:experienceTabs).find(tab=>tab.id===value)?.id??'dados'}
 
 type Movement={id:string;happenedAt:string;action:string;note:string|null;operator:string;phase:WorkshopPhase}
 type ExperienceIdentity={number:string|null;brand:string;model:string;fabricationYear:string|null;modelYear:string|null;commercialOwner:string;supervisor:string}
@@ -107,7 +117,7 @@ function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
   </div>
 }
 
-function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleDetails;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
+function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false}:{details:VehicleDetails;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;sales?:boolean}){
   const {vehicle,events,identity,plan}=details
   const [notesVersion,setNotesVersion]=useState(0)
   const [action,setAction]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState('')
@@ -145,16 +155,16 @@ function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleD
         {vehicle.enteredAt&&<div><dt>Entrada registrada</dt><dd>{stamp(vehicle.enteredAt)}</dd></div>}
         {vehicle.departedAt&&<div><dt>Saída registrada</dt><dd>{stamp(vehicle.departedAt)}</dd></div>}
       </dl>
-      {vehicle.present&&<form className="experience-form experience-delivery-form" onSubmit={event=>{event.preventDefault();if(date)void run(()=>workshopApi('/delivery-date',{experienceId:vehicle.experienceId,deliveryDate:date,expectedDate}),()=>setDate(null))}}>
+      {!sales&&vehicle.present&&<form className="experience-form experience-delivery-form" onSubmit={event=>{event.preventDefault();if(date)void run(()=>workshopApi('/delivery-date',{experienceId:vehicle.experienceId,deliveryDate:date,expectedDate}),()=>setDate(null))}}>
         <label>Data prevista de entrega<input aria-label="Data prevista de entrega" type="date" value={date??vehicle.deliveryDate??''} onChange={event=>{if(date===null)setExpectedDate(vehicle.deliveryDate);setDate(event.target.value)}} required disabled={pending}/></label>
         {date!==null&&<div className="experience-actions"><button className="primary-btn" disabled={pending||!date}>Salvar previsão</button><button type="button" className="experience-secondary" onClick={()=>setDate(null)}>Cancelar</button></div>}
       </form>}
       {vehicle.requiresClassification&&<p className="experience-warning" role="status">Cadastro ou vínculo de OS pendente.</p>}
-      {(vehicle.phase==='scheduled'||vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected)&&
+      {!sales&&(vehicle.phase==='scheduled'||vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected)&&
         <a className="experience-secondary" href={'/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)+'?comercial=1&aba=resumo'}>
           {vehicle.phase==='scheduled'?'Registrar entrada em Vendas':'Registrar entrega em Vendas'}
         </a>}
-      {vehicle.present&&!vehicle.blocked&&(vehicle.phase!=='finished'||vehicle.phaseProjected)&&!['authorization','consolidation','entry'].includes(plan.reason??'')&&!action&&
+      {!sales&&vehicle.present&&!vehicle.blocked&&(vehicle.phase!=='finished'||vehicle.phaseProjected)&&!['authorization','consolidation','entry'].includes(plan.reason??'')&&!action&&
         <button className="experience-secondary" type="button" onClick={()=>setAction(true)}>Marcar serviço concluído</button>}
       {action&&<form className="experience-form" onSubmit={submit} onChange={()=>{key.current=crypto.randomUUID()}}>
         <strong>Confirmar conclusão do serviço na Oficina</strong>
@@ -163,7 +173,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired}:{details:VehicleD
       </form>}
       {error&&<p role="alert" className="experience-error">{error}</p>}
     </section>
-    <Comments id={vehicle.atendimentoId} experienceId={vehicle.experienceId} refresh={notesVersion} onSave={()=>setNotesVersion(v=>v+1)}/>
+    <Comments id={vehicle.atendimentoId} experienceId={sales?undefined:vehicle.experienceId} refresh={notesVersion} onSave={()=>setNotesVersion(v=>v+1)}/>
     <details className="experience-section experience-legacy-control"><summary>Histórico de movimentações</summary>
       {!events.length?<p>Nenhuma movimentação registrada.</p>:<ul className="experience-history">{events.map(item=><li key={item.id}><strong>{actions[item.action as Action]??item.action}</strong><small>{item.operator} · {stamp(item.happenedAt)}</small>{item.note&&<p>{item.note}</p>}</li>)}</ul>}
     </details>
@@ -241,7 +251,7 @@ function ExperienceOrders({vehicle,supervisor,onBusy,onAuthRequired,reload}:{veh
   </section>
 }
 
-function ExperienceTasks({vehicle,supervisor,onAuthRequired,onBusy}:{vehicle:YardVehicle;supervisor:string;onAuthRequired:()=>void;onBusy:(busy:boolean)=>void}){
+function ExperienceTasks({vehicle,supervisor,onAuthRequired,onBusy,sales=false}:{vehicle:YardVehicle;supervisor:string;onAuthRequired:()=>void;onBusy:(busy:boolean)=>void;sales?:boolean}){
   const [items,setItems]=useState<Task[]|null>(null),[error,setError]=useState(''),[reload,setReload]=useState(0),[editing,setEditing]=useState<Task|null>(null),[busy,setBusy]=useState('')
   const [requesting,setRequesting]=useState(false),[operator,setOperator]=useState(supervisor),[description,setDescription]=useState(''),[requestNotice,setRequestNotice]=useState('')
   const requestId=useRef(crypto.randomUUID())
@@ -257,8 +267,8 @@ function ExperienceTasks({vehicle,supervisor,onAuthRequired,onBusy}:{vehicle:Yar
   async function complete(task:Task){if(busy)return;setBusy(task.id);onBusy(true);setError('');try{await saveTask({...task,status:'done'})}catch(cause){const failure=cause as RequestFailure;setError(failure.message);if(failure.status===401)onAuthRequired()}finally{setBusy('');onBusy(false)}}
   const remaining=items?.filter(pendingTask)??[],done=items?.filter(task=>!pendingTask(task))??[]
   const render=(task:Task)=> <li key={task.id}><div><strong>{task.title}</strong><small>{[task.owner,task.sector,task.priority].filter(Boolean).join(' · ')||'Sem responsável ou setor'}</small>{task.description&&<small className="experience-task-description">{task.description}</small>}{task.dueDate&&<small>Prazo: {displayDay(task.dueDate)}</small>}</div>{pendingTask(task)?<div className="experience-task-actions"><button className="experience-secondary" type="button" disabled={!!busy} onClick={()=>setEditing(task)}>Editar</button><button className="experience-secondary" type="button" disabled={!!busy} aria-label={'Concluir '+task.title} onClick={()=>void complete(task)}>Concluir</button></div>:<small>{taskStatuses[task.status]}</small>}</li>
-  return <section className="experience-section" aria-label="Solicitações da experiência"><div className="experience-section-heading"><h2>Solicitações</h2><button className="primary-btn" type="button" onClick={()=>setEditing({...newTask(),atendimentoId:vehicle.atendimentoId,sector:'Oficina'})}>Nova pendência</button></div>
-    {vehicle.present&&<button type="button" className="primary-btn" disabled={!!busy} onClick={()=>{requestId.current=crypto.randomUUID();setRequesting(true)}}>Solicitar atualização de orçamento</button>}
+  return <section className="experience-section" aria-label="Solicitações da experiência"><div className="experience-section-heading"><h2>Solicitações</h2><button className="primary-btn" type="button" onClick={()=>setEditing({...newTask(),atendimentoId:vehicle.atendimentoId,sector:sales?'Vendas':'Oficina'})}>Nova pendência</button></div>
+    {!sales&&vehicle.present&&<button type="button" className="primary-btn" disabled={!!busy} onClick={()=>{requestId.current=crypto.randomUUID();setRequesting(true)}}>Solicitar atualização de orçamento</button>}
     {requesting&&<form className="experience-form" onSubmit={sendRequest}>
       <label>Supervisor<input value={operator} required maxLength={120} onChange={event=>setOperator(event.target.value)} disabled={!!busy}/></label>
       <label>Serviços e componentes necessários<textarea value={description} required minLength={5} maxLength={3000} onChange={event=>setDescription(event.target.value)} disabled={!!busy} placeholder="Ex.: trocar farol dianteiro esquerdo (1), reparar suporte…"/></label>
@@ -272,7 +282,59 @@ function ExperienceTasks({vehicle,supervisor,onAuthRequired,onBusy}:{vehicle:Yar
   </section>
 }
 
-export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthRequired,openTaskRecord,componentFocus,openComponent}:{id:string;tab:ExperienceTab;onTab:(tab:ExperienceTab)=>void;onBack:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openTaskRecord:(id:string)=>boolean|Promise<boolean>;componentFocus?:string;openComponent:(href:string)=>boolean|Promise<boolean>}){
+
+type OpenAtendimento=(id:string,aba:string,version?:string,scenario?:string)=>boolean
+function SalesExperienceControls({vehicle,reload,onBusy,onAuthRequired,openAtendimento}:{vehicle:YardVehicle;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openAtendimento:OpenAtendimento}){
+ const [card,setCard]=useState<TrackingCard|null>(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false)
+ const polling=useAutoRefresh(!busy)
+ useEffect(()=>{const ctrl=new AbortController();api<{tracking:TrackingCard|null}>('/api/erp/sales/records/'+encodeURIComponent(vehicle.atendimentoId)+'/summary',{signal:ctrl.signal}).then(r=>{if(!ctrl.signal.aborted){setCard(r.tracking);setError('')}}).catch(e=>{if(!ctrl.signal.aborted){setError(e.message);if(e.status===401)onAuthRequired()}});return()=>ctrl.abort()},[vehicle.atendimentoId,refresh,polling,onAuthRequired])
+ const invalidate=()=>{setRefresh(v=>v+1);reload()}
+ return <section className="experience-section erp-sales" aria-label="Ações comerciais da experiência">
+   {error&&<p role="alert">{error}</p>}
+   <button type="button" className="experience-secondary" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'resumo')}>Editar dados cadastrais</button>
+   {card&&<><CommercialHandoff card={card} refreshing={false} onSave={invalidate} onBusy={v=>{setBusy(v);onBusy(v)}} onAuthRequired={onAuthRequired}/>{card.vehicle.departedAt&&<TrackingDetail card={card} onSave={invalidate}/>}</>}
+ </section>
+}
+function SalesExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload}:{vehicle:YardVehicle;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openAtendimento:OpenAtendimento;reload:()=>void}){
+ const base='/api/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)
+ const [data,setData]=useState<ProductionOverview|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[version,setVersion]=useState(0),[refusal,setRefusal]=useState<string|null>(null),[reason,setReason]=useState('')
+ const locked=useRef(false)
+ const polling=useAutoRefresh(!busy&&!refusal)
+ useEffect(()=>{const ctrl=new AbortController();api<ProductionOverview>(base+'/experiencia',{signal:ctrl.signal}).then(r=>{if(!ctrl.signal.aborted){if(r.experience?.id!==vehicle.experienceId)throw Error('Experiência vinculada mudou.');setData(r);setError('')}}).catch(e=>{if(!ctrl.signal.aborted){setError(e.message);if(e.status===401)onAuthRequired()}});return()=>ctrl.abort()},[base,vehicle.experienceId,version,polling,onAuthRequired])
+ async function run(action:()=>Promise<void>){
+  if(locked.current)return
+  locked.current=true;setBusy(true);onBusy(true);setError('')
+  try{await action()}catch(e){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}
+  finally{locked.current=false;setBusy(false);onBusy(false)}
+ }
+ async function newBudget(){
+  if(!window.confirm('Criar um cenário vazio para orçar somente os serviços e componentes adicionais?'))return
+  let scenario:Scenario|undefined
+  await run(async()=>{scenario=await api<Scenario>(base+'/cenarios',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Complemento'})})})
+  if(scenario)openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,scenario.id)
+ }
+ async function decide(id:string,accept:boolean){
+  if(accept&&!window.confirm('Registrar o consentimento do cliente para este orçamento?'))return
+  await run(async()=>{const result=await api<ProductionOverview>(base+'/orcamentos/'+encodeURIComponent(id)+(accept?'/consentimento-comercial':'/rejeicao-comercial'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(accept?{confirmed:true}:{reason:reason.trim()})});setData(result);setRefusal(null);setReason('');setVersion(v=>v+1);reload()})
+ }
+ return <section className="experience-section sales-experience-budgets" aria-label="Orçamentos da experiência">
+  <div className="experience-section-heading"><h2>Orçamentos</h2>{!vehicle.commercialClosedAt&&<button type="button" className="primary-btn" disabled={busy||!data} onClick={()=>void newBudget()}>+ Novo orçamento</button>}</div>
+  {error&&<p role="alert" className="experience-error">{error}</p>}
+  {!data&&!error&&<p role="status">Carregando orçamentos…</p>}
+  {data&&!data.budgets.length&&<p>Nenhum orçamento emitido.</p>}
+  {data?.budgets.map(b=><article key={b.id} className="experience-budget">
+   <div className="experience-section-heading"><strong>{b.documentNumber??b.label}</strong><strong>{money(b.total)}</strong></div>
+   <p>{b.state==='negotiating'?'Em negociação':b.state==='rejected'&&b.history.at(-1)?.origin==='commercial'?'Recusado pelo cliente':b.state==='rejected'?'Reprovado tecnicamente':b.state==='consented'?'Consentido · aguardando Oficina':b.state==='authorized'?'Autorizado':b.state==='executed'?'Executado':b.state==='cancelled'?'Cancelado':'Histórico'}</p>
+   {b.history.at(-1)?.reason&&<small>{b.history.at(-1)?.reason}</small>}
+   <div className="experience-actions"><button className="experience-secondary" type="button" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'confirmacao',b.id)}>Consultar orçamento</button>
+   {b.state==='negotiating'&&!vehicle.commercialClosedAt&&<><button className="primary-btn" type="button" disabled={busy} onClick={()=>void decide(b.id,true)}>Registrar consentimento</button><button className="experience-secondary" type="button" disabled={busy} onClick={()=>{setRefusal(b.id);setReason('')}}>Registrar recusa</button></>}</div>
+   {refusal===b.id&&<form className="experience-form" onSubmit={e=>{e.preventDefault();void decide(b.id,false)}}><p>A recusa encerra somente este orçamento. A Experiência e os demais orçamentos permanecem.</p><label>Motivo da recusa<textarea required minLength={5} maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label><div className="experience-actions"><button className="primary-btn" disabled={busy||reason.trim().length<5}>Confirmar recusa</button><button type="button" className="experience-secondary" disabled={busy} onClick={()=>setRefusal(null)}>Cancelar</button></div></form>}
+  </article>)}
+ </section>
+}
+
+export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthRequired,openTaskRecord,componentFocus,openComponent,mode='workshop',openAtendimento}:{id:string;tab:ExperienceTab;mode?:'workshop'|'sales';openAtendimento?:OpenAtendimento;onTab:(tab:ExperienceTab)=>void;onBack:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openTaskRecord:(id:string)=>boolean|Promise<boolean>;componentFocus?:string;openComponent:(href:string)=>boolean|Promise<boolean>}){
+  const sales=mode==='sales'
   const [details,setDetails]=useState<VehicleDetails|null>(null),[error,setError]=useState(''),[version,setVersion]=useState(0),[busy,setBusy]=useState(false)
   const polling=useAutoRefresh(!busy)
   useEffect(()=>{
@@ -288,8 +350,8 @@ export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthReq
   function lock(value:boolean){setBusy(value);onBusy(value)}
   const refresh=()=>setVersion(value=>value+1)
   return <>
-    <header className="detail-header experience-header"><button type="button" className="back-detail" aria-label="Voltar ao Pátio" disabled={busy} onClick={onBack}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m11 5-7 7 7 7M4 12h16"/></svg></button>
-      <div className="experience-heading"><div className="experience-header-id"><small>{identity?.number??'Oficina · Experiência'}</small>{vehicle&&<strong className="experience-plate">{vehicle.plate||'Placa pendente'}</strong>}</div>
+    <header className="detail-header experience-header"><button type="button" className="back-detail" aria-label={sales?'Voltar ao Acompanhamento':'Voltar ao Pátio'} disabled={busy} onClick={onBack}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m11 5-7 7 7 7M4 12h16"/></svg></button>
+      <div className="experience-heading"><div className="experience-header-id"><small>{sales?'Vendas · Experiência':identity?.number??'Oficina · Experiência'}</small>{vehicle&&<strong className="experience-plate">{vehicle.plate||'Placa pendente'}</strong>}</div>
         <h1 ref={title} tabIndex={-1} title={[model,year].filter(Boolean).join(' · ')}>{model}{year?' · '+year:''}</h1>
         {vehicle&&<small className="experience-header-owner" title={[identity?.supervisor,identity?.commercialOwner].filter(Boolean).join(' · ')}>{identity?.supervisor?'Supervisor: '+identity.supervisor:'Supervisor não definido'} · Vendas: {identity?.commercialOwner||'Não definido'}</small>}
       </div>
@@ -299,12 +361,13 @@ export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthReq
       {error&&<p className="experience-error" role="alert">{error} <button className="experience-secondary" onClick={refresh}>Tentar novamente</button></p>}
       {!details&&!error&&<p role="status">Carregando experiência…</p>}
       {details&&vehicle&&<>
-        {tab==='dados'&&<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>}
-        {tab==='oss'&&<ExperienceOrders vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>}
-        {tab==='componentes'&&<section className="experience-section"><AcquisitionComponents experienceId={id} mode="workshop" focusKey={componentFocus} onBusy={onBusy} onRequest={()=>onTab('pendencias')}/></section>}
-        {tab==='pendencias'&&<ExperienceTasks vehicle={vehicle} supervisor={identity?.supervisor??''} onBusy={lock} onAuthRequired={onAuthRequired}/>}
+        {tab==='dados'&&<>{sales&&openAtendimento&&<SalesExperienceControls vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales}/></>}
+        {sales&&tab==='orcamentos'&&openAtendimento&&<SalesExperienceBudgets vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}
+        {!sales&&tab==='oss'&&<ExperienceOrders vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>}
+        {tab==='componentes'&&<section className="experience-section"><AcquisitionComponents experienceId={id} mode={sales?'sales':'workshop'} focusKey={componentFocus} onBusy={lock} onRequest={sales?()=>onTab('orcamentos'):()=>onTab('pendencias')}/></section>}
+        {tab==='pendencias'&&<ExperienceTasks vehicle={vehicle} supervisor={identity?.supervisor??''} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales}/>}
       </>}
     </main>
-    <nav className="workspace-record-pages experience-pages" aria-label="Abas da experiência">{experienceTabs.map(item=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} disabled={busy} onClick={()=>onTab(item.id)}><WorkspaceIcon name={item.icon}/><span>{item.label}</span></button>)}</nav>
+    <nav className={'workspace-record-pages experience-pages'+(sales?' sales-experience-pages':'')} aria-label="Abas da experiência">{(sales?salesTabs:experienceTabs).map(item=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} disabled={busy} onClick={()=>{if(item.id==='chat'&&vehicle&&openAtendimento)openAtendimento(vehicle.atendimentoId,'chat');else onTab(item.id)}}><WorkspaceIcon name={item.icon}/><span>{item.label}</span></button>)}</nav>
   </>
 }

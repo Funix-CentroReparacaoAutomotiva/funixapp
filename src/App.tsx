@@ -11,7 +11,7 @@ import Experiences from './erp/Experiences'
 import { WorkspaceDialog, WorkspaceIcon, WorkspacePages, WorkspacePicker, WorkspaceSidebar } from './erp/Navigation'
 import { TaskCenter } from './erp/TaskCenter'
 import { TaskRecordContext } from './erp/task-record'
-import { erpRoute, modules, preferredPage, rememberPage, workshopExperienceId, workshopExperiencePath, workspaceFor } from './erp/navigation'
+import { erpRoute, modules, preferredPage, rememberPage, salesExperienceId, salesExperiencePath, workshopExperienceId, workshopExperiencePath, workspaceFor } from './erp/navigation'
 import {ConversationContext} from './chat/ConversationContext'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {flushSync}from'react-dom'
@@ -62,7 +62,7 @@ function App() {
   const area: Area = isFinance ? 'financeiro' : isOperation ? 'operacao' : (route.path === '/configuracoes' || route.path === '/gestao/configuracoes') ? 'configuracoes' : route.path === '/conversas' ? 'conversas' : route.path === '/atualizacoes' ? 'atualizacoes' : 'funil'
   const mode = params.get('modo') === 'lista' ? 'lista' : 'quadro', query = params.get('q') || ''
   const isDetail = /^\/atendimentos\/[^/]+$/.test(route.path), detailId = isDetail ? route.path.split('/')[2] : ''
-  const workshopId=workshopExperienceId(route.path), isRecordContext=isDetail||Boolean(workshopId)
+  const salesId=salesExperienceId(route.path),workshopId=workshopExperienceId(route.path),experienceId=salesId??workshopId,isRecordContext=isDetail||Boolean(experienceId)
   const yardPhase=workshopPhases.find(item=>item.id===params.get('fase'))?.id??null
   const removedRoute = route.path.startsWith('/veiculos') || route.path.startsWith('/experiencias')
   // Mapa descontinuado na interface; componentes preservados para eventual reativação.
@@ -123,7 +123,7 @@ function App() {
   }
   function navigate(href: string, replace = false, state?: unknown) {
     const target=new URL(href,window.location.origin)
-    if (query && target.pathname !== route.path && workspaceFor(route.path)?.id === 'vendas' &&
+    if (query && !salesExperienceId(target.pathname) && target.pathname !== route.path && workspaceFor(route.path)?.id === 'vendas' &&
         workspaceFor(target.pathname)?.id === 'vendas' && !target.searchParams.has('q')) {
       target.searchParams.set('q',query)
       href=target.pathname+target.search+target.hash
@@ -159,6 +159,14 @@ function App() {
   function openCommercial(id:string) {
     const returnTo=isDetail?window.history.state?.returnTo||'/vendas/funil':window.location.pathname+window.location.search
     if(navigate('/atendimentos/'+encodeURIComponent(id)+'?comercial=1&aba=resumo',false,{returnTo}))setCopilotOpen(false)
+  }
+  function openSalesExperience(id:string,componentKey?:string) {
+    const search=new URLSearchParams({aba:componentKey?'componentes':'dados'})
+    if(componentKey)search.set('componente',componentKey)
+    return navigate(salesExperiencePath(id)+'?'+search,false,{returnTo:routeKey})
+  }
+  function openComplement(id:string) {
+    return navigate(salesExperiencePath(id)+'?aba=orcamentos',false,{returnTo:routeKey})
   }
   function openView(next:DetailScreen,id?:string) {
     const values=new URLSearchParams(route.search)
@@ -398,14 +406,15 @@ function App() {
           if (!isRecordContext) positions.set(routeKey, { top: event.currentTarget.scrollTop, left: board.current?.scrollLeft || 0 })
         }}>
       <TaskRecordContext.Provider value={setTaskRecord}>
-      {workshopId ? session?.authenticated ? <WorkshopExperience key={workshopId} id={workshopId} tab={experienceTab(params.get('aba'))}
-        onTab={next=>{if(experienceTab(params.get('aba'))!==next)navigate(workshopExperiencePath(workshopId)+'?aba='+next,true,window.history.state)}}
-        onBack={()=>{const target=String(window.history.state?.returnTo??'');navigate((target==='/oficina/patio'||target.startsWith('/oficina/patio?'))?target:'/oficina/patio',true,{})}}
+      {experienceId ? session?.authenticated ? <WorkshopExperience key={route.path} id={experienceId} mode={salesId?'sales':'workshop'} tab={experienceTab(params.get('aba'),!!salesId)}
+        openAtendimento={(id,aba,version,scenario)=>{if(scenario)scenarioContext.set(id,scenario);const target=new URLSearchParams({aba});if(version){target.set('tela','orcamentos');target.set('versao',version)}return navigate('/atendimentos/'+encodeURIComponent(id)+'?'+target,false,{returnTo:routeKey})}}
+        onTab={next=>{if(experienceTab(params.get('aba'),!!salesId)!==next)navigate(route.path+'?aba='+next,true,window.history.state)}}
+        onBack={()=>{const target=String(window.history.state?.returnTo??'');const fallback=salesId?'/vendas/acompanhamento':'/oficina/patio';navigate(salesId?(target.startsWith('/vendas/')&&!salesExperienceId(target.split('?')[0]!)?target:fallback):(target==='/oficina/patio'||target.startsWith('/oficina/patio?'))?target:fallback,true,{})}}
         onBusy={onBusy} onAuthRequired={expireSession} componentFocus={params.get('componente')??''} openComponent={href=>navigate(href,false,{returnTo:routeKey})} openTaskRecord={async id=>{
           const overview=await api<ProductionOverview>('/api/atendimentos/'+encodeURIComponent(id)+'/experiencia')
           if(routeRef.current.path!==route.path)return false
           if(!overview.experience)throw Error('O vínculo desta tarefa não possui uma experiência de Oficina.')
-          return navigate(workshopExperiencePath(overview.experience.id)+'?aba=pendencias',true,{returnTo:window.history.state?.returnTo??'/oficina/patio'})
+          return navigate((salesId?salesExperiencePath(overview.experience.id):workshopExperiencePath(overview.experience.id))+'?aba=pendencias',true,{returnTo:window.history.state?.returnTo??(salesId?'/vendas/acompanhamento':'/oficina/patio')})
         }}/>
         : <div className="detail-content">{login}</div> : !isDetail ? <main className="fh-work">
         {!session?.authenticated && <header className="workspace-login-brand">FUNIX ERP</header>}
@@ -413,7 +422,7 @@ function App() {
           <div key={route.path} className="erp-view">
             {erp.area === 'inicio' && <h1>Início</h1>}
             {erp.area === 'oficina' && <Workshop view={erp.view} onOpen={id=>{navigate(workshopExperiencePath(id)+'?aba=dados',false,{returnTo:routeKey})}} phase={yardPhase} onPhase={phase=>updateParams({fase:phase??''})}/>}
-            {erp.area === 'vendas' && <Sales view={erp.view} openRecord={openCommercial} search={route.search} updateFilters={updateParams}
+            {erp.area === 'vendas' && <Sales view={erp.view} openRecord={openCommercial} openExperience={openSalesExperience} openComplement={openComplement} search={route.search} updateFilters={updateParams}
               dashboardQuery={dashboardQuery} setDashboardQuery={setDashboardQuery} onBusy={onBusy}/>}
             {erp.area === 'estoque' && <Stock view={erp.view} onBusy={onBusy} term={query}/>}
             {erp.area === 'tarefas' && <Tasks view={erp.view} />}
@@ -457,7 +466,7 @@ function App() {
         </>}</header>
         {!session?.authenticated ? <div className="detail-content">{login}</div> : loading ? <Notice title="Carregando Atendimento…" /> : failure ? <Notice title="Não foi possível abrir o Atendimento" error retry={() => setReload(value => value + 1)}>{failure}</Notice> : record && <>
           {savedMessage && <p className="at-save-success" role="status">{savedMessage}</p>}
-          {<CommercialPanel key={`${record.id}:${commercialVersion}`} atendimentoId={record.id} onScheduleSaved={reloadScheduledRecord} refreshVersion={voiceRefreshVersion} onVoiceContext={setVoiceContext} voiceReviewActive={voiceReviewActive} tab={tab} scenarioContext={scenarioContext} onDirty={onCommercialDirty} onBusy={onCommercialBusy} onNegotiationDirty={onNegotiationDirty} scenarioSlot={scenarioSlot} emitSlot={emitSlot} emissionBlocked={recordEditBlocked||Boolean(editor)} pieceHeaderSlot={pieceHeaderSlot} diagnosisNoteSlot={diagnosisNoteSlot} screen={screen} pieceId={params.get('peca')} versionId={params.get('versao')} onView={openView} onBack={goBack} onTitle={onContextTitle} scrollPositions={positions} data={<SalesRecord key={record.id} scrollNotes={params.get('notas')==='1'} id={record.id} onDirty={onDirty} onBusy={onBusy} onOpen={openCommercial} onAutoSaved={autosaved} onMessage={cid=>navigate(route.path+'?aba=chat&conversa='+encodeURIComponent(cid),true,{returnTo:window.history.state?.returnTo||preferredPage(module)})} onAuthRequired={expireSession}/>} chat={<><ConversationContext key={record.id + ':' + chatContextVersion} atendimentoId={record.id} conversationId={params.get('conversa')} linkedHistory={params.get('leitura')==='1'} onSelect={(id,cid,linkedHistory,automatic)=>{if(automatic&&editor)return;navigate(`/atendimentos/${id}?aba=chat&conversa=${cid}${linkedHistory?'&leitura=1':''}`,automatic)}}/><ChatPanel key={record.id + ':' + (params.get('conversa') ?? '') + ':' + chatContextVersion} atendimentoId={record.id} evolutionConversationId={params.get('conversa')} drafts={chatDrafts} linkedHistory={params.get('leitura')==='1'} onUnauthorized={expireSession}>
+          {<CommercialPanel key={`${record.id}:${commercialVersion}`} atendimentoId={record.id} onScheduleSaved={reloadScheduledRecord} onExperienceScheduled={id=>navigate(salesExperiencePath(id)+'?aba=dados',true,{returnTo:'/vendas/acompanhamento'})} refreshVersion={voiceRefreshVersion} onVoiceContext={setVoiceContext} voiceReviewActive={voiceReviewActive} tab={tab} scenarioContext={scenarioContext} onDirty={onCommercialDirty} onBusy={onCommercialBusy} onNegotiationDirty={onNegotiationDirty} scenarioSlot={scenarioSlot} emitSlot={emitSlot} emissionBlocked={recordEditBlocked||Boolean(editor)} pieceHeaderSlot={pieceHeaderSlot} diagnosisNoteSlot={diagnosisNoteSlot} screen={screen} pieceId={params.get('peca')} versionId={params.get('versao')} onView={openView} onBack={goBack} onTitle={onContextTitle} scrollPositions={positions} data={<SalesRecord key={record.id} scrollNotes={params.get('notas')==='1'} id={record.id} onDirty={onDirty} onBusy={onBusy} onOpen={openCommercial} onAutoSaved={autosaved} onMessage={cid=>navigate(route.path+'?aba=chat&conversa='+encodeURIComponent(cid),true,{returnTo:window.history.state?.returnTo||preferredPage(module)})} onAuthRequired={expireSession}/>} chat={<><ConversationContext key={record.id + ':' + chatContextVersion} atendimentoId={record.id} conversationId={params.get('conversa')} linkedHistory={params.get('leitura')==='1'} onSelect={(id,cid,linkedHistory,automatic)=>{if(automatic&&editor)return;navigate(`/atendimentos/${id}?aba=chat&conversa=${cid}${linkedHistory?'&leitura=1':''}`,automatic)}}/><ChatPanel key={record.id + ':' + (params.get('conversa') ?? '') + ':' + chatContextVersion} atendimentoId={record.id} evolutionConversationId={params.get('conversa')} drafts={chatDrafts} linkedHistory={params.get('leitura')==='1'} onUnauthorized={expireSession}>
             <div className="record-summary at-record-summary"><p>Consulte as informações do cliente e do veículo na aba Dados.</p></div>
           </ChatPanel></>} />}
         </>}

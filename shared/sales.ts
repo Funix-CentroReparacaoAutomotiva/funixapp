@@ -22,6 +22,7 @@ export type SalesActivity = {
   content: string
 }
 export type FunnelCard = {
+  complementary?:{experienceId:string;budgetIds:string[]}
   record: Atendimento
   context: SalesContext
   lane: string

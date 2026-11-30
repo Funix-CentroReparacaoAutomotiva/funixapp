@@ -152,17 +152,35 @@ function datesInOrder(a:string|null,b:string|null) {
 function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listRecords(db,query.get('q')??'')) {
   const stages=config(db), contexts=getContexts(db), clocks=activityClock(db)
   const scheduled=new Set(db.prepare('SELECT atendimento_id FROM production_experiences').all().map(row=>String(row.atendimento_id)))
-  const lane=(record:Atendimento)=>record.purpose==='unclassified'?'triage':record.purpose==='non_commercial'?'non-commercial':record.stage
-  const available=source.filter(r=>(!r.closedAt||r.stage==='rejeitados')&&(!scheduled.has(r.id)||r.stage==='rejeitados'))
+  const openExperiences=new Set(listWorkshopVehicles(db,now).filter(v=>!v.commercialClosedAt).map(v=>v.experienceId))
+  const pending=new Map<string,{experienceId:string;budgetIds:string[];totals:string[];issuedAt:string}>()
+  // A complement is an immutable emitted document, never the original opportunity or a draft.
+  for(const row of db.prepare(`SELECT e.id experience_id,e.atendimento_id,b.id,b.created_at,json_extract(b.snapshot,'$.calculation.total') total
+    FROM production_experiences e JOIN budget_versions b ON b.atendimento_id=e.atendimento_id
+    WHERE json_extract(b.snapshot,'$.complementaryExperienceId')=e.id
+    AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=b.id)
+    AND COALESCE((SELECT t.state FROM production_budget_transitions t WHERE t.budget_version_id=b.id AND t.atendimento_id=e.atendimento_id ORDER BY t.id DESC LIMIT 1),'negotiating')='negotiating'
+    ORDER BY b.created_at,b.sequence`).all()){
+    const experienceId=String(row.experience_id),at=String(row.atendimento_id)
+    if(!openExperiences.has(experienceId))continue
+    const item=pending.get(at)??{experienceId,budgetIds:[],totals:[],issuedAt:String(row.created_at)}
+    item.budgetIds.push(String(row.id));if(row.total!==null)item.totals.push(String(row.total));pending.set(at,item)
+  }
+  const lane=(record:Atendimento)=>pending.has(record.id)?'em-negociacao':record.purpose==='unclassified'?'triage':record.purpose==='non_commercial'?'non-commercial':record.stage
+  const available=source.filter(r=>scheduled.has(r.id)?pending.has(r.id):(!r.closedAt||r.stage==='rejeitados'))
   const availableContexts=available.map(r=>contexts.get(r.id)??blankContext)
   const selected=available.filter((r,index)=>criteria(availableContexts[index]!,query)&&(!query.get('stage')||query.get('stage')===lane(r)))
-  const records=funnelProjection(db,selected)
-  const cards=records.map(record=>{
-    const context=contexts.get(record.id)??blankContext, lastActivityAt=clocks.get(record.id)??record.createdAt
-    const stage=stages.find(candidate=>candidate.id===record.stage)!
+  const records=funnelProjection(db,selected.filter(r=>!pending.has(r.id)))
+  const cards=[...records,...selected.filter(r=>pending.has(r.id))].map(record=>{
+    const complement=pending.get(record.id),context=contexts.get(record.id)??blankContext
+    const lastActivityAt=[clocks.get(record.id)??record.createdAt,complement?.issuedAt??''].sort().at(-1)!
     const currentLane=lane(record)
+    const stage=stages.find(candidate=>candidate.id===(complement?'em-negociacao':record.stage))!
     const active=stage.minutes!==null&&currentLane!=='triage'&&currentLane!=='non-commercial'
-    return {record,context,lane:currentLane,lastActivityAt,...deadline(lastActivityAt,active?stage.minutes:null,active?context.nextContactAt:null,now)}
+    const totals=complement?.totals.sort((a,b)=>Q.from(a).cmp(Q.from(b)))??[]
+    return {record:complement?{...record,commercialValue:totals.length?{min:totals[0]!,max:totals.at(-1)!}:null}:record,context,lane:currentLane,lastActivityAt,
+      ...(complement?{complementary:{experienceId:complement.experienceId,budgetIds:complement.budgetIds}}:{}),
+      ...deadline(lastActivityAt,active?stage.minutes:null,active?context.nextContactAt:null,now)}
   }).sort((a,b)=>datesInOrder(a.nextContactAt,b.nextContactAt)||a.record.createdAt.localeCompare(b.record.createdAt)||a.record.id.localeCompare(b.record.id))
   return {stages,cards,owners:[...new Set(availableContexts.map(c=>c.owner).filter(Boolean))].sort(),channels:[...new Set(availableContexts.map(c=>c.channel).filter(Boolean))].sort(),origins:[...new Set(availableContexts.map(c=>c.origin).filter(Boolean))].sort()}
 }
@@ -241,11 +259,12 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
     min:total.min.add(Q.from(c.record.commercialValue!.min)),max:total.max.add(Q.from(c.record.commercialValue!.max)),
   }),{min:ZERO,max:ZERO})
   const closed=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&v.commercialClosedAt&&within(v.commercialClosedAt))
-  const rejected=source.filter(r=>r.stage==='rejeitados'&&included(r.id))
+  const scheduledIds=new Set(db.prepare('SELECT atendimento_id FROM production_experiences').all().map(row=>String(row.atendimento_id)))
+  const rejected=source.filter(r=>r.stage==='rejeitados'&&included(r.id)&&!scheduledIds.has(r.id))
   const exits=db.prepare(`SELECT atendimento_id,MAX(occurred_at) AS occurred_at FROM erp_sales_stage_events
     WHERE stage='rejeitados' GROUP BY atendimento_id`).all()
   const rejectedInPeriod=new Set(exits.filter(row=>within(String(row.occurred_at))).map(row=>String(row.atendimento_id)))
-  const resolvedIds=unique([...approvalIds,...rejected.filter(r=>rejectedInPeriod.has(r.id)).map(r=>r.id)])
+  const resolvedIds=unique([...saleIds,...rejected.filter(r=>rejectedInPeriod.has(r.id)).map(r=>r.id)])
   const others=[...new Set(approved.filter(row=>{const first=firstPositive.get(String(row.atendimento_id));return Q.from(String(row.total)).cmp(ZERO)>0&&first!==undefined&&Number(row.transition_id)!==first.id}).map(row=>String(row.atendimento_id)))]
   const mean=approved.length?new Q(approvedTotal.mul(new Q(100n)).div(new Q(BigInt(approved.length))).add(new Q(1n,2n)).floor(),100n).toString():null
   const goal=db.prepare('SELECT amount FROM erp_sales_goals WHERE owner=? AND start_day=? AND end_day=?').get(owner,from,to)?.amount
@@ -259,11 +278,13 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
   return {
     owners,from,to,goal:goal===undefined?null:String(goal), today,daily,approvedTotal:approvedTotal.toString(),
     metrics:[
+      {label:'Complementos recusados',value:String(db.prepare(`SELECT t.atendimento_id,t.occurred_at FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id
+        WHERE t.state='rejected' AND t.origin='commercial' AND json_extract(b.snapshot,'$.complementaryExperienceId') IS NOT NULL`).all().filter(row=>included(String(row.atendimento_id))&&within(String(row.occurred_at))).length),definition:'Orçamentos complementares recusados pelo cliente no período; não representam perda da venda inicial.',records:unique(db.prepare(`SELECT t.atendimento_id,t.occurred_at FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id WHERE t.state='rejected' AND t.origin='commercial' AND json_extract(b.snapshot,'$.complementaryExperienceId') IS NOT NULL`).all().filter(row=>included(String(row.atendimento_id))&&within(String(row.occurred_at))).map(row=>String(row.atendimento_id)))},
       {label:'Valor aprovado',value:asMoney(approvedTotal.toString()),definition:'Soma dos orçamentos consentidos no período, sem cancelamentos ou rejeições técnicas.',records:approvalIds},
       {label:'Valor recebido',value:asMoney(new Q(receivedCents,100n).toString()),definition:'Entradas líquidas de clientes vinculadas a Experiências, pela data da liquidação. Exclui estornos, descontos e ISS retido.',records:unique(received.map(row=>String(row.atendimento_id)))},
       {label:'Valor faturado',value:'—',definition:'A nota vinculada à liquidação não fornece uma data de faturamento independente.',records:[]},
       {label:'Vendas aprovadas',value:String(saleIds.length),definition:'Primeira aprovação com valor positivo por Atendimento; orçamentos complementares não duplicam a venda.',records:saleIds},
-      {label:'Conversão',value:resolvedIds.length?(approvalIds.length/resolvedIds.length).toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1}):'—',definition:'Atendimentos aprovados divididos pelos aprovados ou rejeitados com decisão registrada no período.',records:resolvedIds},
+      {label:'Conversão',value:resolvedIds.length?(saleIds.length/resolvedIds.length).toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1}):'—',definition:'Primeiras vendas de valor positivo divididas por primeiras vendas e recusas de oportunidades iniciais no período; complementos não alteram a conversão.',records:resolvedIds},
       {label:'Valor médio',value:mean===null?'—':asMoney(mean),definition:'Valor aprovado dividido pelo número de orçamentos consentidos no período.',records:approvalIds},
       {label:'Em negociação',value:negotiating.length?(range.min.cmp(range.max)===0?asMoney(range.min.toString()):asMoney(range.min.toString())+' a '+asMoney(range.max.toString())):'—',definition:'Faixa de valor dos atendimentos atualmente Em negociação. Cenários alternativos não são somados.',records:negotiating.map(c=>c.record.id),href:'/vendas/funil?stage=em-negociacao'},
       {label:'Serviços adicionais',value:String(others.length),definition:'Atendimentos com orçamento adicional de valor positivo aprovado após a primeira venda.',records:others},

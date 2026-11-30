@@ -126,3 +126,5 @@
 .experience-delivery-form{padding:.55rem 0;border-top:1px solid #e4eaf3}
 .experience-order .experience-actions .primary-btn,.experience-order .experience-actions .experience-secondary{flex:1 1 auto}
 .experience-task-description{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.workspace-record-context .workspace-record-pages.sales-experience-pages{grid-template-columns:repeat(5,minmax(0,1fr))}.sales-experience-pages button span{font-size:clamp(.62rem,2.3vw,.8rem)}.sales-experience-budgets .experience-budget{border-top:1px solid #d6e0ed;padding:.8rem 0;display:grid;gap:.45rem}.sales-experience-budgets .experience-budget p{margin:0}.sales-experience-budgets .experience-section-heading{flex-wrap:wrap}

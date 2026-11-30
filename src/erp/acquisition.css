@@ -55,3 +55,5 @@
 .acquisition-filter-panel>summary{cursor:pointer;font-size:.84rem;font-weight:650}
 .acquisition-filter-panel[open] .acquisition-filters{margin-top:.65rem;grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:360px){.acquisition-filter-panel[open] .acquisition-filters{grid-template-columns:1fr}}
+
+.acquisition .acquisition-link{min-height:0;border:0;padding:0;background:transparent;text-align:left;font-weight:700;text-decoration:underline;overflow-wrap:anywhere}

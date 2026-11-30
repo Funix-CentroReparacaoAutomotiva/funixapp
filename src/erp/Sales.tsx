@@ -110,6 +110,7 @@ function FunnelPreview({card,onClick}:{card:FunnelCard;onClick:()=>void}) {
   return <button type="button" className={'erp-sales-card'+(card.overdue?' erp-sales-overdue':'')} onClick={onClick}>
     <div className="erp-sales-card-top"><strong>{humanName(record)}</strong>{value&&<b>{value}</b>}</div>
     <span>{recordVehicle(record)}</span>
+    {card.complementary&&<span className="erp-sales-classification-badge">Complementar</span>}
     {card.lane==='triage'&&<span className="erp-sales-classification-badge">A classificar</span>}
     <span>Última atividade · {dateLabel(card.lastActivityAt)}</span>
     <span className={card.overdue?'erp-sales-alert':''}>{card.overdue?'Retorno vencido':'Próximo contato'} · {dateLabel(card.nextContactAt)}</span>
@@ -124,7 +125,7 @@ function filteredSearch(filters:string,term:string) {
   return query
 }
 
-function Funnel({openRecord,search,updateFilters}:{openRecord:(id:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void}) {
+function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id:string)=>void;openComplement:(experienceId:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void}) {
   const [showFilters,setShowFilters]=useState(false)
   const query=new URLSearchParams(search)
   const stage=query.get('stage')??''
@@ -187,15 +188,15 @@ function Funnel({openRecord,search,updateFilters}:{openRecord:(id:string)=>void;
       <li key={lane.id} className={'erp-funnel-step erp-phase-'+(stageTones[lane.id]??'neutral')}>
         <section className="erp-sales-lane" aria-label={lane.label}>
           <h2>{lane.label} <small>{lane.cards.length}</small></h2>
-          {lanes.length===1?lane.cards.map(card=><FunnelPreview key={card.record.id} card={card} onClick={()=>openRecord(card.record.id)}/>)
+          {lanes.length===1?lane.cards.map(card=><FunnelPreview key={card.record.id} card={card} onClick={()=>card.complementary?openComplement(card.complementary.experienceId):openRecord(card.record.id)}/>)
             :<div className="erp-funnel-cards">{lane.cards.map(card=>{
               const {record}=card
               const urgency=chipUrgency(card)
               const label=record.plate||record.displayNumber||record.id
               const model=[record.brand,record.model].filter(Boolean).join(' ')||record.vehicle
               return <button type="button" key={record.id} className={'erp-funnel-chip urgency-'+urgency} aria-label={label+' · '+humanName(record)}
-                aria-description={urgencyLabels[urgency]} title={urgencyLabels[urgency]} onClick={()=>openRecord(record.id)}>
-                <strong>{label}</strong>{model&&<span>{model}</span>}
+                aria-description={urgencyLabels[urgency]} title={urgencyLabels[urgency]} onClick={()=>card.complementary?openComplement(card.complementary.experienceId):openRecord(record.id)}>
+                <strong>{label}</strong>{model&&<span>{model}</span>}{card.complementary&&<span>Complementar</span>}
               </button>
             })}</div>}
         </section>
@@ -205,7 +206,7 @@ function Funnel({openRecord,search,updateFilters}:{openRecord:(id:string)=>void;
   </>
 }
 
-function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
+export function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
   useTaskRecord(card.vehicle.atendimentoId)
   const write=useWrite(onSave)
   const [closureRequestId]=useState(()=>crypto.randomUUID())
@@ -240,7 +241,7 @@ function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
 }
 type HandoffAction='entry'|'departure'|'forecast'
 
-function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}:{card:TrackingCard;refreshing:boolean;onSave:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
+export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}:{card:TrackingCard;refreshing:boolean;onSave:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
   const {vehicle,context}=card
   const [draft,setDraft]=useState<{action:HandoffAction;revision:number;expectedDate:string|null}|null>(null)
   const [busy,setBusy]=useState(false),[failure,setFailure]=useState('')
@@ -315,13 +316,13 @@ function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}:{card:
 }
 const budgetLabels={negotiating:'Negociando',consented:'Consentido',authorized:'Autorizado',rejected:'Rejeitado',executed:'OS emitida',cancelled:'Cancelado'}
 const compactTrackingLabels:Record<string,string>={Agendado:'Agend.',Inspeção:'Insp.',Produção:'Prod.',Acabamento:'Acab.',Finalizado:'Final.',Fechamento:'Fech.'}
-function Tracking({openRecord,term}:{openRecord:(id:string)=>void;term:string}) {
+function Tracking({openExperience,term}:{openExperience:(id:string)=>void;term:string}) {
   const [selected,setSelected]=useState(''),[summaryOpen,setSummaryOpen]=useState(true)
   const update=useAutoRefresh()
   const read=useRead<{cards:TrackingCard[];summary:{approvedValue:string|null;outstanding:string|null;overdue:number}}>(endpoint+'/tracking?'+filteredSearch('',term),update)
   const cards=read.data?.cards??[]
   const phases=[...new Map(workshopPhases.map(phase=>[phase.commercial,phase.tone])).entries()]
-  const preview=(card:TrackingCard)=><button className="erp-sales-card erp-sales-tracking-card" type="button" key={card.vehicle.experienceId} onClick={()=>openRecord(card.vehicle.atendimentoId)}>
+  const preview=(card:TrackingCard)=><button className="erp-sales-card erp-sales-tracking-card" type="button" key={card.vehicle.experienceId} onClick={()=>openExperience(card.vehicle.experienceId)}>
     <strong>{card.vehicle.model||'Modelo a conferir'}</strong><span className="erp-sales-plate">{card.vehicle.plate||'Placa a conferir'}</span>
     {card.vehicle.customer&&<span className="erp-sales-customer">{card.vehicle.customer}</span>}
     {card.vehicle.deliveryDate&&<span className="erp-sales-delivery"><WorkspaceIcon name="calendar"/> Entrega {calendarDay(card.vehicle.deliveryDate)}</span>}
@@ -491,22 +492,22 @@ export function SalesSettings() {
     </form>)}
   </section>
 }
-function SalesTracking({openRecord,search,updateFilters,term,onBusy}:{openRecord:(id:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void;term:string;onBusy?:(busy:boolean)=>void}){
+function SalesTracking({openExperience,search,updateFilters,term,onBusy}:{openExperience:(id:string,componentKey?:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void;term:string;onBusy?:(busy:boolean)=>void}){
   const params=new URLSearchParams(search),components=params.get('visao')==='componentes',experience=params.get('experiencia')??undefined
   return <>
     <nav className="acquisition-view-toggle" aria-label="Visões de acompanhamento">
       <button type="button" aria-pressed={!components} onClick={()=>updateFilters({visao:'',experiencia:'',componente:''})}>Veículos</button>
       <button type="button" aria-pressed={components} onClick={()=>updateFilters({visao:'componentes',experiencia:'',componente:''})}>Componentes</button>
     </nav>
-    {components?<>{experience&&<button type="button" className="acquisition-all" onClick={()=>updateFilters({experiencia:'',componente:''})}>Todos os veículos</button>}<AcquisitionComponents mode="sales" experienceId={experience} term={term} focusKey={params.get('componente')??''} onOpenRecord={openRecord} onBusy={onBusy}/></>:<Tracking openRecord={openRecord} term={term}/>}
+    {components?<>{experience&&<button type="button" className="acquisition-all" onClick={()=>updateFilters({experiencia:'',componente:''})}>Todos os veículos</button>}<AcquisitionComponents mode="sales" experienceId={experience} term={term} focusKey={params.get('componente')??''} onOpenExperience={openExperience} onBusy={onBusy}/></>:<Tracking openExperience={openExperience} term={term}/>}
   </>
 }
 
-export default function Sales({view,openRecord,search,updateFilters,dashboardQuery,setDashboardQuery,onBusy}:{
-  view:string;openRecord:(id:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void
+export default function Sales({view,openRecord,openExperience,openComplement,search,updateFilters,dashboardQuery,setDashboardQuery,onBusy}:{
+  view:string;openRecord:(id:string)=>void;openExperience:(id:string,componentKey?:string)=>void;openComplement:(id:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void
   dashboardQuery:string;setDashboardQuery:(query:string)=>void;onBusy?:(busy:boolean)=>void
 }) {
   const term=new URLSearchParams(search).get('q')?.trim()??''
-  const views:Record<string,ReactNode>={funil:<Funnel openRecord={openRecord} search={search} updateFilters={updateFilters}/>,acompanhamento:<SalesTracking openRecord={openRecord} search={search} updateFilters={updateFilters} term={term} onBusy={onBusy}/>,desempenho:<Dashboard term={term} query={dashboardQuery} setQuery={setDashboardQuery}/>}
+  const views:Record<string,ReactNode>={funil:<Funnel openRecord={openRecord} openComplement={openComplement} search={search} updateFilters={updateFilters}/>,acompanhamento:<SalesTracking openExperience={openExperience} search={search} updateFilters={updateFilters} term={term} onBusy={onBusy}/>,desempenho:<Dashboard term={term} query={dashboardQuery} setQuery={setDashboardQuery}/>}
   return <main className="erp-sales">{views[view]??<p>Visão de Vendas indisponível.</p>}</main>
 }

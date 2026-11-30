@@ -51,7 +51,7 @@ function ComponentHistory({item}:{item:AcquisitionComponent}){
     </ol>}
   </details>
 }
-export default function AcquisitionComponents({experienceId,mode='sales',term='',focusKey='',onOpenRecord,onBusy,onRequest}:{experienceId?:string;mode?:AcquisitionSurface;term?:string;focusKey?:string;onOpenRecord?:(id:string)=>void;onBusy?:(busy:boolean)=>void;onRequest?:()=>void}) {
+export default function AcquisitionComponents({experienceId,mode='sales',term='',focusKey='',onOpenRecord,onOpenExperience,onBusy,onRequest}:{experienceId?:string;mode?:AcquisitionSurface;term?:string;focusKey?:string;onOpenRecord?:(id:string)=>void;onOpenExperience?:(id:string,componentKey?:string)=>void;onBusy?:(busy:boolean)=>void;onRequest?:()=>void}) {
   const [items,setItems]=useState<AcquisitionComponent[]|null>(null)
   const [error,setError]=useState('')
   const [loading,setLoading]=useState(false)
@@ -95,7 +95,7 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
       if((cause as {status?:number}).status===409){setError((cause as Error).message+' Cancele e reabra a ação para conferir a versão mais recente.')}
     }finally{locked.current=false;setBusy(false);onBusy?.(false)}
   }
-  const stock=mode==='stock',global=!experienceId||stock||!!onOpenRecord
+  const stock=mode==='stock',global=!experienceId||stock||!!onOpenRecord||!!onOpenExperience
   const sellers=[...new Set(items?.map(item=>item.seller).filter(Boolean)??[])].sort((a,b)=>a.localeCompare(b,'pt-BR'))
   const visible=items?.filter(item=>(!filter||filter===item.status)&&(!custodyFilter||custodyFilter===item.custody)&&(!seller||seller===item.seller)&&
     (stock||!item.cancelled||item.custody!==null)&&
@@ -114,7 +114,7 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
       <div className="acquisition-row">
         <span className="acquisition-code" title={item.orderNumber?'Código na OS':'Código previsto na OS'}>{item.code}</span>
         <div className="acquisition-desc">
-          <strong>{item.name}</strong>
+          {onOpenExperience?<button type="button" className="acquisition-link" onClick={()=>onOpenExperience(item.experienceId,key)}>{item.name}</button>:<strong>{item.name}</strong>}
           <small>{item.pieceName} · {item.quantity} un.</small>
           <small>{item.origin||'Origem a definir'}</small>
           <small>{item.orderNumber??item.budgetNumber}{!item.orderNumber?' · OS ainda não emitida':''}</small>
@@ -159,8 +159,8 @@ export default function AcquisitionComponents({experienceId,mode='sales',term=''
     {error&&<p role="alert" className="acquisition-error">{error}</p>}
     {loading&&!items&&<p role="status">Carregando componentes…</p>}
     {items&&!visible.length&&<p>Nenhum componente corresponde à consulta.</p>}
-    {experienceId&&!stock&&!onOpenRecord?<ul className="acquisition-list">{visible.map(render)}</ul>:[...groups.entries()].map(([id,rows])=><section key={id} className="acquisition-vehicle-group">
-      <div className="acquisition-vehicle-heading"><strong>{[rows[0]?.vehicle,rows[0]?.plate].filter(Boolean).join(' · ')||'Veículo'}</strong>{mode==='sales'&&rows[0]?.seller&&<small>{rows[0].seller}</small>}{onOpenRecord&&<button type="button" onClick={()=>onOpenRecord(rows[0]!.atendimentoId)}>Abrir atendimento</button>}</div>
+    {experienceId&&!stock&&!onOpenRecord&&!onOpenExperience?<ul className="acquisition-list">{visible.map(render)}</ul>:[...groups.entries()].map(([id,rows])=><section key={id} className="acquisition-vehicle-group">
+      <div className="acquisition-vehicle-heading"><strong>{[rows[0]?.vehicle,rows[0]?.plate].filter(Boolean).join(' · ')||'Veículo'}</strong>{mode==='sales'&&rows[0]?.seller&&<small>{rows[0].seller}</small>}{onOpenExperience?<button type="button" onClick={()=>onOpenExperience(id)}>Abrir experiência</button>:onOpenRecord&&<button type="button" onClick={()=>onOpenRecord(rows[0]!.atendimentoId)}>Abrir atendimento</button>}</div>
       <ul className="acquisition-list">{rows.map(render)}</ul>
     </section>)}
   </section>
