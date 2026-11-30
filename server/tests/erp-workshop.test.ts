@@ -200,3 +200,32 @@ test('Entrada comercial grava previsão opcional junto ao evento e entrega exige
     assert.equal(delivered.commercialClosedAt,null)
   }finally{db.close()}
 })
+
+test('Acompanhamento facultativo permite observar, voltar e reconfirmar fase sem inventar conclusão',()=>{
+  const db=openDatabase(':memory:')
+  try {
+    const call=context(db),experienceId=schedule(db,'QA00999')
+    const send=(action:string,revision:number,fields:Record<string,unknown>={},now=instant)=>
+      call<Yard['vehicles'][number]>('/movement',{experienceId,action,revision,operator:'Equipe QA',requestId:randomUUID(),...fields},now)
+    const entry=send('entry',0)
+    const waiting=send('awaiting-start',entry.revision)
+    assert.equal(waiting.awaitingStart,true)
+    assert.ok(waiting.observedAt)
+    const requestId=randomUUID()
+    const prep=send('observe',waiting.revision,{phase:'preparation',requestId})
+    assert.equal(prep.phase,'preparation')
+    assert.equal(prep.awaitingStart,false)
+    assert.deepEqual(send('observe',waiting.revision,{phase:'preparation',requestId}),prep)
+    const repeated=send('observe',prep.revision,{phase:'preparation'},instant+86400000)
+    assert.notEqual(repeated.observedAt,prep.observedAt)
+    const back=send('observe',repeated.revision,{phase:'disassembly'},instant+86400000)
+    assert.equal(back.phase,'disassembly')
+    assert.throws(()=>send('observe',back.revision,{phase:'finished'}),code(422))
+    assert.throws(()=>send('departure',back.revision),code(422))
+    const finished=send('phase',back.revision,{phase:'finished',note:'Conclusão técnica confirmada'},instant+86400000)
+    const delivered=send('departure',finished.revision,{},instant+86400000)
+    const closed=send('commercial-close',delivered.revision,{},instant+86400000)
+    assert.ok(closed.commercialClosedAt)
+    assert.equal(call<{events:{action:string}[]}>('/history?experienceId='+experienceId).events.filter(item=>item.action==='observe').length,3)
+  } finally {db.close()}
+})
