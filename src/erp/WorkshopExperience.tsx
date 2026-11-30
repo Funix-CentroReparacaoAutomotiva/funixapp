@@ -36,7 +36,10 @@ export function experienceTab(value:string|null,sales=false):ExperienceTab{retur
 
 type Movement={id:string;happenedAt:string;action:string;note:string|null;operator:string;phase:WorkshopPhase}
 type ExperienceIdentity={number:string|null;brand:string;model:string;fabricationYear:string|null;modelYear:string|null;commercialOwner:string;supervisor:string}
-type VehicleDetails={vehicle:YardVehicle;identity:ExperienceIdentity;phases:PhasePresentation[];events:Movement[];plan:DeliveryPlan;holidays?:{day:string;name:string}[]}
+type SavedPlan={recordedAt:string;operator:string;origin:string;deliveryDate:string|null;plan:DeliveryPlan}
+type PlanningHistory={original:SavedPlan|null;revisions:SavedPlan[];closure:{recordedAt:string;status:string;observedPhases:WorkshopPhase[]}|null}
+const planningStatus:Record<string,string>={unplanned:'Encerrado sem planejamento registrado','unplanned-with-observations':'Sem planejamento registrado · com acompanhamento','planned-untracked':'Encerrado sem acompanhamento',partial:'Acompanhamento parcial',complete:'Acompanhamento completo (fases registradas)'}
+type VehicleDetails={planning?:PlanningHistory;vehicle:YardVehicle;identity:ExperienceIdentity;phases:PhasePresentation[];events:Movement[];plan:DeliveryPlan;holidays?:{day:string;name:string}[]}
 const actions={entry:'Registrar entrada',phase:'Alterar fase',observe:'Etapa informada','awaiting-start':'Aguardando início',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','commercial-close':'Encerrar comercialmente'}
 type Action=keyof typeof actions
 const stamp=(iso:string)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(iso))
@@ -46,7 +49,7 @@ const planReasons:Record<NonNullable<DeliveryPlan['reason']>,string>={
   authorization:'Aguardando aprovação técnica do orçamento.',entry:'Aguardando entrada do veículo.',
   date:'Informe a data prevista de entrega.',points:'A OS não possui pontos técnicos suficientes.',
   mapping:'Existem etapas técnicas sem correspondência operacional.',interval:'O intervalo não contém dias úteis válidos.',
-  consolidation:'O escopo autorizado mudou. É necessária uma nova OS consolidada.',
+  consolidation:'O escopo autorizado mudou. É necessária uma nova OS consolidada.',remaining:'Nenhuma fase com energia restante prevista; a conclusão precisa ser confirmada.' ,
 }
 function PhaseTracker({vehicle,phases,events,plan}:VehicleDetails){
   const visited=new Map<WorkshopPhase,string>()
@@ -159,6 +162,12 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false}:{deta
         <div className="experience-actions"><button className="primary-btn" disabled={pending}>Atualizar e replanejar</button><button type="button" className="experience-secondary" onClick={()=>setObserving(false)} disabled={pending}>Cancelar</button></div>
       </form>}
       <ExperienceCalendar {...details}/>
+      {details.planning?.original&&<details className="experience-legacy-control"><summary>Primeiro planejamento registrado e revisões</summary>
+        <small>Registro em {stamp(details.planning.original.recordedAt)} · entrega {details.planning.original.deliveryDate?displayDay(details.planning.original.deliveryDate):'—'}. Não representa execução.</small>
+        <ul>{details.planning.original.plan.phases.map(item=><li key={item.phase}>{details.phases.find(phase=>phase.id===item.phase)?.label??item.phase} · {displayDay(item.due)} · {item.points} pts</li>)}</ul>
+        <ul>{details.planning.revisions.map((item,index)=><li key={index}>{stamp(item.recordedAt)} · {item.origin} · {item.operator}<ul>{item.plan.phases.map(stage=><li key={stage.phase}>{details.phases.find(phase=>phase.id===stage.phase)?.label??stage.phase}: {displayDay(stage.due)}</li>)}</ul></li>)}</ul>
+      </details>}
+      {details.planning?.closure&&<p>{planningStatus[details.planning.closure.status]??details.planning.closure.status}</p>}
     </section>
     <section className="experience-section experience-overview" aria-label="Identificação e situação">
       <h2>Dados do veículo</h2>
