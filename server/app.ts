@@ -1,4 +1,5 @@
 import { erpHandlers } from './erp/index.ts'
+import {createExperienceCopilot,openAIExperienceAdvisor,type ExperienceAdvisor} from './experience-copilot.ts'
 import {aiToolsPath, aiToolsTokenHeader, authenticateAiTool, executeAiTool} from './ai-tools.ts'
 import {SharedConversationIdentity} from './chat/shared-identity.ts'
 import {ShortNumberReview,reviewedNumber} from './chat/short-number-review.ts'
@@ -76,6 +77,7 @@ export interface AppOptions {
   codaSync?: Omit<CodaSyncEndpointOptions, 'now'> // separately gated machine-to-machine intake
   sourceLedger?: Omit<DevelopmentSourceIntakeConfig, 'now'> // OFF by default; immutable source only
   decisionLedger?: Omit<DevelopmentDecisionIntakeConfig, 'now'> // same HMAC trust domain, separate signature prefix
+  experienceAdvisor?:ExperienceAdvisor|null // isolated provider injection
   voiceProvider?:VoiceProvider|null
   voiceProcessingMs?:number // injectable timeout for deterministic local tests
   voiceContextMode?:'standard'|'omit_recommendations' // explicit synthetic QA override
@@ -125,6 +127,7 @@ export function createRequestHandler(options: AppOptions) {
   const voiceContextMode=options.voiceContextMode??(process.env.FUNIX_VOICE_CONTEXT_MODE==='omit_recommendations'?'omit_recommendations':'standard')
   const voice=createVoiceEndpoint(options.atendimentos.db,options.voiceProvider===undefined?openAIVoiceProvider():options.voiceProvider??undefined,options.voiceProcessingMs,voiceContextMode)
   const now = options.now ?? Date.now
+  const experienceCopilot=createExperienceCopilot(options.atendimentos.db,options.experienceAdvisor===undefined?openAIExperienceAdvisor():options.experienceAdvisor??undefined,now)
   const ingest = createIngestEndpoint(chat, options.whatsappIngest, now, options.conversationRuntime?.store, options.conversationRuntime?.providerIdentity)
   const codaIntake = options.codaSync && !options.conversationRuntime?.authority ? createCodaSyncEndpoint({ ...options.codaSync, now }) : null
   const sourceIntake = options.sourceLedger ? createDevelopmentSourceIntake({ ...options.sourceLedger, now }) : null
@@ -258,6 +261,23 @@ export function createRequestHandler(options: AppOptions) {
       }
 
       if (!authenticated) return fail(401, 'AUTH_REQUIRED', 'Entre no aplicativo para consultar os registros.')
+      const experienceCopilotRoute=/^\/api\/erp\/experiences\/([a-zA-Z0-9-]{1,100})\/copiloto$/.exec(url.pathname)
+      if(experienceCopilotRoute){
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST para consultar o Copiloto.')
+        if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
+        const body=await readJson(req,4096)
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a solicitação.')
+        const controller=new AbortController()
+        const disconnect=()=>{if(!res.writableEnded)controller.abort()}
+        res.once('close',disconnect)
+        try{
+          const result=await experienceCopilot(experienceCopilotRoute[1]!,body,AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]))
+          if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
+          return send(200,result)
+        }finally{res.off('close',disconnect)}
+      }
       if (url.pathname.startsWith('/api/erp/')) {
         const [, , , module, ...segments] = url.pathname.split('/')
         const handler = module && erpHandlers.get(module)

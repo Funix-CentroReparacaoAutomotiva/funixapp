@@ -5,6 +5,7 @@ import type {WorkOrder} from '../../shared/work-order'
 import {taskStatuses,type Task} from '../../shared/erp-tasks'
 import {api,type RequestFailure} from '../api'
 import AcquisitionComponents from './AcquisitionComponents'
+import ExperienceCopilot from './ExperienceCopilot'
 import {WorkspaceIcon} from './Navigation'
 import {TaskCenter} from './TaskCenter'
 import {Comments,CommercialHandoff,TrackingDetail} from './Sales'
@@ -363,7 +364,7 @@ export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthReq
       {error&&<p className="experience-error" role="alert">{error} <button className="experience-secondary" onClick={refresh}>Tentar novamente</button></p>}
       {!details&&!error&&<p role="status">Carregando experiência…</p>}
       {details&&vehicle&&<>
-        {tab==='dados'&&<>{sales&&openAtendimento&&<SalesExperienceControls vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales}/></>}
+        {tab==='dados'&&<>{sales&&<ExperienceCopilot key={id} id={id} onAuthRequired={onAuthRequired}/>} {sales&&openAtendimento&&<SalesExperienceControls vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales}/></>}
         {sales&&tab==='orcamentos'&&openAtendimento&&<SalesExperienceBudgets vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}
         {!sales&&tab==='oss'&&<ExperienceOrders vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>}
         {tab==='componentes'&&<section className="experience-section"><AcquisitionComponents experienceId={id} mode={sales?'sales':'workshop'} focusKey={componentFocus} onBusy={lock} onRequest={sales?()=>onTab('orcamentos'):()=>onTab('pendencias')}/></section>}
