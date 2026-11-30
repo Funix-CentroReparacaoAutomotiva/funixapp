@@ -226,6 +226,7 @@ test('Acompanhamento facultativo permite observar, voltar e reconfirmar fase sem
     const delivered=send('departure',finished.revision,{},instant+86400000)
     const closed=send('commercial-close',delivered.revision,{},instant+86400000)
     assert.ok(closed.commercialClosedAt)
+    assert.equal(call<{planning:{closure:{status:string}}}>('/vehicle?experienceId='+experienceId).planning.closure.status,'unplanned-with-observations')
     assert.equal(call<{events:{action:string}[]}>('/history?experienceId='+experienceId).events.filter(item=>item.action==='observe').length,3)
   } finally {db.close()}
 })
