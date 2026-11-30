@@ -136,7 +136,7 @@ function event(source: string,key: string,relatedId: string,body: string,occurre
 }
 
 const workshopActions: Record<string,string> = {
-  entry:'Entrada registrada',phase:'Fase da oficina atualizada',block:'Impedimento registrado',
+  entry:'Entrada registrada',phase:'Fase da oficina atualizada',observe:'Etapa observada','awaiting-start':'Aguardando início','plan-snapshot':'Previsão operacional registrada','planning-close':'Acompanhamento classificado no fechamento',block:'Impedimento registrado',
   unblock:'Impedimento removido',quality:'Qualidade registrada',departure:'Saída registrada','commercial-close':'Fechamento registrado',
 }
 
@@ -164,7 +164,7 @@ function diary(db: DatabaseSync,at: string,source: string,related: string) {
     const rows = db.prepare(`SELECT w.* FROM erp_workshop_events w JOIN production_experiences e ON e.id=w.experience_id WHERE e.atendimento_id=?`).all(at)
     for (const row of rows) {
       const phase = workshopPhases.find(item => item.id === row.phase)
-      const label = row.action === 'phase' && phase ? `Fase da oficina: ${phase.label}` : workshopActions[String(row.action)] ?? String(row.action)
+      const label = (row.action === 'phase' || row.action === 'observe') && phase ? `Fase da oficina: ${phase.label}` : workshopActions[String(row.action)] ?? String(row.action)
       entries.push(event('oficina',String(row.id),String(row.experience_id),row.note ? `${label} — ${row.note}` : label,String(row.happened_at),row.operator == null ? null : String(row.operator)))
     }
   }
