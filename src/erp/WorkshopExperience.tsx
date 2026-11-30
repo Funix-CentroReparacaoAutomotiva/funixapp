@@ -224,7 +224,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
       </form>}
       {error&&<p role="alert" className="experience-error">{error}</p>}
     </section>
-  return <div className="experience-data">
+  return <div className={"experience-data"+(sales?" sales-experience-data":"")}>
     {sales?<>{overview}{progress}{commercialActions}</>:<>{progress}{overview}</>}
     <Comments id={vehicle.atendimentoId} experienceId={sales?undefined:vehicle.experienceId} refresh={notesVersion} onSave={()=>setNotesVersion(v=>v+1)}/>
     <details className="experience-section experience-legacy-control"><summary>Histórico de movimentações</summary>
