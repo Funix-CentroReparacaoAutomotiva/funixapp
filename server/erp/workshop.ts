@@ -93,6 +93,13 @@ function movement({ db, body, now }: ErpRequest) {
         enteredAt = timestamp
         break
       }
+      case 'observe':
+      case 'awaiting-start': {
+        if (!current.present || nextPhase==='finished' || (action==='observe' && (!isWorkshopPhase(phase) || ['scheduled','finished','departed'].includes(phase))))
+          throw workshopError('Informe uma etapa de acompanhamento válida para um veículo presente e não finalizado.')
+        nextPhase=action==='awaiting-start'?'entry-inspection':phase as typeof nextPhase
+        break
+      }
       case 'phase': {
         if (!current.present || blocked || !isWorkshopPhase(phase) || phase === 'scheduled' || phase === 'departed')
           throw workshopError('A mudança exige presença confirmada, uma fase válida e a liberação de impedimentos.')
