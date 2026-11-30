@@ -78,7 +78,7 @@ function movement({ db, body, now }: ErpRequest) {
     // Never persist the projected phase as an actual phase on unrelated events.
     const actual=db.prepare('SELECT phase FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(experienceId)
     if(current.phaseProjected&&actual)nextPhase=actual.phase as typeof nextPhase
-    if (['observe','awaiting-start','phase'].includes(String(action)))
+    if (action==='observe'||action==='awaiting-start'||(action==='phase'&&phase!=='finished'))
       captureDeliveryPlan(db,experienceId,timestamp,operator,'antes da atualização de fase')
     switch (action) {
       case 'entry': {
