@@ -17,7 +17,7 @@ export const compositionWriteOps = [
 
 const invalid = (message: string): never => { throw new ServiceError(400, 'AI_INPUT_INVALID', message) }
 function identifier(value: unknown): string {
-  if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(value)) return invalid('Identificador inválido.')
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9_:-]{1,100}$/.test(value)) return invalid('Identificador inválido.')
   return value
 }
 function revision(value: unknown): number {
