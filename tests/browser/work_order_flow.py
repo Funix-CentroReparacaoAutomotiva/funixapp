@@ -323,7 +323,13 @@ db.close()
         future = await page.evaluate("new Date(Date.now()+7*86400000).toISOString().slice(0,10)")
         await page.get_by_label("Data prevista de entrega", exact=True).fill(future)
         await page.get_by_role("button", name="Salvar previsão").click()
-        await expect(page.locator(".experience-tracker")).to_contain_text("pts")
+        # Points are now displayed in the planning summary and phase accessibility labels,
+        # not as text inside the compact timeline. Wait for the new persisted forecast.
+        planning = page.get_by_role("region", name="Andamento do veículo")
+        await expect(planning).to_contain_text(re.compile(r"\d+(?:[.,]\d+)? pts distribuídos pelos dias úteis"))
+        await expect(planning.locator('.experience-tracker li[data-phase="finished"] time')).to_have_attribute("datetime", future)
+        await expect(planning.locator('.experience-tracker li[aria-label*=" pts"]').first).to_be_visible()
+        await expect(page.locator('.experience-calendar td[data-delivery="true"]')).to_have_attribute("data-date", future)
         assert (await get("/api/atendimentos/" + ids["at"]))["deliveryDate"] == future
         assert (await get(base + "/os")) == order
         await page.get_by_role("button", name="Marcar serviço concluído").click()
