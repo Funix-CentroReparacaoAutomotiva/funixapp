@@ -86,7 +86,7 @@ export function authenticateAiTool(token: string | string[] | undefined, credent
 }
 
 function identifier(value: unknown): string {
-  if (typeof value === 'string' && opaqueId.test(value)) return value
+  if (typeof value === 'string' && /^[a-zA-Z0-9_:-]{1,100}$/.test(value)) return value
   return invalid('Informe o identificador do registro.')
 }
 
