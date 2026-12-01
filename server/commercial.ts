@@ -8,7 +8,7 @@ import { catalogItemUsable } from '../shared/commercial.ts'
 import { pieceDisplayName } from '../shared/piece-display-name.ts'
 import { AtendimentoRepository } from './atendimentos.ts'
 import { ServiceError } from './errors.ts'
-import { selectedScenario, touchComposition } from './scenarios.ts'
+import { selectedScenario, touchComposition, transaction } from './scenarios.ts'
 import { hierarchy } from './hierarchy.ts'
 
 type Row = Record<string, SQLOutputValue>
@@ -33,7 +33,7 @@ function catalog(row: Row): CatalogItem {
 
 export class CommercialRepository {
   readonly db: DatabaseSync
-  constructor(db: DatabaseSync) { this.db = db }
+  constructor(db: DatabaseSync, private readonly participate = false) { this.db = db }
   catalogs() { return { items: this.db.prepare('SELECT * FROM catalog_items ORDER BY kind,name,id').all().map(row=>{const item=catalog(row);return {...item,name:pieceDisplayName(item)}}), hierarchy } }
   item(id: string) { const row = this.db.prepare('SELECT * FROM catalog_items WHERE id=?').get(id); if (!row) notFound(); return catalog(row) }
   usable(id: string, kind: CatalogKind) {
@@ -43,9 +43,7 @@ export class CommercialRepository {
     return item
   }
   private transaction<T>(operation: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE')
-    try { const value = operation(); this.db.exec('COMMIT'); return value }
-    catch (error) { this.db.exec('ROLLBACK'); throw error }
+    return transaction(this.db, operation, this.participate)
   }
   private history(id: string) {
     const data = this.db.prepare('SELECT * FROM catalog_items WHERE id=?').get(id)!
