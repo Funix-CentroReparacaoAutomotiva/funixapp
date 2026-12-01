@@ -67,3 +67,28 @@ O executor participa explicitamente da transação externa do recibo em Commerci
 Proteção conservadora deste incremento: alteração de composição negada se atendimento encerrado/rejeitado, se já existe experiência/OS ou transição de consentimento/autorização/execução. Orçamento somente emitido (sem consentimento) permanece imutável e a composição em elaboração pode ser editada. Fluxo complementar após aceite/experiência, emissão de novo documento, alteração de negociação persistida, parâmetros comerciais e aprovações ficam fora deste incremento até definição de permissões sensíveis. Simulação de desconto não é autorização. Não se altera motor, precificação global, catálogo mestre, documentos históricos ou esquema de migração.
 
 Testes sintéticos adicionados em server/tests/ai-composition.test.ts: permissões legadas, catálogo de operações, revisão, idempotência, diagnóstico, inclusão/edição de serviços e componentes, cenários e flags, recomendações, troca de peça, prévia oficial, preservação de PDF emitido, falha de recibo com rollback e proteção de experiência. Resultado de CI e homologação ainda a confirmar.
+
+
+## Terceiro incremento: Oficina e Experiências
+Novas operações são parte do mesmo catálogo de permissões. Consultas exigem read + operate, escritas exigem operate e idempotencyKey no envelope. Não há ativação produtiva.
+| Operação | Argumentos |
+| --- | --- |
+| experiencia.listar | q/from/to/origin/status/offset opcionais; paginação de 50 |
+| experiencia.detalhar | id da Experiência |
+| diario.consultar | atendimentoId; source/relatedId/offset opcionais; 50 entradas por página, anexos somente metadados |
+| diario.adicionar | atendimentoId, source (atendimento/commercial/diagnostico/orcamento/os/experiencia), relatedId, kind (note/comment), body; autor derivado da credencial, não do pedido |
+| experiencia.reagendar | atendimentoId, scheduledEntry, expectedAtendimentoRevision, expectedExperienceRevision; somente agendamento existente ainda não recebido, classificado e aberto |
+| oficina.patio | {} |
+| oficina.veiculo | experienceId |
+| oficina.historico | experienceId |
+| oficina.planejamento | start/days opcionais (7–35 dias) |
+| oficina.planejamento.historico | sourceId oficial |
+| oficina.impedir | experienceId, revision, note; presença confirmada e justificativa |
+| oficina.qualidade.registrar | experienceId, revision, note; relato comunicado pela equipe, não aprovação técnica |
+| oficina.solicitar_comercial | experienceId, revision, description; cria tarefa vinculada pelo serviço oficial, não envia mensagem externa |
+| oficina.previsao.alterar | experienceId, revision, deliveryDate, expectedDate (data atual ou null); presença confirmada e data válida |
+| oficina.planejamento.programar | sourceId oficial (inclusive JSON textual da OS), resourceId existente, start, end, priority, revision, predecessor opcional; somente planejamento, não realizado |
+
+Os handlers existentes participam explicitamente da transação externa de auditoria em movement, request-commercial, delivery-date e planning/segment; chamadas UI mantêm a transação original. Diário é append-only e valida vínculo; operações de Oficina consultam presença/revisão oficiais. Atribuição é da identidade IA, nunca supervisor humano fictício. Planejamento reutiliza fontes autorizadas, calendário, dependências, capacidade e validação de recursos. Não permite criação de recurso, calendário, mapeamento global, exclusão, liberação de impedimento, entrada/saída física, avanço real de fase, conclusão, datas realizadas, autorização técnica, aceite comercial ou encerramento. A previsão é planejamento, não comunicação/compromisso externo. O fluxo de novo agendamento vinculado a consentimento, SAC e recorrências ainda requer desenho específico. Operação antiga agendamento.alterar mantém contrato/escopo legado; novo perfil usa experiencia.reagendar. Alteração de etapa/finalidade não comercial de atendimento já agendado também fica protegida.
+
+Correção do CI da revisão d66ad591: o identificador de cenário inicial usa prefixo initial: e itens importados usam coda:... . A validação de IDs de registros aceita dois-pontos, sem alteração no formato de identidade das credenciais, no banco ou nos vínculos. Quatro workflows concluíram com sucesso; seis foram cancelados por novos commits. Log do CI geral confirmou falha em peca.adicionar por identificador inválido; correção aguarda reexecução. Testes de server/tests/ai-operations.test.ts exercitam HTTP, escopos, agenda, diário, pátio, bloqueio, qualidade, tarefa comercial, previsão, planejamento e rollback de auditoria. Não confundir testes escritos com testes aprovados.
