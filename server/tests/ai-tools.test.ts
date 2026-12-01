@@ -193,6 +193,7 @@ test('Operador IA: ambientes explícitos e escopos independentes, produção som
   const writer = mk('qa-writer', ['operate-write'], 'hml')
   const legacy = mk('qa-legacy', ['read','operate'])
   const prod = mk('qa-prod-reader', ['read','operate-read'], 'production')
+  const supervised = mk('qa-prod-supervised', ['read','operate-read','operate-write'], 'production')
   const save = (file: string, entries: unknown[]) => writeFileSync(file, JSON.stringify(entries), {mode: 0o600})
   save(hmlFile, [reader.entry, writer.entry, legacy.entry])
   save(prodFile, [prod.entry])
@@ -209,16 +210,16 @@ test('Operador IA: ambientes explícitos e escopos independentes, produção som
     assert.equal(initAiTools(db, prodOrigin, ':memory:', {mode:'production-read',productionOrigin:prodOrigin}), undefined)
     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='ai_tool_mutations'").get()?.n, 0)
     const at = repo.create({name:'Fixture sintética ambiente',phone:'+5511000000099'})
-    const run = async (origin: string, credentials: ReturnType<typeof initAiTools>, phase: (call: (token:string, operation:string, args:unknown, key?:string)=>Promise<Response>)=>Promise<void>) => {
+    const run = async (origin: string, credentials: ReturnType<typeof initAiTools>, phase: (call: (token:string, operation:string, args:unknown, key?:string, confirmation?:unknown)=>Promise<Response>)=>Promise<void>) => {
       const app = createApp({atendimentos:repo,password:'synthetic-operator-password',origin,aiToolCredentials:credentials})
       app.listen(0,'127.0.0.1')
       await once(app,'listening')
       try {
         const address = app.address()
         assert(address && typeof address === 'object')
-        await phase((token,operation,args,key) => fetch('http://127.0.0.1:'+address.port+aiToolsPath, {
+        await phase((token,operation,args,key,confirmation) => fetch('http://127.0.0.1:'+address.port+aiToolsPath, {
           method:'POST',headers:{'Content-Type':'application/json',[aiToolsTokenHeader]:token},
-          body:JSON.stringify({operation,arguments:args,idempotencyKey:key}),
+          body:JSON.stringify({operation,arguments:args,idempotencyKey:key,confirmation}),
         }))
       } finally {app.close(); await once(app,'close')}
     }
@@ -262,6 +263,50 @@ test('Operador IA: ambientes explícitos e escopos independentes, produção som
     })
     assert.equal(db.prepare('SELECT count(*) AS n FROM ai_tool_mutations').get()?.n,count)
     assert.equal(repo.get(at.id).notes,'Anotação sintética de teste')
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+    // Simulated production origin and file, isolated temporary database. No real data or integrations.
+    save(prodFile,[supervised.entry])
+    assert.equal(initAiTools(db,prodOrigin,database,{mode:'production-read',productionOrigin:prodOrigin}),undefined)
+    assert.equal(initAiTools(db,aiToolsHmlOrigin,database,{mode:'production-supervised',productionOrigin:aiToolsHmlOrigin}),undefined)
+    assert.equal(initAiTools(db,prodOrigin,database,{mode:'production-supervised'}),undefined)
+    const config={mode:'production-supervised',productionOrigin:prodOrigin}
+    await run(prodOrigin,initAiTools(db,prodOrigin,database,config),async call=>{
+      const catalog=await (await call(supervised.token,'operacoes.listar',{})).json()
+      assert.equal(catalog.data.contracts.filter((c:{mode:string})=>c.mode==='read').length,30)
+      assert.equal(catalog.data.contracts.filter((c:{mode:string})=>c.mode==='write').length,20)
+      assert.ok(catalog.data.operations.includes('tarefas.criar'))
+      assert.ok(!catalog.data.operations.includes('conversas.listar'))
+      assert.equal((await call(supervised.token,'atendimento.criar',{},randomUUID(),'user-confirmed')).status,403)
+      assert.equal((await call(supervised.token,'peca.substituir',{},randomUUID(),'user-confirmed')).status,403)
+      assert.equal((await call(supervised.token,'conversas.listar',{atendimentoId:at.id})).status,403)
+      assert.equal((await call(supervised.token,'oficina.patio',{})).status,200)
+      assert.equal((await call(reader.token,'operacoes.listar',{})).status,401)
+      const args={atendimentoId:at.id,fields:{title:'Tarefa sintética supervisão',sector:'Compras'}}
+      const key=randomUUID()
+      const denied=await call(supervised.token,'tarefas.criar',args,key)
+      assert.equal(denied.status,403)
+      assert.equal((await denied.json()).error.code,'AI_CONFIRMATION_REQUIRED')
+      assert.equal((await call(supervised.token,'tarefas.criar',args,key,true)).status,403)
+      assert.equal((await call(supervised.token,'tarefas.criar',args,undefined,'user-confirmed')).status,400)
+      const first=await (await call(supervised.token,'tarefas.criar',args,key,'user-confirmed')).json()
+      assert.equal(first.persisted,true)
+      const replay=await (await call(supervised.token,'tarefas.criar',args,key,'user-confirmed')).json()
+      assert.equal(replay.replayed,true)
+      assert.equal(replay.mutationRequestId,first.mutationRequestId)
+      assert.equal((await call(supervised.token,'tarefas.criar',{...args,fields:{title:'Outra tarefa'}},key,'user-confirmed')).status,409)
+      const task=await (await call(supervised.token,'tarefas.consultar',{id:first.id})).json()
+      assert.equal(task.data.id,first.id)
+      assert.equal((await call(supervised.token,'tarefas.editar',{id:first.id,revision:task.data.revision,fields:{status:'approved'}},randomUUID(),'user-confirmed')).status,403)
+      save(prodFile,[{...supervised.entry,scopes:['read','operate-read']}])
+      assert.equal((await call(supervised.token,'tarefas.criar',args,randomUUID(),'user-confirmed')).status,403)
+      assert.equal((await call(supervised.token,'oficina.patio',{})).status,200)
+      save(prodFile,[{...supervised.entry,scopes:['read','operate']}])
+      assert.equal((await call(supervised.token,'operacoes.listar',{})).status,401)
+      save(prodFile,[])
+      assert.equal((await call(supervised.token,'operacoes.listar',{})).status,401)
+    })
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ai_tool_mutations').get()?.n,Number(count)+1)
+    assert.equal(db.prepare("SELECT count(*) AS n FROM ai_tool_mutations WHERE actor='qa-prod-supervised' AND operation='tarefas.criar'").get()?.n,1)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   } finally {db.close();rmSync(dir,{recursive:true,force:true})}
 })
