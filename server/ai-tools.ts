@@ -16,6 +16,9 @@ import {compositionWriteOps, executeCompositionWrite} from './ai-composition.ts'
 import {operationalReadOps, operationalWriteOps, executeOperationalRead, executeOperationalWrite} from './ai-operations.ts'
 import {managementReadOps, managementWriteOps, executeManagementRead, executeManagementWrite} from './ai-management.ts'
 import {recommendations} from './diagnosis-recommendations.ts'
+import {conversationReadOps,executeConversationRead} from './ai-conversations.ts'
+import type {ConversationRuntime} from './chat/conversation-runtime.ts'
+import type {AtendimentoStage} from '../shared/contracts.ts'
 
 export const aiToolsTokenHeader = 'x-funix-ai-token'
 export const aiToolsPath = '/api/integrations/ai-tools/v1'
@@ -26,7 +29,7 @@ type Credential = {actor: string, sha256: string, scopes: Scope[]}
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
-const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps]
+const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, 'funil.listar']
 const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps, ...managementWriteOps]
 const operationAllowed = (scopes: Scope[], operation: string) => readOps.includes(operation) ? scopes.includes('read') : writeOps.includes(operation) ? scopes.includes('write') : operatorReadOps.includes(operation) ? scopes.includes('read') && scopes.includes('operate') : operatorWriteOps.includes(operation) && scopes.includes('operate')
 const opaqueId = /^[a-zA-Z0-9_-]{1,100}$/
@@ -102,7 +105,7 @@ function canonical(value: unknown, depth = 0): string {
 }
 
 export function executeAiTool(
-  services: {atendimentos: AtendimentoRepository, production: ProductionRepository, finance: FinanceRepository},
+  services: {atendimentos: AtendimentoRepository, production: ProductionRepository, finance: FinanceRepository, conversationRuntime?: ConversationRuntime},
   credential: Credential, body: unknown, requestId: string, now: () => number,
 ) {
   const {operation, arguments: raw, idempotencyKey} = inputObject(body, ['operation', 'arguments', 'idempotencyKey'])
@@ -116,12 +119,21 @@ export function executeAiTool(
   const {atendimentos, production, finance} = services
   const response = (data: unknown, id: string | null = null) => ({ok: true, requestId, operation, id, data})
   if (!write && idempotencyKey !== undefined) invalid('A chave de idempotência é exclusiva das escritas.')
+  if (conversationReadOps.some(op => op === operation)) return response(executeConversationRead(atendimentos.db, services.conversationRuntime, operation, raw))
   if (operationalReadOps.some(op => op === operation)) return response(executeOperationalRead(atendimentos.db, operation, raw, now))
   if (managementReadOps.some(op => op === operation)) return response(executeManagementRead(atendimentos.db, finance, operation, raw, now))
   switch (operation) {
     case 'operacoes.listar': {
       inputObject(raw, [])
       return response({operations: [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential.scopes, op))})
+    }
+    case 'funil.listar': {
+      const {q,stage,offset,limit} = inputObject(raw,['q','stage','offset','limit'])
+      if(q!==undefined&&(typeof q!=='string'||q.length>150))return invalid('Busca inválida.')
+      if(stage!==undefined&&!ATENDIMENTO_STAGES.some(item=>item.id===stage))return invalid('Etapa inválida.')
+      if(offset!==undefined&&(typeof offset!=='number'||!Number.isSafeInteger(offset)||offset<0||offset>1000000))return invalid('Página inválida.')
+      if(limit!==undefined&&(typeof limit!=='number'||!Number.isSafeInteger(limit)||limit<1||limit>50))return invalid('Limite de 1 a 50.')
+      return response(atendimentos.list({q:typeof q==='string'?q:'',stage:stage as AtendimentoStage|undefined,offset:typeof offset==='number'?offset:0,limit:typeof limit==='number'?limit:50,funnel:true}))
     }
     case 'catalogo.consultar': {
       inputObject(raw, [])
