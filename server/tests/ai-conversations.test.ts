@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
-import {createHash,randomBytes,randomUUID} from 'node:crypto'
+import {createHash,randomBytes} from 'node:crypto'
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -25,11 +25,13 @@ test('Operador IA pagina funil e histórico local vinculado sem gravar nem consu
   const auth=runtime.authority!,credentials=initAiTools(db,aiToolsHmlOrigin,database)
   const app=createApp({atendimentos:repo,password:'synthetic-only-password',origin:aiToolsHmlOrigin,aiToolCredentials:credentials,conversationRuntime:runtime})
   try{
-    const at=repo.create({name:'Contato QA',plate:'QA12345'}),other=repo.create({name:'Outro QA',plate:'QA67890'})
+    const at=repo.create({name:'Contato QA',phone:'+5531999990001',plate:'QA12345'}),other=repo.create({name:'Outro QA',plate:'QA67890'})
     repo.update(other.id,{revision:other.revision,stage:'morno'})
-    const jid='5511000000000@s.whatsapp.net',conv=auth.rememberProviderConversation(jid),link=randomUUID()
-    db.prepare('INSERT INTO v20_associations(id,conversation_id,atendimento_id,linked_at,linked_by,link_reason) VALUES(?,?,?,?,?,?)')
-      .run(link,conv,at.id,'2026-11-27T12:00:00Z','qa','synthetic')
+    // Use the same canonical Contact/association path as an operator, before loading history.
+    const jid='5531999990001@s.whatsapp.net',conv=auth.prepareConversation(at.id,0,at.revision).conversationId
+    const association=db.prepare('SELECT id FROM v20_associations WHERE conversation_id=? AND atendimento_id=? AND unlinked_at IS NULL').get(conv,at.id)
+    assert.equal(typeof association?.id,'string')
+    const link=String(association!.id)
     const messages:ReadMessage[]=Array.from({length:51},(_,i)=>({
       recordId:'record-'+i,instanceId:'synthetic',messageId:'message-'+i,remoteJid:jid,remoteJidAlt:null,
       timestamp:1795780800+i,fromMe:i%2===0,origin:'unknown',kind:'text',text:i===50?'x'.repeat(2500):'Mensagem QA '+i,media:null,statuses:[],
