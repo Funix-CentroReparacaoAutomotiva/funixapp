@@ -14,6 +14,7 @@ import {PricingConfigurationRepository} from './pricing-config.ts'
 import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
 import {compositionWriteOps, executeCompositionWrite} from './ai-composition.ts'
 import {operationalReadOps, operationalWriteOps, executeOperationalRead, executeOperationalWrite} from './ai-operations.ts'
+import {managementReadOps, managementWriteOps, executeManagementRead, executeManagementWrite} from './ai-management.ts'
 import {recommendations} from './diagnosis-recommendations.ts'
 
 export const aiToolsTokenHeader = 'x-funix-ai-token'
@@ -25,8 +26,8 @@ type Credential = {actor: string, sha256: string, scopes: Scope[]}
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
-const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps]
-const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps]
+const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps]
+const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps, ...managementWriteOps]
 const operationAllowed = (scopes: Scope[], operation: string) => readOps.includes(operation) ? scopes.includes('read') : writeOps.includes(operation) ? scopes.includes('write') : operatorReadOps.includes(operation) ? scopes.includes('read') && scopes.includes('operate') : operatorWriteOps.includes(operation) && scopes.includes('operate')
 const opaqueId = /^[a-zA-Z0-9_-]{1,100}$/
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -116,6 +117,7 @@ export function executeAiTool(
   const response = (data: unknown, id: string | null = null) => ({ok: true, requestId, operation, id, data})
   if (!write && idempotencyKey !== undefined) invalid('A chave de idempotência é exclusiva das escritas.')
   if (operationalReadOps.some(op => op === operation)) return response(executeOperationalRead(atendimentos.db, operation, raw, now))
+  if (managementReadOps.some(op => op === operation)) return response(executeManagementRead(atendimentos.db, finance, operation, raw, now))
   switch (operation) {
     case 'operacoes.listar': {
       inputObject(raw, [])
@@ -254,6 +256,7 @@ export function executeAiTool(
       default: {
         const result = compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw)
           : operationalWriteOps.some(op => op === operation) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
+          : managementWriteOps.some(op => op === operation) ? executeManagementWrite(db, operation, raw, credential.actor, now)
           : (() => {throw new Error('Operação de escrita sem implementação.')})()
         id = result.id
         data = result.data
