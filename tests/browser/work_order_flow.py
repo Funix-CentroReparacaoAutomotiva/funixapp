@@ -140,21 +140,31 @@ db.close()
         assert await schedule.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         await shot("01-agendamento")
         await schedule.get_by_role("button", name="Confirmar agendamento").click()
-        await expect(production.get_by_text("Agendamento confirmado.")).to_be_visible()
+        # Initial scheduling now opens the dedicated Sales Experience.
+        # Validate the committed state AND the resulting route, not a transient notice.
+        await page.wait_for_url(re.compile(r"/vendas/experiencias/[^/?]+\?aba=dados$"))
         overview_path = "/api/atendimentos/" + ids["at"] + "/experiencia"
         experience = (await get(overview_path))["experience"]
         experience_id = experience["id"]
         expected_entry = "2026-11-20" if label == "mobile390" else "2026-11-20T10:30"
         assert experience["scheduledEntry"] == expected_entry
+        assert page.url == ORIGIN + "/vendas/experiencias/" + experience_id + "?aba=dados"
+        await expect(page.get_by_role("region", name="Identificação e situação")).to_contain_text("20/11/2026")
+        await expect(page.get_by_role("region", name="Recepção e entrega")).to_contain_text("Aguardando entrada do veículo")
         assert count_orders() == 0
-        mark("agendamento cadastra uma Experiência e consente duas versões sem emitir OS")
+        mark("agendamento cadastra uma Experiência, abre Vendas e consente duas versões sem emitir OS")
 
+        # The emitted-budget screen still provides the explicit rescheduling form.
+        await page.goto(original_url)
+        await history.get_by_role("button", name="Agendar", exact=True).click()
         await production.get_by_role("button", name="Reagendar ou incluir orçamentos").click()
         await schedule.get_by_label("Data da entrada", exact=True).fill("2026-11-21")
         await schedule.get_by_label("Horário da entrada", exact=False).fill("11:30")
         await schedule.get_by_role("button", name="Confirmar agendamento").click()
         await expect(production.get_by_text("21/11/2026 às 11:30")).to_be_visible()
-        assert (await get(overview_path))["experience"]["id"] == experience_id
+        rescheduled = (await get(overview_path))["experience"]
+        assert rescheduled["id"] == experience_id
+        assert rescheduled["scheduledEntry"] == "2026-11-21T11:30"
         assert count_orders() == 0
         mark("reagendamento atualiza a mesma Experiência")
 
