@@ -117,6 +117,9 @@ export function executeOperationalWrite(db: DatabaseSync,production: ProductionR
       throw new ServiceError(409,'AI_PLAN_STARTED','Etapa com execução real registrada exige tratamento humano.')
     const data=handleWorkshop(request(db,now,'POST','/planning/segment',undefined,{...args,sourceId}))
     const after=db.prepare('SELECT * FROM erp_workshop_plan WHERE source_id=?').get(sourceId)!
+    const vehicle=getVehicle(db,String(after.experience_id),now)
+    if(vehicle.departedAt||vehicle.commercialClosedAt||vehicle.requiresClassification)
+      throw new ServiceError(409,'AI_EXPERIENCE_PROTECTED','Planejamento exige experiência aberta e classificada.')
     return {id:String(after.experience_id),data,change:{sourceId,before,after}}
   }
   const keys=operation==='oficina.previsao.alterar'?['experienceId','revision','deliveryDate','expectedDate']:
@@ -154,5 +157,5 @@ export function executeOperationalWrite(db: DatabaseSync,production: ProductionR
   // Audit only operational fields, not customer identity.
   const status=(v:typeof before)=>({revision:v.revision,phase:v.phase,blocked:v.blocked,deliveryDate:v.deliveryDate,enteredAt:v.enteredAt,departedAt:v.departedAt})
   return {id:xp,data,change:{atendimentoId:before.atendimentoId,before:status(before),after:status(after),
-    ...(operation==='oficina.solicitar_comercial'?{task:data}:operation==='oficina.previsao.alterar'?{}:{note:args.note})}}
+    ...(operation==='oficina.solicitar_comercial'?{task:data,description:args.description}:operation==='oficina.previsao.alterar'?{}:{note:args.note})}}
 }
