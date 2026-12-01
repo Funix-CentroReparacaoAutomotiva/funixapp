@@ -11,7 +11,7 @@ import type {DiagnosisService} from '../shared/commercial.ts'
 
 export const compositionWriteOps = [
   'peca.adicionar', 'peca.substituir', 'diagnostico.editar',
-  'servico.editar', 'componente.adicionar', 'componente.editar',
+  'servico.adicionar', 'servico.editar', 'componente.adicionar', 'componente.editar',
   'cenario.criar', 'cenario.editar', 'recomendacoes.aplicar',
 ] as const
 
@@ -92,6 +92,7 @@ export function executeCompositionWrite(db: DatabaseSync, operation: string, raw
       data = commercial.updateDiagnosis(at, id, {...scene, revision: revision(args.revision), ...patch}, true)
       break
     }
+    case 'servico.adicionar':
     case 'servico.editar': {
       exact('id','revision','scenarioId','scenarioRevision','fields')
       const scene = scope()
@@ -104,12 +105,13 @@ export function executeCompositionWrite(db: DatabaseSync, operation: string, raw
       const patch = inputObject(args.fields, ['id','serviceId','dimensionId','quantity','enabled','notes','diagnosisId'])
       if (!Object.keys(patch).some(k => k !== 'id')) invalid('Informe campos do serviço.')
       const lines: Record<string, unknown>[] = old.services.map(serviceFields)
-      if (patch.id !== undefined) {
+      if (operation === 'servico.editar') {
         const lineId = identifier(patch.id)
         const index = lines.findIndex(line => line.id === lineId)
         if (index < 0) throw new ServiceError(404, 'NOT_FOUND', 'Serviço não pertence a esta peça.')
         lines[index] = {...lines[index], ...patch, id: lineId}
       } else {
+        if (patch.id !== undefined) invalid('Criação não recebe ID de serviço existente.')
         const next: Record<string, unknown> = {dimensionId: null, diagnosisId: null, enabled: true, notes: '', quantity: '1', ...patch}
         if (lines.some(line => line.serviceId === next.serviceId && line.dimensionId === next.dimensionId && line.diagnosisId === next.diagnosisId))
           throw new ServiceError(409, 'AI_SERVICE_EXISTS', 'Serviço equivalente já existe. Consulte a linha para editar sua quantidade ou inclusão.')
