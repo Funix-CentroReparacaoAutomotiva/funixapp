@@ -38,7 +38,7 @@ test('Ferramentas IA HML preservam autorização, recibos e registros após rein
   async function run(phase: (request: typeof fetch, call: (token: string, operation: string, args: unknown, key?: string) => Promise<Response>) => Promise<void>, seed: boolean) {
     const db = openDatabase(database)
     const repo = new AtendimentoRepository(db)
-    const app = createApp({atendimentos: repo, password, origin: aiToolsHmlOrigin, aiToolCredentials: initAiTools(db, aiToolsHmlOrigin, database)})
+    const app = createApp({atendimentos: repo, password, origin: aiToolsHmlOrigin, aiToolCredentials: initAiTools(db, aiToolsHmlOrigin, database, {mode: 'hml'})})
     try {
       if (seed) {
         assert.equal(initAiTools(db, 'https://app.funix.com.br', database), undefined)
@@ -177,4 +177,91 @@ test('Ferramentas IA HML preservam autorização, recibos e registros após rein
         {atendimentoId: scheduledAt, before: '2027-01-05', after: scheduledEntry, revision: 2})
     } finally {db.close()}
   } finally {rmSync(dir, {recursive: true, force: true})}
+})
+
+test('Operador IA: ambientes explícitos e escopos independentes, produção somente leitura', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'funix-ai-env-'))
+  const database = join(dir, 'synthetic.sqlite')
+  const hmlFile = join(dir, 'ai-tools.credentials.json')
+  const prodFile = join(dir, 'ai-tools.production.credentials.json')
+  const prodOrigin = 'https://app.funix.com.br'
+  const mk = (actor: string, scopes: string[], environment?: string) => {
+    const token = randomBytes(32).toString('base64url')
+    return {token, entry: {actor, sha256: createHash('sha256').update(token).digest('hex'), scopes, environment}}
+  }
+  const reader = mk('qa-reader', ['read','operate-read'], 'hml')
+  const writer = mk('qa-writer', ['operate-write'], 'hml')
+  const legacy = mk('qa-legacy', ['read','operate'])
+  const prod = mk('qa-prod-reader', ['read','operate-read'], 'production')
+  const save = (file: string, entries: unknown[]) => writeFileSync(file, JSON.stringify(entries), {mode: 0o600})
+  save(hmlFile, [reader.entry, writer.entry, legacy.entry])
+  save(prodFile, [prod.entry])
+  const db = openDatabase(database)
+  const repo = new AtendimentoRepository(db)
+  try {
+    assert.equal(initAiTools(db, aiToolsHmlOrigin, database), undefined)
+    assert.equal(initAiTools(db, prodOrigin, database), undefined)
+    assert.equal(initAiTools(db, prodOrigin, database, {mode:'hml'}), undefined)
+    assert.equal(initAiTools(db, aiToolsHmlOrigin, database, {mode:'production-read',productionOrigin:aiToolsHmlOrigin}), undefined)
+    assert.equal(initAiTools(db, prodOrigin, database, {mode:'production-read'}), undefined)
+    assert.equal(initAiTools(db, prodOrigin, database, {mode:'production-write',productionOrigin:prodOrigin}), undefined)
+    assert.equal(initAiTools(db, 'https://example.invalid', database, {mode:'production-read',productionOrigin:'https://example.invalid'}), undefined)
+    assert.equal(initAiTools(db, prodOrigin, ':memory:', {mode:'production-read',productionOrigin:prodOrigin}), undefined)
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='ai_tool_mutations'").get()?.n, 0)
+    const at = repo.create({name:'Fixture sintética ambiente',phone:'+5511000000099'})
+    const run = async (origin: string, credentials: ReturnType<typeof initAiTools>, phase: (call: (token:string, operation:string, args:unknown, key?:string)=>Promise<Response>)=>Promise<void>) => {
+      const app = createApp({atendimentos:repo,password:'synthetic-operator-password',origin,aiToolCredentials:credentials})
+      app.listen(0,'127.0.0.1')
+      await once(app,'listening')
+      try {
+        const address = app.address()
+        assert(address && typeof address === 'object')
+        await phase((token,operation,args,key) => fetch('http://127.0.0.1:'+address.port+aiToolsPath, {
+          method:'POST',headers:{'Content-Type':'application/json',[aiToolsTokenHeader]:token},
+          body:JSON.stringify({operation,arguments:args,idempotencyKey:key}),
+        }))
+      } finally {app.close(); await once(app,'close')}
+    }
+    const edit = {id:at.id,revision:at.revision,appendNote:'Anotação sintética de teste'}
+    await run(aiToolsHmlOrigin,undefined,async call => {
+      assert.equal((await call(reader.token,'operacoes.listar',{})).status,404)
+    })
+    await run(aiToolsHmlOrigin,initAiTools(db,aiToolsHmlOrigin,database,{mode:'hml'}),async call => {
+      const catalog = await (await call(reader.token,'operacoes.listar',{})).json()
+      assert.ok(catalog.data.contracts.length > 5)
+      assert.ok(catalog.data.contracts.every((c:{mode:string})=>c.mode==='read'))
+      assert.equal((await call(reader.token,'atendimento.editar',edit,randomUUID())).status,403)
+      assert.equal((await call(writer.token,'catalogo.consultar',{})).status,403)
+      assert.equal((await call(writer.token,'atendimento.criar',{},randomUUID())).status,403)
+      const key = randomUUID()
+      const first = await (await call(writer.token,'atendimento.editar',edit,key)).json()
+      assert.equal(first.persisted,true)
+      const replay = await (await call(writer.token,'atendimento.editar',edit,key)).json()
+      assert.equal(replay.replayed,true)
+      assert.equal(replay.mutationRequestId,first.mutationRequestId)
+      assert.equal((await call(writer.token,'atendimento.editar',edit,randomUUID())).status,409)
+      assert.equal((await call(legacy.token,'catalogo.consultar',{})).status,200)
+      assert.equal((await call(prod.token,'catalogo.consultar',{})).status,401)
+    })
+    const count = db.prepare('SELECT count(*) AS n FROM ai_tool_mutations').get()?.n
+    await run(prodOrigin,initAiTools(db,prodOrigin,database,{mode:'production-read',productionOrigin:prodOrigin}),async call => {
+      const catalog = await (await call(prod.token,'operacoes.listar',{})).json()
+      assert.ok(catalog.data.contracts.every((c:{mode:string,name:string})=>c.mode==='read'&&!c.name.startsWith('conversas.')))
+      assert.ok(catalog.data.operations.includes('oficina.patio'))
+      assert.equal((await call(prod.token,'oficina.patio',{})).status,200)
+      assert.equal((await call(prod.token,'atendimento.editar',edit,randomUUID())).status,403)
+      assert.equal((await call(prod.token,'titulo.criar',{},randomUUID())).status,403)
+      assert.equal((await call(prod.token,'conversas.listar',{atendimentoId:at.id})).status,403)
+      assert.equal((await call(legacy.token,'operacoes.listar',{})).status,401)
+      save(prodFile,[{...prod.entry,scopes:['read','operate-read','operate-write']}])
+      assert.equal((await call(prod.token,'operacoes.listar',{})).status,401)
+      save(prodFile,[legacy.entry])
+      assert.equal((await call(legacy.token,'operacoes.listar',{})).status,401)
+      save(prodFile,[])
+      assert.equal((await call(prod.token,'operacoes.listar',{})).status,401)
+    })
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ai_tool_mutations').get()?.n,count)
+    assert.equal(repo.get(at.id).notes,'Anotação sintética de teste')
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  } finally {db.close();rmSync(dir,{recursive:true,force:true})}
 })

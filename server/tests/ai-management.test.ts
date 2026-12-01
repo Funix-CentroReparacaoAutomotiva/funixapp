@@ -29,7 +29,7 @@ test('Operador IA gerencia títulos, compras, materiais e tarefas sem confirmar 
   ]),{mode:0o600})
   const db=openDatabase(database),now=()=>Date.parse('2026-11-27T12:00:00Z')
   const f=commercialFixture(db),at=f.at.id,production=new ProductionRepository(db,now)
-  const finance=new FinanceRepository(db,now),credentials=initAiTools(db,aiToolsHmlOrigin,database)
+  const finance=new FinanceRepository(db,now),credentials=initAiTools(db, aiToolsHmlOrigin, database, {mode: 'hml'})
   const app=createApp({atendimentos:f.atendimentos,password:'synthetic-only-password',origin:aiToolsHmlOrigin,aiToolCredentials:credentials,now})
   try{
     new ComponentRepository(db).save(at,{pieceId:f.item.id,name:'Presilha QA',quantity:'2',manualPrice:'10',notes:''})

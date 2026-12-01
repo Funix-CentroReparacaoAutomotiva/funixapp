@@ -24,7 +24,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
   ]),{mode:0o600})
   const db=openDatabase(database),now=()=>Date.parse('2026-11-27T12:00:00Z')
   const f=commercialFixture(db),at=f.at.id,production=new ProductionRepository(db,now)
-  const credentials=initAiTools(db,aiToolsHmlOrigin,database)
+  const credentials=initAiTools(db, aiToolsHmlOrigin, database, {mode: 'hml'})
   const app=createApp({atendimentos:f.atendimentos,password:'synthetic-only-password',origin:aiToolsHmlOrigin,aiToolCredentials:credentials,now})
   try{
     identifyForProduction(db,at)

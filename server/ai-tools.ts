@@ -23,23 +23,45 @@ import type {AtendimentoStage} from '../shared/contracts.ts'
 export const aiToolsTokenHeader = 'x-funix-ai-token'
 export const aiToolsPath = '/api/integrations/ai-tools/v1'
 export const aiToolsHmlOrigin = 'https://hml.funix.com.br'
-type Scope = 'read' | 'write' | 'operate'
-type Credential = {actor: string, sha256: string, scopes: Scope[]}
+// Legacy operate remains HML-only. New identities can receive independent scopes.
+type Scope = 'read' | 'write' | 'operate' | 'operate-read' | 'operate-write'
+type Credential = {actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production'}
+type AiToolsConfig = {mode?: string, productionOrigin?: string}
 
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
 const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, 'funil.listar']
 const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps, ...managementWriteOps]
-const operationAllowed = (scopes: Scope[], operation: string) => readOps.includes(operation) ? scopes.includes('read') : writeOps.includes(operation) ? scopes.includes('write') : operatorReadOps.includes(operation) ? scopes.includes('read') && scopes.includes('operate') : operatorWriteOps.includes(operation) && scopes.includes('operate')
+const operationAllowed = (credential: Credential, operation: string) => {
+  const {scopes, environment} = credential
+  const legacyOperate = environment !== 'production' && scopes.includes('operate')
+  // The initial production candidate deliberately has no write authority or conversation access.
+  if (environment === 'production' && (writeOps.includes(operation) || operatorWriteOps.includes(operation) || conversationReadOps.some(op => op === operation))) return false
+  return readOps.includes(operation) ? scopes.includes('read')
+    : writeOps.includes(operation) ? scopes.includes('write')
+    : operatorReadOps.includes(operation) ? scopes.includes('read') && (legacyOperate || scopes.includes('operate-read'))
+    : operatorWriteOps.includes(operation) && (legacyOperate || scopes.includes('operate-write'))
+}
 const opaqueId = /^[a-zA-Z0-9_-]{1,100}$/
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const invalid = (message: string): never => { throw new ServiceError(400, 'AI_INPUT_INVALID', message) }
 
-export function initAiTools(db: DatabaseSync, origin: string | undefined, databasePath: string) {
-  if (origin !== aiToolsHmlOrigin || databasePath === ':memory:') return undefined
-  const file = join(dirname(databasePath), 'ai-tools.credentials.json')
+export function initAiTools(db: DatabaseSync, origin: string | undefined, databasePath: string, config: AiToolsConfig = {}) {
+  // Fail closed by default, including HML. Never infer enablement from NODE_ENV or Origin.
+  if (!databasePath || databasePath === ':memory:') return undefined
+  const hml = config.mode === 'hml' && origin === aiToolsHmlOrigin
+  let production = false
+  if (config.mode === 'production-read' && origin && origin === config.productionOrigin && origin !== aiToolsHmlOrigin) {
+    try {
+      const parsed = new URL(origin)
+      production = parsed.protocol === 'https:' && parsed.origin === origin && !parsed.port &&
+        (parsed.hostname === 'funix.com.br' || parsed.hostname.endsWith('.funix.com.br'))
+    } catch {return undefined}
+  }
+  if (!hml && !production) return undefined
+  const file = join(dirname(databasePath), production ? 'ai-tools.production.credentials.json' : 'ai-tools.credentials.json')
   const credentials = (): unknown => {
     const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
@@ -48,7 +70,15 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
       const buffer = Buffer.alloc(8193)
       const size = readSync(fd, buffer)
       if (size !== stats.size) throw new Error('Arquivo de credenciais alterado durante a leitura.')
-      return JSON.parse(buffer.toString('utf8', 0, size))
+      const entries: unknown = JSON.parse(buffer.toString('utf8', 0, size))
+      if (!Array.isArray(entries) || entries.length > 32) throw new Error('Arquivo de credenciais inválido.')
+      // Production is a separate identity store, with explicit environment and read-only scope.
+      // No HML or legacy write credential is accepted in production, even if copied by mistake.
+      if (entries.some(entry => !entry || typeof entry !== 'object' || (production
+        ? entry.environment !== 'production' || !Array.isArray(entry.scopes) ||
+          !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read')
+        : entry.environment !== undefined && entry.environment !== 'hml'))) throw new Error('Credenciais incompatíveis com o ambiente.')
+      return entries.map(entry => ({...entry, environment: production ? 'production' : 'hml'}))
     } finally {closeSync(fd)}
   }
   try {credentials()} catch {return undefined}
@@ -80,7 +110,7 @@ export function authenticateAiTool(token: string | string[] | undefined, credent
   for (const entry of entries) {
     if (!entry || typeof entry.actor !== 'string' || !opaqueId.test(entry.actor) ||
         typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
-        !Array.isArray(entry.scopes) || !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'write' || scope === 'operate')) {
+        !Array.isArray(entry.scopes) || !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'write' || scope === 'operate' || scope === 'operate-read' || scope === 'operate-write')) {
       throw unauthorized()
     }
     if (timingSafeEqual(supplied, Buffer.from(entry.sha256, 'hex'))) accepted.push(entry)
@@ -113,7 +143,7 @@ export function executeAiTool(
     throw new ServiceError(404, 'AI_OPERATION_UNKNOWN', 'Operação fora do catálogo de integração.')
   }
   const write = writeOps.includes(operation) || operatorWriteOps.includes(operation)
-  if (!operationAllowed(credential.scopes, operation)) {
+  if (!operationAllowed(credential, operation)) {
     throw new ServiceError(403, 'AI_SCOPE_REQUIRED', 'Credencial sem escopo para esta operação.')
   }
   const {atendimentos, production, finance} = services
@@ -125,7 +155,7 @@ export function executeAiTool(
   switch (operation) {
     case 'operacoes.listar': {
       inputObject(raw, [])
-      const operations = [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential.scopes, op))
+      const operations = [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential, op))
       return response({operations, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name)}))})
     }
     case 'funil.listar': {

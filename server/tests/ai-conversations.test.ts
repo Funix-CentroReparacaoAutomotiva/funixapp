@@ -22,7 +22,7 @@ test('Operador IA pagina funil e histórico local vinculado sem gravar nem consu
   ]),{mode:0o600})
   const db=openDatabase(database),repo=new AtendimentoRepository(db)
   const runtime=loadConversationRuntime({FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'},db)!
-  const auth=runtime.authority!,credentials=initAiTools(db,aiToolsHmlOrigin,database)
+  const auth=runtime.authority!,credentials=initAiTools(db, aiToolsHmlOrigin, database, {mode: 'hml'})
   const app=createApp({atendimentos:repo,password:'synthetic-only-password',origin:aiToolsHmlOrigin,aiToolCredentials:credentials,conversationRuntime:runtime})
   try{
     const at=repo.create({name:'Contato QA',phone:'+5531999990001',plate:'QA12345'}),other=repo.create({name:'Outro QA',plate:'QA67890'})

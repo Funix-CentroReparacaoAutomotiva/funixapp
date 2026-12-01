@@ -27,7 +27,7 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
   const f = commercialFixture(db), at = f.at.id
   const commercial = new CommercialRepository(db), scenarios = new ScenarioRepository(db), components = new ComponentRepository(db)
   const budgets = new BudgetRepository(db)
-  const credentials = initAiTools(db, aiToolsHmlOrigin, database)
+  const credentials = initAiTools(db, aiToolsHmlOrigin, database, {mode: 'hml'})
   const app = createApp({atendimentos: f.atendimentos, password: 'synthetic-only-password', origin: aiToolsHmlOrigin, aiToolCredentials: credentials})
   try {
     const initial = {scenarioId: f.scenario.id, negotiation: {mode: 'none'}}
