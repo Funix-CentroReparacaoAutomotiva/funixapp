@@ -1,0 +1,187 @@
+import type {DatabaseSync} from 'node:sqlite'
+import {AtendimentoRepository} from './atendimentos.ts'
+import {CommercialRepository} from './commercial.ts'
+import {ComponentRepository} from './components.ts'
+import {ScenarioRepository, inputObject, selectedScenario, conflict} from './scenarios.ts'
+import {PricingConfigurationRepository} from './pricing-config.ts'
+import {applySuggestedServices} from './apply-recommendations.ts'
+import {ServiceError} from './errors.ts'
+import type {DiagnosisService} from '../shared/commercial.ts'
+
+export const compositionWriteOps = [
+  'peca.adicionar', 'peca.substituir', 'diagnostico.editar',
+  'servico.editar', 'componente.adicionar', 'componente.editar',
+  'cenario.criar', 'cenario.editar', 'recomendacoes.aplicar',
+] as const
+
+const invalid = (message: string): never => { throw new ServiceError(400, 'AI_INPUT_INVALID', message) }
+function identifier(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(value)) return invalid('Identificador inválido.')
+  return value
+}
+function revision(value: unknown): number {
+  if (!Number.isSafeInteger(value) || Number(value) < 1) return invalid('Informe a revisão atual.')
+  return Number(value)
+}
+function serviceFields(service: DiagnosisService) {
+  // Explicitly copy writable fields; origin and confirmation are repository-owned.
+  return {id: service.id, serviceId: service.serviceId, dimensionId: service.dimensionId,
+    quantity: service.quantity, enabled: service.enabled, notes: service.notes ?? '', diagnosisId: service.diagnosisId ?? null}
+}
+function ensureDraft(db: DatabaseSync, at: string) {
+  const record = new AtendimentoRepository(db).get(at)
+  if (record.closedAt || record.stage === 'rejeitados')
+    throw new ServiceError(409, 'AI_RECORD_CLOSED', 'Atendimento encerrado exige tratamento humano.')
+  // Do not let a draft edit silently alter an already accepted or operational scope.
+  // Complementary budgets for experiences require a separate validated workflow.
+  if (db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at) ||
+      db.prepare('SELECT 1 FROM work_orders WHERE atendimento_id=?').get(at) ||
+      db.prepare("SELECT 1 FROM production_budget_transitions WHERE atendimento_id=? AND state IN ('consented','authorized','executed')").get(at))
+    throw new ServiceError(409, 'AI_COMPOSITION_PROTECTED', 'Composição com consentimento ou experiência exige fluxo específico.')
+}
+function snapshot(db: DatabaseSync, at: string) {
+  const scenarios = new ScenarioRepository(db).list(at)
+  return {revision: new PricingConfigurationRepository(db).settings(at).revision,
+    scenarios, items: new CommercialRepository(db).list(at), components: new ComponentRepository(db).list(at)}
+}
+
+export function executeCompositionWrite(db: DatabaseSync, operation: string, raw: unknown, key: string) {
+  if (!db.isTransaction) throw new Error('A auditoria exige transação externa.')
+  const fields = ['atendimentoId','scenarioId','scenarioRevision','id','revision','fields','pieceCodes','pieceId','compositionRevision','scenarios','name','duplicateFrom','sourceRevision','ruleIds']
+  const args = inputObject(raw, fields)
+  const at = identifier(args.atendimentoId)
+  ensureDraft(db, at)
+  const before = snapshot(db, at)
+  const commercial = new CommercialRepository(db, true)
+  const components = new ComponentRepository(db, true)
+  const scenarios = new ScenarioRepository(db, true)
+  const scope = () => {
+    const scenarioId = identifier(args.scenarioId)
+    const scenarioRevision = revision(args.scenarioRevision)
+    selectedScenario(db, at, scenarioId, scenarioRevision)
+    return {scenarioId, scenarioRevision}
+  }
+  const exact = (...allowed: string[]) => inputObject(raw, ['atendimentoId', ...allowed])
+  const itemFor = (id: string, scenarioId: string) => {
+    const item = commercial.list(at, scenarioId).find(p => p.id === id)
+    if (!item) throw new ServiceError(404, 'NOT_FOUND', 'Peça não pertence a este Atendimento.')
+    return item
+  }
+  let id = at
+  let data: unknown
+  switch (operation) {
+    case 'peca.adicionar': {
+      exact('scenarioId','scenarioRevision','pieceCodes')
+      data = commercial.add(at, {...scope(), pieceCodes: args.pieceCodes})
+      break
+    }
+    case 'peca.substituir': {
+      exact('id','revision','pieceId','compositionRevision','scenarios')
+      id = identifier(args.id)
+      data = commercial.replacePiece(at, id, {pieceId: identifier(args.pieceId), revision: revision(args.revision),
+        compositionRevision: revision(args.compositionRevision), scenarios: args.scenarios})
+      break
+    }
+    case 'diagnostico.editar': {
+      exact('id','revision','scenarioId','scenarioRevision','fields')
+      const scene = scope()
+      id = identifier(args.id)
+      const patch = inputObject(args.fields, ['diagnosisId','intensity','notes','enabled'])
+      if (!Object.keys(patch).length) invalid('Informe campos para editar.')
+      data = commercial.updateDiagnosis(at, id, {...scene, revision: revision(args.revision), ...patch}, true)
+      break
+    }
+    case 'servico.editar': {
+      exact('id','revision','scenarioId','scenarioRevision','fields')
+      const scene = scope()
+      id = identifier(args.id)
+      const old = itemFor(id, scene.scenarioId)
+      const expected = revision(args.revision)
+      if (old.revision !== expected) conflict()
+      // This is a single-line patch, never a replacement of the submitted service list.
+      // No caller can omit existing lines to delete them.
+      const patch = inputObject(args.fields, ['id','serviceId','dimensionId','quantity','enabled','notes','diagnosisId'])
+      if (!Object.keys(patch).some(k => k !== 'id')) invalid('Informe campos do serviço.')
+      const lines: Record<string, unknown>[] = old.services.map(serviceFields)
+      if (patch.id !== undefined) {
+        const lineId = identifier(patch.id)
+        const index = lines.findIndex(line => line.id === lineId)
+        if (index < 0) throw new ServiceError(404, 'NOT_FOUND', 'Serviço não pertence a esta peça.')
+        lines[index] = {...lines[index], ...patch, id: lineId}
+      } else {
+        const next = {dimensionId: null, diagnosisId: null, enabled: true, notes: '', quantity: '1', ...patch}
+        if (lines.some(line => line.serviceId === next.serviceId && line.dimensionId === next.dimensionId && line.diagnosisId === next.diagnosisId))
+          throw new ServiceError(409, 'AI_SERVICE_EXISTS', 'Serviço equivalente já existe. Consulte a linha para editar sua quantidade ou inclusão.')
+        lines.push(next)
+      }
+      data = commercial.updateDiagnosis(at, id, {...scene, revision: expected, services: lines}, true)
+      break
+    }
+    case 'componente.adicionar':
+    case 'componente.editar': {
+      exact('id','revision','scenarioId','scenarioRevision','fields')
+      const scene = scope()
+      const patch = inputObject(args.fields, ['pieceId','name','quantity','manualPrice','notes'])
+      if (!Object.keys(patch).length) invalid('Informe campos do componente.')
+      if (operation === 'componente.adicionar') {
+        if (args.id !== undefined || args.revision !== undefined) invalid('Criação não recebe ID ou revisão de componente.')
+        const saved = components.save(at, {...scene, quantity: '1', manualPrice: null, notes: '', ...patch}, undefined, true)
+        id = saved.item.id
+        data = saved
+      } else {
+        id = identifier(args.id)
+        const old = components.list(at).find(item => item.id === id)
+        if (!old) throw new ServiceError(404, 'NOT_FOUND', 'Componente não pertence a este Atendimento.')
+        data = components.save(at, {pieceId: old.pieceId, name: old.name, quantity: old.quantity, manualPrice: old.manualPrice,
+          notes: old.notes, ...patch, ...scene, revision: revision(args.revision)}, id, true)
+      }
+      break
+    }
+    case 'cenario.criar': {
+      exact('compositionRevision','name','duplicateFrom','sourceRevision')
+      if (before.revision !== revision(args.compositionRevision)) conflict()
+      if (args.duplicateFrom !== undefined) revision(args.sourceRevision)
+      else if (args.sourceRevision !== undefined) invalid('Revisão de origem exige cenário de origem.')
+      const saved = scenarios.create(at, {name: args.name, ...(args.duplicateFrom === undefined ? {} :
+        {duplicateFrom: identifier(args.duplicateFrom), sourceRevision: args.sourceRevision})})
+      id = saved.id
+      data = saved
+      break
+    }
+    case 'cenario.editar': {
+      exact('id','revision','fields')
+      id = identifier(args.id)
+      const patch = inputObject(args.fields, ['name','pieceFlags','serviceFlags','componentFlags','deadline'])
+      if (!Object.keys(patch).length) invalid('Informe campos para editar.')
+      data = scenarios.update(at, id, {...patch, revision: revision(args.revision)})
+      break
+    }
+    case 'recomendacoes.aplicar': {
+      exact('id','revision','scenarioId','scenarioRevision','ruleIds')
+      const scene = scope()
+      id = identifier(args.id)
+      const item = itemFor(id, scene.scenarioId)
+      if (item.revision !== revision(args.revision)) conflict()
+      if (!item.diagnosisId || !item.intensity) invalid('Defina diagnóstico e intensidade antes de aplicar recomendações.')
+      if (!Array.isArray(args.ruleIds) || !args.ruleIds.length) invalid('Selecione as recomendações explicitamente.')
+      data = applySuggestedServices(db, at, id, {...scene, revision: item.revision, diagnosisId: item.diagnosisId,
+        intensity: item.intensity, mode: 'assisted', ruleIds: args.ruleIds, idempotencyKey: key}, true)
+      break
+    }
+    default: return invalid('Operação de composição desconhecida.')
+  }
+  const after = snapshot(db, at)
+  // A compact audit contains the changed records only, including per-scenario flags.
+  // Never store an entire customer record or duplicate unrelated composition.
+  function changed<T extends {id: string}>(a: T[], b: T[]) {
+    const ids = new Set([...a.map(x => x.id), ...b.map(x => x.id)])
+    return [...ids].flatMap(recordId => {
+      const previous = a.find(x => x.id === recordId) ?? null
+      const current = b.find(x => x.id === recordId) ?? null
+      return JSON.stringify(previous) === JSON.stringify(current) ? [] : [{id: recordId, before: previous, after: current}]
+    })
+  }
+  return {id, data, change: {atendimentoId: at, beforeRevision: before.revision, afterRevision: after.revision,
+    scenarios: changed(before.scenarios, after.scenarios), items: changed(before.items, after.items),
+    components: changed(before.components, after.components)}}
+}
