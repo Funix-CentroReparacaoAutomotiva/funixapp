@@ -155,7 +155,7 @@ function setup({db,body,now}: ErpRequest) {
   })
 }
 
-function savePlan({db,body,now}: ErpRequest) {
+function savePlan({db,body,now,participate}: ErpRequest) {
   const data = inputObject(body,['sourceId','resourceId','start','end','priority','predecessor','revision','action','actualStart','actualEnd'])
   const sourceId = text(data.sourceId,500)
   const revision = data.revision
@@ -209,7 +209,7 @@ function savePlan({db,body,now}: ErpRequest) {
     db.prepare('INSERT INTO erp_workshop_plan_history(source_id,recorded_at,action,snapshot) VALUES (?,?,?,?)')
       .run(sourceId,new Date(now()).toISOString(),data.action === 'actual' ? 'actual' : 'plan',JSON.stringify(saved))
     return saved
-  })
+  }, participate)
 }
 
 export function workshopPlanning(request: ErpRequest): unknown {
