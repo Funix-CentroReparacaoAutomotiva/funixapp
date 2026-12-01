@@ -17,16 +17,29 @@ const shortNumberTriageReason = 'authenticated_short_number_triage'
 /** Local commercial authority. Technical aliases remain owned by ConversationIdentities. */
 export class LocalConversationAssociations extends ConversationIdentities implements ConversationAssociationReader {
   private readonly unifiedCustomers:boolean
-  constructor(db: DatabaseSync, now = () => new Date().toISOString(), unifiedCustomers=false) { super(db, now);this.unifiedCustomers=unifiedCustomers }
+  private readonly readOnlyProjection:boolean
+  constructor(db: DatabaseSync, now = () => new Date().toISOString(), unifiedCustomers=false, readOnlyProjection=false) { super(db, now);this.unifiedCustomers=unifiedCustomers;this.readOnlyProjection=readOnlyProjection }
+  /** Read path for the operational assistant: never materialize provider handles. */
+  readOnlyView() { return new LocalConversationAssociations(this.db,this.now,this.unifiedCustomers,true) }
   private members(jid: string) { return this.identityJids(jid) }
   private handles(jid: string): string[] {
     const members = this.members(jid)
     if (!members) return []
     const rows = this.db.prepare(`SELECT id,remote_jid FROM chat_provider_conversations WHERE instance=? AND remote_jid IN (${members.map(() => '?').join(',')})`).all(instance, ...members)
-    for(const row of rows)this.db.prepare('INSERT OR IGNORE INTO v20_conversations(id,instance,remote_jid,created_at) VALUES(?,?,?,?)').run(row.id!,instance,row.remote_jid!,this.now())
+    if(!this.readOnlyProjection)for(const row of rows)this.db.prepare('INSERT OR IGNORE INTO v20_conversations(id,instance,remote_jid,created_at) VALUES(?,?,?,?)').run(row.id!,instance,row.remote_jid!,this.now())
     return [...new Set([this.rememberProviderConversation(jid), ...rows.map(r => String(r.id))])]
   }
   override rememberProviderConversation(jid: string): string {
+    if(this.readOnlyProjection){
+      const members=this.members(jid)
+      if(!members)throw new ServiceError(409,'CHAT_IDENTITY_CONFLICT','Identidade do canal em revisão.')
+      const evidence=members.length===2?this.db.prepare('SELECT canonical_id FROM chat_provider_alias_evidence WHERE instance=? AND lid=? AND pn=?').get(instance,members[0]!,members[1]!):null
+      const row=this.db.prepare(`SELECT id FROM chat_provider_conversations WHERE instance=? AND remote_jid IN (${members.map(()=>'?').join(',')}) ORDER BY rowid LIMIT 1`).get(instance,...members)
+      const id=evidence?.canonical_id??row?.id
+      if(typeof id!=='string'||!this.db.prepare('SELECT 1 FROM v20_conversations WHERE id=?').get(id))
+        throw new ServiceError(409,'CHAT_CONTEXT_CONFLICT','Referência técnica ainda não confirmada. Consulte o operador.')
+      return id
+    }
     const id = super.rememberProviderConversation(jid)
     this.db.prepare('INSERT OR IGNORE INTO v20_conversations(id,instance,remote_jid,created_at) VALUES(?,?,?,?)').run(id, instance, this.providerJid(id)!, this.now())
     return id
