@@ -124,13 +124,38 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
     assert.deepEqual(budgets.get(at, issued.id), issued)
     assert.deepEqual(budgets.pdf(at, issued.id), originalPdf)
 
+    // Recommendations remain explicitly selected and use the approved rule engine.
+    const secondDimension = commercial.saveCatalog({kind: 'dimensao', name: 'Dimensão QA', serviceId: secondService.id, status: 'validado'})
+    const thirdService = commercial.saveCatalog({kind: 'servico', name: 'Recomendado QA', status: 'validado'})
+    const thirdDimension = commercial.saveCatalog({kind: 'dimensao', name: 'Dimensão recomendada QA', serviceId: thirdService.id, status: 'validado'})
+    const rule = randomUUID()
+    db.prepare(`INSERT INTO diagnosis_recommendations
+      (id,source_table,source_row_id,diagnosis_id,intensity,service_id,dimension_id,selected_by_default,status)
+      VALUES (?,?,?,?,?,?,?,0,'valid')`).run(rule,'synthetic',rule,diagnosis.id,'leve',thirdService.id,thirdDimension.id)
+    assert.ok(secondDimension.id)
+    assert.equal((await success('recomendacoes.consultar', {diagnosisId: diagnosis.id, intensity: 'leve'})).data.items[0].id, rule)
+    const recommendation = {...scope(), id: piece.id, revision: piece.revision, ruleIds: [rule]}
+    const recommended = (await success('recomendacoes.aplicar', recommendation, randomUUID())).data
+    assert.equal(recommended.created.length, 1)
+    assert.equal(recommended.item.services.length, 3)
+    const replacement = commercial.catalogs().items.find(c => c.code === 'para_choque_traseiro')!
+    const originalServices = recommended.item.services
+    await success('peca.substituir', {atendimentoId: at, id: piece.id, revision: recommended.item.revision, pieceId: replacement.id,
+      compositionRevision: f.pricing.settings(at).revision, scenarios: scenarios.list(at).map(s => ({id: s.id, revision: s.revision}))}, randomUUID())
+    const replaced = commercial.list(at).find(p => p.id === piece.id)!
+    assert.equal(replaced.pieceId, replacement.id)
+    assert.deepEqual(replaced.services, originalServices)
+    assert.equal(components.list(at).find(c => c.id === component.id)!.pieceId, piece.id)
+    assert.deepEqual(budgets.get(at, issued.id), issued)
+    assert.deepEqual(budgets.pdf(at, issued.id), originalPdf)
+
     // If inserting the audit receipt fails after mutation, the underlying repository writes must roll back.
     db.exec("CREATE TRIGGER synthetic_audit_failure BEFORE INSERT ON ai_tool_mutations BEGIN SELECT RAISE(ABORT, 'synthetic'); END")
-    const beforeFailure = snapshot()
+    const beforeFailure = snapshot(), receiptsBeforeFailure = receipts().length
     assert.equal((await call('componente.editar', {...scope(), id: savedComponent.id, revision: savedComponent.revision,
       fields: {quantity: '3'}}, randomUUID())).status, 500)
     assert.deepEqual(snapshot(), beforeFailure)
-    assert.equal(receipts().length, beforeReceipts)
+    assert.equal(receipts().length, receiptsBeforeFailure)
     db.exec('DROP TRIGGER synthetic_audit_failure')
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
     assert.ok(receipts().every(row => row.actor === 'qa-compose'))
@@ -138,6 +163,13 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
     const audit = JSON.parse(String(entry.change_json))
     assert.ok(audit.items.some((item: {id: string}) => item.id === piece.id))
     assert.ok(audit.scenarios.length > 0)
+
+    const party = JSON.stringify({id: null, text: 'Sintético'})
+    db.prepare(`INSERT INTO production_experiences (id, atendimento_id, customer_json, vehicle_json, payer_json, scheduled_entry, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)`).run(randomUUID(),at,party,party,party,'2027-01-06','2027-01-01','2027-01-01')
+    const protectedState = snapshot(), protectedReceipts = receipts().length
+    assert.equal((await call('componente.editar', {...scope(), id: savedComponent.id, revision: savedComponent.revision, fields: {quantity: '4'}}, randomUUID())).status, 409)
+    assert.deepEqual(snapshot(), protectedState)
+    assert.equal(receipts().length, protectedReceipts)
   } finally {
     if (app.listening) {app.close(); await once(app, 'close')}
     db.close()
