@@ -13,6 +13,7 @@ import {BudgetRepository} from './budgets.ts'
 import {PricingConfigurationRepository} from './pricing-config.ts'
 import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
 import {compositionWriteOps, executeCompositionWrite} from './ai-composition.ts'
+import {operationalReadOps, operationalWriteOps, executeOperationalRead, executeOperationalWrite} from './ai-operations.ts'
 import {recommendations} from './diagnosis-recommendations.ts'
 
 export const aiToolsTokenHeader = 'x-funix-ai-token'
@@ -24,8 +25,8 @@ type Credential = {actor: string, sha256: string, scopes: Scope[]}
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
-const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar']
-const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps]
+const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps]
+const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps]
 const operationAllowed = (scopes: Scope[], operation: string) => readOps.includes(operation) ? scopes.includes('read') : writeOps.includes(operation) ? scopes.includes('write') : operatorReadOps.includes(operation) ? scopes.includes('read') && scopes.includes('operate') : operatorWriteOps.includes(operation) && scopes.includes('operate')
 const opaqueId = /^[a-zA-Z0-9_-]{1,100}$/
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -114,6 +115,7 @@ export function executeAiTool(
   const {atendimentos, production, finance} = services
   const response = (data: unknown, id: string | null = null) => ({ok: true, requestId, operation, id, data})
   if (!write && idempotencyKey !== undefined) invalid('A chave de idempotência é exclusiva das escritas.')
+  if (operationalReadOps.some(op => op === operation)) return response(executeOperationalRead(atendimentos.db, operation, raw, now))
   switch (operation) {
     case 'operacoes.listar': {
       inputObject(raw, [])
@@ -200,6 +202,8 @@ export function executeAiTool(
         if (!Number.isSafeInteger(args.revision) || args.revision !== old.revision) throw new ServiceError(409, 'VERSION_CONFLICT', 'Consulte a revisão atual antes de editar.')
         const fields = inputObject(args.fields ?? {}, ['stage', 'purpose', 'reason', 'channel'])
         if (fields.stage !== undefined && !ATENDIMENTO_STAGES.some(s => s.id === fields.stage && s.id !== 'rejeitados')) invalid('Etapa não autorizada para operação rotineira.')
+        if ((fields.stage !== undefined && fields.stage !== old.stage || fields.purpose === 'non_commercial') && db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at))
+          throw new ServiceError(409, 'AI_EXPERIENCE_PROTECTED', 'Altere a situação de uma Experiência agendada na operação.')
         const patch = {...fields}
         if (args.appendNote !== undefined) {
           if (typeof args.appendNote !== 'string' || !args.appendNote.trim() || args.appendNote.length > 4000) invalid('Informe uma anotação de até 4000 caracteres.')
@@ -248,8 +252,9 @@ export function executeAiTool(
         break
       }
       default: {
-        if (!compositionWriteOps.some(op => op === operation)) throw new Error('Operação de escrita sem implementação.')
-        const result = executeCompositionWrite(db, operation, raw)
+        const result = compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw)
+          : operationalWriteOps.some(op => op === operation) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
+          : (() => {throw new Error('Operação de escrita sem implementação.')})()
         id = result.id
         data = result.data
         change = result.change
