@@ -40,4 +40,30 @@ Novo escopo operate, não herdado por credenciais read/write preexistentes. Nova
 7. Aceitação comercial: demonstrar em HML busca inequívoca, mover atendimento, acrescentar nota, montar composição e obter prévia oficial; confirmar registros no ERP. Depois, com autorização específica, validar um único Fiat GTS ABC1234 em produção antes de organizar o histórico de aproximadamente 278 contatos relatado pela direção.
 
 ## Entrega e validação
-Implementação incremental em branch exclusiva, sem merge/deploy. Primeiro incremento não habilita produção e não completa criação/edição de composição, cenários, módulos operacionais, painel de auditoria, autorização sensível ou conector. Próxima unidade: composição comercial (peças, diagnósticos, serviços, componentes e cenários) com recibos transacionais e sem exclusões implícitas, cálculo/preview oficial. Em seguida, ampliar por domínio e testar conjuntamente. Não considerar a iniciativa operacionalmente entregue antes do ensaio de ponta a ponta e autorização produtiva.
+Implementação incremental em branch exclusiva, sem merge/deploy. A integração continua exclusiva da HML. A composição comercial em desenvolvimento está descrita abaixo. Demais módulos, painel de auditoria, autorização sensível e conector ainda pendentes. Ampliar por domínio e testar conjuntamente. Não considerar a iniciativa operacionalmente entregue antes do ensaio de ponta a ponta e autorização produtiva.
+
+
+## Segundo incremento: edição de composição e prévia
+Operações novas no catálogo do mesmo endpoint; todas as mutações exigem escopo operate e chave UUID de idempotência no envelope. Os argumentos abaixo são os campos de arguments; atendimentoId é obrigatório para cada mutação. Identificadores de peça lançada (diagnosis_item.id) são diferentes dos IDs de catálogo.
+| Operação | Argumentos adicionais / comportamento |
+| --- | --- |
+| peca.adicionar | scenarioId, scenarioRevision, pieceCodes (1–2 códigos existentes) |
+| peca.substituir | id da peça lançada, revision, pieceId de catálogo, compositionRevision, scenarios (todos os pares id/revision); mantém identidade/serviços/componentes |
+| diagnostico.editar | id da peça, revision, scenarioId, scenarioRevision, fields (diagnosisId, intensity, notes, enabled) |
+| servico.adicionar | id da peça, revision, scenarioId, scenarioRevision, fields (serviceId, dimensionId, quantity, enabled, notes, diagnosisId); sem ID de linha, rejeita equivalente |
+| servico.editar | mesmos campos de contexto; fields.id é ID da linha existente e os demais campos são patch parcial; preserva linhas não solicitadas |
+| componente.adicionar | scenarioId, scenarioRevision, fields (pieceId da peça lançada, name, quantity, manualPrice, notes); sem id/revision de componente |
+| componente.editar | scenarioId, scenarioRevision, id, revision, fields (patch dos campos de componente; peça não pode ser trocada) |
+| cenario.criar | compositionRevision, name, duplicateFrom/sourceRevision opcionais juntos |
+| cenario.editar | id do cenário, revision, fields (name, pieceFlags, serviceFlags, componentFlags, deadline); flags alteram inclusão, sem exclusão física |
+| recomendacoes.aplicar | id da peça, revision, scenarioId, scenarioRevision, ruleIds selecionados; modo assistido do motor existente |
+| recomendacoes.consultar | diagnosisId, intensity; read + operate, sem idempotencyKey |
+| orcamento.previa | atendimentoId, scenarioId, negotiation opcional (default mode none); read + operate, sem idempotencyKey; simulação sem emissão ou alteração de negociação persistida |
+
+Consulta composição retorna pricing.revision como revisão global da composição e revisões individuais; catálogo fornece IDs oficiais. IDs de catálogo não são criados pelo Operador IA. Não confirmar terceirização ou autorização técnica por inferência. Previsão pode conter bloqueios, itens pendentes e total nulo; não tratar prévia como preço aprovado.
+
+O executor participa explicitamente da transação externa do recibo em CommercialRepository, ComponentRepository, ScenarioRepository e applySuggestedServices; chamadas normais da interface mantêm suas transações próprias. Auditoria registra alterações de linhas, componentes e cenários (incluindo flags) com antes/depois. Repetição do envelope idempotente devolve o recibo existente; leitura posterior confirma estado atual. Rejeitar revisão antiga, campos fora do contrato, acesso cruzado e tentativa de exclusão; recomendações reutilizam curadoria oficial.
+
+Proteção conservadora deste incremento: alteração de composição negada se atendimento encerrado/rejeitado, se já existe experiência/OS ou transição de consentimento/autorização/execução. Orçamento somente emitido (sem consentimento) permanece imutável e a composição em elaboração pode ser editada. Fluxo complementar após aceite/experiência, emissão de novo documento, alteração de negociação persistida, parâmetros comerciais e aprovações ficam fora deste incremento até definição de permissões sensíveis. Simulação de desconto não é autorização. Não se altera motor, precificação global, catálogo mestre, documentos históricos ou esquema de migração.
+
+Testes sintéticos adicionados em server/tests/ai-composition.test.ts: permissões legadas, catálogo de operações, revisão, idempotência, diagnóstico, inclusão/edição de serviços e componentes, cenários e flags, recomendações, troca de peça, prévia oficial, preservação de PDF emitido, falha de recibo com rollback e proteção de experiência. Resultado de CI e homologação ainda a confirmar.
