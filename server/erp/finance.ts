@@ -198,7 +198,7 @@ function projectCashFlow(db: DatabaseSync, now: number, period: string) {
   return { opening: String(opening), realized: String(realized), projected: String(projected), movements, forecast, scheduled, today: currentDay, period }
 }
 
-export function handleFinance({ db, method, path, query, body, now }: ErpRequest) {
+export function handleFinance({ db, method, path, query, body, now, participate }: ErpRequest) {
   const timestamp = now()
   if (path === '/titles' && method === 'POST') {
     const data = inputObject(body, ['id','kind','counterparty','description','amountCents','dueDate','experienceId','competenceDate','category','expectedPaymentMethod'])
@@ -206,7 +206,7 @@ export function handleFinance({ db, method, path, query, body, now }: ErpRequest
       invalid('Informe competência e forma de quitação.')
     if (data.kind === 'payable' && (typeof data.category !== 'string' || !data.category.trim()))
       invalid('Informe a classificação gerencial.')
-    return new FinanceRepository(db, now).create(data)
+    return new FinanceRepository(db, now).create(data, participate)
   }
   if (path === '/transactions' && method === 'POST') return postTransaction(db, timestamp, body)
   if (path === '/cash' && method === 'GET') return cashFlow(db, timestamp, query.get('month') ?? today(timestamp).slice(0, 7))

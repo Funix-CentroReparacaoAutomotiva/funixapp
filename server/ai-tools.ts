@@ -6,24 +6,62 @@ import type {AtendimentoRepository} from './atendimentos.ts'
 import type {FinanceRepository} from './finance.ts'
 import type {ProductionRepository} from './production.ts'
 import {ServiceError} from './errors.ts'
-import {inputObject, transaction} from './scenarios.ts'
+import {inputObject, transaction, ScenarioRepository, selectedScenario} from './scenarios.ts'
+import {CommercialRepository} from './commercial.ts'
+import {ComponentRepository} from './components.ts'
+import {BudgetRepository} from './budgets.ts'
+import {PricingConfigurationRepository} from './pricing-config.ts'
+import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
+import {compositionWriteOps, executeCompositionWrite} from './ai-composition.ts'
+import {operationalReadOps, operationalWriteOps, executeOperationalRead, executeOperationalWrite} from './ai-operations.ts'
+import {managementReadOps, managementWriteOps, executeManagementRead, executeManagementWrite} from './ai-management.ts'
+import {recommendations} from './diagnosis-recommendations.ts'
+import {conversationReadOps,executeConversationRead} from './ai-conversations.ts'
+import type {ConversationRuntime} from './chat/conversation-runtime.ts'
+import type {AtendimentoStage} from '../shared/contracts.ts'
 
 export const aiToolsTokenHeader = 'x-funix-ai-token'
 export const aiToolsPath = '/api/integrations/ai-tools/v1'
 export const aiToolsHmlOrigin = 'https://hml.funix.com.br'
-type Scope = 'read' | 'write'
-type Credential = {actor: string, sha256: string, scopes: Scope[]}
+// Legacy operate remains HML-only. New identities can receive independent scopes.
+type Scope = 'read' | 'write' | 'operate' | 'operate-read' | 'operate-write'
+type Credential = {actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production'}
+type AiToolsConfig = {mode?: string, productionOrigin?: string}
 
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
+// New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
+const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, 'funil.listar']
+const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps, ...managementWriteOps]
+const operationAllowed = (credential: Credential, operation: string) => {
+  const {scopes, environment} = credential
+  const legacyOperate = environment !== 'production' && scopes.includes('operate')
+  // The initial production candidate deliberately has no write authority or conversation access.
+  if (environment === 'production' && (writeOps.includes(operation) || operatorWriteOps.includes(operation) || conversationReadOps.some(op => op === operation))) return false
+  return readOps.includes(operation) ? scopes.includes('read')
+    : writeOps.includes(operation) ? scopes.includes('write')
+    : operatorReadOps.includes(operation) ? scopes.includes('read') && (legacyOperate || scopes.includes('operate-read'))
+    : operatorWriteOps.includes(operation) && (legacyOperate || scopes.includes('operate-write'))
+}
 const opaqueId = /^[a-zA-Z0-9_-]{1,100}$/
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const invalid = (message: string): never => { throw new ServiceError(400, 'AI_INPUT_INVALID', message) }
 
-export function initAiTools(db: DatabaseSync, origin: string | undefined, databasePath: string) {
-  if (origin !== aiToolsHmlOrigin || databasePath === ':memory:') return undefined
-  const file = join(dirname(databasePath), 'ai-tools.credentials.json')
+export function initAiTools(db: DatabaseSync, origin: string | undefined, databasePath: string, config: AiToolsConfig = {}) {
+  // Fail closed by default, including HML. Never infer enablement from NODE_ENV or Origin.
+  if (!databasePath || databasePath === ':memory:') return undefined
+  const hml = config.mode === 'hml' && origin === aiToolsHmlOrigin
+  let production = false
+  if (config.mode === 'production-read' && origin && origin === config.productionOrigin && origin !== aiToolsHmlOrigin) {
+    try {
+      const parsed = new URL(origin)
+      production = parsed.protocol === 'https:' && parsed.origin === origin && !parsed.port &&
+        (parsed.hostname === 'funix.com.br' || parsed.hostname.endsWith('.funix.com.br'))
+    } catch {return undefined}
+  }
+  if (!hml && !production) return undefined
+  const file = join(dirname(databasePath), production ? 'ai-tools.production.credentials.json' : 'ai-tools.credentials.json')
   const credentials = (): unknown => {
     const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
@@ -32,7 +70,15 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
       const buffer = Buffer.alloc(8193)
       const size = readSync(fd, buffer)
       if (size !== stats.size) throw new Error('Arquivo de credenciais alterado durante a leitura.')
-      return JSON.parse(buffer.toString('utf8', 0, size))
+      const entries: unknown = JSON.parse(buffer.toString('utf8', 0, size))
+      if (!Array.isArray(entries) || entries.length > 32) throw new Error('Arquivo de credenciais inválido.')
+      // Production is a separate identity store, with explicit environment and read-only scope.
+      // No HML or legacy write credential is accepted in production, even if copied by mistake.
+      if (entries.some(entry => !entry || typeof entry !== 'object' || (production
+        ? entry.environment !== 'production' || !Array.isArray(entry.scopes) ||
+          !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read')
+        : entry.environment !== undefined && entry.environment !== 'hml'))) throw new Error('Credenciais incompatíveis com o ambiente.')
+      return entries.map(entry => ({...entry, environment: production ? 'production' : 'hml'}))
     } finally {closeSync(fd)}
   }
   try {credentials()} catch {return undefined}
@@ -64,7 +110,7 @@ export function authenticateAiTool(token: string | string[] | undefined, credent
   for (const entry of entries) {
     if (!entry || typeof entry.actor !== 'string' || !opaqueId.test(entry.actor) ||
         typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
-        !Array.isArray(entry.scopes) || !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'write')) {
+        !Array.isArray(entry.scopes) || !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'write' || scope === 'operate' || scope === 'operate-read' || scope === 'operate-write')) {
       throw unauthorized()
     }
     if (timingSafeEqual(supplied, Buffer.from(entry.sha256, 'hex'))) accepted.push(entry)
@@ -74,7 +120,7 @@ export function authenticateAiTool(token: string | string[] | undefined, credent
 }
 
 function identifier(value: unknown): string {
-  if (typeof value === 'string' && opaqueId.test(value)) return value
+  if (typeof value === 'string' && /^[a-zA-Z0-9_:-]{1,100}$/.test(value)) return value
   return invalid('Informe o identificador do registro.')
 }
 
@@ -89,21 +135,66 @@ function canonical(value: unknown, depth = 0): string {
 }
 
 export function executeAiTool(
-  services: {atendimentos: AtendimentoRepository, production: ProductionRepository, finance: FinanceRepository},
+  services: {atendimentos: AtendimentoRepository, production: ProductionRepository, finance: FinanceRepository, conversationRuntime?: ConversationRuntime},
   credential: Credential, body: unknown, requestId: string, now: () => number,
 ) {
   const {operation, arguments: raw, idempotencyKey} = inputObject(body, ['operation', 'arguments', 'idempotencyKey'])
-  if (typeof operation !== 'string' || !(readOps.includes(operation) || writeOps.includes(operation))) {
+  if (typeof operation !== 'string' || ![...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
     throw new ServiceError(404, 'AI_OPERATION_UNKNOWN', 'Operação fora do catálogo de integração.')
   }
-  const write = writeOps.includes(operation)
-  if (!credential.scopes.includes(write ? 'write' : 'read')) {
+  const write = writeOps.includes(operation) || operatorWriteOps.includes(operation)
+  if (!operationAllowed(credential, operation)) {
     throw new ServiceError(403, 'AI_SCOPE_REQUIRED', 'Credencial sem escopo para esta operação.')
   }
   const {atendimentos, production, finance} = services
   const response = (data: unknown, id: string | null = null) => ({ok: true, requestId, operation, id, data})
   if (!write && idempotencyKey !== undefined) invalid('A chave de idempotência é exclusiva das escritas.')
+  if (conversationReadOps.some(op => op === operation)) return response(executeConversationRead(atendimentos.db, services.conversationRuntime, operation, raw))
+  if (operationalReadOps.some(op => op === operation)) return response(executeOperationalRead(atendimentos.db, operation, raw, now))
+  if (managementReadOps.some(op => op === operation)) return response(executeManagementRead(atendimentos.db, finance, operation, raw, now))
   switch (operation) {
+    case 'operacoes.listar': {
+      inputObject(raw, [])
+      const operations = [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential, op))
+      return response({operations, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name)}))})
+    }
+    case 'funil.listar': {
+      const {q,stage,offset,limit} = inputObject(raw,['q','stage','offset','limit'])
+      if(q!==undefined&&(typeof q!=='string'||q.length>150))return invalid('Busca inválida.')
+      if(stage!==undefined&&!ATENDIMENTO_STAGES.some(item=>item.id===stage))return invalid('Etapa inválida.')
+      if(offset!==undefined&&(typeof offset!=='number'||!Number.isSafeInteger(offset)||offset<0||offset>1000000))return invalid('Página inválida.')
+      if(limit!==undefined&&(typeof limit!=='number'||!Number.isSafeInteger(limit)||limit<1||limit>50))return invalid('Limite de 1 a 50.')
+      return response(atendimentos.list({q:typeof q==='string'?q:'',stage:stage as AtendimentoStage|undefined,offset:typeof offset==='number'?offset:0,limit:typeof limit==='number'?limit:50,funnel:true}))
+    }
+    case 'catalogo.consultar': {
+      inputObject(raw, [])
+      return response(new CommercialRepository(atendimentos.db).catalogs())
+    }
+    case 'composicao.consultar': {
+      const {atendimentoId, scenarioId} = inputObject(raw, ['atendimentoId', 'scenarioId'])
+      const at = identifier(atendimentoId), db = atendimentos.db
+      atendimentos.get(at)
+      const selectedId = selectedScenario(db, at, scenarioId === undefined ? undefined : identifier(scenarioId))
+      return response({selectedId, scenarios: new ScenarioRepository(db).list(at), items: new CommercialRepository(db).list(at, selectedId), components: new ComponentRepository(db).list(at), pricing: new PricingConfigurationRepository(db).settings(at)}, at)
+    }
+    case 'recomendacoes.consultar': {
+      const {diagnosisId, intensity} = inputObject(raw, ['diagnosisId', 'intensity'])
+      return response({items: recommendations(atendimentos.db, diagnosisId, intensity)})
+    }
+    case 'orcamento.previa': {
+      const {atendimentoId, scenarioId, negotiation} = inputObject(raw, ['atendimentoId', 'scenarioId', 'negotiation'])
+      const at = identifier(atendimentoId)
+      return response(new BudgetRepository(atendimentos.db).preview(at, {scenarioId: identifier(scenarioId), negotiation: negotiation ?? {mode: 'none'}}), at)
+    }
+    case 'orcamento.listar': {
+      const at = identifier(inputObject(raw, ['atendimentoId']).atendimentoId)
+      return response(new BudgetRepository(atendimentos.db).list(at), at)
+    }
+    case 'orcamento.consultar': {
+      const {atendimentoId, id} = inputObject(raw, ['atendimentoId', 'id'])
+      const budgetId = identifier(id)
+      return response(new BudgetRepository(atendimentos.db).get(identifier(atendimentoId), budgetId), budgetId)
+    }
     case 'atendimento.buscar': {
       const {q} = inputObject(raw, ['q'])
       if (typeof q !== 'string' || !q.trim() || q.length > 100) return invalid('Informe um termo de busca de até 100 caracteres.')
@@ -148,6 +239,29 @@ export function executeAiTool(
     let data: unknown
     let change: unknown
     switch (operation) {
+      case 'atendimento.editar': {
+        const args = inputObject(raw, ['id', 'revision', 'fields', 'appendNote'])
+        const at = identifier(args.id)
+        const old = atendimentos.get(at, true)
+        if (old.closedAt || old.stage === 'rejeitados') throw new ServiceError(409, 'AI_RECORD_CLOSED', 'Atendimento encerrado exige tratamento humano.')
+        if (!Number.isSafeInteger(args.revision) || args.revision !== old.revision) throw new ServiceError(409, 'VERSION_CONFLICT', 'Consulte a revisão atual antes de editar.')
+        const fields = inputObject(args.fields ?? {}, ['stage', 'purpose', 'reason', 'channel'])
+        if (fields.stage !== undefined && !ATENDIMENTO_STAGES.some(s => s.id === fields.stage && s.id !== 'rejeitados')) invalid('Etapa não autorizada para operação rotineira.')
+        if ((fields.stage !== undefined && fields.stage !== old.stage || fields.purpose === 'non_commercial') && db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at))
+          throw new ServiceError(409, 'AI_EXPERIENCE_PROTECTED', 'Altere a situação de uma Experiência agendada na operação.')
+        const patch = {...fields}
+        if (args.appendNote !== undefined) {
+          if (typeof args.appendNote !== 'string' || !args.appendNote.trim() || args.appendNote.length > 4000) invalid('Informe uma anotação de até 4000 caracteres.')
+          patch.notes = [old.notes, String(args.appendNote).trim()].filter(Boolean).join('\n')
+        }
+        if (!Object.keys(patch).length) invalid('Informe os campos ou uma anotação para editar.')
+        const saved = atendimentos.update(at, {...patch, revision: args.revision}, true, true, true)
+        id = at
+        data = saved
+        const fieldsChanged = ['stage','purpose','reason','channel','notes'] as const
+        change = {beforeRevision: old.revision, afterRevision: saved.revision, fields: Object.fromEntries(fieldsChanged.filter(k => old[k] !== saved[k]).map(k => [k, {before: old[k] ?? null, after: saved[k] ?? null}]))}
+        break
+      }
       case 'atendimento.criar': {
         const saved = atendimentos.create(raw, true, true)
         id = saved.id
@@ -182,7 +296,15 @@ export function executeAiTool(
           revision: result.experience!.revision}
         break
       }
-      default: throw new Error('Operação de escrita sem implementação.')
+      default: {
+        const result = compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw)
+          : operationalWriteOps.some(op => op === operation) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
+          : managementWriteOps.some(op => op === operation) ? executeManagementWrite(db, operation, raw, credential.actor, now)
+          : (() => {throw new Error('Operação de escrita sem implementação.')})()
+        id = result.id
+        data = result.data
+        change = result.change
+      }
     }
     db.prepare(`INSERT INTO ai_tool_mutations
       (actor, idempotency_key, input_digest, operation, record_id, request_id, occurred_at, change_json)
