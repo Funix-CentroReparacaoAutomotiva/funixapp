@@ -36,7 +36,8 @@ export function touchComposition(db: DatabaseSync, at: string) {
 
 export class ScenarioRepository {
   readonly db: DatabaseSync
-  constructor(db: DatabaseSync, private readonly participate = false) { this.db = db }
+  private readonly participate: boolean
+  constructor(db: DatabaseSync, participate = false) { this.db = db; this.participate = participate }
   private transact<T>(action: () => T): T { return transaction(this.db, action, this.participate) }
   list(at: string): Scenario[] {
     new AtendimentoRepository(this.db).get(at)
