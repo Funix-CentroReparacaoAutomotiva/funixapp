@@ -141,7 +141,7 @@ function listMaterials(db: DatabaseSync) {
     .map(row => materialFrom(row, balances.get(String(row.id)) ?? ZERO))
 }
 
-function saveMaterial(db: DatabaseSync, data: Input, recordedAt: string) {
+function saveMaterial(db: DatabaseSync, data: Input, recordedAt: string, participate=false) {
   const materialId = id(data.id)
   const kind = choice(data.kind, kindValues, 'tipo de material')
   const code = text(data.code, 'código', 60)
@@ -184,7 +184,7 @@ function saveMaterial(db: DatabaseSync, data: Input, recordedAt: string) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(materialId, kind, code, name, manufacturer, unit, minimum, unitCost, released, recordedAt)
     return materialFrom(materialRow(db, materialId), ZERO)
-  })
+  },participate)
 }
 
 const movementSelect = 'SELECT m.* FROM erp_stock_movements m'
@@ -253,10 +253,10 @@ function listMovements(db: DatabaseSync, query: URLSearchParams) {
   return { items: rows.slice(0, 100).map(movementFrom), nextOffset: rows.length > 100 ? offset + 100 : null }
 }
 
-export function handleStock({ db, method, path, query, body, now }: ErpRequest) {
+export function handleStock({ db, method, path, query, body, now, participate }: ErpRequest) {
   if (path === '/materials') {
     if (method === 'GET') return { items: listMaterials(db) }
-    return saveMaterial(db, object(body), new Date(now()).toISOString())
+    return saveMaterial(db, object(body), new Date(now()).toISOString(), participate)
   }
   if (path === '/movements') {
     if (method === 'GET') return listMovements(db, query)
