@@ -125,7 +125,8 @@ export function executeAiTool(
   switch (operation) {
     case 'operacoes.listar': {
       inputObject(raw, [])
-      return response({operations: [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential.scopes, op))})
+      const operations = [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential.scopes, op))
+      return response({operations, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name)}))})
     }
     case 'funil.listar': {
       const {q,stage,offset,limit} = inputObject(raw,['q','stage','offset','limit'])
