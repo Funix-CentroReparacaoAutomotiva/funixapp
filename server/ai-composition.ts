@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository} from './atendimentos.ts'
 import {CommercialRepository} from './commercial.ts'
@@ -45,7 +46,7 @@ function snapshot(db: DatabaseSync, at: string) {
     scenarios, items: new CommercialRepository(db).list(at), components: new ComponentRepository(db).list(at)}
 }
 
-export function executeCompositionWrite(db: DatabaseSync, operation: string, raw: unknown, key: string) {
+export function executeCompositionWrite(db: DatabaseSync, operation: string, raw: unknown) {
   if (!db.isTransaction) throw new Error('A auditoria exige transação externa.')
   const fields = ['atendimentoId','scenarioId','scenarioRevision','id','revision','fields','pieceCodes','pieceId','compositionRevision','scenarios','name','duplicateFrom','sourceRevision','ruleIds']
   const args = inputObject(raw, fields)
@@ -109,7 +110,7 @@ export function executeCompositionWrite(db: DatabaseSync, operation: string, raw
         if (index < 0) throw new ServiceError(404, 'NOT_FOUND', 'Serviço não pertence a esta peça.')
         lines[index] = {...lines[index], ...patch, id: lineId}
       } else {
-        const next = {dimensionId: null, diagnosisId: null, enabled: true, notes: '', quantity: '1', ...patch}
+        const next: Record<string, unknown> = {dimensionId: null, diagnosisId: null, enabled: true, notes: '', quantity: '1', ...patch}
         if (lines.some(line => line.serviceId === next.serviceId && line.dimensionId === next.dimensionId && line.diagnosisId === next.diagnosisId))
           throw new ServiceError(409, 'AI_SERVICE_EXISTS', 'Serviço equivalente já existe. Consulte a linha para editar sua quantidade ou inclusão.')
         lines.push(next)
@@ -165,7 +166,7 @@ export function executeCompositionWrite(db: DatabaseSync, operation: string, raw
       if (!item.diagnosisId || !item.intensity) invalid('Defina diagnóstico e intensidade antes de aplicar recomendações.')
       if (!Array.isArray(args.ruleIds) || !args.ruleIds.length) invalid('Selecione as recomendações explicitamente.')
       data = applySuggestedServices(db, at, id, {...scene, revision: item.revision, diagnosisId: item.diagnosisId,
-        intensity: item.intensity, mode: 'assisted', ruleIds: args.ruleIds, idempotencyKey: key}, true)
+        intensity: item.intensity, mode: 'assisted', ruleIds: args.ruleIds, idempotencyKey: randomUUID()}, true)
       break
     }
     default: return invalid('Operação de composição desconhecida.')
