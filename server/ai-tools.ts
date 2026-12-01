@@ -6,16 +6,25 @@ import type {AtendimentoRepository} from './atendimentos.ts'
 import type {FinanceRepository} from './finance.ts'
 import type {ProductionRepository} from './production.ts'
 import {ServiceError} from './errors.ts'
-import {inputObject, transaction} from './scenarios.ts'
+import {inputObject, transaction, ScenarioRepository, selectedScenario} from './scenarios.ts'
+import {CommercialRepository} from './commercial.ts'
+import {ComponentRepository} from './components.ts'
+import {BudgetRepository} from './budgets.ts'
+import {PricingConfigurationRepository} from './pricing-config.ts'
+import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
 
 export const aiToolsTokenHeader = 'x-funix-ai-token'
 export const aiToolsPath = '/api/integrations/ai-tools/v1'
 export const aiToolsHmlOrigin = 'https://hml.funix.com.br'
-type Scope = 'read' | 'write'
+type Scope = 'read' | 'write' | 'operate'
 type Credential = {actor: string, sha256: string, scopes: Scope[]}
 
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
+// New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
+const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar']
+const operatorWriteOps = ['atendimento.editar']
+const operationAllowed = (scopes: Scope[], operation: string) => readOps.includes(operation) ? scopes.includes('read') : writeOps.includes(operation) ? scopes.includes('write') : operatorReadOps.includes(operation) ? scopes.includes('read') && scopes.includes('operate') : operatorWriteOps.includes(operation) && scopes.includes('operate')
 const opaqueId = /^[a-zA-Z0-9_-]{1,100}$/
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -64,7 +73,7 @@ export function authenticateAiTool(token: string | string[] | undefined, credent
   for (const entry of entries) {
     if (!entry || typeof entry.actor !== 'string' || !opaqueId.test(entry.actor) ||
         typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
-        !Array.isArray(entry.scopes) || !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'write')) {
+        !Array.isArray(entry.scopes) || !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'write' || scope === 'operate')) {
       throw unauthorized()
     }
     if (timingSafeEqual(supplied, Buffer.from(entry.sha256, 'hex'))) accepted.push(entry)
@@ -93,17 +102,41 @@ export function executeAiTool(
   credential: Credential, body: unknown, requestId: string, now: () => number,
 ) {
   const {operation, arguments: raw, idempotencyKey} = inputObject(body, ['operation', 'arguments', 'idempotencyKey'])
-  if (typeof operation !== 'string' || !(readOps.includes(operation) || writeOps.includes(operation))) {
+  if (typeof operation !== 'string' || ![...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
     throw new ServiceError(404, 'AI_OPERATION_UNKNOWN', 'Operação fora do catálogo de integração.')
   }
-  const write = writeOps.includes(operation)
-  if (!credential.scopes.includes(write ? 'write' : 'read')) {
+  const write = writeOps.includes(operation) || operatorWriteOps.includes(operation)
+  if (!operationAllowed(credential.scopes, operation)) {
     throw new ServiceError(403, 'AI_SCOPE_REQUIRED', 'Credencial sem escopo para esta operação.')
   }
   const {atendimentos, production, finance} = services
   const response = (data: unknown, id: string | null = null) => ({ok: true, requestId, operation, id, data})
   if (!write && idempotencyKey !== undefined) invalid('A chave de idempotência é exclusiva das escritas.')
   switch (operation) {
+    case 'operacoes.listar': {
+      inputObject(raw, [])
+      return response({operations: [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential.scopes, op))})
+    }
+    case 'catalogo.consultar': {
+      inputObject(raw, [])
+      return response(new CommercialRepository(atendimentos.db).catalogs())
+    }
+    case 'composicao.consultar': {
+      const {atendimentoId, scenarioId} = inputObject(raw, ['atendimentoId', 'scenarioId'])
+      const at = identifier(atendimentoId), db = atendimentos.db
+      atendimentos.get(at)
+      const selectedId = selectedScenario(db, at, scenarioId === undefined ? undefined : identifier(scenarioId))
+      return response({selectedId, scenarios: new ScenarioRepository(db).list(at), items: new CommercialRepository(db).list(at, selectedId), components: new ComponentRepository(db).list(at), pricing: new PricingConfigurationRepository(db).settings(at)}, at)
+    }
+    case 'orcamento.listar': {
+      const at = identifier(inputObject(raw, ['atendimentoId']).atendimentoId)
+      return response(new BudgetRepository(atendimentos.db).list(at), at)
+    }
+    case 'orcamento.consultar': {
+      const {atendimentoId, id} = inputObject(raw, ['atendimentoId', 'id'])
+      const budgetId = identifier(id)
+      return response(new BudgetRepository(atendimentos.db).get(identifier(atendimentoId), budgetId), budgetId)
+    }
     case 'atendimento.buscar': {
       const {q} = inputObject(raw, ['q'])
       if (typeof q !== 'string' || !q.trim() || q.length > 100) return invalid('Informe um termo de busca de até 100 caracteres.')
@@ -148,6 +181,27 @@ export function executeAiTool(
     let data: unknown
     let change: unknown
     switch (operation) {
+      case 'atendimento.editar': {
+        const args = inputObject(raw, ['id', 'revision', 'fields', 'appendNote'])
+        const at = identifier(args.id)
+        const old = atendimentos.get(at, true)
+        if (old.closedAt || old.stage === 'rejeitados') throw new ServiceError(409, 'AI_RECORD_CLOSED', 'Atendimento encerrado exige tratamento humano.')
+        if (!Number.isSafeInteger(args.revision) || args.revision !== old.revision) throw new ServiceError(409, 'VERSION_CONFLICT', 'Consulte a revisão atual antes de editar.')
+        const fields = inputObject(args.fields ?? {}, ['stage', 'purpose', 'reason', 'channel'])
+        if (fields.stage !== undefined && !ATENDIMENTO_STAGES.some(s => s.id === fields.stage && s.id !== 'rejeitados')) invalid('Etapa não autorizada para operação rotineira.')
+        const patch = {...fields}
+        if (args.appendNote !== undefined) {
+          if (typeof args.appendNote !== 'string' || !args.appendNote.trim() || args.appendNote.length > 4000) invalid('Informe uma anotação de até 4000 caracteres.')
+          patch.notes = [old.notes, String(args.appendNote).trim()].filter(Boolean).join('\n')
+        }
+        if (!Object.keys(patch).length) invalid('Informe os campos ou uma anotação para editar.')
+        const saved = atendimentos.update(at, {...patch, revision: args.revision}, true, true, true)
+        id = at
+        data = saved
+        const fieldsChanged = ['stage','purpose','reason','channel','notes'] as const
+        change = {beforeRevision: old.revision, afterRevision: saved.revision, fields: Object.fromEntries(fieldsChanged.filter(k => old[k] !== saved[k]).map(k => [k, {before: old[k] ?? null, after: saved[k] ?? null}]))}
+        break
+      }
       case 'atendimento.criar': {
         const saved = atendimentos.create(raw, true, true)
         id = saved.id
