@@ -92,3 +92,30 @@ Novas operações são parte do mesmo catálogo de permissões. Consultas exigem
 Os handlers existentes participam explicitamente da transação externa de auditoria em movement, request-commercial, delivery-date e planning/segment; chamadas UI mantêm a transação original. Diário é append-only e valida vínculo; operações de Oficina consultam presença/revisão oficiais. Atribuição é da identidade IA, nunca supervisor humano fictício. Planejamento reutiliza fontes autorizadas, calendário, dependências, capacidade e validação de recursos. Não permite criação de recurso, calendário, mapeamento global, exclusão, liberação de impedimento, entrada/saída física, avanço real de fase, conclusão, datas realizadas, autorização técnica, aceite comercial ou encerramento. A previsão é planejamento, não comunicação/compromisso externo. O fluxo de novo agendamento vinculado a consentimento, SAC e recorrências ainda requer desenho específico. Operação antiga agendamento.alterar mantém contrato/escopo legado; novo perfil usa experiencia.reagendar. Alteração de etapa/finalidade não comercial de atendimento já agendado também fica protegida.
 
 Correção do CI da revisão d66ad591: o identificador de cenário inicial usa prefixo initial: e itens importados usam coda:... . A validação de IDs de registros aceita dois-pontos, sem alteração no formato de identidade das credenciais, no banco ou nos vínculos. Quatro workflows concluíram com sucesso; seis foram cancelados por novos commits. Log do CI geral confirmou falha em peca.adicionar por identificador inválido; correção aguarda reexecução. Testes de server/tests/ai-operations.test.ts exercitam HTTP, escopos, agenda, diário, pátio, bloqueio, qualidade, tarefa comercial, previsão, planejamento e rollback de auditoria. Não confundir testes escritos com testes aprovados.
+
+
+## Quarto incremento: Financeiro, Compras, Estoque e Tarefas
+As consultas novas exigem read + operate. Escritas novas exigem operate e chave UUID de idempotência no envelope. Escopos antigos permanecem inalterados. As operações reutilizam os serviços de negócio, sem acesso SQL arbitrário, sem criar estruturas e sem exclusão.
+| Operação | Argumentos e limites |
+| --- | --- |
+| financeiro.titulos.listar | kind (payable/receivable), status (open/settled), experienceId, q, offset opcionais |
+| financeiro.caixa.consultar | month opcional (AAAA-MM), projeção oficial do ERP, não saldo bancário conciliado |
+| financeiro.experiencia.consultar | atendimentoId |
+| financeiro.titulo.criar | kind, counterparty, description, amountCents inteiro, dueDate, competenceDate, expectedPaymentMethod, category (obrigatória para pagar), experienceId opcional. Registrar obrigação/direito existente conforme instrução explícita; não assumir compromisso, executar pagamento ou recebimento. Duplicata econômica indistinguível bloqueada mesmo com nova chave. |
+| compras.listar | experienceId, budgetVersionId, status, offset opcionais |
+| compras.historico | experienceId, budgetVersionId, lineId, offset opcional; histórico de aquisição e custeio |
+| compras.solicitar | experienceId, budgetVersionId, lineId, revision, origin; solicita autorização internamente, não encomenda |
+| compras.previsao.alterar | mesmos IDs e revision, arrivalDate; apenas estados aceitos pelo serviço de negócio |
+| compras.anotar | mesmos IDs e revision, note; anexa anotação à peça, respeita limites e preserva orçamento emitido |
+| estoque.materiais.listar | q, kind (supply/paint), reorder booleano, offset opcionais |
+| estoque.movimentacoes.listar | materialId, type, from, to, offset opcionais |
+| estoque.material.criar | fields: kind, code, name, manufacturer, unit, minimum, unitCost; cadastro de item de estoque, não catálogo mestre comercial. Saldo zero, não liberado. |
+| estoque.material.editar | id, revision, fields: name, manufacturer, minimum. Preserva identidade, unidade, tipo, custo, liberação e movimentos. |
+| tarefas.listar | q, status, owner, atendimentoId, sort, offset opcionais |
+| tarefas.consultar | id |
+| tarefas.criar | fields (title obrigatório, owner, sector, work, addedValue, investment, reach, impact, confidence, effort, status, priority, position, dueDate, description), atendimentoId opcional |
+| tarefas.editar | id, revision, fields (patch parcial dos campos acima), atendimentoId opcional apenas para vínculo ainda ausente; aprovação de tarefa não exposta, tarefa aprovada protegida |
+
+Paginação de 50 itens nas novas listas; movimentações mantêm paginação oficial de 100. Auditoria e mutações compartilham transação externa; títulos e materiais usam os handlers oficiais com participação explícita. Histórico de aquisição e anotações são preservados; atribuição IA derivada da credencial. Não liberar pagamentos, baixas, estornos, transferências, alteração de custeio, aprovação, pedido, recebimento, devolução física, movimento/ajuste de estoque, liberação de material ou aprovação de tarefa. Edição de títulos existentes ainda não tem serviço de negócio de revisão apropriado e fica fora desta etapa; não substituir título existente por SQL ou criar nova obrigação para simular correção. Alterações de custo e tipo de material também exigem desenho específico. Tarefas podem ser movimentadas por instrução explícita, nunca inferir execução de serviço físico. Cadastro de material exige dados informados, não inventar custo/unidade. Nenhuma escrita em produção.
+
+Validação da revisão ecfbcacb: logs do CI geral confirmaram os três testes IA (ai-tools, ai-composition e ai-operations) aprovados; Diagnosis component quotation Chromium aprovado. Os demais workflows foram cancelados com a evolução da branch. O CI completo e a homologação ainda precisam concluir na revisão integrada. Teste novo server/tests/ai-management.test.ts cobre os quatro módulos, idempotência, duplicidade de título, escopos legados, revisões, bloqueios, proteção de documentos históricos e rollback quando o recibo falha.
