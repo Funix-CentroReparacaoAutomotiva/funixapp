@@ -43,10 +43,12 @@ export interface Calculation {
  discount: string; total: string | null; energy: string | null; days: string | null
  negotiation: Negotiation; residual: string; target: string | null
 }
-export type Negotiation = {mode:'none'} | {mode:'discount'|'adjust'; value:string; acknowledgeResidual:boolean}
+export type Negotiation = {mode:'none'} | {mode:'discount'|'discount_percent'|'adjust'; value:string; acknowledgeResidual:boolean}
 // Optional input scope translates a requested whole-budget total into the existing service adjustment.
 export type NegotiationInput = Negotiation | {mode:'adjust'; value:string; acknowledgeResidual:boolean; valueIncludesComponents:true}
 export interface BudgetSnapshot {
+ /** Immutable provenance of a quote emitted after an Experience exists. */
+ complementaryExperienceId?:string
  pdfPresentation?:{version:"technical-stage-v1";errors:string[]}
  installments?:import('./budget-terms.ts').InstallmentSnapshot;executionDeadline?:import('./budget-terms.ts').ExecutionDeadline;document?:{template:string;data:import('./budget-terms.ts').JsreportDocument}
  schema: 1; serviceConfirmations?:Record<string,string>; commercialCuration?:{version:string;digest:string}; issuedAt?: string; requestedTotal?: string; composition: {items:DiagnosisItem[];components:ComponentItem[];catalog:CatalogItem[]}; atendimento: Atendimento; scenarioId: string; scenarioName: string

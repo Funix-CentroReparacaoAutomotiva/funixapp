@@ -1,0 +1,246 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { workshopPhases } from '../../shared/erp.ts'
+import {validDeliveryDate} from '../../shared/delivery-date.ts'
+import {writeDeliveryDate} from '../delivery-date.ts'
+import {requestCommercialReview} from './technical-request.ts'
+import {deliveryPlan,captureDeliveryPlan,capturePlanningClosure,planningHistory} from './delivery-plan.ts'
+import { inputObject, transaction } from '../scenarios.ts'
+import type { ErpRequest } from './contracts.ts'
+import { migrateWorkshopPlanning, workshopPlanning } from './workshop-planning.ts'
+
+import { isWorkshopPhase, listWorkshopPhases, listWorkshopVehicles, phaseIds, workshopDay, workshopError } from './workshop-read.ts'
+export { listWorkshopPhases, listWorkshopVehicles, workshopDay } from './workshop-read.ts'
+
+const editablePhaseIds = phaseIds.filter(id => id !== 'scheduled' && id !== 'departed')
+const editableCommercial = [...new Set(workshopPhases
+  .filter(item => editablePhaseIds.some(id => id === item.id)).map(item => item.commercial))]
+const sqlValues = (items: readonly string[]) => items.map(item => "'" + item + "'").join(',')
+
+export function migrateWorkshop(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE erp_workshop_phase_mapping (
+      phase TEXT PRIMARY KEY CHECK(phase IN (${sqlValues(editablePhaseIds)})),
+      commercial TEXT NOT NULL CHECK(commercial IN (${sqlValues(editableCommercial)}))
+    );
+    CREATE TABLE erp_workshop_events (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      experience_id TEXT NOT NULL REFERENCES production_experiences(id) ON DELETE RESTRICT,
+      happened_at TEXT NOT NULL,
+      action TEXT NOT NULL,
+      note TEXT,
+      operator TEXT NOT NULL,
+      phase TEXT NOT NULL CHECK(phase IN (${sqlValues(phaseIds)})),
+      blocked INTEGER NOT NULL CHECK(blocked IN (0,1)),
+      entered_at TEXT,
+      departed_at TEXT,
+      commercial_closed_at TEXT,
+      request_json TEXT NOT NULL CHECK(json_valid(request_json))
+    );
+    CREATE INDEX erp_workshop_events_experience ON erp_workshop_events(experience_id,sequence DESC);
+    CREATE TRIGGER erp_workshop_event_update BEFORE UPDATE ON erp_workshop_events
+      BEGIN SELECT RAISE(ABORT,'Workshop events are immutable'); END;
+    CREATE TRIGGER erp_workshop_event_delete BEFORE DELETE ON erp_workshop_events
+      BEGIN SELECT RAISE(ABORT,'Workshop events are immutable'); END;
+  `)
+  migrateWorkshopPlanning(db)
+}
+
+function movement({ db, body, now }: ErpRequest) {
+  const data = inputObject(body, ['experienceId','requestId','revision','action','phase','note','operator','deliveryDate','expectedDeliveryDate'])
+  const {experienceId, requestId, revision, action, phase} = data
+  const note = typeof data.note === 'string' ? data.note.trim() : ''
+  const operator = typeof data.operator === 'string' ? data.operator.trim() : ''
+  if (typeof experienceId !== 'string' || !experienceId || typeof requestId !== 'string' ||
+      !/^[a-z0-9-]{8,100}$/i.test(requestId) || typeof revision !== 'number' ||
+      !Number.isSafeInteger(revision) || revision < 0 || note.length > 1000 ||
+      !operator || operator.length > 120) throw workshopError('Informe uma movimentação válida e o responsável.')
+  const {deliveryDate,expectedDeliveryDate}=data
+  const setsDeliveryDate=deliveryDate!==undefined
+  if(setsDeliveryDate&&(action!=='entry'||!validDeliveryDate(deliveryDate)||
+    !(expectedDeliveryDate===null||validDeliveryDate(expectedDeliveryDate))))
+    throw workshopError('Informe uma previsão de entrega válida para a entrada.')
+  if(!setsDeliveryDate&&expectedDeliveryDate!==undefined)
+    throw workshopError('Informe a nova previsão de entrega.')
+  const payload = JSON.stringify([experienceId, revision, action, phase, note, operator,
+    ...(setsDeliveryDate?[deliveryDate,expectedDeliveryDate]:[])])
+  return transaction(db, () => {
+    const previousRequest = db.prepare('SELECT request_json FROM erp_workshop_events WHERE id=?').get(requestId)
+    const current = listWorkshopVehicles(db,now()).find(vehicle => vehicle.experienceId === experienceId)
+    if (!current) throw workshopError('Experiência não encontrada.', 404)
+    if (previousRequest) {
+      if (previousRequest.request_json !== payload) throw workshopError('O identificador já foi usado em outra operação.', 409)
+      return current
+    }
+    if (current.revision !== revision) throw workshopError('O veículo foi atualizado. Confira os dados antes de tentar novamente.', 409)
+    const timestamp = new Date(now()).toISOString()
+    let {phase: nextPhase, blocked, enteredAt, departedAt, commercialClosedAt} = current
+    // Never persist the projected phase as an actual phase on unrelated events.
+    const actual=db.prepare('SELECT phase FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(experienceId)
+    if(current.phaseProjected&&actual)nextPhase=actual.phase as typeof nextPhase
+    if (action==='observe'||action==='awaiting-start'||(action==='phase'&&phase!=='finished'))
+      captureDeliveryPlan(db,experienceId,timestamp,operator,'antes da atualização de fase')
+    switch (action) {
+      case 'entry': {
+        if (nextPhase !== 'scheduled' || enteredAt || !current.plate) throw workshopError('Confira o agendamento e a placa antes de confirmar a entrada.')
+        if(typeof deliveryDate==='string'){
+          if(expectedDeliveryDate!==current.deliveryDate)
+            throw workshopError('A previsão foi alterada. Confira a nova data antes de registrar a entrada.',409)
+          if(deliveryDate!==current.deliveryDate&&deliveryDate<workshopDay(now()))
+            throw workshopError('A nova previsão de entrega não pode ser anterior a hoje.')
+          writeDeliveryDate(db,current.atendimentoId,current.deliveryDate,deliveryDate,
+            'Previsão informada pelo Comercial na entrada do veículo',timestamp,true)
+        }
+        nextPhase = 'entry-inspection'
+        enteredAt = timestamp
+        break
+      }
+      case 'observe':
+      case 'awaiting-start': {
+        if (!current.present || nextPhase==='finished' || (action==='observe' && (!isWorkshopPhase(phase) || ['scheduled','finished','departed'].includes(phase))))
+          throw workshopError('Informe uma etapa de acompanhamento válida para um veículo presente e não finalizado.')
+        nextPhase=action==='awaiting-start'?'entry-inspection':phase as typeof nextPhase
+        break
+      }
+      case 'phase': {
+        if (!current.present || blocked || !isWorkshopPhase(phase) || phase === 'scheduled' || phase === 'departed')
+          throw workshopError('A mudança exige presença confirmada, uma fase válida e a liberação de impedimentos.')
+        const step = phaseIds.indexOf(phase) - phaseIds.indexOf(nextPhase)
+        if (step === 0 || (step !== 1 && note.length < 5))
+          throw workshopError('Selecione outra fase. Para saltar ou voltar etapas, registre a justificativa.')
+        nextPhase = phase
+        break
+      }
+      case 'block':
+      case 'unblock':
+        if (!current.present || blocked === (action === 'block') || note.length < 5)
+          throw workshopError('Registre uma justificativa e confira o estado do impedimento.')
+        blocked = action === 'block'
+        break
+      case 'quality':
+        if (!current.present || note.length < 5) throw workshopError('Registre o problema de qualidade em um veículo presente.')
+        break
+      case 'departure':
+        if (!current.present || nextPhase !== 'finished' || blocked)
+          throw workshopError('A entrega exige veículo presente, serviço concluído pela Oficina e ausência de impedimentos.')
+        nextPhase = 'departed'
+        departedAt = timestamp
+        break
+      case 'commercial-close':
+        if (!departedAt || commercialClosedAt) throw workshopError('Confirme a saída física antes de encerrar comercialmente.')
+        commercialClosedAt = timestamp
+        break
+      default:
+        throw workshopError('Movimentação desconhecida.')
+    }
+    db.prepare(`INSERT INTO erp_workshop_events
+      (id,experience_id,happened_at,action,note,operator,phase,blocked,entered_at,departed_at,commercial_closed_at,request_json)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(requestId, experienceId, timestamp, String(action), note || null, operator,
+      nextPhase, Number(blocked), enteredAt, departedAt, commercialClosedAt, payload)
+    if (action === 'entry' || action === 'departure')
+      db.prepare('UPDATE production_experiences SET in_operation=?,updated_at=? WHERE id=?')
+        .run(Number(action === 'entry'),timestamp,experienceId)
+    if (['entry','observe','awaiting-start','phase'].includes(String(action)))
+      captureDeliveryPlan(db,experienceId,timestamp,operator,String(action))
+    if(action==='commercial-close')capturePlanningClosure(db,experienceId,timestamp,operator)
+    return listWorkshopVehicles(db,now()).find(vehicle => vehicle.experienceId === experienceId)
+  })
+}
+
+function phaseSettings(db: DatabaseSync) {
+  const phases = listWorkshopPhases(db)
+  return {phases,revision:JSON.stringify(phases.map(item => item.commercial)),options:editableCommercial}
+}
+
+function savePhaseSettings({db,body}: ErpRequest) {
+  const data = inputObject(body,['revision','correspondences'])
+  const editable = new Map<string,string>()
+  if (!Array.isArray(data.correspondences) || data.correspondences.length !== editablePhaseIds.length)
+    throw workshopError('Envie todas as correspondências de fases editáveis.')
+  for (const entry of data.correspondences) {
+    const {phase,commercial} = inputObject(entry,['phase','commercial'])
+    if (!isWorkshopPhase(phase) || !editablePhaseIds.some(id => id === phase) || editable.has(phase) ||
+        !editableCommercial.some(label => label === commercial))
+      throw workshopError('A correspondência de fase não é válida.')
+    editable.set(phase,String(commercial))
+  }
+  return transaction(db, () => {
+    if (phaseSettings(db).revision !== data.revision)
+      throw workshopError('A correspondência foi alterada. Atualize a consulta antes de salvar.',409)
+    db.exec('DELETE FROM erp_workshop_phase_mapping')
+    const insert = db.prepare('INSERT INTO erp_workshop_phase_mapping(phase,commercial) VALUES (?,?)')
+    for (const phase of workshopPhases) {
+      const commercial = editable.get(phase.id)
+      if (commercial && commercial !== phase.commercial) insert.run(phase.id,commercial)
+    }
+    return phaseSettings(db)
+  })
+}
+
+function workshopHistory(db: DatabaseSync,id: string) {
+  return db.prepare(`SELECT id, happened_at AS happenedAt, action, note, operator, phase FROM erp_workshop_events
+    WHERE experience_id=? AND action NOT IN ('plan-snapshot','planning-close') ORDER BY sequence DESC`).all(id)
+}
+
+export function handleWorkshop(request: ErpRequest): unknown {
+  const {db, method, path, query, now} = request
+  if (path === '/phase-mapping') return method === 'GET' ? phaseSettings(db) : savePhaseSettings(request)
+  if (method === 'GET' && path === '/yard') {
+    const today = workshopDay(now())
+    const all = listWorkshopVehicles(db,now())
+    const vehicles = all.filter(vehicle => !vehicle.departedAt || workshopDay(Date.parse(vehicle.departedAt)) === today)
+    const unlinked = db.prepare(`SELECT DISTINCT w.atendimento_id AS atendimentoId FROM work_orders w
+      WHERE w.experience_id IS NULL AND NOT EXISTS (SELECT 1 FROM production_experiences e WHERE e.atendimento_id=w.atendimento_id)
+      ORDER BY w.atendimento_id`).all()
+    return { today, phases:listWorkshopPhases(db), vehicles, unlinked }
+  }
+  if (method === 'GET' && path === '/vehicle') {
+    const id = query.get('experienceId')
+    const vehicle = id && listWorkshopVehicles(db,now()).find(item => item.experienceId === id)
+    if (!vehicle) throw workshopError('Experiência não encontrada.', 404)
+    const record=db.prepare(`SELECT a.brand,a.model,a.fabrication_year AS fabricationYear,a.model_year AS modelYear,
+      n.number,s.owner FROM atendimentos a LEFT JOIN atendimento_numbers n ON n.atendimento_id=a.id
+      LEFT JOIN erp_sales_context s ON s.atendimento_id=a.id WHERE a.id=?`).get(vehicle.atendimentoId)!
+    const supervisor=db.prepare(`SELECT operator_id FROM production_budget_transitions WHERE atendimento_id=? AND origin='technical'
+      AND operator_id IS NOT NULL ORDER BY id DESC LIMIT 1`).get(vehicle.atendimentoId)
+    const identity={supervisor:String(supervisor?.operator_id??''),number:record.number==null?null:'AT'+String(record.number).padStart(6,'0'),
+      brand:String(record.brand??''),model:String(record.model??''),fabricationYear:record.fabricationYear as string|null,
+      modelYear:record.modelYear as string|null,commercialOwner:String(record.owner??'')}
+    const plan=deliveryPlan(db,id!,vehicle.enteredAt,vehicle.deliveryDate,workshopDay(now()))
+    const calendarStart=vehicle.enteredAt?workshopDay(Date.parse(vehicle.enteredAt)):vehicle.scheduledEntry.slice(0,10)
+    const holidays=vehicle.deliveryDate?db.prepare('SELECT day,name FROM erp_workshop_holiday WHERE day>=? AND day<=? ORDER BY day').all(calendarStart,vehicle.deliveryDate):[]
+    return { vehicle, identity, phases:listWorkshopPhases(db), events: workshopHistory(db,id!), plan, holidays, planning:planningHistory(db,id!) }
+  }
+  if (method === 'GET' && path === '/history') {
+    const id = query.get('experienceId')
+    if (!id || !db.prepare('SELECT 1 FROM production_experiences WHERE id=?').get(id))
+      throw workshopError('Experiência não encontrada.', 404)
+    return { events: workshopHistory(db,id) }
+  }
+  if(method==='POST'&&path==='/request-commercial'){
+    const {experienceId,operator,description,requestId}=inputObject(request.body,['experienceId','operator','description','requestId'])
+    if(typeof requestId!=='string'||!/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(requestId)||typeof experienceId!=='string'||typeof operator!=='string'||!operator.trim()||operator.trim().length>120||
+      typeof description!=='string'||description.trim().length<5||description.trim().length>3000)
+      throw workshopError('Informe o supervisor e os serviços ou componentes adicionais necessários.')
+    return transaction(db,()=>{
+      const vehicle=listWorkshopVehicles(db,now()).find(item=>item.experienceId===experienceId)
+      if(!vehicle||!vehicle.present)throw workshopError('A solicitação exige um veículo presente na Oficina.')
+      return requestCommercialReview(db,vehicle.atendimentoId,description.trim(),new Date(now()).toISOString(),operator.trim(),undefined,requestId)
+    })
+  }
+  if(method==='POST'&&path==='/delivery-date'){
+    const {experienceId,deliveryDate,expectedDate}=inputObject(request.body,['experienceId','deliveryDate','expectedDate'])
+    if(typeof experienceId!=='string'||!validDeliveryDate(deliveryDate))throw workshopError('Informe a data prevista de entrega.')
+    return transaction(db,()=>{
+      const vehicle=listWorkshopVehicles(db,now()).find(item=>item.experienceId===experienceId)
+      if(!vehicle)throw workshopError('Experiência não encontrada.',404)
+      if(!vehicle.present||vehicle.departedAt)throw workshopError('A previsão operacional é definida após a entrada do veículo.')
+      if(expectedDate!==vehicle.deliveryDate)throw workshopError('A previsão foi alterada. Confira a nova data.',409)
+      if(deliveryDate<workshopDay(now()))throw workshopError('A nova previsão de entrega não pode ser anterior a hoje.')
+      writeDeliveryDate(db,vehicle.atendimentoId,vehicle.deliveryDate,deliveryDate,'Previsão de entrega atualizada na Experiência',new Date(now()).toISOString(),true)
+      return {deliveryDate}
+    })
+  }
+  if (method === 'POST' && path === '/movement') return movement(request)
+  return workshopPlanning(request)
+}

@@ -1,0 +1,513 @@
+import AcquisitionComponents from './AcquisitionComponents'
+import { useTaskRecord } from './task-record'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ComponentProps, FormEvent, ReactNode } from 'react'
+import { AtendimentoForm } from '../AtendimentoForm'
+import type { FunnelCard, SalesContext, SalesMetric, SalesStage, TrackingCard } from '../../shared/sales'
+import type { Atendimento } from '../../shared/contracts'
+import { workshopPhases } from '../../shared/erp'
+import { api, type RequestFailure } from '../api'
+import { currency, todayInSaoPaulo } from '../finance-format'
+import { workshopApi } from './workshop-client'
+import { money as formatMoney } from '../money'
+import { WorkspaceIcon } from './Navigation'
+import { useAutoRefresh } from './useAutoRefresh'
+import { contactUrgency, hoursSinceContact } from '../funnel-urgency'
+import './sales.css'
+
+const endpoint='/api/erp/sales'
+const date=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'})
+const dateLabel=(value:string|null|undefined)=>value?date.format(new Date(value)):'—'
+const calendarDay=(value:string|null|undefined)=>value?.split('-').reverse().join('/')??'—'
+const money=(value:string|null|undefined)=>value==null?'—':formatMoney(value)
+const recordLink=(id:string,suffix='')=>'/atendimentos/'+encodeURIComponent(id)+suffix
+const formData=(event:FormEvent<HTMLFormElement>)=>new FormData(event.currentTarget)
+const field=(form:FormData,name:string)=>String(form.get(name)??'')
+const writeJson=<T,>(path:string,body:unknown,method:'POST'|'PATCH')=>api<T>(path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+const message=(error:unknown)=>error instanceof Error?error.message:'O FUNIX não concluiu a operação.'
+
+function useRead<T>(path:string|null,refresh=0) {
+  const [response,setResponse]=useState<{path:string;refresh:number;data:T|null;error:string}|null>(null)
+  useEffect(()=>{
+    if(!path)return
+    const controller=new AbortController()
+    void api<T>(path,{signal:controller.signal}).then(data=>{
+      if(!controller.signal.aborted)setResponse({path,refresh,data,error:''})
+    }).catch(error=>{
+      if(!controller.signal.aborted)setResponse(previous=>({path,refresh,data:previous?.path===path?previous.data:null,error:message(error)}))
+    })
+    return ()=>controller.abort()
+  },[path,refresh])
+  const current=response?.path===path?response:null
+  return {data:current?.data??null,error:current?.refresh===refresh?current.error:'',loading:path!==null&&current?.refresh!==refresh}
+}
+function useWrite(onSave:()=>void) {
+  const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[failure,setFailure]=useState('')
+  const save=async(path:string,body:unknown,method:'POST'|'PATCH'='POST')=>{
+    setBusy(true);setStatus('');setFailure('')
+    try {await writeJson(path,body,method);setStatus('Alteração salva.');onSave()}
+    catch(error){setFailure(message(error))}
+    finally{setBusy(false)}
+  }
+  return {busy,save,status,failure}
+}
+function ReadStatus({read}:{read:{error:string;loading:boolean}}) {
+  return <>{read.error&&<p role="alert">{read.error}</p>}{read.loading&&<p role="status">Carregando…</p>}</>
+}
+function WriteStatus({write}:{write:{failure:string;status:string}}) {
+  return <>{write.failure&&<p role="alert">{write.failure}</p>}{write.status&&<p role="status">{write.status}</p>}</>
+}
+function humanName(record:Atendimento) {
+  return record.name||record.references?.person[0]?.text||'Cliente não identificado'
+}
+function recordVehicle(record:Atendimento) {
+  return [record.vehicle||[record.brand,record.model].filter(Boolean).join(' '),record.plate].filter(Boolean).join(' · ')||'Veículo a identificar'
+}
+type RecordEditCallbacks={onDirty:(value:boolean)=>void;onBusy:(value:boolean)=>void}
+type CommentEntry={id:string;source:string;kind:'comment'|'note'|'event';body:string;occurredAt:string;author:string|null;attachments:{name:string;type:string;data:string}[]}
+const commentSource:Record<string,string>={commercial:'Vendas',atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Oficina'}
+export function Comments({id,refresh,onSave,experienceId}:{id:string;refresh:number;onSave:()=>void;experienceId?:string}) {
+  const [requestId,setRequestId]=useState(()=>crypto.randomUUID())
+  const [author,setAuthor]=useState('')
+  const update=useAutoRefresh()
+  const read=useRead<{items:CommentEntry[];legacyNotes:{source:string;relatedId:string;body:string}[]}>('/api/erp/experiences/diario?atendimentoId='+encodeURIComponent(id),refresh+update)
+  const write=useWrite(()=>{setRequestId(crypto.randomUUID());onSave()})
+  const entries=read.data?.items.filter(entry=>entry.kind!=='event')??[]
+  return <section className={'sales-comments'+(experienceId?' experience-section experience-comments':'')}>
+    <h2>Anotações</h2>
+    <form className="erp-sales-form" key={requestId} onSubmit={event=>{
+      event.preventDefault();const form=formData(event)
+      if(experienceId)void write.save('/api/erp/experiences/diario',{atendimentoId:id,source:'experiencia',relatedId:experienceId,kind:'comment',requestId,body:field(form,'comment'),author:field(form,'author')})
+      else void write.save(endpoint+'/records/'+id+'/comment',{requestId,comment:field(form,'comment')})
+    }}>
+      {experienceId&&<label className="experience-comment-author">Seu nome<input name="author" value={author} onChange={event=>setAuthor(event.target.value)} required maxLength={100} autoComplete="name"/></label>}
+      <label className="sales-comment-field"><span className="sr-only">Anotação</span><textarea name="comment" placeholder="Adicionar anotação…" required maxLength={experienceId?2000:8000} rows={2}/></label>
+      <button disabled={write.busy}>Registrar anotação</button><WriteStatus write={write}/>
+    </form>
+    <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>
+    {entries.length||read.data?.legacyNotes.length?<ol className="erp-sales-events">{entries.map(entry=><li key={entry.id}>
+      <time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time><small> · {commentSource[entry.source]??entry.source}{entry.author&&entry.author!=='funix_operator'?' · '+entry.author:''}</small><p>{entry.body}</p>
+      {entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}
+    </li>)}{read.data?.legacyNotes.map((note,index)=><li key={note.relatedId+":"+index}><small>{note.source==='atendimento'?'Anotação anterior':commentSource[note.source]??note.source}</small><p>{note.body}</p></li>)}</ol>:!read.loading&&<p className="sales-comments-empty">Nenhuma anotação registrada.</p>}
+  </section>
+}
+const stageTones:Record<string,string>={'novo-lead':'neutral','aguardando-dados':'waiting','em-negociacao':'negotiation','morno':'orange','frio':'cold','rejeitados':'neutral'}
+const stageIcons:Record<string,ComponentProps<typeof WorkspaceIcon>['name']>={'':'board','novo-lead':'novo-contato','aguardando-dados':'documento-pendente','em-negociacao':'negociacao-fogo','morno':'morno','frio':'frio'}
+const urgencyLabels={
+  closed:'Sem ação programada',unknown:'Último contato sem horário registrado',current:'Contato nas últimas 24 horas',
+  attention:'Mais de 24 horas desde o último contato',late:'Mais de 72 horas desde o último contato',
+  cold:'Mais de 120 horas desde o último contato',overdue:'Prazo de retorno vencido',
+}
+function chipUrgency(card:FunnelCard) {
+  if(!card.nextContactAt)return 'closed'
+  const urgency=contactUrgency(hoursSinceContact(card.record.lastContactAt))
+  return card.overdue&&(urgency==='unknown'||urgency==='current')?'overdue':urgency
+}
+const cardStage=(card:FunnelCard)=>card.lane==='triage'?'novo-lead':card.lane
+function FunnelPreview({card,onClick}:{card:FunnelCard;onClick:()=>void}) {
+  const {record,context}=card,amount=record.commercialValue
+  const value=amount?(amount.min===amount.max?money(amount.min):money(amount.min)+' a '+money(amount.max)):null
+  return <button type="button" className={'erp-sales-card'+(card.overdue?' erp-sales-overdue':'')} onClick={onClick}>
+    <div className="erp-sales-card-top"><strong>{humanName(record)}</strong>{value&&<b>{value}</b>}</div>
+    <span>{recordVehicle(record)}</span>
+    {card.complementary&&<span className="erp-sales-classification-badge">Complementar</span>}
+    {card.lane==='triage'&&<span className="erp-sales-classification-badge">A classificar</span>}
+    <span>Última atividade · {dateLabel(card.lastActivityAt)}</span>
+    <span className={card.overdue?'erp-sales-alert':''}>{card.overdue?'Retorno vencido':'Próximo contato'} · {dateLabel(card.nextContactAt)}</span>
+    {(context.channel||context.origin)&&<span>{[context.channel,context.origin].filter(Boolean).join(' · ')}</span>}
+  </button>
+}
+
+const extraLanes=[{id:'triage',label:'A classificar'},{id:'non-commercial',label:'Não comercial'}]
+function filteredSearch(filters:string,term:string) {
+  const query=new URLSearchParams(filters)
+  if(term)query.set('q',term)
+  return query
+}
+
+function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id:string)=>void;openComplement:(experienceId:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void}) {
+  const [showFilters,setShowFilters]=useState(false)
+  const query=new URLSearchParams(search)
+  const stage=query.get('stage')??''
+  const apiQuery=new URLSearchParams([...query].filter(([key,value])=>['q','owner','channel','origin'].includes(key)&&value))
+  apiQuery.sort()
+  const read=useRead<{cards:FunnelCard[];stages:SalesStage[];owners:string[];channels:string[];origins:string[]}>(endpoint+'/funnel?'+apiQuery)
+  const stages=read.data?.stages??[]
+  const extra=extraLanes.find(lane=>lane.id===stage)
+  const filtered=Boolean(apiQuery.size||stage)
+  const lanes=(extra?[extra]:stages.filter(lane=>!stage||lane.id===stage)).map(lane=>({
+    ...lane,cards:(read.data?.cards??[]).filter(card=>extra?card.lane===extra.id:cardStage(card)===lane.id),
+  })).filter(lane=>!filtered||lane.cards.length)
+  const quickStages=[{id:'',label:'Todas'},...stages.filter(lane=>lane.id!=='rejeitados')]
+  const filterFields=[
+    {key:'owner',label:'Vendedor',options:read.data?.owners},
+    {key:'channel',label:'Canal',options:read.data?.channels},
+    {key:'origin',label:'Origem',options:read.data?.origins},
+  ]
+  const otherStages=[...stages.filter(lane=>lane.id==='rejeitados'),...extraLanes]
+  const otherStage=otherStages.find(lane=>lane.id===stage)
+  const appliedFilters=filterFields.filter(({key})=>query.get(key)).length
+  return <>
+    <h1 className="sr-only">Funil de vendas</h1>
+    <div className="erp-funnel-controls">
+      <div className="erp-funnel-stages" role="group" aria-label="Filtrar por etapa">{quickStages.map(lane=>
+        <button type="button" key={lane.id} className={'erp-phase-'+(stageTones[lane.id]??'neutral')}
+          title={lane.label} aria-label={lane.label} aria-pressed={stage===lane.id} onClick={()=>updateFilters({stage:lane.id})}>
+          <WorkspaceIcon name={stageIcons[lane.id]??'board'}/>
+        </button>
+      )}</div>
+      <div className="erp-funnel-filter-row">
+        <button type="button" className="erp-funnel-more" aria-expanded={showFilters} aria-controls={showFilters?'funnel-filters':undefined}
+          onClick={()=>setShowFilters(!showFilters)}>
+          <WorkspaceIcon name="filter"/> {appliedFilters?`Filtros (${appliedFilters})`:'Filtros'}
+        </button>
+        {otherStage&&<span>{otherStage.label}</span>}
+      </div>
+    </div>
+    {showFilters&&<form id="funnel-filters" className="erp-sales-fields erp-sales-filters" onSubmit={event=>{
+      event.preventDefault()
+      const values=Object.fromEntries([...formData(event)].map(([key,value])=>[key,String(value)]))
+      if(!values.stage)delete values.stage
+      updateFilters(values)
+      setShowFilters(false)
+    }}>
+      {filterFields.map(({key,label,options})=>{
+        const selected=query.get(key)??''
+        const choices=[...new Set([...(options??[]),selected].filter(Boolean))]
+        return <label key={key}>{label}<select aria-label={label} name={key} key={selected} defaultValue={selected}><option value="">Todos</option>
+          {choices.map(option=><option key={option}>{option}</option>)}</select></label>
+      })}
+      <label>Outras etapas<select aria-label="Outras etapas" name="stage" key={stage} defaultValue={otherStage?.id??''}>
+        <option value="">Manter etapa atual</option>
+        {otherStages.map(lane=><option key={lane.id} value={lane.id}>{lane.label}</option>)}</select></label>
+      <button type="submit">Aplicar filtros</button>
+      <button type="button" onClick={()=>{updateFilters({owner:'',channel:'',origin:''});setShowFilters(false)}}>Limpar filtros</button>
+    </form>}
+    <ReadStatus read={read}/>
+    {read.data&&<>{lanes.length>0&&<ol className="erp-funnel-board" role="list" aria-label="Fluxo comercial">{lanes.map((lane,index)=>
+      <li key={lane.id} className={'erp-funnel-step erp-phase-'+(stageTones[lane.id]??'neutral')}>
+        <section className="erp-sales-lane" aria-label={lane.label}>
+          <h2>{lane.label} <small>{lane.cards.length}</small></h2>
+          {lanes.length===1?lane.cards.map(card=><FunnelPreview key={card.record.id} card={card} onClick={()=>card.complementary?openComplement(card.complementary.experienceId):openRecord(card.record.id)}/>)
+            :<div className="erp-funnel-cards">{lane.cards.map(card=>{
+              const {record}=card
+              const urgency=chipUrgency(card)
+              const label=record.plate||record.displayNumber||record.id
+              const model=[record.brand,record.model].filter(Boolean).join(' ')||record.vehicle
+              return <button type="button" key={record.id} className={'erp-funnel-chip urgency-'+urgency} aria-label={label+' · '+humanName(record)}
+                aria-description={urgencyLabels[urgency]} title={urgencyLabels[urgency]} onClick={()=>card.complementary?openComplement(card.complementary.experienceId):openRecord(record.id)}>
+                <strong>{label}</strong>{model&&<span>{model}</span>}{card.complementary&&<span>Complementar</span>}
+              </button>
+            })}</div>}
+        </section>
+        {index<lanes.length-1&&<span className="erp-funnel-arrow" aria-hidden="true">↓</span>}
+      </li>
+    )}</ol>}{!lanes.some(lane=>lane.cards.length)&&<p>Nenhum atendimento corresponde aos filtros.</p>}</>}
+  </>
+}
+
+export function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}) {
+  useTaskRecord(card.vehicle.atendimentoId)
+  const write=useWrite(onSave)
+  const [closureRequestId]=useState(()=>crypto.randomUUID())
+  const {vehicle,receivables}=card
+  const id=vehicle.atendimentoId
+  return <section className="erp-sales-detail">
+    <h2>{vehicle.model} · {vehicle.plate||'Placa a conferir'}</h2>
+    {vehicle.phaseProjected&&<p>Fase operacional prevista pelo cronograma.</p>}
+    {vehicle.requiresClassification&&<p className="erp-sales-alert">Classificação a conferir</p>}
+    {vehicle.blocked&&<p className="erp-sales-alert">Impedimento registrado</p>}
+    <dl className="erp-sales-info">
+      <div><dt>Cliente</dt><dd>{vehicle.customer||'—'}</dd></div>
+      <div><dt>Pagador</dt><dd>{vehicle.payer||'—'}</dd></div>
+      <div><dt>Previsão de entrega</dt><dd>{calendarDay(vehicle.deliveryDate)}</dd></div>
+      <div><dt>Último envio confirmado</dt><dd>{dateLabel(card.lastContactAt)}</dd></div>
+      <div><dt>Valor aprovado</dt><dd>{money(card.approvedValue)}</dd></div>
+      <div><dt>Quitado</dt><dd>{receivables?currency(receivables.settledCents):'Sem título registrado'}</dd></div>
+      <div><dt>Pendente</dt><dd>{receivables?currency(receivables.outstandingCents):'Sem título registrado'}</dd></div>
+    </dl>
+    <div className="erp-sales-actions"><a href={'/financeiro/contas-a-receber?experiencia='+encodeURIComponent(vehicle.experienceId)}>Contas a receber</a></div>
+    <h3>Orçamentos e autorizações</h3>
+    <ul>{card.budgets.map(b=><li key={b.id}><a href={recordLink(id,'?comercial=1&aba=diagnosticos&tela=orcamentos&versao='+encodeURIComponent(b.id))}>{b.documentNumber??b.label} · {money(b.total)}</a>{b.state?' · '+budgetLabels[b.state]:''}{b.history.at(-1)?.origin==='technical'&&b.history.at(-1)?.reason?' · '+b.history.at(-1)?.reason:''}{b.workOrderNumber?' · '+b.workOrderNumber+(b.workOrderStatus==='superseded'?' (histórica)':b.workOrderStatus==='review-required'?' (requer consolidação)':b.workOrderStatus==='current'?' (vigente)':''):''}</li>)}</ul>
+    {vehicle.departedAt&&!vehicle.commercialClosedAt&&<form className="erp-sales-form" onSubmit={event=>{
+      event.preventDefault()
+      void write.save('/api/erp/workshop/movement',{experienceId:vehicle.experienceId,requestId:closureRequestId,revision:vehicle.revision,action:'commercial-close',operator:field(formData(event),'operator')})
+    }}>
+      <h3>Fechamento comercial</h3><p>Entrega confirmada em {dateLabel(vehicle.departedAt)}.</p>
+      <label>Responsável pelo fechamento<input name="operator" required maxLength={120}/></label>
+      <button disabled={write.busy}>Registrar fechamento</button><WriteStatus write={write}/>
+    </form>}
+  </section>
+}
+type HandoffAction='entry'|'departure'|'forecast'
+
+export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}:{card:TrackingCard;refreshing:boolean;onSave:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
+  const {vehicle,context}=card
+  const [draft,setDraft]=useState<{action:HandoffAction;revision:number;expectedDate:string|null}|null>(null)
+  const [busy,setBusy]=useState(false),[failure,setFailure]=useState('')
+  const request=useRef({id:crypto.randomUUID(),locked:false})
+  const scheduled=vehicle.phase==='scheduled'&&!vehicle.enteredAt
+  const ready=vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected&&!vehicle.blocked
+  const missingDate=vehicle.present&&!vehicle.deliveryDate
+  const action=draft?.action
+  const today=draft?todayInSaoPaulo():''
+
+  function open(action:HandoffAction){
+    setDraft({action,revision:vehicle.revision,expectedDate:vehicle.deliveryDate})
+    setFailure('')
+    request.current.id=crypto.randomUUID()
+  }
+  async function submit(event:FormEvent<HTMLFormElement>){
+    event.preventDefault()
+    if(!draft||request.current.locked)return
+    const form=formData(event)
+    const deliveryDate=field(form,'deliveryDate')
+    request.current.locked=true;setBusy(true);onBusy(true);setFailure('')
+    try{
+      if(draft.action==='forecast'){
+        await workshopApi('/delivery-date',{experienceId:vehicle.experienceId,deliveryDate,expectedDate:draft.expectedDate})
+      }else{
+        await workshopApi('/movement',{
+          experienceId:vehicle.experienceId,revision:draft.revision,requestId:request.current.id,
+          action:draft.action,operator:field(form,'operator'),
+          ...(draft.action==='entry'&&deliveryDate?{deliveryDate,expectedDeliveryDate:draft.expectedDate}:{})
+        })
+      }
+      setDraft(null);onSave()
+    }catch(cause){
+      setFailure(message(cause))
+      const error=cause as RequestFailure
+      if(error.status===401)onAuthRequired()
+      if(error.status===409)onSave()
+    }finally{
+      request.current.locked=false;setBusy(false);onBusy(false)
+    }
+  }
+
+  return <section className="erp-sales-detail sales-handoff" aria-label="Recepção e entrega">
+    <h2>Recepção e entrega</h2>
+    {vehicle.enteredAt?<p>Entrada registrada em {dateLabel(vehicle.enteredAt)}.</p>:<p>Aguardando entrada do veículo</p>}
+    {ready&&<p>Pronto para entrega</p>}
+    {vehicle.departedAt&&<p>Entregue ao cliente em {dateLabel(vehicle.departedAt)}.</p>}
+    {vehicle.deliveryDate&&<p>Entrega prevista para {calendarDay(vehicle.deliveryDate)}.</p>}
+    {scheduled&&!vehicle.plate&&<p className="erp-sales-alert">Informe a placa do veículo em Dados para registrar a entrada.</p>}
+    {missingDate&&<p className="erp-sales-alert">Previsão de entrega pendente. Informe a data quando estiver combinada com o cliente.</p>}
+    {!draft&&<div className="erp-sales-actions">
+      {scheduled&&vehicle.plate&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('entry')}>Registrar entrada</button>}
+      {ready&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('departure')}>Registrar entrega</button>}
+      {missingDate&&<button type="button" disabled={refreshing} onClick={()=>open('forecast')}>Informar previsão de entrega</button>}
+    </div>}
+    {draft&&<form className="erp-sales-form" aria-label={action==='entry'?'Entrada do veículo':action==='departure'?'Entrega ao cliente':'Previsão de entrega'}
+      onSubmit={submit} onChange={()=>{request.current.id=crypto.randomUUID()}}>
+      {action!=='forecast'&&<label>Responsável do Comercial<input name="operator" required maxLength={120} defaultValue={context.owner} disabled={busy}/></label>}
+      {action!=='departure'&&<label>Data prevista de entrega{action==='entry'?' (opcional)':''}
+        <input type="date" name="deliveryDate" defaultValue={draft.expectedDate??''}
+          min={draft.expectedDate&&draft.expectedDate<today?draft.expectedDate:today} required={action==='forecast'} disabled={busy}/>
+      </label>}
+      {action==='entry'&&<small>Se a data ainda estiver em aberto, você pode registrar a entrada e informar a previsão depois.</small>}
+      {action==='departure'&&<small>Confirme quando o veículo for entregue ao cliente.</small>}
+      <div className="erp-sales-actions">
+        <button type="submit" className="primary-btn" disabled={busy}>{busy?'Salvando…':action==='entry'?'Confirmar entrada':action==='departure'?'Confirmar entrega':'Salvar previsão'}</button>
+        <button type="button" disabled={busy} onClick={()=>{setDraft(null);setFailure('')}}>Cancelar</button>
+      </div>
+    </form>}
+    {failure&&<p role="alert">{failure}</p>}
+  </section>
+}
+const budgetLabels={negotiating:'Negociando',consented:'Consentido',authorized:'Autorizado',rejected:'Rejeitado',executed:'OS emitida',cancelled:'Cancelado'}
+const compactTrackingLabels:Record<string,string>={Agendado:'Agend.',Inspeção:'Insp.',Produção:'Prod.',Acabamento:'Acab.',Finalizado:'Final.',Fechamento:'Fech.'}
+function Tracking({openExperience,term}:{openExperience:(id:string)=>void;term:string}) {
+  const [selected,setSelected]=useState(''),[summaryOpen,setSummaryOpen]=useState(true)
+  const update=useAutoRefresh()
+  const read=useRead<{cards:TrackingCard[];summary:{approvedValue:string|null;outstanding:string|null;overdue:number}}>(endpoint+'/tracking?'+filteredSearch('',term),update)
+  const cards=read.data?.cards??[]
+  const phases=[...new Map(workshopPhases.map(phase=>[phase.commercial,phase.tone])).entries()]
+  const preview=(card:TrackingCard)=><button className="erp-sales-card erp-sales-tracking-card" type="button" key={card.vehicle.experienceId} onClick={()=>openExperience(card.vehicle.experienceId)}>
+    <strong>{card.vehicle.model||'Modelo a conferir'}</strong><span className="erp-sales-plate">{card.vehicle.plate||'Placa a conferir'}</span>
+    {card.vehicle.customer&&<span className="erp-sales-customer">{card.vehicle.customer}</span>}
+    {card.vehicle.deliveryDate&&<span className="erp-sales-delivery"><WorkspaceIcon name="calendar"/> Entrega {calendarDay(card.vehicle.deliveryDate)}</span>}
+    {card.vehicle.phaseProjected&&<span>Fase prevista</span>}
+    {card.vehicle.requiresClassification&&<span className="erp-sales-alert">Classificação a conferir</span>}{card.vehicle.blocked&&<span className="erp-sales-alert">Impedimento</span>}
+  </button>
+  return <>
+    <h1 className="sr-only">Acompanhamento de veículos</h1>
+    <ReadStatus read={read}/>
+    {read.data&&<>
+      <details className="erp-tracking-indicators" open={summaryOpen} onToggle={event=>setSummaryOpen(event.currentTarget.open)}>
+        <summary><span>Indicadores</span>{!summaryOpen&&<small>{cards.length} {cards.length===1?'veículo':'veículos'}</small>}<span className="erp-tracking-chevron" aria-hidden="true"/></summary>
+        <dl className="erp-sales-info erp-sales-tracking-summary">
+          <div><dt>Veículos</dt><dd>{cards.length}</dd></div>
+          <div><dt>Aprovado</dt><dd>{money(read.data.summary?.approvedValue)}</dd></div>
+          <div className={read.data.summary?.overdue?'tracking-overdue':undefined}><dt>Retornos vencidos</dt><dd className={read.data.summary?.overdue?"erp-sales-alert":undefined}>{read.data.summary?.overdue??0}</dd></div>
+          <div><dt>A receber</dt><dd>{money(read.data.summary?.outstanding)}</dd></div>
+        </dl>
+      </details>
+      <div className="erp-tracking-flow" data-filtered={!!selected} aria-label="Fluxo de acompanhamento">{phases.map(([phase,tone])=>{
+        const lane=cards.filter(card=>card.commercialPhase===phase)
+        return <section key={phase} className={'erp-sales-lane erp-phase-'+tone}>
+          <button type="button" className="erp-tracking-phase" aria-label={phase+' · '+lane.length+' '+(lane.length===1?'veículo':'veículos')} title={phase} aria-pressed={selected===phase} onClick={()=>setSelected(selected===phase?'':phase)}><span className="erp-tracking-phase-name"><span className="tracking-full-label">{phase}</span><span className="tracking-compact-label" aria-hidden="true">{compactTrackingLabels[phase]??phase}</span></span><strong>{lane.length}</strong></button>
+          {!selected&&<div className="erp-tracking-desktop-cards">{lane.map(preview)}</div>}
+        </section>
+      })}
+      <section className="erp-sales-lane erp-tracking-all"><button type="button" className="erp-tracking-phase" title="Todos" aria-label={'Todos · '+cards.length+' '+(cards.length===1?'veículo':'veículos')} aria-pressed={!selected} onClick={()=>setSelected('')}><span className="erp-tracking-phase-name">Todos</span><strong>{cards.length}</strong></button></section>
+      </div>
+      <div className={'erp-tracking-mobile-cards'+(selected?' erp-tracking-filtered-cards':'')}><div className="erp-sales-mobile-list-header"><h2>{selected||'Todos os veículos'}</h2></div>
+        {cards.filter(card=>!selected||card.commercialPhase===selected).map(preview)}
+        {!cards.filter(card=>!selected||card.commercialPhase===selected).length&&<p>Nenhum veículo nesta etapa.</p>}
+      </div>
+    </>}
+  </>
+}
+function LinkedAtendimento({experienceId,onOpen}:{experienceId:string;onOpen:(id:string)=>void}) {
+  const [requestId]=useState(()=>crypto.randomUUID()),[origin,setOrigin]=useState(''),[busy,setBusy]=useState(false),[failure,setFailure]=useState('')
+  return <details className="erp-sales-detail"><summary>Novo atendimento vinculado</summary>
+    <form className="erp-sales-form" onSubmit={async event=>{
+      event.preventDefault();const form=formData(event);setBusy(true);setFailure('')
+      try{const result=await writeJson<{record:{atendimentoId:string}}>('/api/erp/experiences/sequencia',{experienceId,requestId,origin,channel:field(form,'channel'),reason:field(form,'reason')|| (origin==='rework'?'Retorno para retrabalho.':'Retorno para novo serviço.')},'POST');onOpen(result.record.atendimentoId)}
+      catch(error){setFailure(message(error))}finally{setBusy(false)}
+    }}>
+      <label>Origem<select value={origin} onChange={e=>setOrigin(e.target.value)} required><option value="">Selecione</option><option value="recurrence">Recorrência · novo serviço</option><option value="rework">Retrabalho · correção anterior</option></select></label>
+      <label>Canal de aquisição<select name="channel" defaultValue="Balcão">{['Balcão','WhatsApp','Seguradora'].map(c=><option key={c}>{c}</option>)}</select></label>
+      <label>Observações<textarea name="reason" maxLength={8000}/></label>
+      {origin==='rework'&&<p>Revise o escopo de garantia ao elaborar o orçamento; use serviços sem cobrança para correção coberta.</p>}
+      <button disabled={busy||!origin}>Criar atendimento vinculado</button>{failure&&<p role="alert">{failure}</p>}
+    </form></details>
+}
+function LinkExistingAtendimento({record,onSave}:{record:Atendimento;onSave:()=>void}) {
+  const read=useRead<{items:{id:string;customer:string;vehicle:string;createdAt:string}[]}>('/api/erp/experiences/sequencia/candidatos?atendimentoId='+encodeURIComponent(record.id),record.revision)
+  const write=useWrite(onSave)
+  if(!read.data?.items.length)return null
+  return <details className="erp-sales-detail"><summary>Vincular a uma experiência anterior</summary>
+    <ReadStatus read={read}/>{read.data?.items.length?<form className="erp-sales-form" onSubmit={event=>{event.preventDefault();const form=formData(event);void write.save('/api/erp/experiences/sequencia/vincular',{atendimentoId:record.id,experienceId:field(form,'experienceId'),origin:field(form,'origin')})}}>
+      <label>Experiência anterior<select name="experienceId" required><option value="">Selecione</option>{read.data.items.map(item=><option key={item.id} value={item.id}>{item.vehicle} · {item.customer} · {dateLabel(item.createdAt)}</option>)}</select></label>
+      <label>Origem<select name="origin" required><option value="">Selecione</option><option value="recurrence">Recorrência</option><option value="rework">Retrabalho</option></select></label>
+      <button disabled={write.busy}>Vincular origem</button><WriteStatus write={write}/>
+    </form>:read.data?<p>Nenhuma experiência anterior localizada para a placa deste veículo.</p>:null}
+  </details>
+}
+export function SalesRecord({id,scrollNotes,onDirty,onBusy,onOpen,onAutoSaved,onMessage,onAuthRequired}:{id:string;scrollNotes?:boolean;onOpen:(id:string)=>void;onAutoSaved:(record:Atendimento,contactsChanged:boolean)=>void;onMessage:(conversationId:string)=>void;onAuthRequired:()=>void}&RecordEditCallbacks) {
+  const [refresh,setRefresh]=useState(0)
+  const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[moving,setMoving]=useState(false)
+  const update=useAutoRefresh(!editing&&!saving&&!moving)
+  const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
+  const data=read.data, invalidate=()=>setRefresh(count=>count+1)
+  useEffect(()=>{if(scrollNotes&&data)document.querySelector('.sales-comments')?.scrollIntoView({block:'start'})},[scrollNotes,Boolean(data)])
+  useTaskRecord(id)
+  const editDirty=useCallback((value:boolean)=>{setEditing(value);onDirty(value)},[onDirty])
+  const editBusy=useCallback((value:boolean)=>{setSaving(value);onBusy(value)},[onBusy])
+  return <main className="erp-sales sales-record"><ReadStatus read={{...read,loading:read.loading&&!data}}/>{data&&<>
+    <div className="sales-record-heading">
+      <div><h1>Dados do Atendimento</h1>{data.record.origin==='rework'&&<span className="erp-sales-alert">Retrabalho</span>}{data.record.origin==='recurrence'&&<span className="sales-origin-tag">Recorrência</span>}</div>
+    </div>
+    {data.tracking&&<div inert={editing||saving}>
+      <CommercialHandoff card={data.tracking} refreshing={read.loading} onSave={invalidate} onBusy={value=>{setMoving(value);onBusy(value)}} onAuthRequired={onAuthRequired}/>
+    </div>}
+    <div inert={moving}><AtendimentoForm key={id} record={data.record} inline={{context:data.context,stages:data.stages,scheduled:!!data.experienceId}} onSaved={record=>{onAutoSaved(record,false);invalidate()}}
+      onAutoSaved={(record,contactsChanged)=>{onAutoSaved(record,contactsChanged);invalidate()}}
+      onDirty={editDirty} onBusy={editBusy} onMessage={onMessage} onAuthRequired={onAuthRequired}/></div>
+    <div className="sales-record-secondary" inert={editing||saving||moving}>
+      {data.tracking&&<details className="erp-sales-detail"><summary>Acompanhamento · {data.tracking.commercialPhase}</summary><TrackingDetail card={data.tracking} onSave={invalidate}/></details>}
+      {!data.experienceId&&!data.record.closedAt&&data.record.purpose!=='non_commercial'&&data.record.origin!=='rework'&&data.record.origin!=='recurrence'&&<LinkExistingAtendimento record={data.record} onSave={invalidate}/>}
+      {data.experienceId&&<LinkedAtendimento experienceId={data.experienceId} onOpen={onOpen}/>}
+    </div>
+    <Comments id={id} refresh={refresh} onSave={invalidate}/>
+  </>}</main>
+}
+
+type DailySale={day:string;amount:string;vehicles:number}
+type DashboardData={from:string;to:string;today:string;goal:string|null;owners:string[];metrics:SalesMetric[];priorities:{label:string;records:string[]}[];daily:DailySale[];approvedTotal:string}
+function SalesChart({daily,from,to}:{daily:DailySale[];from:string;to:string}) {
+  const values=new Map(daily.map(item=>[item.day,item]))
+  const count=Math.floor((Date.parse(to)-Date.parse(from))/86400000)+1
+  const days=count<=93?Array.from({length:count},(_,i)=>{const day=new Date(Date.parse(from)+i*86400000).toISOString().slice(0,10);return values.get(day)??{day,amount:'0',vehicles:0}}):daily
+  const amountMax=Math.max(1,...days.map(x=>Number(x.amount))),vehicleMax=Math.max(1,...days.map(x=>x.vehicles))
+  const width=Math.max(320,days.length*25+92),left=54,right=width-33,top=17,bottom=169,step=(right-left)/Math.max(1,days.length)
+  const x=(i:number)=>left+step*(i+.5), yMoney=(value:number)=>bottom-value/amountMax*(bottom-top),yCount=(value:number)=>bottom-value/vehicleMax*(bottom-top)
+  const moneyTick=new Intl.NumberFormat('pt-BR',{notation:'compact',maximumFractionDigits:1})
+  return <section className="sales-chart"><h2>Vendas por dia</h2><div className="sales-chart-scroll">
+    <svg viewBox={'0 0 '+width+' 197'} role="img" aria-label="Gráfico de valor aprovado em reais e quantidade de novas experiências vendidas por dia" style={{minWidth:Math.min(width,2600)}}>
+      {[0,1,2,3,4].map(i=>{const y=bottom-i*(bottom-top)/4;return <g key={i}><line x1={left} x2={right} y1={y} y2={y} stroke="#dbe4ed"/><text x={left-4} y={y+3} textAnchor="end" fill="#244b79" fontSize="10">{moneyTick.format(amountMax*i/4)}</text>{i%2===0&&<text x={right+5} y={y+3} fill="#c46b17" fontSize="10">{Number((vehicleMax*i/4).toFixed(1))}</text>}</g>})}
+      {days.map((item,i)=><g key={item.day}><rect x={x(i)-Math.min(step*.68,31)/2} y={yMoney(Number(item.amount))} width={Math.min(step*.68,31)} height={bottom-yMoney(Number(item.amount))} rx="2" fill="#244b79"><title>{calendarDay(item.day)} · {money(item.amount)}</title></rect>{(i%Math.max(1,Math.ceil(days.length/12))===0||i===days.length-1)&&<text x={x(i)} y={bottom+16} fontSize="9" textAnchor="middle" fill="#536b88">{item.day.slice(8,10)}/{item.day.slice(5,7)}</text>}</g>)}
+      <polyline fill="none" stroke="#e88128" strokeWidth="2.2" points={days.map((item,i)=>x(i)+','+yCount(item.vehicles)).join(' ')}/>
+      {days.map((item,i)=><circle key={item.day} cx={x(i)} cy={yCount(item.vehicles)} r="2.8" fill="#e88128"><title>{calendarDay(item.day)} · {item.vehicles} experiências</title></circle>)}
+    </svg>
+  </div><div className="sales-chart-legend"><span><i/>Valor aprovado (R$)</span><span><i/>Experiências vendidas</span></div>
+  {count>93&&<small>Período extenso: exibindo os dias com atividade.</small>}
+  </section>
+}
+function Dashboard({term,query,setQuery}:{term:string;query:string;setQuery:(query:string)=>void}) {
+  const owner=new URLSearchParams(query).get('owner')??''
+  const read=useRead<DashboardData>(endpoint+'/dashboard?'+filteredSearch(query,term))
+  const data=read.data
+  const progress=data?.goal&&Number(data.goal)>0?100*Number(data.approvedTotal)/Number(data.goal):null
+  return <>
+    <h1 className="sr-only">Desempenho</h1>{term&&<p className="sales-filtered-summary">Desempenho filtrado · {term}</p>}<ReadStatus read={read}/>
+    {data&&<>
+      <form className="erp-sales-fields erp-sales-filters" key={data.from+'-'+data.to+'-'+owner} onSubmit={event=>{
+        event.preventDefault();setQuery(new URLSearchParams([...formData(event)].map(([key,value])=>[key,String(value)])).toString())
+      }}>
+        <label>Início<input name="from" type="date" defaultValue={data.from} required/></label>
+        <label>Fim<input name="to" type="date" defaultValue={data.to} required/></label>
+        <label>Vendedor<select name="owner" defaultValue={owner}><option value="">Todos</option>{data.owners.map(o=><option key={o}>{o}</option>)}</select></label>
+        <button className="erp-sales-filter-button">Aplicar</button>
+      </form>
+      {!term&&<section className="sales-goal"><h2>Meta do período</h2><div><strong>{money(data.approvedTotal)}</strong><span>{progress===null?'Sem meta definida':progress.toLocaleString('pt-BR',{maximumFractionDigits:1})+'%'}</span></div>{progress!==null&&<><progress max="100" value={Math.min(progress,100)}/><small>Meta: {money(data.goal)}</small></>}</section>}
+      <div className="erp-sales-metrics erp-sales-dashboard-cards">{data.metrics.map(metric=><section key={metric.label} title={metric.definition}><h2>{metric.label}</h2><strong>{metric.value}</strong></section>)}</div>
+      <SalesChart daily={data.daily??[]} from={data.from} to={data.to}/>
+      <h2>Prioridades do dia</h2>
+      <div className="erp-sales-metrics erp-sales-dashboard-cards">{data.priorities.map((priority,i)=><section key={priority.label}><h3>{priority.label}</h3><strong>{priority.records.length}</strong><a href={i<2?'/vendas/funil':'/vendas/acompanhamento'}>Consultar</a></section>)}</div>
+    </>}
+  </>
+}
+function GoalSettings(){
+  const [query,setQuery]=useState(''),[refresh,setRefresh]=useState(0),[owner,setOwner]=useState('')
+  const read=useRead<DashboardData>(endpoint+'/dashboard?'+query,refresh),write=useWrite(()=>setRefresh(n=>n+1))
+  const data=read.data
+  return <section className="erp-sales-detail"><h2>Metas comerciais</h2><ReadStatus read={read}/>
+    {data&&<form className="erp-sales-fields" key={data.from+'-'+data.to+'-'+owner+'-'+refresh} onSubmit={event=>{
+      event.preventDefault();const form=formData(event),from=field(form,'from'),to=field(form,'to'),selected=field(form,'owner');setOwner(selected);setQuery(new URLSearchParams({from,to,owner:selected}).toString());void write.save(endpoint+'/goals',{from,to,owner:selected,amount:field(form,'amount')})
+    }}>
+      <label>Início<input name="from" type="date" defaultValue={data.from} required/></label><label>Fim<input name="to" type="date" defaultValue={data.to} required/></label>
+      <label>Vendedor<select name="owner" defaultValue={owner}><option value="">Todos</option>{data.owners.map(o=><option key={o}>{o}</option>)}</select></label>
+      <label>Meta em reais<input name="amount" inputMode="decimal" defaultValue={data.goal??''} required maxLength={16}/></label><button disabled={write.busy}>Salvar meta</button>
+      <WriteStatus write={write}/>
+    </form>}
+  </section>
+}
+export function SalesSettings() {
+  const [refresh,setRefresh]=useState(0)
+  const read=useRead<{stages:SalesStage[]}>(endpoint+'/stages',refresh)
+  const write=useWrite(()=>setRefresh(count=>count+1))
+  return <section className="erp-sales">
+    <GoalSettings/><h2>Etapas do Funil</h2>
+    <p>As cadências usam minutos corridos. O retorno programado prevalece.</p><ReadStatus read={read}/><WriteStatus write={write}/>
+    {read.data?.stages.map(stage=><form className="erp-sales-fields" key={stage.id} onSubmit={event=>{
+      event.preventDefault()
+      const form=formData(event)
+      void write.save(endpoint+'/stages',{id:stage.id,label:field(form,'label'),minutes:stage.minutes===null?null:Number(field(form,'minutes'))})
+    }}>
+      <label>Nome da etapa<input name="label" defaultValue={stage.label} required maxLength={80}/></label>
+      {stage.minutes!==null&&<label>Cadência em minutos<input name="minutes" type="number" min="1" max="527040" defaultValue={stage.minutes} required/></label>}
+      <button disabled={write.busy}>Salvar etapa</button>
+    </form>)}
+  </section>
+}
+function SalesTracking({openExperience,search,updateFilters,term,onBusy}:{openExperience:(id:string,componentKey?:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void;term:string;onBusy?:(busy:boolean)=>void}){
+  const params=new URLSearchParams(search),components=params.get('visao')==='componentes',experience=params.get('experiencia')??undefined
+  return <>
+    <nav className="acquisition-view-toggle" aria-label="Visões de acompanhamento">
+      <button type="button" aria-pressed={!components} onClick={()=>updateFilters({visao:'',experiencia:'',componente:''})}>Veículos</button>
+      <button type="button" aria-pressed={components} onClick={()=>updateFilters({visao:'componentes',experiencia:'',componente:''})}>Componentes</button>
+    </nav>
+    {components?<>{experience&&<button type="button" className="acquisition-all" onClick={()=>updateFilters({experiencia:'',componente:''})}>Todos os veículos</button>}<AcquisitionComponents mode="sales" experienceId={experience} term={term} focusKey={params.get('componente')??''} onOpenExperience={openExperience} onBusy={onBusy}/></>:<Tracking openExperience={openExperience} term={term}/>}
+  </>
+}
+
+export default function Sales({view,openRecord,openExperience,openComplement,search,updateFilters,dashboardQuery,setDashboardQuery,onBusy}:{
+  view:string;openRecord:(id:string)=>void;openExperience:(id:string,componentKey?:string)=>void;openComplement:(id:string)=>void;search:string;updateFilters:(values:Record<string,string>)=>void
+  dashboardQuery:string;setDashboardQuery:(query:string)=>void;onBusy?:(busy:boolean)=>void
+}) {
+  const term=new URLSearchParams(search).get('q')?.trim()??''
+  const views:Record<string,ReactNode>={funil:<Funnel openRecord={openRecord} openComplement={openComplement} search={search} updateFilters={updateFilters}/>,acompanhamento:<SalesTracking openExperience={openExperience} search={search} updateFilters={updateFilters} term={term} onBusy={onBusy}/>,desempenho:<Dashboard term={term} query={dashboardQuery} setQuery={setDashboardQuery}/>}
+  return <main className="erp-sales">{views[view]??<p>Visão de Vendas indisponível.</p>}</main>
+}

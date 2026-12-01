@@ -1,3 +1,6 @@
+import { erpHandlers } from './erp/index.ts'
+import {createExperienceCopilot,openAIExperienceAdvisor,type ExperienceAdvisor} from './experience-copilot.ts'
+import {aiToolsPath, aiToolsTokenHeader, authenticateAiTool, executeAiTool} from './ai-tools.ts'
 import {SharedConversationIdentity} from './chat/shared-identity.ts'
 import {ShortNumberReview,reviewedNumber} from './chat/short-number-review.ts'
 import {ContactChannels} from './chat/contact-channels.ts'
@@ -15,10 +18,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { loginRateLimitIdentity, parseTrustedLoginProxies } from './login-rate-limit.ts'
 import type { AtendimentoRepository } from './atendimentos.ts'
+import {PossibleDuplicateAtendimentoError} from './atendimentos.ts'
 import{InstallmentRepository}from'./budget-terms.ts'
 import type{BudgetOptions}from'./budgets.ts'
 import { BudgetRepository } from './budgets.ts'
 import {ProductionRepository} from './production.ts'
+import {FinanceRepository} from './finance.ts'
 import { WorkOrderRepository } from './work-orders.ts'
 import {BudgetCancellationRepository} from './budget-cancellations.ts'
 import {cancelledPdf} from './cancelled-pdf.ts'
@@ -62,6 +67,7 @@ import{readQuoteContext}from'./component-quote-context.ts'
 import{readSavedComponentQuoteContext}from'./component-quote-saved-context.ts'
 
 export interface AppOptions {
+  aiToolCredentials?: () => unknown
   gmailAnalysis?: GmailAnalysisService
   conversationRuntime?: ConversationRuntime
   quotePilot?:QuoteService // explicit isolated harness injection only; no production factory
@@ -71,6 +77,7 @@ export interface AppOptions {
   codaSync?: Omit<CodaSyncEndpointOptions, 'now'> // separately gated machine-to-machine intake
   sourceLedger?: Omit<DevelopmentSourceIntakeConfig, 'now'> // OFF by default; immutable source only
   decisionLedger?: Omit<DevelopmentDecisionIntakeConfig, 'now'> // same HMAC trust domain, separate signature prefix
+  experienceAdvisor?:ExperienceAdvisor|null // isolated provider injection
   voiceProvider?:VoiceProvider|null
   voiceProcessingMs?:number // injectable timeout for deterministic local tests
   voiceContextMode?:'standard'|'omit_recommendations' // explicit synthetic QA override
@@ -111,6 +118,7 @@ export function createRequestHandler(options: AppOptions) {
   const components = new ComponentRepository(options.atendimentos.db)
   const budgets = new BudgetRepository(options.atendimentos.db,{render:options.budgetRenderer})
   const production = new ProductionRepository(options.atendimentos.db,options.now)
+  const finance = new FinanceRepository(options.atendimentos.db, options.now)
   const workOrders = new WorkOrderRepository(options.atendimentos.db,options.now)
   // V21 revisions and new explicit issues freeze the first successfully rendered PDF.
   const osCache=new WorkOrderPdfCache(options.atendimentos.db)
@@ -119,6 +127,7 @@ export function createRequestHandler(options: AppOptions) {
   const voiceContextMode=options.voiceContextMode??(process.env.FUNIX_VOICE_CONTEXT_MODE==='omit_recommendations'?'omit_recommendations':'standard')
   const voice=createVoiceEndpoint(options.atendimentos.db,options.voiceProvider===undefined?openAIVoiceProvider():options.voiceProvider??undefined,options.voiceProcessingMs,voiceContextMode)
   const now = options.now ?? Date.now
+  const experienceCopilot=createExperienceCopilot(options.atendimentos.db,options.experienceAdvisor===undefined?openAIExperienceAdvisor():options.experienceAdvisor??undefined,now)
   const ingest = createIngestEndpoint(chat, options.whatsappIngest, now, options.conversationRuntime?.store, options.conversationRuntime?.providerIdentity)
   const codaIntake = options.codaSync && !options.conversationRuntime?.authority ? createCodaSyncEndpoint({ ...options.codaSync, now }) : null
   const sourceIntake = options.sourceLedger ? createDevelopmentSourceIntake({ ...options.sourceLedger, now }) : null
@@ -161,6 +170,17 @@ export function createRequestHandler(options: AppOptions) {
     }
     try {
       const url = new URL(req.url ?? '/', 'http://localhost')
+      if (url.pathname === aiToolsPath) {
+        if (!options.aiToolCredentials) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
+        if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
+        authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
+          return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
+        }
+        const body = await readJson(req, 16384)
+        const credential = authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
+        return send(200, executeAiTool({atendimentos: options.atendimentos, production, finance}, credential, body, requestId, now))
+      }
       if (!url.pathname.startsWith('/api/')) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
       if (url.pathname === '/api/integrations/whatsapp/events') return send(202, await ingest(req, res, url))
       if (url.pathname === '/api/integrations/whatsapp/confirmed-decision') {
@@ -241,6 +261,85 @@ export function createRequestHandler(options: AppOptions) {
       }
 
       if (!authenticated) return fail(401, 'AUTH_REQUIRED', 'Entre no aplicativo para consultar os registros.')
+      const experienceCopilotRoute=/^\/api\/erp\/experiences\/([a-zA-Z0-9-]{1,100})\/copiloto$/.exec(url.pathname)
+      if(experienceCopilotRoute){
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST para consultar o Copiloto.')
+        if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
+        const body=await readJson(req,4096)
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a solicitação.')
+        const controller=new AbortController()
+        const disconnect=()=>{if(!res.writableEnded)controller.abort()}
+        res.once('close',disconnect)
+        try{
+          const result=await experienceCopilot(experienceCopilotRoute[1]!,body,AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]))
+          if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
+          return send(200,result)
+        }finally{res.off('close',disconnect)}
+      }
+      if (url.pathname.startsWith('/api/erp/')) {
+        const [, , , module, ...segments] = url.pathname.split('/')
+        const handler = module && erpHandlers.get(module)
+        if (!handler) return fail(404, 'NOT_FOUND', 'Área operacional indisponível.')
+        const method = req.method
+        if (method !== 'GET' && method !== 'POST')
+          return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
+        let body: unknown
+        if (method === 'POST') {
+          if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem não autorizada.')
+          if (req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json')
+            return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
+          body = await readJson(req, 64 * 1024)
+          if ((sessions.get(cookie) ?? 0) <= now())
+            return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a solicitação.')
+        }
+        return send(200, handler({
+          db: options.atendimentos.db, method, path: '/' + segments.join('/'), query: url.searchParams, body, now,
+        }))
+      }
+
+      if (url.pathname === '/api/financeiro') {
+        if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
+        return send(200, finance.overview())
+      }
+      const financeTitleRoute = url.pathname === '/api/financeiro/titulos'
+      const financeSettlementRoute = /^\/api\/financeiro\/titulos\/([^/]{1,100})\/baixas(?:\/([^/]{1,100}))?$/.exec(url.pathname)
+      if (financeTitleRoute || financeSettlementRoute) {
+        const titleId = financeSettlementRoute?.[1]
+        const settlementId = financeSettlementRoute?.[2]
+        if (req.method !== (settlementId ? 'DELETE' : 'POST')) return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
+        if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem não autorizada.')
+        if (titleId && settlementId) return send(200, finance.reverse(titleId, settlementId))
+        if (!req.headers['content-type']?.startsWith('application/json')) return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
+        const body = await readJson(req, 8192)
+        if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a solicitação.')
+        return send(201, titleId ? finance.settle(titleId, body) : finance.create(body))
+      }
+      if (url.pathname === '/api/operacao') {
+        if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
+        return send(200, production.listInOperation(url.searchParams.get('agendados') === '1'))
+      }
+      const experienceFinanceRoute = /^\/api\/atendimentos\/([^/]{1,100})\/experiencia\/financeiro$/.exec(url.pathname)
+      if (experienceFinanceRoute) {
+        const at = experienceFinanceRoute[1]!
+        if (req.method === 'GET') return send(200, finance.experience(at))
+        if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
+        if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem não autorizada.')
+        if (!req.headers['content-type']?.startsWith('application/json')) return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
+        const body = await readJson(req, 1024)
+        if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada.')
+        return send(201, finance.experienceEntry(at, body))
+      }
+      const experienceOperationRoute = /^\/api\/atendimentos\/([^/]{1,100})\/experiencia\/operacao$/.exec(url.pathname)
+      if (experienceOperationRoute) {
+        if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
+        if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem não autorizada.')
+        if (!req.headers['content-type']?.startsWith('application/json')) return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
+        const body = await readJson(req, 1024)
+        if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a solicitação.')
+        return send(200, production.setInOperation(experienceOperationRoute[1]!, body))
+      }
       if(url.pathname==='/api/atualizacoes/analises-gmail'){
         if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
         const ids=url.searchParams.has('ids')?(url.searchParams.get('ids')?url.searchParams.get('ids')!.split(','):[]):undefined
@@ -726,13 +825,17 @@ export function createRequestHandler(options: AppOptions) {
         if (!listRoute && !messagesRoute) return fail(404, 'NOT_FOUND', 'Conversa não encontrada.')
         const keys = [...url.searchParams.keys()]
         if (listRoute) {
-          if (keys.some(k => k !== 'skip') || url.searchParams.getAll('skip').length > 1) return fail(400, 'CHAT_INVALID_QUERY', 'Parâmetros inválidos.')
+          if (keys.some(k => k!=='skip'&&k!=='q') || url.searchParams.getAll('skip').length > 1 || url.searchParams.getAll('q').length > 1) return fail(400, 'CHAT_INVALID_QUERY', 'Parâmetros inválidos.')
           const skip = url.searchParams.get('skip') ?? '0'
           if (!/^(0|[1-9][0-9]{0,5})$/.test(skip) || Number(skip) > 500000) return fail(400, 'CHAT_INVALID_QUERY', 'Parâmetros inválidos.')
+          const term=url.searchParams.get('q')?.trim()??''
+          if(term.length>150)return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
+          const linksEnabled=Boolean(options.v20Associations&&(!options.conversationRuntime||options.conversationRuntime.authority))
           try {
-            const result = await options.evolutionChat.list(Number(skip))
+            const jids=term?(linksEnabled?options.v20Associations!.linkedProviderJids(options.atendimentos.matchingIds(term)):[]):undefined
+            const result = await options.evolutionChat.list(Number(skip),jids)
             if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a consulta.')
-            return send(200, options.v20Associations && (!options.conversationRuntime || options.conversationRuntime.authority) ? { ...result, linksEnabled: true } : result)
+            return send(200, linksEnabled ? { ...result, linksEnabled: true } : result)
           } catch (cause) { return providerFailure(cause, 'list') }
         }
         if (keys.some(k => !['page','cursor','scope'].includes(k)) || url.searchParams.getAll('page').length > 1 || url.searchParams.getAll('cursor').length>1) return fail(400, 'CHAT_INVALID_QUERY', 'Parâmetros inválidos.')
@@ -795,7 +898,7 @@ export function createRequestHandler(options: AppOptions) {
       }
       const experienceRoute=/^\/api\/atendimentos\/([^/]{1,100})\/experiencia$/.exec(url.pathname)
       const scheduleRoute=/^\/api\/atendimentos\/([^/]{1,100})\/agendamento$/.exec(url.pathname)
-      const productionBudgetRoute=/^\/api\/atendimentos\/([^/]{1,100})\/orcamentos\/([^/]{1,100})\/(autorizacao-tecnica|rejeicao-tecnica|rejeicao-comercial)$/.exec(url.pathname)
+      const productionBudgetRoute=/^\/api\/atendimentos\/([^/]{1,100})\/orcamentos\/([^/]{1,100})\/(autorizacao-tecnica|rejeicao-tecnica|rejeicao-comercial|consentimento-comercial|os-provisoria)$/.exec(url.pathname)
       if(experienceRoute || scheduleRoute || productionBudgetRoute){
         if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
         if(experienceRoute){
@@ -809,8 +912,10 @@ export function createRequestHandler(options: AppOptions) {
         if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a confirmação.')
         if(scheduleRoute)return send(200,production.schedule(scheduleRoute[1]!,body))
         const [,at,versionId,action]=productionBudgetRoute!
-        if(action==='autorizacao-tecnica')return send(200,production.authorize(at!,versionId!,body))
-        return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body))
+        if(action==='consentimento-comercial')return send(200,production.confirmCommercialConsent(at!,versionId!,body))
+        if(action==='os-provisoria')return send(200,production.issueCommercialProvisionalOrder(at!,versionId!,body))
+        if(action==='autorizacao-tecnica')return send(200,production.authorize(at!,versionId!,body,true))
+        return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body,true))
       }
       if (url.pathname === '/api/workspace' || url.pathname.startsWith('/api/experiencias')) {
         return fail(req.method === 'GET' ? 410 : 405, 'FEATURE_UNAVAILABLE', 'Esta função operacional não pertence ao MVP Comercial. Nenhum acesso ao Coda foi realizado.')
@@ -831,6 +936,18 @@ export function createRequestHandler(options: AppOptions) {
         const body=await readJson(req,2048)
         if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante o cancelamento.')
         return send(200,cancellations.cancel(cancellationRoute[1]!,cancellationRoute[2]!,body))
+      }
+      const provisionalPdf=/^\/api\/atendimentos\/([^/]{1,100})\/orcamentos\/([^/]{1,100})\/os-provisoria\/pdf$/.exec(url.pathname)
+      if(provisionalPdf){
+        if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
+        if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
+        const order=workOrders.getCommercialProvisional(provisionalPdf[1]!,provisionalPdf[2]!)
+        if(!order)return fail(404,'OS_NOT_FOUND','OS provisória não encontrada.')
+        const data=workOrderPdf(order)
+        res.setHeader('Content-Type','application/pdf')
+        res.setHeader('Content-Disposition','inline; filename="FUNIX-'+order.number+'.pdf"')
+        res.setHeader('Content-Length',data.length)
+        res.writeHead(200);res.end(data);return
       }
       const orderRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos\/([^/]{1,100})\/os(?:\/(revisoes)(?:\/([1-9][0-9]{0,8}))?)?(\/pdf)?$/.exec(url.pathname)
       if (orderRoute) {
@@ -1004,7 +1121,7 @@ export function createRequestHandler(options: AppOptions) {
         const limit = url.searchParams.get('limit') ?? '50'
         const offset = url.searchParams.get('offset') ?? '0'
         if (!/^\d+$/.test(limit) || !/^\d+$/.test(offset)) return fail(400, 'INVALID_QUERY', 'Parâmetros de busca inválidos.')
-        const result=options.atendimentos.list({ q, limit: Number(limit), offset: Number(offset) })
+        const result=options.atendimentos.list({ q, limit: Number(limit), offset: Number(offset), funnel: url.searchParams.get('funil') === '1' })
         return send(200,{...result,items:funnelProjection(options.atendimentos.db,new CustomerRepository(options.atendimentos.db).present(result.items))})
       }
       const withChatIdentity=(atendimento:ReturnType<AtendimentoRepository['get']>)=>{
@@ -1028,6 +1145,9 @@ export function createRequestHandler(options: AppOptions) {
       if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Este comando não está disponível neste incremento.')
       return fail(404, 'NOT_FOUND', 'Rota ou identificador não encontrado.')
     } catch (error) {
+      if(error instanceof PossibleDuplicateAtendimentoError)
+        return send(409,{error:{code:error.code,message:error.message,requestId,
+          candidates:error.candidates,confirmationToken:error.confirmationToken}})
       if (error instanceof ServiceError) return fail(error.status, error.code, error.message)
       return fail(500, 'INTERNAL_ERROR', 'Não foi possível concluir a consulta. Use o identificador da solicitação para suporte.')
     }

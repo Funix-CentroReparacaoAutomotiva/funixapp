@@ -1,0 +1,61 @@
+.acquisition {display:grid;gap:.8rem;min-width:0;max-width:100%;color:inherit}
+.acquisition-header {display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+.acquisition-header h1,.acquisition-header h2,.acquisition p {margin:0}
+.acquisition-list {list-style:none;padding:0;margin:0;display:grid;gap:0}
+.acquisition-list>li {padding:.85rem 0;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent);min-width:0}
+.acquisition-row {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.55rem;align-items:start;min-width:0}
+.acquisition-code {background:color-mix(in srgb,currentColor 8%,transparent);border-radius:.45rem;padding:.45rem .5rem;font-weight:700;font-size:.9rem;color:inherit}
+.acquisition-desc,.acquisition-state {display:flex;flex-direction:column;gap:.25rem;min-width:0}
+.acquisition-desc {overflow-wrap:anywhere}
+.acquisition-state {align-items:flex-end;text-align:right}
+.acquisition small {opacity:.76;font-size:.75rem}
+.acquisition-status,.acquisition-custody {border-radius:.35rem;padding:.28rem .4rem;font-size:.76rem;font-weight:650;white-space:nowrap;color:#17212c}
+.acquisition-status.status-identified {background:#e2e8f0}
+.acquisition-status.status-requested {background:#fef3c7;color:#92400e}
+.acquisition-status.status-approved {background:#dbeafe;color:#1e40af}
+.acquisition-status.status-received {background:#dcfce7;color:#166534}
+.acquisition-custody.custody-stored {background:#dbeafe;color:#1e40af}
+.acquisition-custody.custody-out {background:#e2e8f0}
+.acquisition button,.acquisition input,.acquisition select {font:inherit;min-height:40px;min-width:0;max-width:100%;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:.45rem;background:Canvas;color:CanvasText;padding:.38rem .65rem}
+.acquisition button {cursor:pointer;font-size:.82rem}
+.acquisition button:disabled {opacity:.55;cursor:default}
+.acquisition-actions {display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end;margin-top:.65rem}
+.acquisition-edit,.acquisition-filters {display:grid;gap:.65rem}
+.acquisition-edit {margin-top:.65rem;padding:.7rem;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:.5rem}
+.acquisition label {display:grid;gap:.2rem;min-width:0;font-size:.84rem}
+.acquisition-error {color:#b91c1c}
+@media(min-width:650px){.acquisition-filters {grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr)}.acquisition-edit {grid-template-columns:1fr 1fr auto;align-items:end}.acquisition-edit .acquisition-actions {margin:0}}
+@media(max-width:360px){.acquisition-row {gap:.35rem}.acquisition-code {font-size:.8rem;padding:.35rem}.acquisition-status,.acquisition-custody {font-size:.7rem}.acquisition-desc strong{font-size:.86rem}}
+.acquisition-status.status-ordered {background:#fef3c7;color:#92400e}
+.acquisition-status.status-received {background:#dbeafe;color:#1e40af}
+.acquisition-status.status-resolved {background:#dcfce7;color:#166534}
+.acquisition-status {max-width:105px;white-space:normal;overflow-wrap:anywhere;line-height:1.17;text-align:right}
+.acquisition .acquisition-primary {background:#18365d;color:white;border-color:#18365d;font-weight:650}
+.acquisition-vehicle-group {border:1px solid #dbe3ed;border-radius:.65rem;padding:.65rem;min-width:0;background:Canvas}
+.acquisition-vehicle-heading {display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem}
+.acquisition-vehicle-heading strong {flex:1}
+.acquisition-vehicle-heading button {min-height:35px}
+.acquisition-edit {grid-template-columns:minmax(0,1fr)}
+.acquisition-edit textarea {font:inherit;min-width:0;width:100%;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:.45rem;padding:.5rem;background:Canvas;color:CanvasText}
+.acquisition-details {display:flex;gap:.8rem;flex-wrap:wrap;margin-top:.5rem;font-size:.78rem}
+.acquisition-history {min-width:0;max-width:100%}
+.acquisition-history[open] {flex:1 1 100%}
+.acquisition-history summary {cursor:pointer;font-weight:550}
+.acquisition-history ol {padding-left:1.2rem;display:grid;gap:.45rem}
+.acquisition-history li {display:grid;gap:.15rem}
+.acquisition-note {white-space:pre-wrap;overflow-wrap:anywhere}
+.acquisition-focused {outline:2px solid #60a5fa;border-radius:.5rem}
+@media(min-width:650px){.acquisition-edit {grid-template-columns:repeat(2,minmax(0,1fr))}.acquisition-edit>strong,.acquisition-edit>small,.acquisition-edit>.acquisition-actions {grid-column:1/-1}}
+.acquisition-view-toggle {display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:9px;background:#e6ecf5;margin:0 0 .7rem}
+.acquisition-view-toggle button {border:0;border-radius:6px;min-height:40px;background:transparent;color:#435875;font-weight:650;cursor:pointer}
+.acquisition-view-toggle button[aria-pressed=true] {background:white;color:#142442;box-shadow:0 1px 3px #14244220}
+.acquisition-all {margin-bottom:.6rem}
+
+.acquisition-filter-panel{border:1px solid #d6e0ed;border-radius:.55rem;padding:.55rem .7rem;background:#fff;color:#253c5a}
+.acquisition-filter-panel>summary{cursor:pointer;font-size:.84rem;font-weight:650}
+.acquisition-filter-panel[open] .acquisition-filters{margin-top:.65rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:360px){.acquisition-filter-panel[open] .acquisition-filters{grid-template-columns:1fr}}
+
+.acquisition .acquisition-link{min-height:0;border:0;padding:0;background:transparent;text-align:left;font-weight:700;text-decoration:underline;overflow-wrap:anywhere}
+
+.acquisition-list>li.acquisition-compact-card{border:1px solid #d6e0ed;border-radius:.6rem;padding:.65rem;margin-bottom:.5rem;background:Canvas}.acquisition-compact-main{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.45rem;align-items:start}.acquisition button.acquisition-open-card{display:grid;gap:.25rem;text-align:left;border:0;padding:0;min-height:0;background:transparent;overflow-wrap:anywhere}.acquisition-open-card strong{font-size:.94rem}.acquisition-open-card span{font-size:.8rem}.acquisition-compact-card .acquisition-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.25rem}.acquisition-compact-card .acquisition-actions button{font-size:clamp(.68rem,2.3vw,.8rem);padding:.3rem;overflow-wrap:anywhere}.acquisition-compact-card .acquisition-edit .acquisition-actions{display:flex}

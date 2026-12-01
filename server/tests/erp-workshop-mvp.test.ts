@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {randomUUID} from 'node:crypto'
+import {openDatabase} from '../database.ts'
+import {commercialFixture} from './fixtures/commercial.ts'
+import {BudgetRepository} from './fixtures/budget-renderer.ts'
+import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
+import {ComponentRepository} from '../components.ts'
+import {ProductionRepository} from '../production.ts'
+import {WorkOrderRepository} from '../work-orders.ts'
+import {handleWorkshop} from '../erp/workshop.ts'
+import {listAcquisition,handleAcquisition} from '../erp/acquisition.ts'
+import {currentOrder} from '../erp/current-order.ts'
+import {BudgetCancellationRepository} from '../budget-cancellations.ts'
+import {ServiceError} from '../errors.ts'
+import {renderOrderV1} from '../os-template.ts'
+import type {DeliveryPlan,WorkshopVehicle} from '../../shared/erp.ts'
+
+const errorCode=(code:string)=>(e:unknown)=>e instanceof ServiceError&&e.code===code
+
+test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e OS consolidada sem perda de recebimento',async()=>{
+  const db=openDatabase(':memory:')
+  let today=Date.parse('2026-11-23T12:00:00Z') // Monday, Brazil
+  const now=()=>today
+  try{
+    const f=commercialFixture(db)
+    identifyForProduction(db,f.at.id)
+    // 30 points in bodywork and 15 in preparation at quantity 3.
+    f.config.services[0]!.dimensions[0]!.stages=[{
+      id:'body',name:'Correção de teste',dimension:'Técnica',
+      presentation:{stageId:null,stageDimensionId:null,clusterId:null,cluster:'Preparação técnica',order:null},baseEnergy:'4',dimensionEnergy:'6'
+    },f.config.services[0]!.dimensions[0]!.stages[0]!]
+    f.pricing.save({revision:2,config:f.config})
+    const cr=new ComponentRepository(db)
+    cr.save(f.at.id,{pieceId:f.item.id,name:'Farol QA',quantity:'1',manualPrice:'20',notes:''})
+    const budgets=new BudgetRepository(db),prod=new ProductionRepository(db,now)
+    const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+    const emit=()=>budgets.emit(f.at.id,{...input,previewToken:budgets.preview(f.at.id,input).token,idempotencyKey:randomUUID()})
+    const first=await emit(),rejected=await emit()
+    const exp=prod.schedule(f.at.id,scheduleInput(db,f.at.id,[first.id,rejected.id])).experience!
+    db.prepare('INSERT INTO erp_sales_context VALUES(?,?,?,?,?,1)').run(f.at.id,'Vendedor QA',null,'','')
+    const call=<T=unknown>(path:string,body?:unknown):T=>{
+      const [route,search]=path.split('?')
+      return handleWorkshop({db,path:route!,query:new URLSearchParams(search),method:body===undefined?'GET':'POST',body,now}) as T
+    }
+    const approval={confirmed:true,operator:'Supervisor QA',reason:'Solicitar suporte adicional'}
+    assert.throws(()=>prod.authorize(f.at.id,first.id,approval,true),errorCode('INSPECTION_ENTRY_REQUIRED'))
+    const entry=call<WorkshopVehicle & {revision:number}>('/movement',{experienceId:exp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
+    assert.equal(entry.phase,'entry-inspection')
+    const reject={reason:'Escopo não corresponde ao veículo',operator:'Supervisor QA'}
+    prod.reject(f.at.id,rejected.id,'technical',reject,true)
+    prod.reject(f.at.id,rejected.id,'technical',reject,true)
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM work_orders').get()!.n,0)
+    const order=prod.authorize(f.at.id,first.id,approval,true)
+    assert.equal(order.operationalStatus,'current')
+    assert.throws(()=>call('/movement',{experienceId:exp.id,revision:entry.revision,requestId:randomUUID(),
+      action:'departure',operator:'Comercial QA'}),errorCode('WORKSHOP_VALIDATION'))
+    assert.deepEqual(order.scope.sourceBudgetIds,[first.id])
+    assert.equal(prod.authorize(f.at.id,first.id,approval,true).id,order.id)
+    assert.throws(()=>prod.authorize(f.at.id,first.id,{confirmed:true,operator:'Outro'},true),errorCode('INSPECTION_ALREADY_DECIDED'))
+    const tasks=db.prepare('SELECT owner,sector,title,description FROM erp_tasks WHERE atendimento_id=?').all(f.at.id)
+    assert.equal(tasks.length,2)
+    assert.ok(tasks.every(row=>row.owner==='Vendedor QA'&&row.sector==='Vendas'&&String(row.title).includes('QA-000')))
+    assert.ok(tasks.some(row=>String(row.description).includes('Aprovado com ressalvas')))
+    assert.ok(tasks.some(row=>String(row.description).includes('Reprovado na inspeção')))
+    call('/planning/setup',{action:'mapping',stageId:'body',phase:'bodywork'})
+    call('/delivery-date',{experienceId:exp.id,deliveryDate:'2026-11-27',expectedDate:null})
+    const detail=()=>call<{vehicle:WorkshopVehicle;plan:DeliveryPlan;identity:{supervisor:string}}>('/vehicle?experienceId='+exp.id)
+    assert.equal(detail().identity.supervisor,'Supervisor QA')
+    assert.equal(detail().plan.totalPoints,'45')
+    assert.deepEqual(detail().plan.phases,[{phase:'bodywork',points:'30',due:'2026-11-26'},{phase:'preparation',points:'15',due:'2026-11-27'}])
+    assert.equal(detail().vehicle.phase,'bodywork')
+    assert.equal(detail().vehicle.phaseProjected,true)
+    today=Date.parse('2026-11-27T12:00:00Z')
+    assert.equal(detail().vehicle.phase,'preparation')
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM erp_workshop_events WHERE action NOT IN ('plan-snapshot','planning-close')").get()!.n,1)
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM erp_workshop_events WHERE action='plan-snapshot'").get()!.n,1)
+    call('/delivery-date',{experienceId:exp.id,deliveryDate:'2026-12-01',expectedDate:'2026-11-27'})
+    assert.equal(detail().plan.phases.at(-1)!.due,'2026-12-01')
+    assert.equal(detail().plan.phases[0]!.due,'2026-11-27')
+    assert.throws(()=>call('/delivery-date',{experienceId:exp.id,deliveryDate:'2026-12-02',expectedDate:null}),errorCode('WORKSHOP_VALIDATION'))
+    assert.throws(()=>new WorkOrderRepository(db,now).reissue(f.at.id,first.id,{authorized:true,deliveryChoice:'with',expectedRevision:1}),errorCode('OS_NEW_BUDGET_REQUIRED'))
+
+    const component=listAcquisition(db,exp.id).find(item=>item.budgetVersionId===first.id)!
+    handleAcquisition({db,path:'/update',method:'POST',query:new URLSearchParams(),body:{experienceId:exp.id,budgetVersionId:first.id,lineId:component.lineId,revision:0,action:'receive',operator:'QA',origin:'Seguradora'},now})
+    // A separate consented OR adds a new scope. Existing event identity is unchanged.
+    cr.save(f.at.id,{pieceId:f.item.id,name:'Suporte QA',quantity:'1',manualPrice:'5',notes:''})
+    const duplicated=await emit()
+    prod.schedule(f.at.id,scheduleInput(db,f.at.id,[duplicated.id]))
+    assert.throws(()=>prod.authorize(f.at.id,duplicated.id,{confirmed:true,operator:'Supervisor QA'},true),errorCode('OS_SCOPE_OVERLAP'))
+    new BudgetCancellationRepository(db,now).cancel(f.at.id,duplicated.id,{reason:'Orçamento inclui escopo anterior'})
+    const scenario=f.scenarios.list(f.at.id)[0]!
+    f.scenarios.update(f.at.id,scenario.id,{revision:scenario.revision,serviceFlags:Object.fromEntries(Object.keys(scenario.serviceFlags).map(id=>[id,false])),componentFlags:{[component.lineId]:false},deadline:{mode:'manual',manualDays:1}})
+    const extra=await emit()
+    prod.schedule(f.at.id,scheduleInput(db,f.at.id,[extra.id]))
+    const newOrder=prod.authorize(f.at.id,extra.id,{confirmed:true,operator:'Supervisor QA'},true)
+    assert.notEqual(newOrder.number,order.number)
+    assert.deepEqual(newOrder.scope.sourceBudgetIds,[first.id,extra.id])
+    assert.equal(currentOrder(db,exp.id).order?.id,newOrder.id)
+    assert.equal(new WorkOrderRepository(db).get(f.at.id,first.id).operationalStatus,'superseded')
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM work_orders').get()!.n,2)
+    assert.equal(new Set(newOrder.scope.lines.map(line=>line.id)).size,newOrder.scope.lines.length)
+    const acquired=listAcquisition(db,exp.id)
+    const received=acquired.find(item=>item.budgetVersionId===first.id&&item.lineId===component.lineId)!
+    assert.equal(received.status,'received');assert.equal(received.custody,'stored')
+    assert.equal(acquired.length,2)
+    assert.ok(acquired.every(item=>item.orderNumber===newOrder.number))
+    for(const item of acquired)assert.ok(renderOrderV1(newOrder).content.includes('>'+item.code+'</div>'))
+    const request={experienceId:exp.id,operator:'Supervisor QA',description:'Revisar presilhas de acabamento',requestId:randomUUID()}
+    assert.deepEqual(call('/request-commercial',request),call('/request-commercial',request))
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM erp_tasks').get()!.n,3)
+    // Cancellation cannot leave an obsolete combined OS executable, nor revive an earlier OS.
+    new BudgetCancellationRepository(db,now).cancel(f.at.id,extra.id,{reason:'Cancelamento de teste'})
+    assert.equal(currentOrder(db,exp.id).order,null)
+    assert.equal(detail().plan.reason,'consolidation')
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close()}
+})

@@ -84,11 +84,12 @@ export function budgetPdf(version:BudgetVersion):Buffer {
 
 // Shared local Unicode PDF renderer. Historical budget output remains unchanged.
 // Work orders use their own strictly operational paragraphs, never jsreport.
-export function documentPdf(paragraphs:string[],documentId:string,options?:{wrapAtWords?:boolean}):Buffer {
+export function documentPdf(paragraphs:string[],documentId:string,options?:{wrapAtWords?:boolean;cancelled?:boolean}):Buffer {
  const lines=paragraphs.flatMap(options?.wrapAtWords?wrapOperational:wrap),pages:string[][]=[]
  for(let i=0;i<lines.length;i+=46)pages.push(lines.slice(i,i+46))
  const footers=pages.map((_,i)=>`FUNIX | Página ${i+1}/${pages.length} | ${documentId}`)
- const chars=[...new Set([...lines.join(''),...footers.join('')])].sort((a,b)=>a.codePointAt(0)!-b.codePointAt(0)!)
+ const watermark=options?.cancelled?'CANCELADO':''
+ const chars=[...new Set([...lines.join(''),...footers.join(''),...watermark])].sort((a,b)=>a.codePointAt(0)!-b.codePointAt(0)!)
  if(chars.length>65534)throw new Error('Documento excede caracteres suportados.')
  const cid=new Map(chars.map((char,i)=>[char,i+1])),code=(text:string)=>[...text].map(ch=>(cid.get(ch)??0).toString(16).padStart(4,'0')).join('')
  const objects:Buffer[]=[]
@@ -109,7 +110,8 @@ export function documentPdf(paragraphs:string[],documentId:string,options?:{wrap
  const pageIds:number[]=[]
  pages.forEach((page,index)=>{
   const content=page.map((line,i)=>`BT /F1 ${i===0&&index===0?15:10} Tf 0.05 0.14 0.30 rg 45 ${795-i*15} Td <${code(line)}> Tj ET`).join('\n')+`\nBT /F1 8 Tf 45 55 Td <${code(footers[index]!)}> Tj ET`
-  const contents=add(stream(Buffer.from(content,'ascii')))
+  const stamp=watermark?`\nq BT /F1 52 Tf 0.85 0.51 0.54 rg 0.848 0.53 -0.53 0.848 140 320 Tm <${code(watermark)}> Tj ET Q`:''
+  const contents=add(stream(Buffer.from(content+stamp,'ascii')))
   pageIds.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${type0} 0 R >> >> /Contents ${contents} 0 R >>`))
  })
  objects[0]=Buffer.from('<< /Type /Catalog /Pages 2 0 R /Lang (pt-BR) >>')

@@ -3,3 +3,95 @@
 .entity-editor button,.customer-record-dialog>button,.customer-record-dialog header button{border:1px solid #cbddeb;border-radius:7px;background:#f1f6fc;color:#285d8c;min-height:36px;padding:7px 10px;cursor:pointer;font:inherit;font-size:12px}.entity-editor button:disabled{opacity:.6;cursor:default}.entity-editor input,.customer-record-dialog>input{border:1px solid #cbddeb;border-radius:7px;color:#25466b;background:#fff;font:inherit;font-size:13px;min-height:38px}.entity-editor input:disabled{background:#f3f8fd}.entity-editor h3{font-size:16px;margin:8px 0 16px}.entity-editor label{font-size:12px;font-weight:600}.entity-editor .entity-actions button:last-child{background:#1f5888;color:white}.customer-record-dialog>header{display:flex;justify-content:space-between;gap:8px;align-items:center}
 .contact-chat-dialog>details{flex:none;max-height:38%;overflow:auto;font-size:13px}
 .contact-chat-dialog>details>summary{cursor:pointer;padding:8px 0}
+
+/* One everyday identity surface. Additional participants stay optional. */
+.customer-primary{display:grid;gap:5px;min-width:0}
+.customer-field-label{display:block;color:#526d89;font-size:11px;font-weight:600;margin:0 0 3px 29px}
+.customer-secondary,.customer-linked-phones{margin:8px 0;font-size:12px}
+.customer-secondary>summary,.customer-linked-phones>summary{cursor:pointer;color:#285d8c;padding:5px 0}
+.customer-secondary .smart-row:first-of-type{margin-top:7px}
+.entity-number label small{display:block;color:#526d89;font-weight:400;margin:4px 0 0}
+.entity-number input[readonly]{background:#f3f8fd;cursor:default}
+/* Typography and field geometry shared by the Atendimento form. */
+.at-form .customer-lines {gap:10px;}
+.at-form .customer-lines section,.at-form .at-customer-context {background:#fff;border:1px solid #dae4ef;border-radius:10px;padding:12px;margin:0 0 10px;}
+.at-form .customer-lines section {margin:0;}
+.at-form .customer-lines header strong,.at-form .at-customer-context h3 {font-size:14px;line-height:1.35;font-weight:700;color:#243550;margin:0;}
+.at-form .at-customer-context h3 {margin-bottom:12px;}
+.at-form .customer-lines label,.at-form .at-field>label {display:block;font-size:12px;line-height:1.35;font-weight:600;color:#536985;margin-bottom:4px;}
+.at-form .customer-lines input,.at-form .customer-lines select,.at-form .at-field :is(input,textarea,select),.at-form .smart-locked,.at-context-readonly {
+  box-sizing:border-box;width:100%;min-width:0;border:1px solid #cbddeb;border-radius:8px;padding:9px 10px;background:#fff;color:#243550;font:inherit;font-size:14px;font-weight:400;line-height:1.3;min-height:40px;
+}
+.at-form .customer-lines .smart-locked,.at-context-readonly,.at-form .customer-lines input[readonly]{background:#f3f6fa;}
+.at-form .customer-lines .smart-locked{width:auto;flex:1;}
+.at-form .customer-lines button {font:inherit;font-size:12px;font-weight:600;padding:6px 9px;}
+.at-form .customer-lines header {gap:6px;flex-wrap:wrap;}
+.at-form .customer-lines .smart-free label {margin:0;}
+.at-form .customer-lines .smart-free label>input {display:block;margin-top:4px;}
+.at-form .vehicle-fields {gap:10px;}
+.at-form .vehicle-model-fields {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;}
+.at-form .smart-years {gap:8px;}
+.vehicle-year-control {display:flex;align-items:center;gap:3px;color:#243550;margin-top:4px;min-width:0;}
+.vehicle-year-control>span {flex:none;font-weight:650;font-size:14px;}
+.at-form .customer-lines .vehicle-year-control input,.customer-record-dialog .vehicle-year-control input {
+  width:3.1ch;min-width:34px;min-height:40px;margin:0;border:1px solid #cbddeb;border-radius:8px;
+  padding:7px 2px;background:#fff;color:#243550;text-align:center;font-variant-numeric:tabular-nums;
+}
+.at-form .customer-lines .vehicle-fields input[readonly] {background:#fff;}
+.at-form .at-customer-context {margin-top:10px;}
+.at-form .at-customer-context .at-field:last-child {margin-bottom:0;}
+.legacy-vehicle-reference {display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0;}
+@media(max-width:380px){.at-form .vehicle-model-fields{grid-template-columns:minmax(0,1fr);}.at-form .customer-lines section,.at-form .at-customer-context{padding:9px;}}
+
+.payer-reference {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);align-items:end;gap:8px;margin:8px 0}
+.payer-reference>label{display:grid;gap:4px;min-width:0}
+.payer-reference>div{min-width:0}
+.payer-reference select,.payer-reference input{max-width:100%;min-width:0;width:100%;font:inherit;font-size:13px;border:1px solid #cbd7e5;border-radius:7px;padding:8px}
+.payer-reference input:disabled{background:#f1f4f8;color:#718198}
+.payer-reference .smart-row{min-width:0}
+.payer-reference .smart-fields{min-width:0}
+.payer-reference .smart-main{min-width:0}
+.mixed-payers{font-size:11px;color:#2456a2;background:#edf3fc;border-radius:4px;padding:2px 6px}
+.at-form .customer-lines>section,.at-form .at-customer-context{border:0;border-radius:0;background:transparent;padding:8px 0 13px;border-bottom:1px solid #dbe4ed}
+.at-form .customer-lines .participant-block{border:1px solid #d8e2ef;border-radius:10px;padding:11px;background:#fff;margin-bottom:8px;gap:8px}
+.at-form .customer-lines .customer-inline-add{border:0;background:transparent;color:#315e97;font-weight:650;padding:6px 3px;font-size:12px}
+.at-form .customer-lines .participant-block>button{justify-self:end;border:0;background:transparent;color:#a34545;font-size:11px}
+
+.participant-contacts .first-contact-input,
+.participant-contacts .add-participant-contact { margin-inline-start: 29px; }
+.participant-contacts .first-contact-input { width: calc(100% - 29px); }
+.participant-contacts .add-participant-contact { display: block; text-align: start; }
+.smart-years { grid-template-columns: minmax(65px, 4.2rem) minmax(0, 1fr); align-items: end; }
+.visible-model-year { min-width: 0; margin: 0; padding: 0; border: 0; }
+.visible-model-year legend { padding: 0; margin-bottom: 4px; color: #536985; font-size: 12px; line-height: 1.35; font-weight: 600; }
+.model-year-options {
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;min-width:0;
+  padding:3px;border:1px solid #cbddeb;border-radius:999px;background:#eef3fa;
+}
+.model-year-options label { position: relative; display: block; margin: 0; cursor: pointer; }
+.customer-lines .model-year-options input[type="radio"],
+.customer-record-dialog .model-year-options input[type="radio"] { position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:inherit; }
+.model-year-options span {
+  display:grid;min-height:32px;place-items:center;padding:2px;text-align:center;border-radius:999px;
+  color:#25466b;font-size:11px;line-height:1.1;
+}
+.model-year-options input:checked + span { color:#fff;background:#23456f;font-weight:750; }
+.model-year-options input:focus-visible + span { outline:2px solid #215c98;outline-offset:1px; }
+.model-year-options input:disabled:not(:checked) + span { opacity:.55; }
+
+/* Confirmed identities are information cards, not disabled text boxes. */
+.identity-card-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.identity-card-heading strong{overflow-wrap:anywhere}
+.identity-contact-value{flex:1;min-width:0;align-self:center;overflow-wrap:anywhere;color:#243550;font-size:13px}
+.identity-muted{display:block;color:#536985;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.vehicle-read-card{display:flex;align-items:center;gap:12px;padding:11px;border:1px solid #d8e2ef;border-radius:10px;background:#fff;min-width:0}
+.vehicle-read-card>div{min-width:0;overflow-wrap:anywhere}
+.vehicle-plate-label{flex:none;border:1px solid #cbddeb;border-radius:6px;padding:6px 9px;letter-spacing:.04em}
+.identity-modal .identity-choice{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.identity-modal .identity-choice button{flex:1;min-height:40px;white-space:normal;margin:0}
+.identity-modal .smart-suggestions{position:static;box-shadow:none;margin-top:4px}
+.identity-modal .smart-years{align-items:end}
+.identity-modal .vehicle-model-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+.identity-modal label.identity-contact-checkbox{display:flex;gap:8px;align-items:center}
+.identity-modal .identity-contact-checkbox input{width:auto;min-height:0;margin:0}
+@media(max-width:380px){.identity-modal .vehicle-model-fields{grid-template-columns:minmax(0,1fr)}}

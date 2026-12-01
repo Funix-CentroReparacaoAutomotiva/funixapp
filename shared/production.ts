@@ -1,4 +1,10 @@
 import type {CustomerReference, CustomerReferences} from './customer.ts'
+import {deliveryDateLabel} from './delivery-date.ts'
+
+export function scheduledEntryLabel(entry: string): string {
+  const [date, time] = entry.split('T')
+  return deliveryDateLabel(date) + (time ? ' às ' + time : ' · horário a combinar')
+}
 
 export type BudgetLifecycleState = 'negotiating' | 'consented' | 'authorized' | 'rejected' | 'executed' | 'cancelled'
 
@@ -14,7 +20,7 @@ export type BudgetTransition = {
   occurredAt: string
   reason: string | null
   actorSource: 'authenticated-session-confirmation'
-  operatorId: null
+  operatorId: string|null
 }
 
 export type ExperienceParties = {customer: CustomerReference; vehicle: CustomerReference; payer: CustomerReference}
@@ -23,6 +29,11 @@ export type Experience = ExperienceParties & {
   revision: number
   scheduledEntry: string
   deliveryDate: string | null
+  inOperation: boolean
+}
+
+export type ExperienceInOperation = Pick<Experience, 'id' | 'customer' | 'vehicle' | 'scheduledEntry' | 'inOperation'> & {
+  atendimentoId: string
 }
 
 export type ProductionBudget = {
@@ -32,7 +43,10 @@ export type ProductionBudget = {
   total: string
   state: BudgetLifecycleState | null
   legacyOrder: boolean
+  scenarioId?:string
+  complementary?:boolean
   workOrderNumber?: string
+  workOrderStatus?: import('./work-order.ts').WorkOrder['operationalStatus']
   history: BudgetTransition[]
 }
 
