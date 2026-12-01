@@ -12,6 +12,8 @@ import {ComponentRepository} from './components.ts'
 import {BudgetRepository} from './budgets.ts'
 import {PricingConfigurationRepository} from './pricing-config.ts'
 import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
+import {compositionWriteOps, executeCompositionWrite} from './ai-composition.ts'
+import {recommendations} from './diagnosis-recommendations.ts'
 
 export const aiToolsTokenHeader = 'x-funix-ai-token'
 export const aiToolsPath = '/api/integrations/ai-tools/v1'
@@ -22,8 +24,8 @@ type Credential = {actor: string, sha256: string, scopes: Scope[]}
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
-const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar']
-const operatorWriteOps = ['atendimento.editar']
+const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar']
+const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps]
 const operationAllowed = (scopes: Scope[], operation: string) => readOps.includes(operation) ? scopes.includes('read') : writeOps.includes(operation) ? scopes.includes('write') : operatorReadOps.includes(operation) ? scopes.includes('read') && scopes.includes('operate') : operatorWriteOps.includes(operation) && scopes.includes('operate')
 const opaqueId = /^[a-zA-Z0-9_-]{1,100}$/
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -127,6 +129,15 @@ export function executeAiTool(
       atendimentos.get(at)
       const selectedId = selectedScenario(db, at, scenarioId === undefined ? undefined : identifier(scenarioId))
       return response({selectedId, scenarios: new ScenarioRepository(db).list(at), items: new CommercialRepository(db).list(at, selectedId), components: new ComponentRepository(db).list(at), pricing: new PricingConfigurationRepository(db).settings(at)}, at)
+    }
+    case 'recomendacoes.consultar': {
+      const {diagnosisId, intensity} = inputObject(raw, ['diagnosisId', 'intensity'])
+      return response({items: recommendations(atendimentos.db, diagnosisId, intensity)})
+    }
+    case 'orcamento.previa': {
+      const {atendimentoId, scenarioId, negotiation} = inputObject(raw, ['atendimentoId', 'scenarioId', 'negotiation'])
+      const at = identifier(atendimentoId)
+      return response(new BudgetRepository(atendimentos.db).preview(at, {scenarioId: identifier(scenarioId), negotiation: negotiation ?? {mode: 'none'}}), at)
     }
     case 'orcamento.listar': {
       const at = identifier(inputObject(raw, ['atendimentoId']).atendimentoId)
@@ -236,7 +247,13 @@ export function executeAiTool(
           revision: result.experience!.revision}
         break
       }
-      default: throw new Error('Operação de escrita sem implementação.')
+      default: {
+        if (!compositionWriteOps.some(op => op === operation)) throw new Error('Operação de escrita sem implementação.')
+        const result = executeCompositionWrite(db, operation, raw)
+        id = result.id
+        data = result.data
+        change = result.change
+      }
     }
     db.prepare(`INSERT INTO ai_tool_mutations
       (actor, idempotency_key, input_digest, operation, record_id, request_id, occurred_at, change_json)
