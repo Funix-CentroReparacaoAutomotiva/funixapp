@@ -43,10 +43,6 @@ function queryOf(raw: unknown, keys: string[]) {
 function getVehicle(db: DatabaseSync,experienceId: string,now:()=>number) {
   return listWorkshopVehicles(db,now()).find(vehicle=>vehicle.experienceId===experienceId) ?? missing()
 }
-function experienceId(db: DatabaseSync,at: string) {
-  const row=db.prepare('SELECT id FROM production_experiences WHERE atendimento_id=?').get(at)
-  return row?String(row.id):missing()
-}
 function request(db: DatabaseSync,now:()=>number,method: ErpRequest['method'],path: string,query=new URLSearchParams(),body:unknown=undefined): ErpRequest {
   return {db,now,method,path,query,body,participate:method==='POST'}
 }
