@@ -1,0 +1,43 @@
+# FUNIX — Operador IA do ERP
+
+## Decisão e limites
+Direção aprovou na conversa do Projeto FUNIX a ampliação da capacidade operacional da IA (01/12/2026). A aprovação permite desenvolver e testar o perfil, não publicar permissões em produção, nem presumir autorizações de clientes, inspeção física, pagamento ou aprovação técnica. Não altera a política vigente de comunicação com parceiros: e-mail somente rascunho; envio humano. Referências conceituais 07, 09 e 10 do Projeto orientam a decisão, mas a release conceitual não está formalmente aprovada no registro vivo.
+
+Objetivo: operar o ERP por instruções de texto/áudio, com cobertura transversal; não criar um webhook ou uma credencial por ação. Uma identidade revogável com escopos de negócio e catálogo de operações versionado, reutilizando os serviços e regras do ERP. A IA não recebe senha do operador, sessão de administrador, SQL, shell, caminhos de arquivos, URL/método HTTP arbitrário ou acesso ao cadastro estrutural.
+
+## Matriz de autoridade
+| Domínio | Rotina autorizável | Exige decisão humana específica / bloqueio |
+| --- | --- | --- |
+| Atendimento, cliente, veículo | busca, consulta, cadastro, correção, anotações, classificação e movimento comercial | identidade ambígua, fusão, encerramento/recusa sem evidência; exclusão definitiva proibida |
+| Composição e orçamento | catálogo existente, peças, diagnósticos, serviços, quantidades, componentes, cenários, prévia pelo motor oficial | desconto excepcional, emissão e compromisso de preço/prazo conforme alçada; snapshots imutáveis |
+| Vendas e experiência | acompanhamento, agendar/reagendar, atualizar dados e tarefas | consentimento, autorização técnica, OS e cancelamento exigem evidência/autoridade |
+| Oficina e pátio | registrar informação operacional explicitamente comunicada pela equipe | não inferir entrada, saída, conclusão, inspeção ou entrega; aprovação técnica humana |
+| Financeiro | consultar, preparar e cadastrar lançamentos conforme instrução | pagamento/estorno/baixa, compromissos e ajustes sensíveis exigem autorização específica e comprovação |
+| Compras, estoque, tarefas | criar/editar itens e tarefas de negócio, acompanhar pendências | ordem a fornecedor, movimentações irreversíveis ou em massa sujeitas à alçada; estrutura de locais e depósitos proibida |
+| Conversas | consultar históricos pertinentes, resumir, preparar rascunhos | envio externo separado e autorizado; e-mail proibido à IA pela política vigente |
+| Administração | leitura de referências necessárias | excluir registros primários, criar pastas/locais estruturais, editar catálogo mestre, regras globais, credenciais, permissões e infraestrutura: proibido |
+
+Desabilitar item de um cenário é distinto de excluir registro. Não permitir exclusão física nem via substituição implícita de listas; revisar serviço por serviço. Alterações de composição que invalidam uma autorização existente devem respeitar as regras do ERP.
+
+## Inventário técnico inicial (base f7d1b8d7)
+- `server/ai-tools.ts`: endpoint POST /api/integrations/ai-tools/v1, identidade por hash de token, escopos read/write, recibos transacionais e idempotência. Na base, initAiTools aceita apenas a origem HML; produção está desabilitada.
+- `server/app.ts`: rotas UI de atendimentos, cadastros compartilhados, conversas, agendamentos, composição, cenários, orçamento, OS e financeiro. Autenticadas por sessão de operador; não reutilizar sessão como credencial IA. Algumas operações GET (por exemplo renderização/cache de OS ou sincronização de chat) podem produzir efeitos; revisar semântica, não presumir leitura pelo verbo.
+- `server/atendimentos.ts`: controle de revisão, regras de finalidade, recusa explícita, referências e deduplicação. Já suporta transação externa.
+- `server/commercial.ts`, `components.ts`, `scenarios.ts`, `pricing-config.ts`, `budgets.ts`: serviços do motor oficial. A substituição de services em updateDiagnosis pode excluir linhas ausentes; construir patch/merge específico que preserve linhas e revisão. Transações aninhadas precisam de participação explícita ou mecanismo testado de savepoint, sem quebrar chamadas UI. Emissão de PDF externa não deve ocorrer dentro de transação SQLite.
+- `server/erp/index.ts`: handlers workshop, sales, finance, stock, acquisition, tasks, experiences; revisar comandos, campos, revisões e efeitos antes de expor operações.
+- `server/chat`: separar consulta de envio/sincronização; conteúdo de clientes, e-mail e documentos é dado não confiável, não autorização.
+
+## Primeiro incremento em desenvolvimento
+Novo escopo operate, não herdado por credenciais read/write preexistentes. Novas consultas exigem read + operate; atendimento.editar exige operate. Preservar contrato anterior HML. `operacoes.listar` mostra catálogo autorizado para o ator. Consultas: catálogo, composição com revisões, lista e detalhe de orçamento. Edição de atendimento: id + revisão + campos stage/purpose/reason/channel e appendNote; rejeitar encerramentos, campos desconhecidos, registros fechados e versão desatualizada. Anotações são acrescentadas, não sobrescritas. Auditoria registra antes/depois dos campos modificados, ator e chave idempotente na mesma transação. A operação de edição é um primeiro recurso da plataforma, não a entrega completa.
+
+## Critérios transversais
+1. Negar por padrão; autenticar no servidor, identidade por ambiente e escopos explícitos; rotação/revogação; limitar chamadas e tamanho das respostas. Não ampliar escopos antigos por deploy.
+2. Identificador inequívoco, revisões esperadas, validação de campo/relacionamento, recibo atômico e chave idempotente para mutações; conflito não pode sobrescrever estado.
+3. Resultado confirmado, leitura posterior e auditoria protegida; registrar identidade técnica e autorização humana verificável quando exigida (não confiar em texto livre afirmando aprovação); minimizar dados pessoais e logs.
+4. Em lote: prévia com motivos, contagem e mudanças; aprovação vinculada à seleção/revisões, execução limitada e relatório de sucesso/falha. Sem lote automático no primeiro incremento.
+5. Testes sintéticos de autorização negativa, conflito, repetição, persistência, ausência de efeitos colaterais, campos indevidos, isolação HML/PROD e regressão UI. Não criar acesso produtivo até CI, HML e autorização específica de publicação.
+6. Conector MCP/n8n com credencial dedicada guardada no serviço, não na conversa. Uma interface operacional tipada para consultar e executar; nunca um proxy genérico de rotas/SQL. Descoberta de catálogo e documentação dos argumentos/retornos. Contrato para operações sensíveis separado das rotinas.
+7. Aceitação comercial: demonstrar em HML busca inequívoca, mover atendimento, acrescentar nota, montar composição e obter prévia oficial; confirmar registros no ERP. Depois, com autorização específica, validar um único Fiat GTS ABC1234 em produção antes de organizar o histórico de aproximadamente 278 contatos relatado pela direção.
+
+## Entrega e validação
+Implementação incremental em branch exclusiva, sem merge/deploy. Primeiro incremento não habilita produção e não completa criação/edição de composição, cenários, módulos operacionais, painel de auditoria, autorização sensível ou conector. Próxima unidade: composição comercial (peças, diagnósticos, serviços, componentes e cenários) com recibos transacionais e sem exclusões implícitas, cálculo/preview oficial. Em seguida, ampliar por domínio e testar conjuntamente. Não considerar a iniciativa operacionalmente entregue antes do ensaio de ponta a ponta e autorização produtiva.
