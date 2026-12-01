@@ -18,9 +18,12 @@ test('Ferramentas IA HML preservam autorização, recibos e registros após rein
   const writeToken = randomBytes(32).toString('base64url')
   const credential = (actor: string, token: string, scope: 'read' | 'write') =>
     ({actor, sha256: createHash('sha256').update(token).digest('hex'), scopes: [scope]})
+  const operatorToken = randomBytes(32).toString('base64url')
+  const operator = {...credential('qa-operator', operatorToken, 'read'), scopes: ['read', 'operate']}
+  const editKey = randomUUID()
   const reader = credential('qa-read', readToken, 'read')
   const writer = credential('qa-write', writeToken, 'write')
-  writeFileSync(credentialsFile, JSON.stringify([reader, writer]), {mode: 0o600})
+  writeFileSync(credentialsFile, JSON.stringify([reader, writer, operator]), {mode: 0o600})
   const password = 'synthetic-operator-password'
   const id = randomUUID()
   const atKey = randomUUID()
@@ -89,6 +92,30 @@ test('Ferramentas IA HML preservam autorização, recibos e registros após rein
       assert.ok(receipts.every(item => item.persisted))
       assert.equal((await call(writeToken, 'atendimento.criar', {...createInput, name: 'Outro'}, atKey)).status, 409)
 
+      // New operator is explicitly scoped; no automatic expansion of existing tokens.
+      const beforeEdit = (await (await call(operatorToken, 'atendimento.consultar', {id: atendimentoId})).json()).data
+      const edit = {id: atendimentoId, revision: beforeEdit.revision, fields: {purpose: 'commercial', stage: 'morno'}, appendNote: 'Anotação sintética'}
+      assert.equal((await call(writeToken, 'atendimento.editar', edit, editKey)).status, 403)
+      assert.equal((await call(readToken, 'composicao.consultar', {atendimentoId})).status, 403)
+      const ops = (await (await call(operatorToken, 'operacoes.listar', {})).json()).data.operations
+      assert.ok(ops.includes('atendimento.editar'))
+      assert.ok(!ops.includes('titulo.criar'))
+      assert.equal((await call(operatorToken, 'atendimento.excluir', {id: atendimentoId}, randomUUID())).status, 404)
+      assert.equal((await call(operatorToken, 'atendimento.editar', {...edit, fields: {closed: true}}, randomUUID())).status, 400)
+      assert.equal((await call(operatorToken, 'atendimento.editar', {...edit, fields: {stage: 'rejeitados'}}, randomUUID())).status, 400)
+      const edited = await (await call(operatorToken, 'atendimento.editar', edit, editKey)).json()
+      assert.equal(edited.data.stage, 'morno')
+      assert.equal(edited.data.notes, 'Anotação sintética')
+      assert.equal(edited.data.revision, beforeEdit.revision + 1)
+      assert.equal((await (await call(operatorToken, 'atendimento.editar', edit, editKey)).json()).replayed, true)
+      assert.equal((await call(operatorToken, 'atendimento.editar', {...edit, appendNote: 'Outro'}, editKey)).status, 409)
+      assert.equal((await call(operatorToken, 'atendimento.editar', edit, randomUUID())).status, 409)
+      assert.equal((await call(operatorToken, 'catalogo.consultar', {})).status, 200)
+      const composition = await (await call(operatorToken, 'composicao.consultar', {atendimentoId})).json()
+      assert.ok(composition.data.scenarios.length > 0)
+      assert.equal((await call(operatorToken, 'orcamento.listar', {atendimentoId})).status, 200)
+      assert.equal((await call(operatorToken, 'orcamento.consultar', {atendimentoId, id: randomUUID()})).status, 404)
+
       const reschedule = {atendimentoId: scheduledAt, scheduledEntry, expectedAtendimentoRevision: experience.data.atendimentoRevision,
         expectedExperienceRevision: experience.data.experience.revision}
       assert.equal((await call(writeToken, 'agendamento.alterar', {...reschedule, expectedExperienceRevision: 0}, randomUUID())).status, 409)
@@ -110,12 +137,14 @@ test('Ferramentas IA HML preservam autorização, recibos e registros após rein
 
       writeFileSync(credentialsFile, JSON.stringify([reader]))
       assert.equal((await call(writeToken, 'titulo.criar', titleInput, randomUUID())).status, 401)
-      writeFileSync(credentialsFile, JSON.stringify([reader, writer]), {mode: 0o600})
+      writeFileSync(credentialsFile, JSON.stringify([reader, writer, operator]), {mode: 0o600})
     }, true)
 
     await run(async (request, call) => {
       const at = await (await call(readToken, 'atendimento.consultar', {id: atendimentoId})).json()
       assert.equal(at.data.name, createInput.name)
+      assert.equal(at.data.stage, 'morno')
+      assert.equal(at.data.notes, 'Anotação sintética')
       assert.equal((await (await call(readToken, 'atendimento.buscar', {q: createInput.name})).json()).data.total, 1)
       const xp = await (await call(readToken, 'experiencia.consultar', {atendimentoId: scheduledAt})).json()
       assert.equal(xp.data.experience.scheduledEntry, scheduledEntry)
@@ -138,8 +167,12 @@ test('Ferramentas IA HML preservam autorização, recibos e registros após rein
     const db = openDatabase(database)
     try {
       const audit = db.prepare('SELECT actor, operation, record_id, change_json FROM ai_tool_mutations').all()
-      assert.equal(audit.length, 3)
-      assert.ok(audit.every(row => row.actor === 'qa-write'))
+      assert.equal(audit.length, 4)
+      assert.equal(audit.filter(row => row.actor === 'qa-write').length, 3)
+      const editAudit = audit.find(row => row.actor === 'qa-operator')!
+      assert.equal(editAudit.operation, 'atendimento.editar')
+      assert.equal(editAudit.record_id, atendimentoId)
+      assert.deepEqual(JSON.parse(String(editAudit.change_json)).fields.stage, {before: 'novo-lead', after: 'morno'})
       assert.deepEqual(JSON.parse(String(audit.find(row => row.record_id === id)!.change_json)),
         {atendimentoId: scheduledAt, before: '2027-01-05', after: scheduledEntry, revision: 2})
     } finally {db.close()}
