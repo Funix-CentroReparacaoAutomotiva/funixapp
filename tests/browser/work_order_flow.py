@@ -13,7 +13,7 @@ import sqlite3
 import subprocess
 import traceback
 from pathlib import Path
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import fitz
@@ -32,7 +32,6 @@ async def case(browser, label: str, viewport: dict):
     marks = []
     # Keep the promised date distinct from the real PDF issue date and the later +7-day forecast.
     promised_date = (datetime.now(ZoneInfo('America/Sao_Paulo')).date() + timedelta(days=21)).isoformat()
-    promised_pdf_date = date.fromisoformat(promised_date).strftime('%d/%m/%Y')
     try:
         h.check_ports()
         script = r"""

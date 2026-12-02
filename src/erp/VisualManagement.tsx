@@ -141,7 +141,7 @@ export default function VisualManagement({tv=false,onAuthRequired}:{tv?:boolean;
   },[tv,refresh,onAuthRequired])
   useEffect(()=>{if(!tv)return;const timer=window.setInterval(()=>setClock(new Date()),10000);return()=>window.clearInterval(timer)},[tv])
   if(!tv)return <section className="vb-home"><h1>Gestão à Vista</h1><p>Visões de acompanhamento nas televisões da FUNIX.</p>
-    <div className="vb-home-views"><a href={route+'?tv=1'} target="_blank" rel="noopener noreferrer"><small>TV 01</small><strong>Planejamento da produção</strong><span>Abrir visão em tela exclusiva</span></a>
+    <div className="vb-home-views"><a href="/tv01.html" target="_blank" rel="noopener noreferrer"><small>TV 01</small><strong>Planejamento da produção</strong><span>Abrir visão em tela exclusiva</span></a>
       {demoAllowed()&&<a className="vb-demo-link" href={route+'?tv=1&demo=1'} target="_blank" rel="noopener noreferrer"><small>HOMOLOGAÇÃO · 20 VEÍCULOS FICTÍCIOS</small><strong>Demonstração TV 01</strong><span>Sem gravar dados no ERP</span></a>}
       <div><small>TV 02</small><strong>A definir</strong><span>Visão ainda não configurada</span></div>
       <div><small>TV 03</small><strong>A definir</strong><span>Visão ainda não configurada</span></div></div></section>

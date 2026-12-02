@@ -509,7 +509,7 @@ db.close()
             tv=await context.new_page()
             try:
                 await tv.goto(ORIGIN+"/gestao/gestao-a-vista")
-                await expect(tv.get_by_role("link",name=re.compile("Planejamento da produção"))).to_have_attribute("href","/gestao/gestao-a-vista?tv=1")
+                await expect(tv.get_by_role("link",name=re.compile("Planejamento da produção"))).to_have_attribute("href","/tv01.html")
                 board["vehicles"]=[
                     {"id":f"qa-tv-{i}","model":["Fiat Toro","Honda Civic","Toyota Corolla Cross","Volkswagen T-Cross","Hyundai HB20"][i%5],
                      "plate":f"QAZ1A{i:02d}","due":board["days"][i%7]["day"],"deadline":["on","risk","overdue","unknown"][i%4],
