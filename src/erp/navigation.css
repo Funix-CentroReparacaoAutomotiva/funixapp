@@ -124,7 +124,7 @@
   .workspace-pages { display: grid; gap: 4px; padding-inline: 6px; }
   .workspace-pages a { padding: .7rem .65rem; border-radius: 8px; font-size: .92rem; }
   .workspace-pages a:hover, .workspace-pages a[aria-current="page"] { color: #fff; background: #284970; }
-  .is-collapsed .workspace-pages, .workspace-picker-button { display: none; }
+  .is-collapsed .workspace-pages { display: none; }
   .workspace-layout > .detail-viewport { width: min(100%, 520px); justify-self: center; }
   #root .workspace-shell:has(.detail-viewport) > .copilot-fixed { right: var(--workspace-detail-right); }
   #root .workspace-shell:has(.detail-viewport) > .copilot-panel { right: calc(var(--workspace-detail-right) + 10px); }
@@ -405,4 +405,29 @@
  .workspace-record-context .detail-header{gap:5px;padding-inline:6px}
  .workspace-record-context .detail-header .detail-number{font-size:9.5px}
  .workspace-record-context .detail-header .detail-phone{font-size:9px}
+}
+
+/* Mobile module strip: native horizontal scroll, no extra menu or routes.
+   Keep the existing desktop sidebar and the contextual record chrome intact. */
+.workspace-module-tabs, .workspace-header-actions .workspace-mobile-account { display: none; }
+@media (max-width: 760px) {
+  .workspace-header { min-width: 0; gap: 4px; padding: 0 max(4px, env(safe-area-inset-right, 0px)) 0 max(4px, env(safe-area-inset-left, 0px)); align-items: stretch; }
+  .workspace-header .workspace-title { display: none; }
+  .workspace-module-tabs {
+    display: flex; flex: 1 1 0; min-width: 0; align-items: end; gap: 3px;
+    padding: 5px 2px 0; overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: none; overscroll-behavior-x: contain;
+  }
+  .workspace-module-tabs::-webkit-scrollbar { display: none; }
+  .workspace-module-tabs a {
+    display: flex; flex: 0 0 auto; align-items: center; justify-content: center;
+    min-height: 44px; padding: 0 12px; border-radius: 9px 9px 0 0;
+    border-bottom: 3px solid transparent; background: #233c60; color: #eef4ff;
+    text-decoration: none; white-space: nowrap; font-size: .85rem; font-weight: 600;
+  }
+  .workspace-module-tabs a[aria-current="true"] { background: #fff; color: #0a1f44; border-bottom-color: #ff8c30; }
+  .workspace-module-tabs a:focus-visible { outline: 2px solid #ffb66b; outline-offset: -3px; }
+  .workspace-header-actions { flex: none; gap: 0; align-self: center; }
+  .workspace-header-actions .workspace-icon { width: 44px; height: 44px; }
+  .workspace-header-actions .workspace-mobile-account { display: inline-grid; }
 }
