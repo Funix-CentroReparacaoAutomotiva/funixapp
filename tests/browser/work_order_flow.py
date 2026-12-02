@@ -118,6 +118,8 @@ db.close()
 
         await page.goto(ORIGIN + browse)
         await h.login(page)
+        # Keep the promised date distinct from the real issue date, including on CI.
+        promised_date = await page.evaluate("new Date(Date.now()+3*86400000).toISOString().slice(0,10)")
         history = page.get_by_role("region", name="Orçamentos emitidos")
         order_row = history.locator(".budget-history-row").filter(
             has=page.get_by_role("link", name="Visualizar orçamento " + ids["budgetNumber"])
