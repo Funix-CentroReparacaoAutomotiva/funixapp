@@ -12,18 +12,19 @@ import {AtendimentoRepository} from '../atendimentos.ts'
 import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
 import type {ReadMessage} from '../experimental/evolution-read/client.ts'
 
-test('Operador IA pagina funil e histórico local vinculado sem gravar nem consultar provedor',async()=>{
+for(const mode of ['hml','production-supervised'] as const) test('Operador IA pagina funil e histórico local vinculado sem gravar nem consultar provedor: '+mode,async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-ai-chat-')),database=join(dir,'synthetic.sqlite')
   const token=randomBytes(32).toString('base64url'),legacy=randomBytes(32).toString('base64url')
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
-  writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([
-    {actor:'qa-chat',sha256:hash(token),scopes:['read','operate']},
-    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','write']},
+  const prod=mode==='production-supervised', origin=prod?'https://app.funix.com.br':aiToolsHmlOrigin
+  writeFileSync(join(dir,prod?'ai-tools.production.credentials.json':'ai-tools.credentials.json'),JSON.stringify([
+    {actor:'qa-chat',sha256:hash(token),scopes:prod?['read','operate-read']:['read','operate'],...(prod?{environment:'production'}:{})},
+    {actor:'qa-legacy',sha256:hash(legacy),scopes:prod?['read']:['read','write'],...(prod?{environment:'production'}:{})},
   ]),{mode:0o600})
   const db=openDatabase(database),repo=new AtendimentoRepository(db)
   const runtime=loadConversationRuntime({FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'},db)!
-  const auth=runtime.authority!,credentials=initAiTools(db, aiToolsHmlOrigin, database, {mode: 'hml'})
-  const app=createApp({atendimentos:repo,password:'synthetic-only-password',origin:aiToolsHmlOrigin,aiToolCredentials:credentials,conversationRuntime:runtime})
+  const auth=runtime.authority!,credentials=initAiTools(db, origin, database, {mode, ...(prod?{productionOrigin:origin}:{})})
+  const app=createApp({atendimentos:repo,password:'synthetic-only-password',origin,aiToolCredentials:credentials,conversationRuntime:runtime})
   try{
     const at=repo.create({name:'Contato QA',phone:'+5531999990001',plate:'QA12345'}),other=repo.create({name:'Outro QA',plate:'QA67890'})
     repo.update(other.id,{revision:other.revision,stage:'morno'})
