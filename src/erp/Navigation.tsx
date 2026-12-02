@@ -89,26 +89,20 @@ export function WorkspacePages({ module, path, navigate }: Navigation) {
 }
 
 export function WorkspaceTabs({ module, navigate }: Omit<Navigation, 'path'>) {
-  const strip = useRef<HTMLElement>(null)
-  const active = useRef<HTMLAnchorElement>(null)
-  useEffect(() => {
-    const container = strip.current, tab = active.current
-    if (!container || !tab || !container.clientWidth) return
-    const bounds = container.getBoundingClientRect(), item = tab.getBoundingClientRect()
-    if (item.left < bounds.left) container.scrollLeft += item.left - bounds.left
-    else if (item.right > bounds.right) container.scrollLeft += item.right - bounds.right
-  }, [module.id])
+  const compactLabels = { vendas: 'Vendas', oficina: 'Ofic.', estoque: 'Estoq.', financeiro: 'Fin.', biblioteca: 'Bibl.', gestao: 'Gestão' } as const
 
-  return <nav ref={strip} className="workspace-module-tabs" aria-label="Módulos do ERP">
+  return <nav className="workspace-module-tabs" aria-label="Módulos do ERP">
     {modules.map(item => {
       const href = preferredPage(item), selected = item.id === module.id
-      return <a key={item.id} ref={selected ? active : undefined} href={href}
+      return <a key={item.id} href={href} aria-label={item.label} title={item.label}
         aria-current={selected ? 'true' : undefined}
         onClick={event => {
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
           event.preventDefault()
           if (!selected) navigate(href)
-        }}><span>{item.label}</span></a>
+        }}><WorkspaceIcon name={item.icon} />
+        <span className="workspace-module-label">{item.label}</span>
+        <span className="workspace-module-short" aria-hidden="true">{compactLabels[item.id]}</span></a>
     })}
   </nav>
 }
