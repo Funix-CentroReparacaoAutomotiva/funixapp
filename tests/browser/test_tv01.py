@@ -16,6 +16,11 @@ with sync_playwright() as p:
   page=b.new_page(viewport=dict(width=w,height=hh)); errors=[]; page.on('pageerror',lambda e:errors.append(str(e))); req=[]
   page.evaluate("""({yard,plan})=>{window.calls=[];window.fetch=async(path,opts)=>{calls.push((opts.method||'GET')+' '+path);return new Response(JSON.stringify(path.endsWith('/yard')?yard:plan),{status:200,headers:{'Content-Type':'application/json'}})}}""",dict(yard=yard,plan=plan));page.set_content(h);page.wait_for_selector('.vehicle:not(.spare)');req=page.evaluate('calls');
   assert page.locator('.vehicle:not(.spare)').count()==7
+  # Datas da semana civil (segunda a domingo), inclusive as já vencidas.
+  due_labels={row.locator('.model').inner_text():row.locator('.due').inner_text() for row in page.locator('.vehicle:not(.spare)').all()}
+  assert due_labels=={'Veículo 0':'SEG','Veículo 1':'06/12','Veículo 2':'QUA','Veículo 3':'—','Veículo 4':'SEG','Veículo 5':'SÁB','Veículo 6':'QUI'},due_labels
+  assert page.evaluate("""() => {const saved=baseDay;try{baseDay='2026-12-09';return [fmt(-3),fmt(-2),fmt(-1),fmt(0),fmt(4),fmt(5),fmt(null)];}finally{baseDay=saved}}""")==['06/12','SEG','TER','QUA','DOM','14/12','—']
+  assert page.evaluate("""() => {const saved=baseDay;try{baseDay='2026-12-31';return [fmt(-4),fmt(-3),fmt(0),fmt(1),fmt(3),fmt(4)];}finally{baseDay=saved}}""")==['27/12','SEG','QUI','SEX','DOM','04/01']
   assert page.locator('.kpi-value span:last-child').all_text_contents()==['7','2','1','1','1'],page.locator('.kpi-value span:last-child').all_text_contents()
   assert page.locator('.vehicle .task').count()==6, page.locator('.vehicle .task').count()
   assert page.locator('.vehicle .symbol.inspection').count()==1
