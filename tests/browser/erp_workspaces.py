@@ -26,7 +26,7 @@ async def exercise():
             if Path("/usr/bin/chromium").is_file():
                 options["executable_path"] = "/usr/bin/chromium"
             browser = await playwright.chromium.launch(**options)
-            for width, height in [(1366, 768), (390, 844), (320, 700)]:
+            for width, height in [(1366, 768), (640, 900), (390, 844), (320, 700)]:
                 context = await browser.new_context(viewport={"width": width, "height": height})
                 await harness.watch(context)
                 page = await context.new_page()
@@ -42,8 +42,28 @@ async def exercise():
                         tabs = page.get_by_role("navigation", name="Módulos do ERP")
                         task = page.get_by_role("button", name=re.compile("Central de tarefas")).first
                         account = page.locator(".workspace-header").get_by_role("button", name="Minha conta")
-                        await expect(tabs.get_by_role("link")).to_have_text(
-                            ["Vendas", "Oficina", "Estoque", "Financeiro", "Biblioteca", "Gestão"])
+                        links = tabs.get_by_role("link")
+                        await expect(links).to_have_count(6)
+                        for label in ["Vendas", "Oficina", "Estoque", "Financeiro", "Biblioteca", "Gestão"]:
+                            await expect(tabs.get_by_role("link", name=label, exact=True)).to_be_visible()
+                        assert await tabs.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.scrollLeft === 0")
+                        header = page.locator(".workspace-header")
+                        assert await header.evaluate("""el => {
+                            const bounds = el.getBoundingClientRect();
+                            const targets = [...el.querySelectorAll('.workspace-module-tabs a, .workspace-header-actions > button')];
+                            const rects = targets.map(target => target.getBoundingClientRect());
+                            return targets.length === 8 && rects.every((rect, i) =>
+                                rect.width >= 35 && rect.height >= 44 &&
+                                rect.left >= bounds.left && rect.right <= bounds.right + 1 &&
+                                rect.left >= 0 && rect.right <= innerWidth + 1 &&
+                                (!i || rect.left >= rects[i-1].right - 1));
+                        }""")
+                        if width == 320:
+                            await expect(tabs.locator(".workspace-module-short").first).to_be_hidden()
+                        elif width == 390:
+                            await expect(tabs.locator(".workspace-module-short").first).to_be_visible()
+                        elif width == 640:
+                            await expect(tabs.locator(".workspace-module-label").first).to_be_visible()
                         await expect(tabs.get_by_role("link", name=current, exact=True)).to_have_attribute("aria-current", "true")
                         await expect(page.get_by_role("button", name="Selecionar módulo")).to_have_count(0)
                         await expect(task).to_be_visible()
