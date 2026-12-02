@@ -17,6 +17,7 @@ import {operationalReadOps, operationalWriteOps, executeOperationalRead, execute
 import {managementReadOps, managementWriteOps, executeManagementRead, executeManagementWrite} from './ai-management.ts'
 import {recommendations} from './diagnosis-recommendations.ts'
 import {conversationReadOps,executeConversationRead} from './ai-conversations.ts'
+import {describeAiOperation} from './ai-contracts.ts'
 import type {ConversationRuntime} from './chat/conversation-runtime.ts'
 import type {AtendimentoStage} from '../shared/contracts.ts'
 
@@ -46,7 +47,9 @@ const operationAllowed = (credential: Credential, operation: string) => {
   const {scopes, environment} = credential
   const legacyOperate = environment !== 'production' && scopes.includes('operate')
   if (environment === 'production') {
-    if (writeOps.includes(operation) || conversationReadOps.some(op => op === operation)) return false
+    // Allow linked, local conversation reads only in the explicitly supervised production mode.
+    // The legacy production-read mode remains unchanged; no chat send/sync operation is introduced.
+    if (writeOps.includes(operation) || (conversationReadOps.some(op => op === operation) && credential.productionWriteEnabled !== true)) return false
     if (operatorWriteOps.includes(operation))
       return credential.productionWriteEnabled === true && productionWriteOps.has(operation) && scopes.includes('operate-write')
   }
@@ -173,7 +176,7 @@ export function executeAiTool(
     case 'operacoes.listar': {
       inputObject(raw, [])
       const operations = [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential, op))
-      return response({operations, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name)}))})
+      return response({operations, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name), ...describeAiOperation(name)}))})
     }
     case 'funil.listar': {
       const {q,stage,offset,limit} = inputObject(raw,['q','stage','offset','limit'])
