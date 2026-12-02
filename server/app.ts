@@ -1,5 +1,6 @@
 import { erpHandlers } from './erp/index.ts'
 import {createExperienceCopilot,openAIExperienceAdvisor,type ExperienceAdvisor} from './experience-copilot.ts'
+import {aiHttpResponse} from './ai-response-encryption.ts'
 import {aiToolsPath, aiToolsTokenHeader, authenticateAiTool, executeAiTool} from './ai-tools.ts'
 import {SharedConversationIdentity} from './chat/shared-identity.ts'
 import {ShortNumberReview,reviewedNumber} from './chat/short-number-review.ts'
@@ -179,7 +180,9 @@ export function createRequestHandler(options: AppOptions) {
         }
         const body = await readJson(req, 16384)
         const credential = authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
-        return send(200, executeAiTool({atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}, credential, body, requestId, now))
+        const result = aiHttpResponse(body, requestId, credential.environment === 'production' && credential.productionWriteEnabled === true,
+          domainBody => executeAiTool({atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}, credential, domainBody, requestId, now))
+        return send(result.status, result.body)
       }
       if (!url.pathname.startsWith('/api/')) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
       if (url.pathname === '/api/integrations/whatsapp/events') return send(202, await ingest(req, res, url))

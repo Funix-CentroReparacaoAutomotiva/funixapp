@@ -17,6 +17,7 @@ import {operationalReadOps, operationalWriteOps, executeOperationalRead, execute
 import {managementReadOps, managementWriteOps, executeManagementRead, executeManagementWrite} from './ai-management.ts'
 import {recommendations} from './diagnosis-recommendations.ts'
 import {conversationReadOps,executeConversationRead} from './ai-conversations.ts'
+import {describeAiOperation} from './ai-contracts.ts'
 import type {ConversationRuntime} from './chat/conversation-runtime.ts'
 import type {AtendimentoStage} from '../shared/contracts.ts'
 
@@ -46,7 +47,9 @@ const operationAllowed = (credential: Credential, operation: string) => {
   const {scopes, environment} = credential
   const legacyOperate = environment !== 'production' && scopes.includes('operate')
   if (environment === 'production') {
-    if (writeOps.includes(operation) || conversationReadOps.some(op => op === operation)) return false
+    // Allow linked, local conversation reads only in the explicitly supervised production mode.
+    // The legacy production-read mode remains unchanged; no chat send/sync operation is introduced.
+    if (writeOps.includes(operation) || (conversationReadOps.some(op => op === operation) && credential.productionWriteEnabled !== true)) return false
     if (operatorWriteOps.includes(operation))
       return credential.productionWriteEnabled === true && productionWriteOps.has(operation) && scopes.includes('operate-write')
   }
@@ -173,7 +176,7 @@ export function executeAiTool(
     case 'operacoes.listar': {
       inputObject(raw, [])
       const operations = [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential, op))
-      return response({operations, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name)}))})
+      return response({operations, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name), ...describeAiOperation(name)}))})
     }
     case 'funil.listar': {
       const {q,stage,offset,limit} = inputObject(raw,['q','stage','offset','limit'])
@@ -262,8 +265,15 @@ export function executeAiTool(
         const old = atendimentos.get(at, true)
         if (old.closedAt || old.stage === 'rejeitados') throw new ServiceError(409, 'AI_RECORD_CLOSED', 'Atendimento encerrado exige tratamento humano.')
         if (!Number.isSafeInteger(args.revision) || args.revision !== old.revision) throw new ServiceError(409, 'VERSION_CONFLICT', 'Consulte a revisão atual antes de editar.')
-        const fields = inputObject(args.fields ?? {}, ['stage', 'purpose', 'reason', 'channel'])
-        if (fields.stage !== undefined && !ATENDIMENTO_STAGES.some(s => s.id === fields.stage && s.id !== 'rejeitados')) invalid('Etapa não autorizada para operação rotineira.')
+        const fields = inputObject(args.fields ?? {}, ['stage', 'purpose', 'reason', 'channel', 'explicitRefusal', 'rejectionReason'])
+        if (fields.stage !== undefined && !ATENDIMENTO_STAGES.some(s => s.id === fields.stage)) invalid('Etapa não autorizada para operação rotineira.')
+        // Única exceção ao bloqueio de encerramento: recusa explícita, com motivo, na transição para rejeitados.
+        if (fields.stage === 'rejeitados') {
+          if (fields.explicitRefusal !== true || typeof fields.rejectionReason !== 'string' || !fields.rejectionReason.trim() || fields.rejectionReason.length > 2000)
+            invalid('Para marcar Rejeitados, confirme a recusa explícita e registre o motivo.')
+        } else if (Object.hasOwn(fields, 'explicitRefusal') || Object.hasOwn(fields, 'rejectionReason')) {
+          invalid('Campos de recusa são exclusivos da transição para Rejeitados.')
+        }
         if ((fields.stage !== undefined && fields.stage !== old.stage || fields.purpose === 'non_commercial') && db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at))
           throw new ServiceError(409, 'AI_EXPERIENCE_PROTECTED', 'Altere a situação de uma Experiência agendada na operação.')
         const patch = {...fields}
@@ -275,7 +285,7 @@ export function executeAiTool(
         const saved = atendimentos.update(at, {...patch, revision: args.revision}, true, true, true)
         id = at
         data = saved
-        const fieldsChanged = ['stage','purpose','reason','channel','notes'] as const
+        const fieldsChanged = ['stage','purpose','reason','channel','notes','explicitRefusal','rejectionReason'] as const
         change = {beforeRevision: old.revision, afterRevision: saved.revision, fields: Object.fromEntries(fieldsChanged.filter(k => old[k] !== saved[k]).map(k => [k, {before: old[k] ?? null, after: saved[k] ?? null}]))}
         break
       }

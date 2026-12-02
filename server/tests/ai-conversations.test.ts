@@ -7,23 +7,25 @@ import {join} from 'node:path'
 import {test} from 'node:test'
 import {aiToolsHmlOrigin,aiToolsPath,aiToolsTokenHeader,initAiTools} from '../ai-tools.ts'
 import {createApp} from '../app.ts'
+import {encryptedTestClient} from './ai-encrypted-client.ts'
 import {openDatabase} from '../database.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
 import type {ReadMessage} from '../experimental/evolution-read/client.ts'
 
-test('Operador IA pagina funil e histórico local vinculado sem gravar nem consultar provedor',async()=>{
+for(const mode of ['hml','production-supervised'] as const) test('Operador IA pagina funil e histórico local vinculado sem gravar nem consultar provedor: '+mode,async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-ai-chat-')),database=join(dir,'synthetic.sqlite')
   const token=randomBytes(32).toString('base64url'),legacy=randomBytes(32).toString('base64url')
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
-  writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([
-    {actor:'qa-chat',sha256:hash(token),scopes:['read','operate']},
-    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','write']},
+  const prod=mode==='production-supervised', origin=prod?'https://app.funix.com.br':aiToolsHmlOrigin
+  writeFileSync(join(dir,prod?'ai-tools.production.credentials.json':'ai-tools.credentials.json'),JSON.stringify([
+    {actor:'qa-chat',sha256:hash(token),scopes:prod?['read','operate-read']:['read','operate'],...(prod?{environment:'production'}:{})},
+    {actor:'qa-legacy',sha256:hash(legacy),scopes:prod?['read']:['read','write'],...(prod?{environment:'production'}:{})},
   ]),{mode:0o600})
   const db=openDatabase(database),repo=new AtendimentoRepository(db)
   const runtime=loadConversationRuntime({FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'},db)!
-  const auth=runtime.authority!,credentials=initAiTools(db, aiToolsHmlOrigin, database, {mode: 'hml'})
-  const app=createApp({atendimentos:repo,password:'synthetic-only-password',origin:aiToolsHmlOrigin,aiToolCredentials:credentials,conversationRuntime:runtime})
+  const auth=runtime.authority!,credentials=initAiTools(db, origin, database, {mode, ...(prod?{productionOrigin:origin}:{})})
+  const app=createApp({atendimentos:repo,password:'synthetic-only-password',origin,aiToolCredentials:credentials,conversationRuntime:runtime})
   try{
     const at=repo.create({name:'Contato QA',phone:'+5531999990001',plate:'QA12345'}),other=repo.create({name:'Outro QA',plate:'QA67890'})
     repo.update(other.id,{revision:other.revision,stage:'morno'})
@@ -39,9 +41,14 @@ test('Operador IA pagina funil e histórico local vinculado sem gravar nem consu
     runtime.store.observePage(jid,messages,1)
     app.listen(0,'127.0.0.1');await once(app,'listening')
     const address=app.address();assert(address&&typeof address==='object')
-    const call=(operation:string,args:unknown,credential=token)=>fetch('http://127.0.0.1:'+address.port+aiToolsPath,{
-      method:'POST',headers:{'Content-Type':'application/json',[aiToolsTokenHeader]:credential},body:JSON.stringify({operation,arguments:args}),
-    })
+    const encryptedClient=encryptedTestClient()
+    const url='http://127.0.0.1:'+address.port+aiToolsPath
+    const call=(operation:string,args:unknown,credential=token)=>encryptedClient.send(url,{'Content-Type':'application/json',[aiToolsTokenHeader]:credential},{operation,arguments:args})
+    if(prod){
+      const refused=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',[aiToolsTokenHeader]:token},body:JSON.stringify({operation:'conversas.mensagens',arguments:{atendimentoId:at.id,conversationId:conv}})})
+      assert.equal(refused.status,400)
+      assert.equal((await refused.json()).error.code,'AI_RESPONSE_ENCRYPTION_REQUIRED')
+    }
     const success=async(operation:string,args:unknown)=>{
       const res=await call(operation,args);assert.equal(res.status,200,operation+': '+(res.status!==200?await res.text():''));return (await res.json()).data
     }

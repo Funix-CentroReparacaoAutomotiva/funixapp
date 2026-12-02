@@ -357,13 +357,15 @@ test('saved component quote revalidates vehicle and component after delayed prov
  const prev=process.env.FUNIX_DIAGNOSIS_QUOTE_ENABLED;process.env.FUNIX_DIAGNOSIS_QUOTE_ENABLED='true'
  let run!:()=>void
  const wait=new Promise<void>(resolve=>{run=resolve})
- const h=await httpFixture({search:async()=>{await wait;return validateQuoteResponse(response(),q)}})
+ let started!:()=>void
+ const providerStarted=new Promise<void>(resolve=>{started=resolve})
+ const h=await httpFixture({search:async()=>{started();await wait;return validateQuoteResponse(response(),q)}})
  try{
   const parent=h.f.commercial.list(h.f.at.id,h.f.scenario.id).find(x=>h.f.commercial.item(x.pieceId).code==='para_choque_dianteiro')!
   const components=new ComponentRepository(h.db)
   const saved=components.save(h.f.at.id,{pieceId:parent.id,name:'farol dianteiro esquerdo',quantity:'1',manualPrice:null,notes:'',scenarioId:h.f.scenario.id,scenarioRevision:h.f.scenarios.list(h.f.at.id)[0]!.revision})
   const quote=fetch(h.host+'/api/atendimentos/'+h.f.at.id+'/componentes/'+saved.id+'/cotar',{method:'POST',headers:h.headers,body:JSON.stringify({scenarioId:h.f.scenario.id,componentRevision:saved.revision})})
-  await new Promise(resolve=>setTimeout(resolve,15))
+  await Promise.race([providerStarted,quote.then(result=>{throw Error('Provider did not start before response: '+result.status)})])
   const vehicle=h.f.atendimentos.get(h.f.at.id)
   h.f.atendimentos.update(vehicle.id,{revision:vehicle.revision,vehicle:'Gol 2020'})
   run()
