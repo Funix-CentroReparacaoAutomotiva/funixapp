@@ -7,4 +7,6 @@ export type ErpRequest = {
   query: URLSearchParams
   body: unknown
   now: () => number
+  // Internal callers only; never derived from the HTTP request body.
+  participate?: boolean
 }

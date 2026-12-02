@@ -86,10 +86,12 @@ function PhaseTracker({vehicle,phases,events,plan}:VehicleDetails){
   </>
 }
 
-function CommercialPhaseTracker({vehicle,events,plan}:VehicleDetails){
+function CommercialPhaseTracker({vehicle,phases,events,plan}:VehicleDetails){
+ // Keep the six commercial columns stable; resolve operational phases using the server's configured correspondence.
  const stages=[...new Map(workshopPhases.map(p=>[p.commercial,p.tone])).entries()]
- const current=workshopPhases.find(p=>p.id===vehicle.phase)?.commercial
- const visited=new Set(events.filter(e=>['phase','observe','departure','entry'].includes(e.action)).map(e=>workshopPhases.find(p=>p.id===e.phase)?.commercial))
+ const commercialByPhase=new Map(phases.map(p=>[p.id,p.commercial]))
+ const current=commercialByPhase.get(vehicle.phase)
+ const visited=new Set(events.filter(e=>['phase','observe','departure','entry'].includes(e.action)).map(e=>commercialByPhase.get(e.phase)))
  visited.add('Agendado')
  const latest=vehicle.observedAt??events[0]?.happenedAt
  const labels:Record<string,string>={Agendado:'Agend.',Inspeção:'Insp.',Produção:'Prod.',Acabamento:'Acab.',Finalizado:'Final.',Fechamento:'Fech.'}

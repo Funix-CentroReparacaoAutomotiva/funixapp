@@ -140,21 +140,31 @@ db.close()
         assert await schedule.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         await shot("01-agendamento")
         await schedule.get_by_role("button", name="Confirmar agendamento").click()
-        await expect(production.get_by_text("Agendamento confirmado.")).to_be_visible()
+        # Initial scheduling now opens the dedicated Sales Experience.
+        # Validate the committed state AND the resulting route, not a transient notice.
+        await page.wait_for_url(re.compile(r"/vendas/experiencias/[^/?]+\?aba=dados$"))
         overview_path = "/api/atendimentos/" + ids["at"] + "/experiencia"
         experience = (await get(overview_path))["experience"]
         experience_id = experience["id"]
         expected_entry = "2026-11-20" if label == "mobile390" else "2026-11-20T10:30"
         assert experience["scheduledEntry"] == expected_entry
+        assert page.url == ORIGIN + "/vendas/experiencias/" + experience_id + "?aba=dados"
+        await expect(page.get_by_role("region", name="Identificação e situação")).to_contain_text("20/11/2026")
+        await expect(page.get_by_role("region", name="Recepção e entrega")).to_contain_text("Aguardando entrada do veículo")
         assert count_orders() == 0
-        mark("agendamento cadastra uma Experiência e consente duas versões sem emitir OS")
+        mark("agendamento cadastra uma Experiência, abre Vendas e consente duas versões sem emitir OS")
 
+        # The emitted-budget screen still provides the explicit rescheduling form.
+        await page.goto(original_url)
+        await history.get_by_role("button", name="Agendar", exact=True).click()
         await production.get_by_role("button", name="Reagendar ou incluir orçamentos").click()
         await schedule.get_by_label("Data da entrada", exact=True).fill("2026-11-21")
         await schedule.get_by_label("Horário da entrada", exact=False).fill("11:30")
         await schedule.get_by_role("button", name="Confirmar agendamento").click()
         await expect(production.get_by_text("21/11/2026 às 11:30")).to_be_visible()
-        assert (await get(overview_path))["experience"]["id"] == experience_id
+        rescheduled = (await get(overview_path))["experience"]
+        assert rescheduled["id"] == experience_id
+        assert rescheduled["scheduledEntry"] == "2026-11-21T11:30"
         assert count_orders() == 0
         mark("reagendamento atualiza a mesma Experiência")
 
@@ -313,7 +323,13 @@ db.close()
         future = await page.evaluate("new Date(Date.now()+7*86400000).toISOString().slice(0,10)")
         await page.get_by_label("Data prevista de entrega", exact=True).fill(future)
         await page.get_by_role("button", name="Salvar previsão").click()
-        await expect(page.locator(".experience-tracker")).to_contain_text("pts")
+        # Points are now displayed in the planning summary and phase accessibility labels,
+        # not as text inside the compact timeline. Wait for the new persisted forecast.
+        planning = page.get_by_role("region", name="Andamento do veículo")
+        await expect(planning).to_contain_text(re.compile(r"\d+(?:[.,]\d+)? pts distribuídos pelos dias úteis"))
+        await expect(planning.locator('.experience-tracker li[data-phase="finished"] time')).to_have_attribute("datetime", future)
+        await expect(planning.locator('.experience-tracker li[aria-label*=" pts"]').first).to_be_visible()
+        await expect(page.locator('.experience-calendar td[data-delivery="true"]')).to_have_attribute("data-date", future)
         assert (await get("/api/atendimentos/" + ids["at"]))["deliveryDate"] == future
         assert (await get(base + "/os")) == order
         await page.get_by_role("button", name="Marcar serviço concluído").click()

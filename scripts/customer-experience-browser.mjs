@@ -75,7 +75,13 @@ try{
    const editor=page.getByRole('form',{name:'Editar Atendimento',exact:true});await editor.waitFor();assert.equal(await editor.locator('.identity-card-heading').filter({hasText:'Pedro'}).count(),1)
    assert.equal(await editor.getByRole('textbox',{name:'Pessoa de referência',exact:true}).count(),0)
    await page.screenshot({path:artifacts+'/edicao-'+width+'.png',fullPage:true})
-   const years=await editor.locator('.smart-years').first().evaluate(el=>({width:el.clientWidth,children:[...el.children].map(x=>x.getBoundingClientRect().top)}));assert.equal(years.children[0],years.children[1])
+   // The year grid aligns its children at the bottom; wrapped labels may have different tops.
+   const years=await editor.locator('.smart-years').first().evaluate(el=>{const grid=el.getBoundingClientRect();return {grid:{left:grid.left,right:grid.right},children:[...el.children].map(x=>{const r=x.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}})}})
+   assert.equal(years.children.length,2);const [fabrication,model]=years.children
+   assert.ok(fabrication.width>0&&model.width>0&&fabrication.height>0&&model.height>0)
+   assert.ok(Math.abs(fabrication.bottom-model.bottom)<=1,JSON.stringify(years))
+   assert.ok(fabrication.right<=model.left+1&&fabrication.left>=years.grid.left-1&&model.right<=years.grid.right+1,JSON.stringify(years))
+   assert.ok(Math.min(fabrication.bottom,model.bottom)>Math.max(fabrication.top,model.top),JSON.stringify(years))
    await page.getByRole('button',{name:'WhatsApp',exact:true}).click()
    // A ficha edit unrelated to the recipient preserves the composer; contact replacement revokes it.
    await composer.fill('Rascunho do contato anterior')

@@ -9,7 +9,7 @@ import{CommercialRepository}from'./commercial.ts'
 import{transaction,inputObject,selectedScenario,touchComposition,conflict,invalid}from'./scenarios.ts'
 import{ServiceError}from'./errors.ts'
 
-export function applySuggestedServices(db:DatabaseSync,at:string,pieceId:string,input:unknown):RecommendationApplication{
+export function applySuggestedServices(db:DatabaseSync,at:string,pieceId:string,input:unknown,participate=false):RecommendationApplication{
  const data=inputObject(input,['revision','scenarioId','scenarioRevision','diagnosisId','intensity','mode','ruleIds','idempotencyKey'])
  if(!Number.isSafeInteger(data.revision)||Number(data.revision)<1||!Number.isSafeInteger(data.scenarioRevision)||Number(data.scenarioRevision)<1||typeof data.scenarioId!=='string'||!data.scenarioId||data.scenarioId.length>100||typeof data.diagnosisId!=='string'||!data.diagnosisId||data.diagnosisId.length>100||!DIAGNOSIS_INTENSITIES.includes(data.intensity as typeof DIAGNOSIS_INTENSITIES[number])||(data.mode!=='automatic'&&data.mode!=='assisted')||typeof data.idempotencyKey!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(data.idempotencyKey))invalid('Informe contexto, revisões e chave válidos para aplicar serviços sugeridos.')
  if(data.mode==='assisted'&&(!Array.isArray(data.ruleIds)||data.ruleIds.length>100||data.ruleIds.some(id=>typeof id!=='string'||!id||id.length>180)||new Set(data.ruleIds).size!==data.ruleIds.length))invalid('Selecione regras sem duplicação.')
@@ -48,5 +48,5 @@ export function applySuggestedServices(db:DatabaseSync,at:string,pieceId:string,
   const result:RecommendationApplication={item:new CommercialRepository(db).list(at,scene).find(p=>p.id===pieceId)!,scenarioRevision:Number(db.prepare('SELECT revision FROM scenarios WHERE id=?').get(scene)!.revision),idempotencyKey:data.idempotencyKey as string,created,skipped,notEmpty}
   db.prepare('INSERT INTO recommendation_applications(piece_id,scenario_id,request_key,request_hash,result)VALUES(?,?,?,?,?)').run(pieceId,scene,data.idempotencyKey as string,requestHash,JSON.stringify(result))
   return result
- })
+ },participate)
 }

@@ -179,7 +179,7 @@ export function createRequestHandler(options: AppOptions) {
         }
         const body = await readJson(req, 16384)
         const credential = authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
-        return send(200, executeAiTool({atendimentos: options.atendimentos, production, finance}, credential, body, requestId, now))
+        return send(200, executeAiTool({atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}, credential, body, requestId, now))
       }
       if (!url.pathname.startsWith('/api/')) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
       if (url.pathname === '/api/integrations/whatsapp/events') return send(202, await ingest(req, res, url))

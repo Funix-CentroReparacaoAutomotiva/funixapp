@@ -105,11 +105,12 @@ export class AtendimentoRepository {
 
   ready() { this.db.prepare('SELECT 1 FROM atendimentos LIMIT 1').get() }
 
-  list({ q = '', limit = 50, offset = 0, funnel = false }: { q?: string; limit?: number; offset?: number; funnel?: boolean } = {}): AtendimentoList {
+  list({ q = '', limit = 50, offset = 0, funnel = false, stage }: { q?: string; limit?: number; offset?: number; funnel?: boolean; stage?: AtendimentoStage } = {}): AtendimentoList {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0) invalid('Parâmetros de busca inválidos.')
     const matched=this.searchCondition(q)
-    const where=(funnel ? 'NOT EXISTS (SELECT 1 FROM production_experiences WHERE atendimento_id=atendimentos.id) AND ' : '')+matched.where
-    const values=matched.values
+    if(stage!==undefined&&!ATENDIMENTO_STAGES.some(item=>item.id===stage))invalid('Etapa inválida.')
+    const where=(funnel ? 'NOT EXISTS (SELECT 1 FROM production_experiences WHERE atendimento_id=atendimentos.id) AND ' : '')+(stage===undefined?'':'stage=? AND ')+matched.where
+    const values=stage===undefined?matched.values:[stage,...matched.values]
     const total = Number(this.db.prepare(`SELECT count(*) AS total FROM atendimentos WHERE ${where}`).get(...values)!.total)
     const items = this.db.prepare(`SELECT ${this.selectColumns()} FROM atendimentos WHERE ${where} ORDER BY updated_at DESC,id ASC LIMIT ? OFFSET ?`).all(...values, limit, offset).map(map)
     return { items, total, nextOffset: offset + items.length < total ? offset + items.length : null, stages: ATENDIMENTO_STAGES }

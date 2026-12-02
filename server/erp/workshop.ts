@@ -47,7 +47,7 @@ export function migrateWorkshop(db: DatabaseSync) {
   migrateWorkshopPlanning(db)
 }
 
-function movement({ db, body, now }: ErpRequest) {
+function movement({ db, body, now, participate }: ErpRequest) {
   const data = inputObject(body, ['experienceId','requestId','revision','action','phase','note','operator','deliveryDate','expectedDeliveryDate'])
   const {experienceId, requestId, revision, action, phase} = data
   const note = typeof data.note === 'string' ? data.note.trim() : ''
@@ -145,7 +145,7 @@ function movement({ db, body, now }: ErpRequest) {
       captureDeliveryPlan(db,experienceId,timestamp,operator,String(action))
     if(action==='commercial-close')capturePlanningClosure(db,experienceId,timestamp,operator)
     return listWorkshopVehicles(db,now()).find(vehicle => vehicle.experienceId === experienceId)
-  })
+  }, participate)
 }
 
 function phaseSettings(db: DatabaseSync) {
@@ -228,7 +228,7 @@ export function handleWorkshop(request: ErpRequest): unknown {
       const vehicle=listWorkshopVehicles(db,now()).find(item=>item.experienceId===experienceId)
       if(!vehicle||!vehicle.present)throw workshopError('A solicitação exige um veículo presente na Oficina.')
       return requestCommercialReview(db,vehicle.atendimentoId,description.trim(),new Date(now()).toISOString(),operator.trim(),undefined,requestId)
-    })
+    }, request.participate)
   }
   if(method==='POST'&&path==='/delivery-date'){
     const {experienceId,deliveryDate,expectedDate}=inputObject(request.body,['experienceId','deliveryDate','expectedDate'])
@@ -241,7 +241,7 @@ export function handleWorkshop(request: ErpRequest): unknown {
       if(deliveryDate<workshopDay(now()))throw workshopError('A nova previsão de entrega não pode ser anterior a hoje.')
       writeDeliveryDate(db,vehicle.atendimentoId,vehicle.deliveryDate,deliveryDate,'Previsão de entrega atualizada na Experiência',new Date(now()).toISOString(),true)
       return {deliveryDate}
-    })
+    }, request.participate)
   }
   if (method === 'POST' && path === '/movement') return movement(request)
   return workshopPlanning(request)

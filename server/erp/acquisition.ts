@@ -133,7 +133,7 @@ export function listAcquisition(db:DatabaseSync,experienceId:string|null=null,bu
   return result
 }
 
-function updateAcquisition(db:DatabaseSync,body:unknown,now:string) {
+function updateAcquisition(db:DatabaseSync,body:unknown,now:string,participate=false) {
   const data=inputObject(body,['experienceId','budgetVersionId','lineId','revision','action','origin','arrivalDate','operator','note'])
   const experienceId=identifier(data.experienceId),budgetId=identifier(data.budgetVersionId),lineId=identifier(data.lineId)
   if(typeof data.revision!=='number'||!Number.isSafeInteger(data.revision)||data.revision<0)invalid('Revisão inválida.')
@@ -186,7 +186,7 @@ function updateAcquisition(db:DatabaseSync,body:unknown,now:string) {
         current.status===status?current.statusUpdatedAt:now,custody,
         current.custody===custody&&action!=='receive'?current.custodyUpdatedAt:now,now,status,arrivalDate,operator,action)
     return listAcquisition(db,experienceId,budgetId).find(item=>item.lineId===lineId)!
-  })
+  },participate)
 }
 
 function updatePayer(db:DatabaseSync,body:unknown,now:string){
@@ -206,7 +206,7 @@ function updatePayer(db:DatabaseSync,body:unknown,now:string){
     return listAcquisition(db,experienceId,budgetVersionId).find(item=>item.lineId===lineId)!
   })
 }
-export function handleAcquisition({db,method,path,query,body,now}:ErpRequest) {
+export function handleAcquisition({db,method,path,query,body,now,participate}:ErpRequest) {
   if(path==='/items'&&method==='GET')return {items:listAcquisition(db,query.has('experienceId')?identifier(query.get('experienceId')):null)}
   if(path==='/history'&&method==='GET'){
     const exp=identifier(query.get('experienceId')),budget=identifier(query.get('budgetVersionId')),line=identifier(query.get('lineId'))
@@ -216,6 +216,6 @@ export function handleAcquisition({db,method,path,query,body,now}:ErpRequest) {
     return {history,payerHistory}
   }
   if(path==='/payer'&&method==='POST')return updatePayer(db,body,new Date(now()).toISOString())
-  if(path==='/update'&&method==='POST')return updateAcquisition(db,body,new Date(now()).toISOString())
+  if(path==='/update'&&method==='POST')return updateAcquisition(db,body,new Date(now()).toISOString(),participate)
   throw new ServiceError(404,'NOT_FOUND','Operação de componentes indisponível.')
 }
