@@ -1,5 +1,6 @@
 import { erpHandlers } from './erp/index.ts'
 import {createExperienceCopilot,openAIExperienceAdvisor,type ExperienceAdvisor} from './experience-copilot.ts'
+import {conversationReadOps} from './ai-conversations.ts'
 import {aiHttpResponse} from './ai-response-encryption.ts'
 import {aiToolsPath, aiToolsTokenHeader, authenticateAiTool, executeAiTool} from './ai-tools.ts'
 import {SharedConversationIdentity} from './chat/shared-identity.ts'
@@ -185,7 +186,10 @@ export function createRequestHandler(options: AppOptions) {
         }
         const body = await readJson(req, 16384)
         const credential = authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
-        const result = aiHttpResponse(body, requestId, credential.environment === 'production' && credential.productionWriteEnabled === true,
+        const operation = body && typeof body === 'object' && 'operation' in body ? body.operation : undefined
+        const requiresEncryptedReply = credential.environment === 'production' && credential.productionWriteEnabled === true &&
+          conversationReadOps.some(name => name === operation)
+        const result = aiHttpResponse(body, requestId, requiresEncryptedReply,
           domainBody => executeAiTool({atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}, credential, domainBody, requestId, now))
         return send(result.status, result.body)
       }
