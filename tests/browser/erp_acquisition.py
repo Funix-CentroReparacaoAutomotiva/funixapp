@@ -499,6 +499,56 @@ db.close()
             await page.get_by_role("button",name="Voltar ao Pátio").click()
             await expect(page).to_have_url(ORIGIN+"/oficina/patio")
             await expect(page.locator(".workshop-map")).to_be_visible()
+            # Gestão à Vista: real API contract first, then 20 synthetic display rows
+            # for deterministic HD/FHD geometry. Never persist these fixture rows.
+            board_endpoint=ORIGIN+"/api/erp/workshop/visual-management"
+            response=await context.request.get(board_endpoint)
+            assert response.ok, await response.text()
+            board=await response.json()
+            assert len(board["days"])==7 and board["days"][1]["day"]==board["today"]
+            tv=await context.new_page()
+            try:
+                await tv.goto(ORIGIN+"/gestao/gestao-a-vista")
+                await expect(tv.get_by_role("link",name=re.compile("Planejamento da produção"))).to_have_attribute("href","/gestao/gestao-a-vista?tv=1")
+                board["vehicles"]=[
+                    {"id":f"qa-tv-{i}","model":["Fiat Toro","Honda Civic","Toyota Corolla Cross","Volkswagen T-Cross","Hyundai HB20"][i%5],
+                     "plate":f"QAZ1A{i:02d}","due":board["days"][i%7]["day"],"deadline":["on","risk","overdue","unknown"][i%4],
+                     "paused":i%5==0,"released":False,"departed":False,
+                     "cells":[{"day":d["day"],"activities":[] if d["closed"] else [{"phase":["bodywork","preparation","paint","exit-inspection"][(i+j)%4],"observed":j==1 and i%2==0}]} for j,d in enumerate(board["days"])]}
+                    for i in range(20)
+                ]
+                async def display_fixture(route):
+                    await route.fulfill(json=board)
+                await tv.route(board_endpoint,display_fixture)
+                for width,height in ((1280,720),(1920,1080)):
+                    await tv.set_viewport_size({"width":width,"height":height})
+                    await tv.goto(ORIGIN+"/gestao/gestao-a-vista?tv=1")
+                    await expect(tv.locator(".vb-rows>.vb-row")).to_have_count(20)
+                    await expect(tv.locator(".workspace-sidebar")).to_have_count(0)
+                    widths=await tv.locator(".vb-date").evaluate_all("els=>els.map(e=>e.getBoundingClientRect().width)")
+                    assert len(widths)==7 and max(widths[0],*widths[2:])-min(widths[0],*widths[2:])<=1,widths
+                    assert widths[1]>1.7*widths[0],widths
+                    assert not await tv.locator(".vb-rows").evaluate("el=>el.scrollHeight>el.clientHeight+1")
+                    assert not await tv.locator(".vb-legend").evaluate("el=>el.scrollWidth>el.clientWidth+1")
+                    assert await tv.locator(".vb-plate").evaluate_all("els=>els.every(e=>e.getBoundingClientRect().right<=e.parentElement.getBoundingClientRect().right+1)")
+                    assert await tv.locator(".vb-times").evaluate_all("els=>els.every(e=>Math.abs(e.children[0].getBoundingClientRect().x+e.children[0].getBoundingClientRect().width/2-e.getBoundingClientRect().x-e.getBoundingClientRect().width*.2)<1)")
+                    if os.environ.get("FUNIX_ERP_ACQUISITION_EVIDENCE"):
+                        await tv.screenshot(path=str(folder/f"gestao-a-vista-{width}x{height}.png"))
+                # Built-in HML demo, separate from the API projection and never persisted.
+                await tv.unroute(board_endpoint,display_fixture)
+                await tv.goto(ORIGIN+"/gestao/gestao-a-vista?tv=1&demo=1")
+                await expect(tv.locator(".vb-demo-label")).to_contain_text("FICTÍCIO")
+                await expect(tv.locator(".vb-rows>.vb-row")).to_have_count(20)
+                assert await tv.locator(".vb-plate").evaluate_all("els=>els.every(e=>e.textContent.includes('QTV1A'))")
+                assert await tv.locator(".vb-swatch").evaluate_all("els=>els.map(e=>getComputedStyle(e).backgroundColor)")==["rgb(37, 99, 235)","rgb(250, 204, 21)","rgb(249, 115, 22)","rgb(22, 163, 74)","rgb(147, 51, 234)","rgb(115, 115, 115)"]
+                if os.environ.get("FUNIX_ERP_ACQUISITION_EVIDENCE"):
+                    await tv.screenshot(path=str(folder/"gestao-a-vista-demo-1920x1080.png"))
+                unchanged=await (await context.request.get(board_endpoint)).json()
+                assert not any(v["id"].startswith("demo-tv-") for v in unchanged["vehicles"])
+                await tv.goto(ORIGIN+"/gestao/gestao-a-vista?tv=1")
+                await expect(tv.locator(".vb-demo-label")).to_have_count(0)
+            finally:
+                await tv.close()
             assert not harness.external and not harness.page_errors,(harness.external,harness.page_errors)
             await browser.close()
             harness.mark("Componentes, experiência da Oficina, emissão de OS, tarefas e navegação a 320/390/1366px")
