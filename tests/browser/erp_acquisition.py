@@ -358,6 +358,34 @@ db.close()
             details=await (await context.request.get(ORIGIN+"/api/erp/workshop/vehicle?experienceId="+item["experienceId"])).json()
             planned={stage["phase"] for stage in details["plan"]["phases"]}
             assert planned and details["holidays"]==[{"day":holiday,"name":"Feriado sintético QA"}]
+            # The commercial six-column tracker must respect saved technical-to-commercial mappings
+            # for both the current projected phase and recorded events, without altering the technical plan.
+            mapping_url=ORIGIN+"/api/erp/workshop/phase-mapping"
+            original_mapping=await (await context.request.get(mapping_url)).json()
+            projected=details["vehicle"]["phase"]
+            assert details["vehicle"]["phaseProjected"] and projected not in ("scheduled","entry-inspection","finished","departed")
+            original_rows=[{"phase":p["id"],"commercial":p["commercial"]} for p in original_mapping["phases"] if p["id"] not in ("scheduled","departed")]
+            changed_rows=[{**p,"commercial":"Acabamento" if p["phase"]=="entry-inspection" else "Inspeção" if p["phase"]==projected else p["commercial"]} for p in original_rows]
+            response=await context.request.post(mapping_url,headers={"Origin":ORIGIN},data={"revision":original_mapping["revision"],"correspondences":changed_rows})
+            assert response.ok, await response.text()
+            changed_mapping=await response.json()
+            commercial_page=await context.new_page()
+            try:
+                commercial_url=ORIGIN+"/vendas/experiencias/"+item["experienceId"]+"?aba=dados"
+                await commercial_page.goto(commercial_url)
+                tracker=commercial_page.locator(".commercial-experience-tracker")
+                await expect(tracker.locator("li")).to_have_count(6)
+                await expect(tracker.locator('li[data-phase="Inspeção"]')).to_have_attribute("aria-current","step")
+                await expect(tracker.locator('li[data-phase="Acabamento"]')).to_have_attribute("data-state","done")
+                await expect(tracker.locator('li[data-phase="Produção"]')).to_have_attribute("data-state","pending")
+                remapped=await (await context.request.get(ORIGIN+"/api/erp/workshop/vehicle?experienceId="+item["experienceId"])).json()
+                assert remapped["plan"]==details["plan"] and remapped["planning"]==details["planning"]
+                assert remapped["vehicle"]["phase"]==projected
+            finally:
+                response=await context.request.post(mapping_url,headers={"Origin":ORIGIN},data={"revision":changed_mapping["revision"],"correspondences":original_rows})
+                assert response.ok, await response.text()
+                await commercial_page.close()
+
             steps=page.locator(".experience-tracker li")
             await expect(steps).to_have_count(12)
             for step in await steps.all():
