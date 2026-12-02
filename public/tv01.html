@@ -46,7 +46,15 @@ const sectorIcon=(k)=>`<svg viewBox="0 0 24 24" aria-hidden="true">${sectorIcons
 const labels={inspection:'Em inspeção',car:'No pátio',delivered:'Entregues hoje',pause:'Pausado',late:'Atrasado',released:'Liberado',flag:'Entrega prevista'};
 const icon=k=>`<span class="symbol ${k}" role="img" aria-label="${labels[k]}" title="${labels[k]}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]}</svg></span>`;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt=d=>d==null?'—':new Intl.DateTimeFormat('pt-BR',{day:'2-digit',month:'2-digit',timeZone:'UTC'}).format(new Date(Date.parse(baseDay+'T00:00:00Z')+d*86400000));
+// A semana civil é de segunda a domingo, com a data-base do ERP em São Paulo.
+const fmt=d=>{
+ if(d==null)return '—';
+ const base=new Date(baseDay+'T00:00:00Z');
+ const date=new Date(base.getTime()+d*86400000);
+ const mondayOffset=(base.getUTCDay()+6)%7;
+ if(d>=-mondayOffset&&d<7-mondayOffset)return ['DOM','SEG','TER','QUA','QUI','SEX','SÁB'][date.getUTCDay()];
+ return new Intl.DateTimeFormat('pt-BR',{day:'2-digit',month:'2-digit',timeZone:'UTC'}).format(date);
+};
 const pending=v=>v.tasks.filter(t=>activities[t.k] && t.s!=='c');
 function phaseOf(v){return v.group;}
 const root=document.querySelector('#rows');
