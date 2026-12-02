@@ -26,34 +26,47 @@ async def exercise():
             if Path("/usr/bin/chromium").is_file():
                 options["executable_path"] = "/usr/bin/chromium"
             browser = await playwright.chromium.launch(**options)
-            for width, height in [(1366, 768), (390, 844)]:
+            for width, height in [(1366, 768), (390, 844), (320, 700)]:
                 context = await browser.new_context(viewport={"width": width, "height": height})
                 await harness.watch(context)
                 page = await context.new_page()
                 await harness.attach(page)
                 await page.goto(ORIGIN + "/vendas/funil")
                 await harness.login(page)
-                await expect(page.get_by_role("navigation")).to_have_count(1)
+                await expect(page.get_by_role("navigation")).to_have_count(1 if width > 760 else 2)
 
                 async def select(module, current):
                     if width > 760:
                         await page.get_by_label("Módulo", exact=True).select_option(label=module)
                     else:
-                        menu = page.get_by_role("button", name="Selecionar módulo", exact=True)
+                        tabs = page.get_by_role("navigation", name="Módulos do ERP")
                         task = page.get_by_role("button", name=re.compile("Central de tarefas")).first
-                        assert (await task.bounding_box())["x"] < (await menu.bounding_box())["x"]
-                        await menu.click()
-                        mosaic = page.get_by_role("dialog", name="Selecionar módulo")
-                        await expect(mosaic).to_be_visible()
-                        assert len((await mosaic.locator(".workspace-mosaic").evaluate(
-                            "el => getComputedStyle(el).gridTemplateColumns")).split()) == 2
-                        await expect(mosaic.get_by_role("button", name=current, exact=True)).to_have_attribute("aria-pressed", "true")
-                        await expect(mosaic.get_by_role("button", name="Tarefas", exact=True)).to_have_count(0)
+                        account = page.locator(".workspace-header").get_by_role("button", name="Minha conta")
+                        await expect(tabs.get_by_role("link")).to_have_text(
+                            ["Vendas", "Oficina", "Estoque", "Financeiro", "Biblioteca", "Gestão"])
+                        await expect(tabs.get_by_role("link", name=current, exact=True)).to_have_attribute("aria-current", "true")
+                        await expect(page.get_by_role("button", name="Selecionar módulo")).to_have_count(0)
+                        await expect(task).to_be_visible()
+                        await expect(account).to_be_visible()
+                        assert (await task.bounding_box())["x"] < (await account.bounding_box())["x"]
+                        await tabs.get_by_role("link", name=module, exact=True).click()
+                        await expect(tabs.get_by_role("link", name=module, exact=True)).to_have_attribute("aria-current", "true")
+                        await expect(page.get_by_role("dialog", name="Selecionar módulo")).to_have_count(0)
+                        assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth + 1")
                         if evidence:
-                            await page.screenshot(path=str(evidence / "seletor-390.png"))
-                        await mosaic.get_by_role("button", name=module, exact=True).click()
-                        await expect(mosaic).not_to_be_visible()
+                            await page.screenshot(path=str(evidence / f"abas-{width}-{module}.png"))
 
+                if width <= 760:
+                    current = "Vendas"
+                    for destination in ["Estoque", "Financeiro", "Biblioteca", "Gestão", "Vendas"]:
+                        await select(destination, current)
+                        current = destination
+                    account = page.locator(".workspace-header").get_by_role("button", name="Minha conta")
+                    await account.click()
+                    dialog = page.get_by_role("dialog", name="Minha conta")
+                    await expect(dialog.get_by_role("button", name="Sair", exact=True)).to_be_visible()
+                    await dialog.get_by_role("button", name="Fechar conta").click()
+                    await expect(page).to_have_url(ORIGIN + "/vendas/funil")
                 await select("Oficina", "Vendas")
                 desk = page.get_by_role("navigation", name="Páginas de Oficina")
                 await expect(desk.get_by_role("link")).to_have_count(2)
