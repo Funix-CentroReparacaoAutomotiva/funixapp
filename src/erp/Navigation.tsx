@@ -88,16 +88,21 @@ export function WorkspacePages({ module, path, navigate }: Navigation) {
   </nav>
 }
 
-export function WorkspacePicker({ module, navigate, close, onAccount }: Omit<Navigation, 'path'> & { close: () => void; onAccount: () => void }) {
-  return <WorkspaceDialog label="Selecionar módulo" close={close} className="workspace-picker">
-    <div className="workspace-dialog-heading"><h2>Módulos</h2>
-      <button className="workspace-icon" aria-label="Fechar seletor" onClick={close}><WorkspaceIcon name="close" /></button></div>
-    <div className="workspace-mosaic">{modules.map(item => <button key={item.id} type="button"
-      aria-pressed={item.id === module.id}
-      onClick={() => { if (item.id === module.id || navigate(preferredPage(item))) close() }}>
-      <WorkspaceIcon name={item.icon} /><span>{item.label}</span>
-    </button>)}</div>
-    <button className="workspace-account-exit workspace-picker-account" type="button" aria-haspopup="dialog"
-      onClick={onAccount}><WorkspaceIcon name="conta" />Minha conta</button>
-  </WorkspaceDialog>
+export function WorkspaceTabs({ module, navigate }: Omit<Navigation, 'path'>) {
+  const compactLabels = { vendas: 'Vendas', oficina: 'Ofic.', estoque: 'Estoq.', financeiro: 'Fin.', biblioteca: 'Bibl.', gestao: 'Gestão' } as const
+
+  return <nav className="workspace-module-tabs" aria-label="Módulos do ERP">
+    {modules.map(item => {
+      const href = preferredPage(item), selected = item.id === module.id
+      return <a key={item.id} href={href} aria-label={item.label} title={item.label}
+        aria-current={selected ? 'true' : undefined}
+        onClick={event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          if (!selected) navigate(href)
+        }}><WorkspaceIcon name={item.icon} />
+        <span className="workspace-module-label">{item.label}</span>
+        <span className="workspace-module-short" aria-hidden="true">{compactLabels[item.id]}</span></a>
+    })}
+  </nav>
 }
