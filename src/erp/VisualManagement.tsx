@@ -49,7 +49,7 @@ function Timeline({row,data,position}:{row:BoardVehicle;data:VisualBoard;positio
     {data.days.map((day,i)=><div key={day.day} className={'vb-grid-day'+(i===1?' vb-today':'')+(day.closed?' vb-closed':'')} style={{gridColumn:i+1,gridRow:1}}>
       <i style={{left:'20%'}}/><i style={{left:'60%'}}/>
     </div>)}
-    {runs.map(run=><div key={run.start} className="vb-run" style={{gridColumn:(run.start+1)+' / '+(run.end+1),gridRow:1}}>
+    {runs.map(run=><div key={run.start} className={'vb-run'+(data.days[run.end-1]?.day===row.due?' vb-run-deadline':'')} style={{gridColumn:(run.start+1)+' / '+(run.end+1),gridRow:1}}>
       {run.activities.map(item=><Activity key={item.phase} item={item} data={data}/>)}
     </div>)}
     {row.cells[1]?.activities.length===0&&!row.released&&!row.departed&&!row.cells.slice(2).some(cell=>cell.activities.length)&&
@@ -65,8 +65,7 @@ function Board({data,tv,error,clock}:{data:VisualBoard;tv:boolean;error:string;c
   const position=localDay.format(clock)===data.today&&!data.days[1]?.closed&&fraction>=0&&fraction<=1?fraction*100:null
   const stale=!!error||clock.getTime()-Date.parse(data.generatedAt)>60000||localDay.format(clock)!==data.today
   return <section className={'vb-board'+(tv?' vb-tv':'')} aria-label="Quadro de planejamento da produção" style={{'--vb-count':Math.max(20,data.vehicles.length)} as CSSProperties}>
-    <header className="vb-heading"><strong>FUNIX</strong><h1>Planejamento da produção</h1><small>Previsão por dia · horários de referência</small>
-      <time>{time}</time>{tv&&<a className="vb-exit" href={route}>Sair da TV</a>}</header>
+    <header className="vb-heading"><strong className="vb-brand">FUNIX</strong><h1>Planejamento da produção</h1><div className="vb-heading-meta"><small>Previsão por dia · horários de referência</small><time>{time}</time>{tv&&<a className="vb-exit" href={route}>Sair da TV</a>}</div></header>
     {stale&&<div className="vb-warning" role="alert">Dados desatualizados · última atualização {dayClock.format(new Date(data.generatedAt))}. {error?'Conexão indisponível.':''}</div>}
     {data.vehicles.length>20&&<div className="vb-warning">Mais de 20 veículos · todas as linhas disponíveis por rolagem.</div>}
     <div className="vb-sheet">
@@ -80,8 +79,8 @@ function Board({data,tv,error,clock}:{data:VisualBoard;tv:boolean;error:string;c
         <div className="vb-vehicle" title={row.model+' ('+(row.plate||'Placa pendente')+') · '+deadlines[row.deadline]}>
           <i className={'vb-dot '+row.deadline} role="img" aria-label={deadlines[row.deadline]}/>
           <span className="vb-pause" aria-label={row.paused?'Pausado':row.released?'Liberado tecnicamente':undefined}>{row.paused?<Icon path="M9 5v14m6-14v14"/>:row.released?<Icon path="m4 12 5 5L20 6"/>:null}</span>
-          <span>{row.model} ({row.plate||'Sem placa'})</span></div>
-        <div className="vb-delivery">{row.due?dateLabel(row.due):'—'}</div>
+          <span className="vb-model">{row.model}</span><span className="vb-plate">({row.plate||'Sem placa'})</span></div>
+        <div className="vb-delivery">{row.due?<><span>{weekdays[boardWeekday(row.due)]}</span><strong>{row.due.slice(8,10)}/{row.due.slice(5,7)}</strong></>:'—'}</div>
         <Timeline row={row} data={data} position={position}/>
       </div>)}
       {!data.vehicles.length&&<p className="vb-empty">Nenhum veículo na janela atual.</p>}</div>
