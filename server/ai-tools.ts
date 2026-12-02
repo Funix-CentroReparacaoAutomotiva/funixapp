@@ -25,7 +25,7 @@ export const aiToolsPath = '/api/integrations/ai-tools/v1'
 export const aiToolsHmlOrigin = 'https://hml.funix.com.br'
 // Legacy operate remains HML-only. New identities can receive independent scopes.
 type Scope = 'read' | 'write' | 'operate' | 'operate-read' | 'operate-write'
-type Credential = {actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production'}
+type Credential = {actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production', productionWriteEnabled?: boolean}
 type AiToolsConfig = {mode?: string, productionOrigin?: string}
 
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
@@ -33,11 +33,23 @@ const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
 const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, 'funil.listar']
 const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps, ...managementWriteOps]
+// Freeze the productive MVP to the 20 write operations exercised through the HML interface.
+// Adding a new handler does not automatically grant production authority.
+const productionWriteOps = new Set([
+  'atendimento.editar','peca.adicionar','diagnostico.editar','servico.adicionar','componente.adicionar',
+  'diario.adicionar','experiencia.reagendar','oficina.impedir','oficina.qualidade.registrar',
+  'oficina.solicitar_comercial','oficina.previsao.alterar','oficina.planejamento.programar',
+  'financeiro.titulo.criar','compras.solicitar','compras.previsao.alterar','compras.anotar',
+  'estoque.material.criar','estoque.material.editar','tarefas.criar','tarefas.editar',
+])
 const operationAllowed = (credential: Credential, operation: string) => {
   const {scopes, environment} = credential
   const legacyOperate = environment !== 'production' && scopes.includes('operate')
-  // The initial production candidate deliberately has no write authority or conversation access.
-  if (environment === 'production' && (writeOps.includes(operation) || operatorWriteOps.includes(operation) || conversationReadOps.some(op => op === operation))) return false
+  if (environment === 'production') {
+    if (writeOps.includes(operation) || conversationReadOps.some(op => op === operation)) return false
+    if (operatorWriteOps.includes(operation))
+      return credential.productionWriteEnabled === true && productionWriteOps.has(operation) && scopes.includes('operate-write')
+  }
   return readOps.includes(operation) ? scopes.includes('read')
     : writeOps.includes(operation) ? scopes.includes('write')
     : operatorReadOps.includes(operation) ? scopes.includes('read') && (legacyOperate || scopes.includes('operate-read'))
@@ -53,7 +65,8 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
   if (!databasePath || databasePath === ':memory:') return undefined
   const hml = config.mode === 'hml' && origin === aiToolsHmlOrigin
   let production = false
-  if (config.mode === 'production-read' && origin && origin === config.productionOrigin && origin !== aiToolsHmlOrigin) {
+  const supervised = config.mode === 'production-supervised'
+  if ((config.mode === 'production-read' || supervised) && origin && origin === config.productionOrigin && origin !== aiToolsHmlOrigin) {
     try {
       const parsed = new URL(origin)
       production = parsed.protocol === 'https:' && parsed.origin === origin && !parsed.port &&
@@ -72,13 +85,13 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
       if (size !== stats.size) throw new Error('Arquivo de credenciais alterado durante a leitura.')
       const entries: unknown = JSON.parse(buffer.toString('utf8', 0, size))
       if (!Array.isArray(entries) || entries.length > 32) throw new Error('Arquivo de credenciais inválido.')
-      // Production is a separate identity store, with explicit environment and read-only scope.
-      // No HML or legacy write credential is accepted in production, even if copied by mistake.
+      // Production is a separate identity store. Legacy scopes never grant production authority.
+      // Supervised write permission is derived from runtime mode, never from the credential file.
       if (entries.some(entry => !entry || typeof entry !== 'object' || (production
         ? entry.environment !== 'production' || !Array.isArray(entry.scopes) ||
-          !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read')
+          !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read' || (supervised && scope === 'operate-write'))
         : entry.environment !== undefined && entry.environment !== 'hml'))) throw new Error('Credenciais incompatíveis com o ambiente.')
-      return entries.map(entry => ({...entry, environment: production ? 'production' : 'hml'}))
+      return entries.map(entry => ({...entry, environment: production ? 'production' : 'hml', productionWriteEnabled: production && supervised}))
     } finally {closeSync(fd)}
   }
   try {credentials()} catch {return undefined}
@@ -138,7 +151,7 @@ export function executeAiTool(
   services: {atendimentos: AtendimentoRepository, production: ProductionRepository, finance: FinanceRepository, conversationRuntime?: ConversationRuntime},
   credential: Credential, body: unknown, requestId: string, now: () => number,
 ) {
-  const {operation, arguments: raw, idempotencyKey} = inputObject(body, ['operation', 'arguments', 'idempotencyKey'])
+  const {operation, arguments: raw, idempotencyKey, confirmation} = inputObject(body, ['operation', 'arguments', 'idempotencyKey', 'confirmation'])
   if (typeof operation !== 'string' || ![...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
     throw new ServiceError(404, 'AI_OPERATION_UNKNOWN', 'Operação fora do catálogo de integração.')
   }
@@ -146,6 +159,10 @@ export function executeAiTool(
   if (!operationAllowed(credential, operation)) {
     throw new ServiceError(403, 'AI_SCOPE_REQUIRED', 'Credencial sem escopo para esta operação.')
   }
+  if (credential.environment === 'production' && write && confirmation !== 'user-confirmed') {
+    throw new ServiceError(403, 'AI_CONFIRMATION_REQUIRED', 'A escrita exige confirmação explícita da operação pelo usuário.')
+  }
+  if (confirmation !== undefined && (!write || credential.environment !== 'production')) invalid('Confirmação exclusiva de escrita produtiva supervisionada.')
   const {atendimentos, production, finance} = services
   const response = (data: unknown, id: string | null = null) => ({ok: true, requestId, operation, id, data})
   if (!write && idempotencyKey !== undefined) invalid('A chave de idempotência é exclusiva das escritas.')
