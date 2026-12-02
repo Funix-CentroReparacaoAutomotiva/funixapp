@@ -407,27 +407,40 @@
  .workspace-record-context .detail-header .detail-phone{font-size:9px}
 }
 
-/* Mobile module strip: native horizontal scroll, no extra menu or routes.
-   Keep the existing desktop sidebar and the contextual record chrome intact. */
+/* All eight mobile destinations remain visible at once. Labels adapt to
+   the header's available width (including safe-area and any shell width). */
 .workspace-module-tabs, .workspace-header-actions .workspace-mobile-account { display: none; }
 @media (max-width: 760px) {
-  .workspace-header { min-width: 0; gap: 4px; padding: 0 max(4px, env(safe-area-inset-right, 0px)) 0 max(4px, env(safe-area-inset-left, 0px)); align-items: stretch; }
+  .workspace-header {
+    min-width: 0; gap: 2px;
+    padding: 0 max(2px, env(safe-area-inset-right, 0px)) 0 max(2px, env(safe-area-inset-left, 0px));
+    align-items: stretch; container-type: inline-size;
+  }
   .workspace-header .workspace-title { display: none; }
   .workspace-module-tabs {
-    display: flex; flex: 1 1 0; min-width: 0; align-items: end; gap: 3px;
-    padding: 5px 2px 0; overflow-x: auto; overflow-y: hidden;
-    scrollbar-width: none; overscroll-behavior-x: contain;
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); flex: 3 1 0; min-width: 0;
+    align-items: end; gap: 2px; padding-top: 4px;
   }
-  .workspace-module-tabs::-webkit-scrollbar { display: none; }
   .workspace-module-tabs a {
-    display: flex; flex: 0 0 auto; align-items: center; justify-content: center;
-    min-height: 44px; padding: 0 12px; border-radius: 9px 9px 0 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    min-width: 0; height: 49px; padding: 2px 0; border-radius: 7px 7px 0 0;
     border-bottom: 3px solid transparent; background: #233c60; color: #eef4ff;
-    text-decoration: none; white-space: nowrap; font-size: .85rem; font-weight: 600;
+    text-decoration: none; white-space: nowrap; font-size: 10px; line-height: 1.1; font-weight: 600;
   }
+  .workspace-module-tabs a svg { flex: none; width: 21px; height: 21px; }
+  .workspace-module-label { display: none; }
+  .workspace-module-short { display: block; }
   .workspace-module-tabs a[aria-current="true"] { background: #fff; color: #0a1f44; border-bottom-color: #ff8c30; }
   .workspace-module-tabs a:focus-visible { outline: 2px solid #ffb66b; outline-offset: -3px; }
-  .workspace-header-actions { flex: none; gap: 0; align-self: center; }
-  .workspace-header-actions .workspace-icon { width: 44px; height: 44px; }
+  .workspace-header-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1 1 0; min-width: 0; gap: 0; align-self: center; }
+  .workspace-header-actions .workspace-icon { width: 100%; min-width: 0; height: 49px; }
   .workspace-header-actions .workspace-mobile-account { display: inline-grid; }
+}
+@container (min-width: 560px) {
+  .workspace-module-label { display: block; font-size: 11px; }
+  .workspace-module-short { display: none; }
+}
+@container (max-width: 355px) {
+  .workspace-module-tabs .workspace-module-short, .workspace-module-tabs .workspace-module-label { display: none; }
+  .workspace-module-tabs a svg { width: 23px; height: 23px; }
 }
