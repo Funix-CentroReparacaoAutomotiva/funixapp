@@ -262,8 +262,15 @@ export function executeAiTool(
         const old = atendimentos.get(at, true)
         if (old.closedAt || old.stage === 'rejeitados') throw new ServiceError(409, 'AI_RECORD_CLOSED', 'Atendimento encerrado exige tratamento humano.')
         if (!Number.isSafeInteger(args.revision) || args.revision !== old.revision) throw new ServiceError(409, 'VERSION_CONFLICT', 'Consulte a revisão atual antes de editar.')
-        const fields = inputObject(args.fields ?? {}, ['stage', 'purpose', 'reason', 'channel'])
-        if (fields.stage !== undefined && !ATENDIMENTO_STAGES.some(s => s.id === fields.stage && s.id !== 'rejeitados')) invalid('Etapa não autorizada para operação rotineira.')
+        const fields = inputObject(args.fields ?? {}, ['stage', 'purpose', 'reason', 'channel', 'explicitRefusal', 'rejectionReason'])
+        if (fields.stage !== undefined && !ATENDIMENTO_STAGES.some(s => s.id === fields.stage)) invalid('Etapa não autorizada para operação rotineira.')
+        // Única exceção ao bloqueio de encerramento: recusa explícita, com motivo, na transição para rejeitados.
+        if (fields.stage === 'rejeitados') {
+          if (fields.explicitRefusal !== true || typeof fields.rejectionReason !== 'string' || !fields.rejectionReason.trim() || fields.rejectionReason.length > 2000)
+            invalid('Para marcar Rejeitados, confirme a recusa explícita e registre o motivo.')
+        } else if (Object.hasOwn(fields, 'explicitRefusal') || Object.hasOwn(fields, 'rejectionReason')) {
+          invalid('Campos de recusa são exclusivos da transição para Rejeitados.')
+        }
         if ((fields.stage !== undefined && fields.stage !== old.stage || fields.purpose === 'non_commercial') && db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at))
           throw new ServiceError(409, 'AI_EXPERIENCE_PROTECTED', 'Altere a situação de uma Experiência agendada na operação.')
         const patch = {...fields}
@@ -275,7 +282,7 @@ export function executeAiTool(
         const saved = atendimentos.update(at, {...patch, revision: args.revision}, true, true, true)
         id = at
         data = saved
-        const fieldsChanged = ['stage','purpose','reason','channel','notes'] as const
+        const fieldsChanged = ['stage','purpose','reason','channel','notes','explicitRefusal','rejectionReason'] as const
         change = {beforeRevision: old.revision, afterRevision: saved.revision, fields: Object.fromEntries(fieldsChanged.filter(k => old[k] !== saved[k]).map(k => [k, {before: old[k] ?? null, after: saved[k] ?? null}]))}
         break
       }
