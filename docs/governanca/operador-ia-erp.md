@@ -181,3 +181,8 @@ A direção aprovou leitura operacional ampla, incluindo identificação do aten
 ## Evidências de homologação e fronteira de transporte — 02/12/2026
 
 CI do PR #396 (9fbe8346) 10/10 aprovado; HML integrada do PR #397 (60d6bb4f), CI próprio #1756 e execução 62654 aprovados. API HML atualizada; Web TV01 preservada. Catálogo n8n 52 operações confirmado; ensaio de histórico local exclusivamente sintético; chat real permanece bloqueado. Limpeza da tabela temporária HML validada e ativa. O [guia de reprodução e transporte seguro](../integracoes/operador-ia-mcp-seguro.md) detalha templates sanitizados/inativos, testes, prova OAuth direta e gates pendentes. A tabela temporária é exclusivamente laboratório, não transporte para dados reais; prova direta permanece inativa, sem credencial ou acesso ERP. Nenhuma autorização de merge/deploy/ativação produtiva nesta etapa.
+
+
+## Proteção do retorno na arquitetura existente
+
+Manter ChatGPT → conector n8n administrativo já conectado → ERP durante o desenvolvimento. Modo productivo supervisionado exige criptografia do retorno para todas as operações além do catálogo técnico. Criptografar no ERP antes de entregar ao n8n; chave privada efêmera fora do conector. O novo modelo n8n é exclusivamente sintético, inerte, sem credenciais e recusa qualquer fallback em texto aberto. A prova OAuth direta anteriormente preparada é alternativa opcional, não requisito para continuar. O [contrato de transporte](../integracoes/operador-ia-mcp-seguro.md) detalha o protocolo, limites, metadados e verificações. A criptografia não amplia permissões nem autoriza acesso a clientes reais. CI, teste isolado de transporte e todos os gates de liberação seguem necessários; produção e workflows ativos permanecem intocados.
