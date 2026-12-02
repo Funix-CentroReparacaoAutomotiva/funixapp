@@ -103,6 +103,10 @@ test('Ferramentas IA HML preservam autorização, recibos e registros após rein
       assert.equal((await call(operatorToken, 'atendimento.excluir', {id: atendimentoId}, randomUUID())).status, 404)
       assert.equal((await call(operatorToken, 'atendimento.editar', {...edit, fields: {closed: true}}, randomUUID())).status, 400)
       assert.equal((await call(operatorToken, 'atendimento.editar', {...edit, fields: {stage: 'rejeitados'}}, randomUUID())).status, 400)
+      const scheduledBefore = (await (await call(operatorToken, 'atendimento.consultar', {id: scheduledAt})).json()).data
+      const blockedRejection = await call(operatorToken, 'atendimento.editar', {id: scheduledAt, revision: scheduledBefore.revision, fields: {stage: 'rejeitados', explicitRefusal: true, rejectionReason: 'Recusa sintética'}}, randomUUID())
+      assert.equal(blockedRejection.status, 409)
+      assert.equal((await blockedRejection.json()).error.code, 'AI_EXPERIENCE_PROTECTED')
       const edited = await (await call(operatorToken, 'atendimento.editar', edit, editKey)).json()
       assert.equal(edited.data.stage, 'morno')
       assert.equal(edited.data.notes, 'Anotação sintética')
@@ -297,6 +301,41 @@ test('Operador IA: ambientes explícitos e escopos independentes, produção som
       const task=await (await call(supervised.token,'tarefas.consultar',{id:first.id})).json()
       assert.equal(task.data.id,first.id)
       assert.equal((await call(supervised.token,'tarefas.editar',{id:first.id,revision:task.data.revision,fields:{status:'approved'}},randomUUID(),'user-confirmed')).status,403)
+      // A única nova permissão é a recusa explícita de um atendimento comercial aberto.
+      const rejectedAt = repo.create({name:'Fixture recusa supervisionada',phone:'+5511000000088',purpose:'commercial'})
+      const reject = {id:rejectedAt.id,revision:rejectedAt.revision,fields:{stage:'rejeitados',explicitRefusal:true,rejectionReason:'Cliente recusou o orçamento (fixture)'}}
+      assert.equal((await call(supervised.token,'atendimento.editar',reject,randomUUID())).status,403)
+      for (const fields of [
+        {stage:'rejeitados'},
+        {...reject.fields,explicitRefusal:false},
+        {...reject.fields,rejectionReason:'   '},
+        {...reject.fields,rejectionReason:'x'.repeat(2001)},
+        {stage:'morno',explicitRefusal:true,rejectionReason:'Recusa'},
+        {rejectionReason:'Recusa'},
+        {closed:true},
+      ]) assert.equal((await call(supervised.token,'atendimento.editar',{...reject,fields},randomUUID(),'user-confirmed')).status,400)
+      assert.equal(repo.get(rejectedAt.id).revision,rejectedAt.revision)
+      assert.equal((await call(supervised.token,'atendimento.editar',{...reject,revision:rejectedAt.revision+1},randomUUID(),'user-confirmed')).status,409)
+      const rejectionKey = randomUUID()
+      const rejected = await (await call(supervised.token,'atendimento.editar',reject,rejectionKey,'user-confirmed')).json()
+      assert.equal(rejected.persisted,true)
+      assert.equal(rejected.data.stage,'rejeitados')
+      assert.equal(rejected.data.explicitRefusal,true)
+      assert.equal(rejected.data.rejectionReason,reject.fields.rejectionReason)
+      assert.equal(rejected.data.revision,rejectedAt.revision+1)
+      assert.equal((await (await call(supervised.token,'atendimento.editar',reject,rejectionKey,'user-confirmed')).json()).replayed,true)
+      const confirmed = await (await call(supervised.token,'atendimento.consultar',{id:rejectedAt.id})).json()
+      assert.equal(confirmed.data.stage,'rejeitados')
+      assert.equal(confirmed.data.revision,rejectedAt.revision+1)
+      const reopening = await call(supervised.token,'atendimento.editar',{id:rejectedAt.id,revision:confirmed.data.revision,fields:{stage:'novo-lead'}},randomUUID(),'user-confirmed')
+      assert.equal(reopening.status,409)
+      assert.equal((await reopening.json()).error.code,'AI_RECORD_CLOSED')
+      assert.equal((await call(supervised.token,'atendimento.editar',{id:rejectedAt.id,revision:confirmed.data.revision,appendNote:'Não permitido'},randomUUID(),'user-confirmed')).status,409)
+      const rejectionAudit = db.prepare("SELECT change_json FROM ai_tool_mutations WHERE record_id=? AND operation='atendimento.editar'").get(rejectedAt.id)!
+      const rejectionChanges = JSON.parse(String(rejectionAudit.change_json)).fields
+      assert.equal(rejectionChanges.stage.after,'rejeitados')
+      assert.deepEqual(rejectionChanges.explicitRefusal,{before:false,after:true})
+      assert.equal(rejectionChanges.rejectionReason.after,reject.fields.rejectionReason)
       save(prodFile,[{...supervised.entry,scopes:['read','operate-read']}])
       assert.equal((await call(supervised.token,'tarefas.criar',args,randomUUID(),'user-confirmed')).status,403)
       assert.equal((await call(supervised.token,'oficina.patio',{})).status,200)
@@ -305,7 +344,7 @@ test('Operador IA: ambientes explícitos e escopos independentes, produção som
       save(prodFile,[])
       assert.equal((await call(supervised.token,'operacoes.listar',{})).status,401)
     })
-    assert.equal(db.prepare('SELECT count(*) AS n FROM ai_tool_mutations').get()?.n,Number(count)+1)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ai_tool_mutations').get()?.n,Number(count)+2)
     assert.equal(db.prepare("SELECT count(*) AS n FROM ai_tool_mutations WHERE actor='qa-prod-supervised' AND operation='tarefas.criar'").get()?.n,1)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   } finally {db.close();rmSync(dir,{recursive:true,force:true})}
