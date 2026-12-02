@@ -8,7 +8,7 @@ import { SalesActions } from './erp/SalesActions'
 import Stock from './erp/Stock'
 import Tasks from './erp/Tasks'
 import Experiences from './erp/Experiences'
-import { WorkspaceDialog, WorkspaceIcon, WorkspacePages, WorkspacePicker, WorkspaceSidebar } from './erp/Navigation'
+import { WorkspaceDialog, WorkspaceIcon, WorkspacePages, WorkspaceSidebar, WorkspaceTabs } from './erp/Navigation'
 import { TaskCenter } from './erp/TaskCenter'
 import { TaskRecordContext } from './erp/task-record'
 import { erpRoute, modules, preferredPage, rememberPage, salesExperienceId, salesExperiencePath, workshopExperienceId, workshopExperiencePath, workspaceFor } from './erp/navigation'
@@ -53,7 +53,6 @@ function App() {
   const module = workspaceFor(route.path) ?? workspaceFor(String(window.history.state?.returnTo ?? '').split('?')[0] ?? '') ??
     workspaceFor(preferredPage()) ?? modules[0]
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [pickerOpen, setPickerOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
   const [taskRecord, setTaskRecord] = useState('')
   const [dashboardQuery,setDashboardQuery]=useState('')
@@ -377,6 +376,7 @@ function App() {
         </WorkspaceSidebar>
         <header className="workspace-header">
           <div className="workspace-title"><WorkspaceIcon name={module.icon} /><strong>{module.label}</strong></div>
+          <WorkspaceTabs module={module} navigate={navigate} />
           <div className="workspace-header-actions">
             <TaskCenter recordId={isDetail ? record?.id : taskRecord || undefined} openComponent={href=>navigate(href,false,{returnTo:routeKey})} openRecord={id => {
               if (id === detailId) return true
@@ -384,8 +384,8 @@ function App() {
                 returnTo: isDetail ? window.history.state?.returnTo || preferredPage(module) : routeKey,
               })
             }} />
-            <button className="workspace-icon workspace-picker-button" type="button" aria-haspopup="dialog"
-              aria-label="Selecionar módulo" onClick={() => setPickerOpen(true)}><WorkspaceIcon name="menu" /></button>
+            <button className="workspace-icon workspace-mobile-account" type="button" aria-haspopup="dialog"
+              aria-label="Minha conta" title="Minha conta" onClick={() => setAccountOpen(true)}><WorkspaceIcon name="conta" /></button>
           </div>
         </header>
         {accountOpen && <WorkspaceDialog label="Minha conta" className="workspace-picker" close={() => setAccountOpen(false)}>
@@ -393,7 +393,6 @@ function App() {
           <button className="workspace-account-exit" onClick={() => void logout()}><WorkspaceIcon name="sair" /> Sair</button>
           {failure && <p role="alert">{failure}</p>}
         </WorkspaceDialog>}
-        {pickerOpen && <WorkspacePicker module={module} navigate={navigate} close={() => setPickerOpen(false)} onAccount={() => { setPickerOpen(false); setAccountOpen(true) }} />}
       </>}
       <div className={`app-viewport ${isRecordContext ? 'detail-viewport' : ''}`} ref={viewport}
         onClickCapture={mapClickCapture} onTouchStart={touchStart} onTouchEnd={touchEnd} onTouchCancel={()=>{touch.current=null}}
