@@ -127,14 +127,11 @@ async def run():
                     if evidence and width == 390:
                         Path(evidence).mkdir(parents=True, exist_ok=True)
                         await page.screenshot(path=str(Path(evidence) / (href + ".png")))
-                await expect(page.locator(".workspace-header").get_by_role("button", name="Minha conta")).to_have_count(0)
                 if width < 761:
-                    await expect(page.get_by_role("button", name="Minha conta")).to_have_count(0)
-                    await page.get_by_role("button", name="Selecionar módulo").click()
-                    menu = page.get_by_role("dialog", name="Selecionar módulo")
-                    await menu.get_by_role("button", name="Minha conta").click()
-                    await expect(menu).to_have_count(0)
+                    await expect(page.get_by_role("button", name="Selecionar módulo")).to_have_count(0)
+                    await page.locator(".workspace-header").get_by_role("button", name="Minha conta").click()
                 else:
+                    await expect(page.locator(".workspace-header").get_by_role("button", name="Minha conta")).to_have_count(0)
                     await page.get_by_role("button", name="Recolher menu lateral").click()
                     await page.locator(".workspace-sidebar").get_by_role("button", name="Minha conta").click()
                 account = page.get_by_role("dialog", name="Minha conta")
