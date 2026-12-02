@@ -13,6 +13,8 @@ import sqlite3
 import subprocess
 import traceback
 from pathlib import Path
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import fitz
 from playwright.async_api import async_playwright, expect
@@ -28,6 +30,9 @@ async def case(browser, label: str, viewport: dict):
     ctx = None
     page = None
     marks = []
+    # Keep the promised date distinct from the real PDF issue date and the later +7-day forecast.
+    promised_date = (datetime.now(ZoneInfo('America/Sao_Paulo')).date() + timedelta(days=21)).isoformat()
+    promised_pdf_date = date.fromisoformat(promised_date).strftime('%d/%m/%Y')
     try:
         h.check_ports()
         script = r"""
@@ -132,7 +137,7 @@ db.close()
         if label != "mobile390":
             await schedule.get_by_label("Horário da entrada", exact=False).fill("10:30")
         if label != "mobile390":
-            await schedule.get_by_label("Entrega combinada", exact=False).fill("2026-12-02")
+            await schedule.get_by_label("Entrega combinada", exact=False).fill(promised_date)
         await expect(schedule.get_by_role("button", name="Confirmar agendamento")).to_be_disabled()
         for number in [ids["budgetNumber"], ids["rejectedNumber"]]:
             await schedule.get_by_role("checkbox", name=re.compile(number)).check()
@@ -176,7 +181,7 @@ db.close()
         await reception.get_by_role("button", name="Registrar entrada").click()
         await reception.get_by_label("Responsável do Comercial").fill("Recepção QA")
         await expect(reception.get_by_label("Data prevista de entrega (opcional)", exact=True)).to_have_value(
-            "" if label == "mobile390" else "2026-12-02"
+            "" if label == "mobile390" else promised_date
         )
         await reception.get_by_role("button", name="Confirmar entrada").click()
         await expect(reception.get_by_text("Entrada registrada em")).to_be_visible()
@@ -231,7 +236,7 @@ db.close()
         order = await get(base + "/os")
         assert order["number"] == "OS-000001"
         assert order["experienceId"] == experience_id
-        expected_date = None if label == "mobile390" else "2026-12-02"
+        expected_date = None if label == "mobile390" else promised_date
         assert order["scope"]["deliveryDate"] == expected_date
         assert (await get("/api/atendimentos/" + ids["at"])).get("deliveryDate") == expected_date
         assert order["budgetVersionId"] == ids["version"]
@@ -430,9 +435,9 @@ db.close()
                 return " ".join(p.get_text() for p in document)
 
         if expected_date:
-            assert "02/12/2026" in pdf_text(pdf_bytes)
+            assert promised_pdf_date in pdf_text(pdf_bytes)
         else:
-            assert "02/12/2026" not in pdf_text(pdf_bytes)
+            assert promised_pdf_date not in pdf_text(pdf_bytes)
         assert "R01" not in pdf_text(pdf_bytes)
         assert count_orders() == 1
         assert len(await get(base + "/os/revisoes")) == 1
