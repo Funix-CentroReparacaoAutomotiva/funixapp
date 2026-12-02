@@ -534,6 +534,19 @@ db.close()
                     assert await tv.locator(".vb-times").evaluate_all("els=>els.every(e=>Math.abs(e.children[0].getBoundingClientRect().x+e.children[0].getBoundingClientRect().width/2-e.getBoundingClientRect().x-e.getBoundingClientRect().width*.2)<1)")
                     if os.environ.get("FUNIX_ERP_ACQUISITION_EVIDENCE"):
                         await tv.screenshot(path=str(folder/f"gestao-a-vista-{width}x{height}.png"))
+                # Built-in HML demo, separate from the API projection and never persisted.
+                await tv.unroute(board_endpoint,display_fixture)
+                await tv.goto(ORIGIN+"/gestao/gestao-a-vista?tv=1&demo=1")
+                await expect(tv.locator(".vb-demo-label")).to_contain_text("FICTÍCIO")
+                await expect(tv.locator(".vb-rows>.vb-row")).to_have_count(20)
+                assert await tv.locator(".vb-plate").evaluate_all("els=>els.every(e=>e.textContent.includes('QTV1A'))")
+                assert await tv.locator(".vb-swatch").evaluate_all("els=>els.map(e=>getComputedStyle(e).backgroundColor)")==["rgb(37, 99, 235)","rgb(250, 204, 21)","rgb(249, 115, 22)","rgb(22, 163, 74)","rgb(147, 51, 234)","rgb(115, 115, 115)"]
+                if os.environ.get("FUNIX_ERP_ACQUISITION_EVIDENCE"):
+                    await tv.screenshot(path=str(folder/"gestao-a-vista-demo-1920x1080.png"))
+                unchanged=await (await context.request.get(board_endpoint)).json()
+                assert not any(v["id"].startswith("demo-tv-") for v in unchanged["vehicles"])
+                await tv.goto(ORIGIN+"/gestao/gestao-a-vista?tv=1")
+                await expect(tv.locator(".vb-demo-label")).to_have_count(0)
             finally:
                 await tv.close()
             assert not harness.external and not harness.page_errors,(harness.external,harness.page_errors)

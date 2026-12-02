@@ -1,6 +1,6 @@
 import {useEffect,useState,type CSSProperties} from 'react'
 import type {WorkshopPhase} from '../../shared/erp'
-import {boardWeekday,type VisualBoard,type BoardVehicle,type BoardActivity,type DeadlineTone} from '../../shared/visual-management'
+import {addBoardDay,boardWeekday,type VisualBoard,type BoardVehicle,type BoardActivity,type DeadlineTone} from '../../shared/visual-management'
 import {api,type RequestFailure} from '../api'
 import {useAutoRefresh} from './useAutoRefresh'
 import './visual-management.css'
@@ -27,10 +27,44 @@ const labels:Record<WorkshopPhase,[string,string,string]>={
 }
 function Icon({path}:{path:string}){return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path}/></svg>}
 function Flag(){return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 1v22M21 2H3l4 6-4 6h18" fill="currentColor" stroke="currentColor" strokeWidth="1.5"/></svg>}
-function Activity({item,data}:{item:BoardActivity;data:VisualBoard}){
+// Brand Assets §4.1 v1.0: operational area colors, not commercial phase/status colors.
+const sectorByPhase:Record<WorkshopPhase,string>={
+  scheduled:'general','entry-inspection':'general',disassembly:'assembly',
+  bodywork:'bodywork',preparation:'preparation',paint:'paint',
+  'technical-services':'general',detailing:'detailing',cleaning:'general',
+  'exit-inspection':'general',finished:'general',departed:'general',
+}
+const sectors=[['bodywork','Funilaria'],['preparation','Preparação'],['paint','Pintura'],['assembly','Desm./Mont.'],['detailing','Estética'],['general','Geral']] as const
+// Demonstration is available only on HML and local development/test, never on the production hostname.
+const demoAllowed=()=>['hml.funix.com.br','localhost','127.0.0.1'].includes(window.location.hostname)
+const demoRequested=()=>demoAllowed()&&new URLSearchParams(window.location.search).get('demo')==='1'
+function demoBoard(data:VisualBoard):VisualBoard{
+  const models=['Fiat Toro','Honda Civic','VW T-Cross','Chevrolet Onix','Hyundai HB20','Toyota Corolla','Jeep Renegade','Fiat Argo','Renault Duster','Ford Ranger','VW Polo','Nissan Kicks','Chevrolet Tracker','Honda HR-V','Fiat Strada','Peugeot 208','Toyota Hilux','Hyundai Creta','Renault Kwid','VW Saveiro']
+  const sequence:WorkshopPhase[]=['entry-inspection','disassembly','bodywork','preparation','paint','detailing','exit-inspection']
+  const vehicles:BoardVehicle[]=models.map((model,i)=>{
+    const paused=[2,8,14].includes(i),released=i===5,departed=i===0
+    const due=i===19?null:addBoardDay(data.today,i===1?-2:i===2?-1:Math.floor(i/4))
+    const deadline:DeadlineTone=due===null?'unknown':due<data.today?'overdue':paused?'risk':'on'
+    const offset=i%7,first=i>=16?2:0,last=departed?1:released?1:Math.min(6,3+i%4)
+    let work=0
+    const cells=data.days.map((d,j)=>{
+      const activities:BoardActivity[]=[]
+      if(j>=first&&j<=last&&!d.closed){
+        const phase=departed&&j===1?'departed':released&&j===1?'exit-inspection':sequence[(offset+work)%sequence.length]!
+        activities.push({phase,observed:j<2&&i%3!==1})
+        if(j===1&&i%5===3&&!paused&&!released&&!departed){const extra=sequence[(offset+work+1)%sequence.length]!;activities.push({phase:extra,observed:false})}
+        work++
+      }
+      return {day:d.day,activities}
+    })
+    return {id:'demo-tv-'+i,model,plate:'QTV1A'+String(i+1).padStart(2,'0'),due,deadline,paused,released,departed,cells}
+  })
+  return {...data,vehicles}
+}
+function Activity({item}:{item:BoardActivity}){
   const [label,short,path]=labels[item.phase]
-  const tone=data.phases.find(phase=>phase.id===item.phase)?.tone??'neutral'
-  return <span className={'vb-bar erp-phase-'+tone+(item.observed?' vb-observed':'')} title={label+' · '+(item.observed?'Etapa informada':'Previsão por dia')} aria-label={label+' · '+(item.observed?'Etapa informada':'Previsto')}>
+  const sector=sectorByPhase[item.phase]??'general'
+  return <span className={'vb-bar vb-sector-'+sector+(item.observed?' vb-observed':'')} data-sector={sector} title={label+' · '+(item.observed?'Etapa informada':'Previsão por dia')} aria-label={label+' · '+(item.observed?'Etapa informada':'Previsto')}>
     <Icon path={path}/><span className="vb-label">{label}</span><span className="vb-short">{short}</span>{item.observed&&<b className="vb-recorded" aria-hidden="true">•</b>}
   </span>
 }
@@ -50,7 +84,7 @@ function Timeline({row,data,position}:{row:BoardVehicle;data:VisualBoard;positio
       <i style={{left:'20%'}}/><i style={{left:'60%'}}/>
     </div>)}
     {runs.map(run=><div key={run.start} className={'vb-run'+(data.days[run.end-1]?.day===row.due?' vb-run-deadline':'')} style={{gridColumn:(run.start+1)+' / '+(run.end+1),gridRow:1}}>
-      {run.activities.map(item=><Activity key={item.phase} item={item} data={data}/>)}
+      {run.activities.map(item=><Activity key={item.phase} item={item}/>)}
     </div>)}
     {row.cells[1]?.activities.length===0&&!row.released&&!row.departed&&!row.cells.slice(2).some(cell=>cell.activities.length)&&
       <span className="vb-no-plan" style={{gridColumn:2,gridRow:1}}>{row.paused?'Pausado':'Sem plano'}</span>}
@@ -58,14 +92,14 @@ function Timeline({row,data,position}:{row:BoardVehicle;data:VisualBoard;positio
     {position!==null&&<div className="vb-now-cell" style={{gridColumn:2,gridRow:1}} aria-hidden="true"><i style={{left:position+'%'}}/></div>}
   </div>
 }
-function Board({data,tv,error,clock}:{data:VisualBoard;tv:boolean;error:string;clock:Date}){
+function Board({data,tv,error,clock,demo}:{data:VisualBoard;tv:boolean;error:string;clock:Date;demo:boolean}){
   const time=dayClock.format(clock)
   const [hour,minute]=time.split(':').map(Number)
   const fraction=((hour??0)+(minute??0)/60-8)/10
   const position=localDay.format(clock)===data.today&&!data.days[1]?.closed&&fraction>=0&&fraction<=1?fraction*100:null
   const stale=!!error||clock.getTime()-Date.parse(data.generatedAt)>60000||localDay.format(clock)!==data.today
   return <section className={'vb-board'+(tv?' vb-tv':'')} aria-label="Quadro de planejamento da produção" style={{'--vb-count':Math.max(20,data.vehicles.length)} as CSSProperties}>
-    <header className="vb-heading"><strong className="vb-brand">FUNIX</strong><h1>Planejamento da produção</h1><div className="vb-heading-meta"><small>Previsão por dia · horários de referência</small><time>{time}</time>{tv&&<a className="vb-exit" href={route}>Sair da TV</a>}</div></header>
+    <header className="vb-heading"><strong className="vb-brand">FUNIX</strong><div className="vb-heading-title"><span>GESTÃO À VISTA · TV 01</span><h1>Planejamento da produção</h1></div><div className="vb-heading-meta">{demo&&<strong className="vb-demo-label">DEMONSTRAÇÃO · FICTÍCIO</strong>}<div className="vb-count"><b>{data.vehicles.length}</b><span>veículos</span></div><time>{time}</time>{tv&&<a className="vb-exit" href={route}>Sair da TV</a>}</div></header>
     {stale&&<div className="vb-warning" role="alert">Dados desatualizados · última atualização {dayClock.format(new Date(data.generatedAt))}. {error?'Conexão indisponível.':''}</div>}
     {data.vehicles.length>20&&<div className="vb-warning">Mais de 20 veículos · todas as linhas disponíveis por rolagem.</div>}
     <div className="vb-sheet">
@@ -85,17 +119,18 @@ function Board({data,tv,error,clock}:{data:VisualBoard;tv:boolean;error:string;c
       </div>)}
       {!data.vehicles.length&&<p className="vb-empty">Nenhum veículo na janela atual.</p>}</div>
     </div>
-    <footer className="vb-legend"><span>Processos:</span>
-      {[['blue','Inspeção'],['yellow','Produção'],['orange','Acabamento'],['purple','Saída']].map(([tone,label])=><span key={tone}><i className={'vb-swatch erp-phase-'+tone}/>{label}</span>)}
+    <footer className="vb-legend"><span>Setores:</span>
+      {sectors.map(([sector,label])=><span key={sector}><i className={'vb-swatch vb-sector-'+sector}/>{label}</span>)}
       <span className="vb-legend-divider">Prazo (● / ⚑):</span>
       {Object.entries(deadlines).map(([tone,label])=><span key={tone}><i className={'vb-dot '+tone}/>{label}</span>)}
-      <span><Icon path="M9 5v14m6-14v14"/>Pausado</span><span>• Informado</span><span>✓ Liberado</span>
+      <span><Icon path="M9 5v14m6-14v14"/>Pausado</span><span>• Informado</span><span>✓ Liberado</span><span className="vb-reference">Horas indicativas</span>
     </footer>
   </section>
 }
 export default function VisualManagement({tv=false,onAuthRequired}:{tv?:boolean;onAuthRequired:()=>void}){
   const [data,setData]=useState<VisualBoard|null>(null),[error,setError]=useState(''),[clock,setClock]=useState(()=>new Date())
   const refresh=useAutoRefresh(tv,15000)
+  const demo=tv&&demoRequested()
   useEffect(()=>{
     if(!tv)return
     const ctrl=new AbortController()
@@ -107,7 +142,8 @@ export default function VisualManagement({tv=false,onAuthRequired}:{tv?:boolean;
   useEffect(()=>{if(!tv)return;const timer=window.setInterval(()=>setClock(new Date()),10000);return()=>window.clearInterval(timer)},[tv])
   if(!tv)return <section className="vb-home"><h1>Gestão à Vista</h1><p>Visões de acompanhamento nas televisões da FUNIX.</p>
     <div className="vb-home-views"><a href={route+'?tv=1'} target="_blank" rel="noopener noreferrer"><small>TV 01</small><strong>Planejamento da produção</strong><span>Abrir visão em tela exclusiva</span></a>
+      {demoAllowed()&&<a className="vb-demo-link" href={route+'?tv=1&demo=1'} target="_blank" rel="noopener noreferrer"><small>HOMOLOGAÇÃO · 20 VEÍCULOS FICTÍCIOS</small><strong>Demonstração TV 01</strong><span>Sem gravar dados no ERP</span></a>}
       <div><small>TV 02</small><strong>A definir</strong><span>Visão ainda não configurada</span></div>
       <div><small>TV 03</small><strong>A definir</strong><span>Visão ainda não configurada</span></div></div></section>
-  return data?<Board data={data} tv={tv} error={error} clock={clock}/>:<section className="vb-loading"><strong>FUNIX · Planejamento da produção</strong><p role={error?'alert':'status'}>{error||'Carregando…'}</p><a href={route}>Voltar à Gestão à Vista</a></section>
+  return data?<Board data={demo?demoBoard(data):data} tv={tv} error={error} clock={clock} demo={demo}/>:<section className="vb-loading"><strong>FUNIX · Planejamento da produção</strong><p role={error?'alert':'status'}>{error||'Carregando…'}</p><a href={route}>Voltar à Gestão à Vista</a></section>
 }

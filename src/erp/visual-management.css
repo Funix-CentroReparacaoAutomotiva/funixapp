@@ -83,3 +83,53 @@
 @media(max-height:850px){.vb-board{--vb-row-height:28px;--vb-inset:7px;gap:4px}.vb-head{min-height:54px}.vb-heading{min-height:30px}.vb-legend{min-height:24px}}
 @media(max-width:1000px){.vb-heading small{display:none}}
 @media(max-width:800px){.vb-board{min-width:1150px}.vb-tv{overflow:auto}.vb-home{padding:10px}}
+
+/* V0.9 — institutional structure, operational identity §4.1.
+   These tokens are intentionally isolated from the ERP's commercial macro phases. */
+.vb-sector-bodywork{--vb-sector:#2563eb}
+.vb-sector-preparation{--vb-sector:#facc15}
+.vb-sector-paint{--vb-sector:#f97316}
+.vb-sector-assembly{--vb-sector:#16a34a}
+.vb-sector-detailing{--vb-sector:#9333ea}
+.vb-sector-general{--vb-sector:#737373}
+.vb-board{--vb-border:#dbe2ea;--vb-day-border:#c9d4e0;--vb-row-height:clamp(26px,3.4vh,40px);background:#e7edf4;gap:clamp(5px,.65vh,10px);padding:clamp(6px,.6vw,12px)}
+.vb-heading{background:#0a1f44;color:white;border-radius:8px;min-height:clamp(45px,5.8vh,68px);border-bottom:3px solid #ff6a00;padding:5px clamp(10px,1vw,20px);gap:clamp(10px,1.25vw,25px)}
+.vb-brand{color:#fff;font-size:1.7em;letter-spacing:-.055em}
+.vb-heading-title{border-left:1px solid #72859f;padding-left:clamp(10px,1.25vw,25px);min-width:0}
+.vb-heading-title>span{display:block;font-size:.5em;font-weight:700;color:#c1d1e4;letter-spacing:.13em;margin-bottom:2px}
+.vb-heading h1{padding:0;border:0;color:#fff;font-size:1.25em;line-height:1.08}
+.vb-heading-meta{gap:clamp(8px,1vw,20px)}
+.vb-heading time{color:white;font-size:1.2em}
+.vb-exit{color:#d0dbea;border-color:#647a96}
+.vb-count{display:flex;align-items:baseline;gap:5px;padding:4px 9px;background:#ffffff13;border:1px solid #ffffff24;border-radius:5px}
+.vb-count b{font-size:1.15em;color:white}.vb-count span{font-size:.65em;color:#d9e4f2}
+.vb-demo-label{font-size:.63em;color:#fff2d8;border:1px solid #fbbf70;background:#713a12;padding:5px 7px;border-radius:4px;letter-spacing:.035em}
+.vb-sheet{border:1px solid #bdcad9;border-radius:8px;box-shadow:0 3px 12px #0a1f4414}
+.vb-head{background:#45617e;color:white;border-bottom:2px solid #263f5f;min-height:clamp(52px,6.6vh,74px)}
+.vb-head>div:not(.vb-timeline),.vb-date{border-right-color:#6e829b}
+.vb-head>div:first-child,.vb-head>div:nth-child(2){background:#344e6d}
+.vb-date small{color:#e1e9f4}
+.vb-date.vb-closed{background:#647589}
+.vb-date.vb-today{background:#0a1f44;box-shadow:inset 0 3px #ff6a00;color:white}
+.vb-date.vb-today small{color:#e0e9f5}
+.vb-times{color:#e4ecf7;border-top-color:#ffffff38;font-size:.59em}
+.vb-row:not(.vb-head):nth-child(even){background:#f3f6fa}
+.vb-vehicle{background:#eef3f8;color:#0a1f44;border-right:1px solid #c3d0de}
+.vb-row:nth-child(even) .vb-vehicle{background:#e5edf5}
+.vb-plate{color:#4c6078}
+.vb-delivery{background:#f8fafc;color:#0a1f44}
+.vb-row:nth-child(even) .vb-delivery{background:#edf2f7}
+.vb-delivery strong{color:#0a1f44}
+.vb-grid-day.vb-today{background:#e7effa;border-left-color:#9db7d8;border-right-color:#9db7d8}
+.vb-grid-day.vb-closed{background:#edf0f4}
+.vb-bar{position:relative;background:color-mix(in srgb,var(--vb-sector,#737373) 19%,white);border:1px solid color-mix(in srgb,var(--vb-sector,#737373) 42%,white);border-left:4px solid var(--vb-sector,#737373);border-radius:4px;color:#182d46;font-weight:700;font-size:.82em;height:calc(100% - 2px);padding:1px 3px;gap:3px}
+.vb-bar.vb-observed{border:1px solid color-mix(in srgb,var(--vb-sector,#737373) 75%,#475569);border-left:4px solid var(--vb-sector,#737373)}
+.vb-run{padding:2px 3px}
+.vb-run-deadline{padding-right:1.25em}
+.vb-now-cell i{border-left:2px solid #0a1f44;opacity:.85}
+.vb-legend{background:#fff;border:1px solid #c7d3e0;border-radius:6px;padding:3px 8px;gap:clamp(4px,.48vw,10px);font-size:clamp(10px,.78vw,15px);min-height:clamp(24px,3vh,34px)}
+.vb-swatch{background:var(--vb-sector,#737373);border:0;width:.85em;height:.7em}
+.vb-reference{color:#526277;border-left:1px solid #cdd7e3;padding-left:6px}
+.vb-demo-link{border-color:#cc752f!important;background:#fff8ed!important}
+@media(max-height:850px){.vb-board{--vb-row-height:26px;gap:4px;padding:6px}.vb-heading{min-height:42px}.vb-head{min-height:50px}.vb-legend{min-height:24px}}
+@media(max-width:1450px){.vb-legend{font-size:clamp(9px,.77vw,11px);gap:5px}.vb-legend span{gap:3px}}
