@@ -5,6 +5,7 @@ import type {StageCluster} from '../../../shared/stage-clusters.ts'
 const count=Number(process.argv[2]??4)
 if(!Number.isInteger(count)||count<1||count>80)throw Error('invalid piece count')
 const stress=process.argv[3]==='stress'
+const provisional=process.argv[3]==='provisional'
 const categories:StageCluster[]=['Preparação técnica','Correção estrutural','Pintura e acabamento','Estética e revitalização','Serviços complementares']
 const diagnostics:WorkOrder['scope']['diagnostics']=[]
 const lines:WorkOrder['scope']['lines']=[]
@@ -41,5 +42,11 @@ const order:WorkOrder={
  authorization:{confirmedAt:'2026-11-16T13:00:00.000Z',source:'authenticated-session-confirmation',operatorId:null},
  scope:{customer:{name:'Cliente sintético'},vehicle:{description:count===4?'Honda City EXL 21/22':'Chevrolet Trailblazer Premier 2.8 Turbo Diesel 2023/2024',plate:'FXN2A26'},
  diagnostics,lines,deadlineDays:7,deliveryDate:'2026-11-19'},revision:1
+}
+if(provisional){
+ order.purpose='commercial-provisional'
+ order.number='OS-P-000142'
+ delete order.revision
+ delete order.scope.deliveryDate
 }
 process.stdout.write(JSON.stringify(renderOrderV1(order)))

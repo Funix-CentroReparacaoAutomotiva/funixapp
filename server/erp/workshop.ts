@@ -4,6 +4,7 @@ import {validDeliveryDate} from '../../shared/delivery-date.ts'
 import {writeDeliveryDate} from '../delivery-date.ts'
 import {requestCommercialReview} from './technical-request.ts'
 import {deliveryPlan,captureDeliveryPlan,capturePlanningClosure,planningHistory} from './delivery-plan.ts'
+import { readVisualManagement } from './visual-management.ts'
 import { inputObject, transaction } from '../scenarios.ts'
 import type { ErpRequest } from './contracts.ts'
 import { migrateWorkshopPlanning, workshopPlanning } from './workshop-planning.ts'
@@ -184,6 +185,7 @@ function workshopHistory(db: DatabaseSync,id: string) {
 
 export function handleWorkshop(request: ErpRequest): unknown {
   const {db, method, path, query, now} = request
+  if (method === 'GET' && path === '/visual-management') return readVisualManagement(db,now())
   if (path === '/phase-mapping') return method === 'GET' ? phaseSettings(db) : savePhaseSettings(request)
   if (method === 'GET' && path === '/yard') {
     const today = workshopDay(now())

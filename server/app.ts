@@ -1,5 +1,6 @@
 import { erpHandlers } from './erp/index.ts'
 import {createExperienceCopilot,openAIExperienceAdvisor,type ExperienceAdvisor} from './experience-copilot.ts'
+import {aiHttpResponse} from './ai-response-encryption.ts'
 import {aiToolsPath, aiToolsTokenHeader, authenticateAiTool, executeAiTool} from './ai-tools.ts'
 import {SharedConversationIdentity} from './chat/shared-identity.ts'
 import {ShortNumberReview,reviewedNumber} from './chat/short-number-review.ts'
@@ -124,6 +125,11 @@ export function createRequestHandler(options: AppOptions) {
   const osCache=new WorkOrderPdfCache(options.atendimentos.db)
   const cancellations = new BudgetCancellationRepository(options.atendimentos.db,options.now)
   const stampPdf=options.cancelledPdfRenderer??cancelledPdf
+  // Both OS types share the same opt-in official renderer; the commercial
+  // document has its own immutable scope and never enters the definitive cache.
+  const officialOrderPdfEnabled=()=>Boolean(options.osPdfRenderer)||process.env.FUNIX_OS_JSREPORT_ENABLED==='true'
+  const renderOfficialOrderPdf:NonNullable<AppOptions['osPdfRenderer']>=options.osPdfRenderer??
+    (order=>renderOrderJsreport(order,configuredOrderRenderer()))
   const voiceContextMode=options.voiceContextMode??(process.env.FUNIX_VOICE_CONTEXT_MODE==='omit_recommendations'?'omit_recommendations':'standard')
   const voice=createVoiceEndpoint(options.atendimentos.db,options.voiceProvider===undefined?openAIVoiceProvider():options.voiceProvider??undefined,options.voiceProcessingMs,voiceContextMode)
   const now = options.now ?? Date.now
@@ -179,7 +185,9 @@ export function createRequestHandler(options: AppOptions) {
         }
         const body = await readJson(req, 16384)
         const credential = authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
-        return send(200, executeAiTool({atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}, credential, body, requestId, now))
+        const result = aiHttpResponse(body, requestId, credential.environment === 'production' && credential.productionWriteEnabled === true,
+          domainBody => executeAiTool({atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}, credential, domainBody, requestId, now))
+        return send(result.status, result.body)
       }
       if (!url.pathname.startsWith('/api/')) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
       if (url.pathname === '/api/integrations/whatsapp/events') return send(202, await ingest(req, res, url))
@@ -943,7 +951,11 @@ export function createRequestHandler(options: AppOptions) {
         if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
         const order=workOrders.getCommercialProvisional(provisionalPdf[1]!,provisionalPdf[2]!)
         if(!order)return fail(404,'OS_NOT_FOUND','OS provisória não encontrada.')
-        const data=workOrderPdf(order)
+        let data:Buffer
+        if(officialOrderPdfEnabled()){
+          const original=await renderOfficialOrderPdf(order)
+          data=order.cancellation?await stampPdf(original):original
+        }else data=workOrderPdf(order) // the local renderer already stamps cancelled provisional copies
         res.setHeader('Content-Type','application/pdf')
         res.setHeader('Content-Disposition','inline; filename="FUNIX-'+order.number+'.pdf"')
         res.setHeader('Content-Length',data.length)
@@ -960,7 +972,7 @@ export function createRequestHandler(options: AppOptions) {
           }
           const order=workOrders.get(at,versionId,revision?Number(revision):1)
           if (!pdf) return send(200,order)
-          const useJsreportOrderPdf=Boolean(options.osPdfRenderer)||process.env.FUNIX_OS_JSREPORT_ENABLED==='true'
+          const useJsreportOrderPdf=officialOrderPdfEnabled()
           let original:Buffer
           // Keep the old fallback behavior only for legacy records without an explicit delivery field.
           const frozenPdf=order.scope.deliveryDate!==undefined||!!order.revisionId
@@ -969,8 +981,7 @@ export function createRequestHandler(options: AppOptions) {
             const cached=osCache.get(order.id,order.revisionId)
             if(cached)original=cached
             else{
-              const renderer=options.osPdfRenderer??((item:typeof order)=>renderOrderJsreport(item,configuredOrderRenderer()))
-              const rendered=useJsreportOrderPdf?await renderer(order):workOrderPdf(order)
+              const rendered=useJsreportOrderPdf?await renderOfficialOrderPdf(order):workOrderPdf(order)
               original=osCache.save(order.id,rendered,order.revisionId)
             }
           }

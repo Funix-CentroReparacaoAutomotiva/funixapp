@@ -99,9 +99,11 @@ export function renderOrderV1(order:WorkOrder):OrderPrintTemplate{
  const vehicle=[order.scope.vehicle.description,order.scope.vehicle.plate?'('+order.scope.vehicle.plate+')':''].filter(Boolean).join(' ')||'Veículo não informado'
  const number=order.number+(!order.scope.sourceBudgetIds&&(order.scope.deliveryDate!==undefined||order.revision)?' R'+String(order.revision??1).padStart(2,'0'):'')
  const delivery=deliveryDateLabel(order.scope.deliveryDate)
+ const provisional=order.purpose==='commercial-provisional'
  const headerHtml=fill(header,{
   VEHICLE_CLASS:vehicle.length>=55?' vehicle-field--long':'',
-  VEHICLE:html(vehicle),NUMBER:html(number),DELIVERY:html(delivery)
+  VEHICLE:html(vehicle),NUMBER:html(number),DELIVERY:html(delivery),
+  PURPOSE_LABEL:provisional?'<div class="os-provisional-label">PROVISÓRIA · VIA COMERCIAL · NÃO AUTORIZA EXECUÇÃO</div>':''
  })
  const body=fill(main,{ROWS:rows(order)})
  // V1 foi fornecida com elementos fixed e overflow hidden para uma página.
@@ -114,7 +116,8 @@ export function renderOrderV1(order:WorkOrder):OrderPrintTemplate{
  const content='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><style>'+bodyCss+'\n'+chromePrint+
   '</style></head><body>'+body+'</body></html>'
  const chromeHeader='html,body{height:auto!important;width:auto!important;overflow:visible!important;margin:0!important;padding:0!important;background:transparent!important;}'+
-  'body .running-header.plan-header{position:static!important;top:auto!important;left:auto!important;width:287mm!important;max-width:287mm!important;margin:0!important;transform:none!important;}'
+  'body .running-header.plan-header{position:static!important;top:auto!important;left:auto!important;width:287mm!important;max-width:287mm!important;margin:0!important;transform:none!important;}'+
+  (provisional?'body .plan-header .os-provisional-label{font-size:8pt!important;font-weight:700!important;line-height:1!important;white-space:nowrap!important;color:#fff!important;display:block!important;margin-top:1px!important;}':'')
  const chromeFooter='html,body{height:auto!important;width:auto!important;overflow:visible!important;margin:0!important;padding:0!important;background:transparent!important;}'+
   '.footer-legend{position:fixed!important;top:198.4mm!important;left:5mm!important;width:287mm!important;height:8.7mm!important;min-height:8.7mm!important;margin:0!important;transform:none!important;}'+
   '.footer-legend .legend-item{transform:none!important;}'

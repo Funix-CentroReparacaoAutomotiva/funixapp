@@ -103,11 +103,19 @@ try{
    assert.equal(f.scenarios.list(f.at.id).find(s=>s.id===other.id).componentFlags[guide.id],false)
    const launcher=page.getByRole('button',{name:'Abrir Copiloto FUNIX',exact:true})
    const launcherBefore=await launcher.boundingBox()
+   assert(launcherBefore,'the voice launcher must be visible before opening finance')
    await page.locator('.approved-finance .summary').click();assert.match(await money.inputValue(),/123,45/);
-   await page.waitForTimeout(100)
-   const launcherExpanded=await launcher.boundingBox()
-   assert(launcherBefore&&launcherExpanded&&launcherExpanded.y<launcherBefore.y-10,'the voice launcher must follow the expanded finance panel')
+   await page.waitForFunction(y=>{
+    const launcher=document.querySelector('.voice-launcher')
+    return launcher && launcher.getBoundingClientRect().y<y-10
+   },launcherBefore.y)
    await page.locator('.approved-finance .summary').click()
+   // The long press uses real pointer coordinates. Wait for the launcher
+   // to return from the finance transition before taking its bounding box.
+   await page.waitForFunction(y=>{
+    const launcher=document.querySelector('.voice-launcher')
+    return launcher && Math.abs(launcher.getBoundingClientRect().y-y)<1
+   },launcherBefore.y)
    mode='zero';await recordVoice(page,audio);assert.equal(await panel.locator('.voice-entry-label').first().innerText(),'Parafuso fixador')
    await toggleComponent(panel.locator('.voice-component-values').first(),false);await compactRow(panel.locator('.voice-component-values').first());await panel.screenshot({path:artifacts+'/off-'+width+'.png'});await apply();const zero=components.list(f.at.id)[1];assert.equal(zero.manualPrice,'0');assert.equal(zero.name,'PARAFUSO FIXADOR');assert.equal(f.scenarios.list(f.at.id).find(s=>s.id===f.scenario.id).componentFlags[zero.id],false)
    for(const label of ['Motorista','Passageiro']){

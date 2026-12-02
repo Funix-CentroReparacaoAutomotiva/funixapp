@@ -8,6 +8,9 @@ on:
       - 'src/erp/Workshop.tsx'
       - 'server/erp/workshop.ts'
       - 'src/App.tsx'
+      - 'src/erp/VisualManagement.tsx'
+      - 'public/tv01.html'
+      - 'tests/browser/test_tv01.py'
       - 'server/erp/acquisition.ts'
       - 'shared/acquisition.ts'
       - 'tests/browser/erp_acquisition.py'
@@ -36,6 +39,7 @@ jobs:
       - run: python tests/browser/erp_acquisition.py
         env:
           FUNIX_ERP_ACQUISITION_EVIDENCE: artifacts/acquisition
+      - run: python tests/browser/test_tv01.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

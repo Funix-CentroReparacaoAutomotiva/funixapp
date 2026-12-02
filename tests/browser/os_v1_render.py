@@ -1,6 +1,7 @@
 """Official FUNIX OS V1: synthetic WorkOrder -> Chromium PDF regression (no production)."""
 from __future__ import annotations
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -85,7 +86,7 @@ def compare_reference(page,data,doc,output):
             assert a.samples==b.samples,("visual regression",i)
 
 with TemporaryDirectory(prefix="funix-os-v1-") as tmp, sync_playwright() as playwright:
-    browser=playwright.chromium.launch(headless=True)
+    browser=playwright.chromium.launch(headless=True,executable_path=os.environ.get("FUNIX_CHROMIUM"))
     evidence=ROOT/"docs/evidencias/os-browser"
     evidence.mkdir(parents=True,exist_ok=True)
     for count in (1,4,10,19,40,80):
@@ -150,6 +151,32 @@ with TemporaryDirectory(prefix="funix-os-v1-") as tmp, sync_playwright() as play
         doc.close()
         if count in (4,19):
             shutil.copyfile(output,evidence/f"FUNIX-OS-V1.1-exemplo-{count}-pecas.pdf")
+        page.close()
+    # Commercial provisional OS: same matrix, A4 landscape, legible label on every page.
+    for count in (4,19):
+        data=json.loads(subprocess.check_output(
+            ["node","tests/browser/fixtures/os_v1_data.ts",str(count),"provisional"],
+            cwd=ROOT,text=True))
+        assert data["content"]==payload(count)["content"],"provisional matrix changed"
+        page=browser.new_page(viewport={"width":1122,"height":800})
+        output=Path(tmp)/f"os-provisional-{count}.pdf"
+        render(page,data,output)
+        with fitz.open(str(output)) as doc:
+            assert len(doc)>=(2 if count>=19 else 1)
+            found=set()
+            for index,p in enumerate(doc):
+                assert p.rect.width>p.rect.height and abs(p.rect.width-842)<2
+                text=p.get_text()
+                assert "OS-P-000142" in text,(count,index,"number")
+                assert "PROVISÓRIA · VIA COMERCIAL · NÃO AUTORIZA EXECUÇÃO" in text,(count,index,"provisional label")
+                assert "Legenda:" in text and f"{index+1}/{len(doc)}" in text
+                assert "R$ " not in text
+                assert "19/11/2026" not in text  # never invent delivery for provisional
+                found.update(map(int,re.findall(r"Peça sintética\s+(\d+)",text)))
+            assert found==set(range(1,count+1)),(count,found)
+            assert_geometry(doc)
+            print(f"PASS: provisional OS V1.1, {count} synthetic pieces, {len(doc)} pages")
+        shutil.copyfile(output,evidence/f"FUNIX-OS-provisoria-exemplo-{count}-pecas.pdf")
         page.close()
     # Border regression in actual rendered print CSS, including the single-component case.
     data=json.loads(subprocess.check_output(

@@ -1,0 +1,115 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FUNIX | Produção — TV 01</title><style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#e8edf3;font-family:Arial,Helvetica,sans-serif;color:#142846}
+#screen{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:center;background:#f5f7fa;display:flex;flex-direction:column;padding:18px 22px 10px;gap:0}
+header{height:72px;display:flex;align-items:center;gap:22px;padding:0 10px 8px;flex:none}
+.brand{font-size:40px;letter-spacing:-2px;font-weight:900;color:#0a1f44;border-right:2px solid #c8d1dc;padding-right:22px;line-height:1}
+h1{font-size:33px;letter-spacing:-.7px;margin:0;font-weight:800}.meta{margin-left:auto;display:flex;gap:18px;align-items:center;font-size:22px;font-weight:700;color:#53647b}.full{border:0;background:transparent;color:#53647b;font-size:28px;cursor:pointer;padding:8px;line-height:1}.full:hover{background:#e0e7f0}
+.board{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;border:1px solid #cbd5e1;border-radius:12px;background:white}
+.grid{display:grid;grid-template-columns:82px 366px 126px 350px repeat(5,minmax(0,1fr));align-items:stretch}
+.head{height:64px;flex:none;background:#0a1f44;color:#fff;font-size:24px;font-weight:700}.head>div{display:flex;align-items:center;padding:0 12px;gap:10px}.head .statushead{justify-content:center;padding:0;font-size:23px}.head .delivery{justify-content:center}.head .today{background:#143a69;box-shadow:inset 0 5px #ff6a00;justify-content:space-between;padding:0 16px;font-size:31px}.head .today span{font-size:22px;font-weight:600}.head .future{justify-content:center;font-size:22px;border-left:1px solid #314666;padding:0 5px}
+.rows{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.group-row{height:24px;flex:none;background:#fff;border-top:0;border-bottom:2px solid #143a69}.group-row:first-child{border-top:none}.group-row .label{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 10px 0 12px;font-size:16px;font-weight:800;letter-spacing:.2px;color:#143a69}.group-chip{width:4px;height:14px;border-radius:99px;background:#143a69;flex:none}.group-icon{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:#143a69}.group-icon svg{width:100%;height:100%;display:block}
+.vehicle{min-height:0;height:calc((100% - var(--group-space,0px))/var(--vehicle-count,20));flex:none;border-bottom:1px solid #e3e8ef}.vehicle:last-child{border-bottom:0}.vehicle:nth-child(even){background:#f7f9fc}
+.identity{display:flex;align-items:center;padding:0 9px;gap:7px;white-space:nowrap;overflow:hidden;font-size:23px;letter-spacing:-.5px;font-weight:750}.plate{font-size:20px;font-weight:500;color:#4a5b72;letter-spacing:-.45px}.due{display:flex;justify-content:center;align-items:center;font-size:23px;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}.due.none{color:#77869a;font-weight:400}
+.day{display:flex;align-items:center;gap:4px;padding:3px 5px;min-width:0;overflow:hidden;border-left:1px solid #e2e8f0}.day.today{background:#eaf1f9;border-left:2px solid #bbcce1;border-right:2px solid #bbcce1;padding:3px 8px;gap:6px}
+.task{display:flex;align-items:center;justify-content:center;min-width:0;flex:1;height:100%;max-height:32px;border-radius:5px;font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;padding:0 4px;color:var(--fg);background:var(--bg);letter-spacing:-.35px}.today .task{max-height:33px}.task svg{height:27px;width:27px;flex:none;display:block}.today .task svg{height:30px;width:30px}
+.task.fun{--bg:#2563eb;--fg:#fff}.task.pre{--bg:#facc15;--fg:#342900}.task.pin{--bg:#f97316;--fg:#301400}.task.mon{--bg:#16a34a;--fg:#072511}.task.est{--bg:#9333ea;--fg:#fff}.task.ger{--bg:#737373;--fg:#fff}
+.day:not(.today) .task{background:var(--soft);color:var(--dark)}
+.fun{--soft:#dce8ff;--dark:#163c8b}.pre{--soft:#fef0b6;--dark:#574300}.pin{--soft:#ffe0c8;--dark:#813506}.mon{--soft:#d6f1df;--dark:#125b2b}.est{--soft:#eedbff;--dark:#57208e}.ger{--soft:#e3e6eb;--dark:#414b59}
+.notice{display:flex;align-items:center;gap:9px;color:#53647b;font-size:22px;font-weight:700;letter-spacing:.1px;padding:0 9px}.notice.release{color:#223a52}.notice svg{width:24px;height:24px;flex:none}.notice.empty{font-size:20px;font-weight:500;color:#607089}
+.statuscell{display:flex;align-items:center;justify-content:center;gap:6px}.symbol{display:inline-flex;align-items:center;justify-content:center;width:25px;height:25px;flex:none}.symbol svg{width:100%;height:100%;display:block}.pause{color:#dc2626}.late{color:#ca8a04}.symbol.released{color:#15803d}.flag{color:#45566b;width:21px;height:25px;margin-left:auto}
+.vehicle.paused .day .task{background:#d5d9df;color:#596474}
+.vehicle.released .day.today{background:#eef3f7}.vehicle.released .identity{color:#475569}
+.spare .day{opacity:.45}
+footer{height:40px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 4px;font-size:17px;color:#65758b;letter-spacing:.1px}.legend{display:flex;align-items:center;gap:11px;font-size:18px;font-weight:600;color:#475569;flex-wrap:nowrap;white-space:nowrap}.legend>span{display:flex;align-items:center;gap:6px}.legend-sector.task{width:25px;height:25px;min-width:25px;flex:none;padding:3px;border-radius:4px}.legend-sector.task svg{width:18px;height:18px}.legend-divider{height:24px;width:1px;background:#bdc8d6;margin:0 2px}.demo{font-size:16px;white-space:nowrap;margin-left:10px}
+@media print{.full{display:none}}
+/* V12B: full-width pastel group headings; sector hues unchanged. */
+.group-row{background:color-mix(in srgb,var(--accent) 26%,white);border:0}.group-row .label{font-size:18px;color:#0a1f44;padding-left:14px}.group-icon{color:color-mix(in srgb,var(--accent) 55%,#0a1f44);width:18px;height:18px}.group-icon svg{filter:none}
+.group-row.outside-program{background:#ffffff;border:0;border-top:2px solid #0a1f44;border-bottom:2px solid #0a1f44}.group-row.outside-program .label{color:#0a1f44;padding-left:14px}
+
+
+/* V21B — indicadores no cabeçalho, inspeção como situação, não como fase. */
+header{gap:18px}h1{font-size:28px;white-space:nowrap;letter-spacing:-.6px}.brand{padding-right:18px}.meta{gap:9px;font-size:20px;white-space:nowrap;margin-left:0}.full{padding:5px}
+.kpis{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-evenly;gap:10px;padding:0 6px 0 8px;border-left:1px solid #c8d1dc;border-right:1px solid #c8d1dc;align-self:center}
+.kpi{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;white-space:nowrap;min-width:0}.kpi-value{display:flex;align-items:center;gap:7px;color:#0a1f44;font-size:30px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}.kpi-label{font-size:17px;font-weight:650;color:#475569;line-height:1.2}.kpi .symbol{width:25px;height:25px;margin:0}.kpis .kpi-value .symbol{color:inherit}
+.symbol.inspection{color:#0a1f44}.statuscell{gap:4px}.statuscell .symbol{width:24px;height:24px}
+.task.ext{--bg:#795548;--fg:#fff}.ext{--soft:#e8dbd4;--dark:#51362b}.legend{gap:8px;font-size:16px}.demo{font-size:15px}.statuscell .symbol{width:23px;height:23px}.message{padding:35px;font-size:26px;font-weight:700}.identity{min-width:0}.identity .model{overflow:hidden;text-overflow:ellipsis;min-width:0}.identity .plate{flex:none}.notice.empty{margin:auto}</style></head><body><main id="screen"><header><div class="brand">FUNIX</div><h1>Planejamento da Produção</h1><div class="kpis" id="kpis" aria-label="Indicadores da operação"></div><div class="meta"><span>—</span><button class="full" aria-label="Tela cheia" title="Tela cheia (F)">⛶</button></div></header><section class="board" aria-label="Programação dos veículos na oficina"><div class="grid head"><div class="statushead">Sit.</div><div>Veículo</div><div class="delivery">Entrega</div><div class="today">HOJE <span>—</span></div><div class="future">—</div><div class="future">—</div><div class="future">—</div><div class="future">—</div><div class="future">—</div></div><div class="rows" id="rows"></div></section><footer><div class="legend" id="legend"></div><span class="demo">Aguardando dados</span></footer></main><script>
+let vehicles=[]; let baseDay=null; let deliveredToday=0; let pageIndex=0;
+const days=[0,1,2,3,4,5];
+const activities={des:['Desmontagem','Desm.','mon'],fun:['Funilaria','Fun.','fun'],pre:['Preparação','Prep.','pre'],pin:['Pintura','Pint.','pin'],mon:['Montagem','Mont.','mon'],tec:['Apoio técnico','Téc.','ext'],est:['Estética','Estét.','est'],lim:['Limpeza','Limp.','ger']};
+const icons={inspection:'<circle cx="10.5" cy="10.5" r="6.8" stroke-width="2.6"/><path d="m15.5 15.5 5.5 5.5" stroke-width="2.6"/>',car:'<path d="m4 10 2-5h12l2 5M3 10h18v7H3zM5 17v2m14-2v2M6 13h2m8 0h2" stroke-width="2"/>',delivered:'<path d="m3 12 4 4L18 5M12 16l2 2L23 9" stroke-width="2.5"/>',pause:'<rect x="5" y="4" width="5" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="5" height="16" rx="1" fill="currentColor" stroke="none"/>',late:'<circle cx="12" cy="12" r="9" stroke-width="2.8"/><path d="M12 6.5v6l4 2.5" stroke-width="2.8"/>',released:'<circle cx="12" cy="12" r="10" stroke-width="2"/><path d="m7 12 3.5 3.5L17 8" stroke-width="2.6"/>',flag:'<path d="M4 2h2v1h15l-3.5 5.5L21 14H6v8H4z" fill="currentColor" stroke="none"/>'};
+const sectorIcons={"ins":"<g fill=\"currentColor\"><path d=\"M12 2a8 8 0 1 0 8 8c0-1.1-.2-2.1-.6-3.1l2.7-2.7-1.4-1.4-2.7 2.7A7.9 7.9 0 0 0 12 2zm0 3a5 5 0 1 1 0 10 5 5 0 0 1 0-10z\"></path><path d=\"M20 20l-4.2-4.2\" stroke=\"currentColor\" stroke-width=\"2.2\" fill=\"none\" stroke-linecap=\"round\"></path></g>","mon":"<path d=\"M22.0 18.8 L14.0 10.8 C14.9 8.2 14.4 5.6 12.3 3.5 C10.3 1.5 7.6 0.9 5.0 1.9 L9.2 6.1 L6.1 9.2 L1.9 5.0 C0.9 7.6 1.5 10.4 3.5 12.3 C5.6 14.4 8.2 14.9 10.8 14.0 L18.8 22.0 Q20.0 23.2 21.2 22.0 L22.0 21.2 Q23.2 20.0 22.0 18.8 Z\" fill=\"currentColor\"></path>", "fun":"<g fill=\"currentColor\" transform=\"rotate(-34 12 12)\"><path d=\"M2.6 3.5c0-.6.5-1.1 1.1-1.1h16.6c.6 0 1.1.5 1.1 1.1v4.7c0 .6-.5 1.1-1.1 1.1H3.7c-.6 0-1.1-.5-1.1-1.1z\"></path><path d=\"M10 8.6h4v12.9a1.35 1.35 0 0 1-1.35 1.35h-1.3A1.35 1.35 0 0 1 10 21.5z\"></path></g>", "pin":"<g fill=\"currentColor\"><path d=\"M 11.643,2.022 L 11.123,2.152 L 3.290,11.285 L 2.055,12.812 L 1.600,14.015 L 1.697,15.185 L 2.315,16.225 L 8.165,21.360 L 8.945,21.847 L 9.433,21.977 L 10.342,21.880 L 11.188,21.263 L 18.305,11.967 L 21.295,11.317 L 21.620,11.090 L 21.555,10.797 Z\"></path><path d=\"M 19.833,13.787 L 17.785,16.712 L 17.460,17.362 L 17.200,18.435 L 17.330,19.410 L 17.752,20.320 L 18.532,21.068 L 19.508,21.425 L 20.417,21.360 L 21.328,20.873 L 22.108,19.833 L 22.400,18.695 L 22.270,17.590 L 21.782,16.485 Z\"></path></g>", "ger":"<path d=\"M 8.824 4.332 L 9.782 4.002 L 9.995 1.184 L 14.005 1.184 L 14.218 4.002 L 15.176 4.332 L 15.176 4.332 L 16.087 4.776 L 18.230 2.935 L 21.065 5.770 L 19.224 7.913 L 19.668 8.824 L 19.668 8.824 L 19.998 9.782 L 22.816 9.995 L 22.816 14.005 L 19.998 14.218 L 19.668 15.176 L 19.668 15.176 L 19.224 16.087 L 21.065 18.230 L 18.230 21.065 L 16.087 19.224 L 15.176 19.668 L 15.176 19.668 L 14.218 19.998 L 14.005 22.816 L 9.995 22.816 L 9.782 19.998 L 8.824 19.668 L 8.824 19.668 L 7.913 19.224 L 5.770 21.065 L 2.935 18.230 L 4.776 16.087 L 4.332 15.176 L 4.332 15.176 L 4.002 14.218 L 1.184 14.005 L 1.184 9.995 L 4.002 9.782 L 4.332 8.824 L 4.332 8.824 L 4.776 7.913 L 2.935 5.770 L 5.770 2.935 L 7.913 4.776 L 8.824 4.332 Z\" fill=\"currentColor\"></path>", "est":"<g fill=\"currentColor\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"0\"><path d=\"M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z\"></path></g>", "pre":"<g fill=\"currentColor\"><path d=\"M5 7h14l3 8H2z\"/><rect x=\"8\" y=\"3\" width=\"8\" height=\"5\" rx=\"2\"/><rect x=\"2\" y=\"16\" width=\"20\" height=\"2.5\" rx=\"1\"/><circle cx=\"4\" cy=\"21\" r=\"1\"/><circle cx=\"9\" cy=\"21\" r=\"1\"/><circle cx=\"15\" cy=\"21\" r=\"1\"/><circle cx=\"20\" cy=\"21\" r=\"1\"/></g>"};
+const groupMeta={mon:{label:'Montagem / Desmontagem',accent:'#16a34a',icon:'mon'},fun:{label:'Funilaria',accent:'#2563eb',icon:'fun'},pre:{label:'Preparação',accent:'#facc15',icon:'pre'},pin:{label:'Pintura',accent:'#f97316',icon:'pin'},est:{label:'Estética',accent:'#9333ea',icon:'est'},ext:{label:'Apoio técnico',accent:'#795548',icon:'ext'},ger:{label:'Serviços gerais',accent:'#737373',icon:'ger'},done:{label:'Fora da programação',accent:'#0a1f44',icon:null}};
+const groupOrder=['mon','fun','pre','pin','est','ext','ger','done'];
+sectorIcons.ext=sectorIcons.ger;
+const sectorIcon=(k)=>`<svg viewBox="0 0 24 24" aria-hidden="true">${sectorIcons[k]||sectorIcons.ger}</svg>`;
+const labels={inspection:'Em inspeção',car:'No pátio',delivered:'Entregues hoje',pause:'Pausado',late:'Atrasado',released:'Liberado',flag:'Entrega prevista'};
+const icon=k=>`<span class="symbol ${k}" role="img" aria-label="${labels[k]}" title="${labels[k]}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]}</svg></span>`;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// A semana civil é de segunda a domingo, com a data-base do ERP em São Paulo.
+const fmt=d=>{
+ if(d==null)return '—';
+ const base=new Date(baseDay+'T00:00:00Z');
+ const date=new Date(base.getTime()+d*86400000);
+ const mondayOffset=(base.getUTCDay()+6)%7;
+ if(d>=-mondayOffset&&d<7-mondayOffset)return ['DOM','SEG','TER','QUA','QUI','SEX','SÁB'][date.getUTCDay()];
+ return new Intl.DateTimeFormat('pt-BR',{day:'2-digit',month:'2-digit',timeZone:'UTC'}).format(date);
+};
+const pending=v=>v.tasks.filter(t=>activities[t.k] && t.s!=='c');
+function phaseOf(v){return v.group;}
+const root=document.querySelector('#rows');
+function dueSort(v){return v.due==null?Infinity:v.due;}
+function render(){
+ const groups=Object.fromEntries(groupOrder.map(k=>[k,[]]));
+ vehicles.forEach(v=>groups[phaseOf(v)].push(v));
+ const sorted=groupOrder.flatMap(g=>groups[g].sort((a,b)=>dueSort(a)-dueSort(b)||a.name.localeCompare(b.name,'pt-BR')));
+ const pages=Math.max(1,Math.ceil(sorted.length/20)); pageIndex%=pages;
+ const page=sorted.slice(pageIndex*20,pageIndex*20+20);const ordered=[];
+ for(const v of page){if(ordered.at(-1)?.group!==v.group)ordered.push({type:'group',key:v.group,group:v.group});ordered.push({type:'vehicle',group:v.group,v});}
+ root.style.setProperty('--vehicle-count',20);root.style.setProperty('--group-space',`${ordered.filter(x=>x.type==='group').length*24}px`);
+ root.innerHTML=ordered.map(x=>x.type==='group'?groupRow(x.key):vehicleRow(x.v)).join('');
+ if(!page.length)root.innerHTML='<div class="message">Nenhum veículo no pátio.</div>';
+ for(let i=page.length;i<20&&page.length;i++){const blank=document.createElement('div');blank.className='grid vehicle spare';blank.setAttribute('aria-hidden','true');blank.innerHTML='<div></div><div></div><div></div>'+days.map(d=>`<div class="day ${d===0?'today':''}"></div>`).join('');root.appendChild(blank);}
+ const kpiItems=[['No pátio',vehicles.length,'car'],['Entregas hoje',vehicles.filter(v=>v.due===0).length,'flag'],['Atrasados',vehicles.filter(v=>v.due!==null&&v.due<0).length,'late'],['Liberados',vehicles.filter(v=>v.released).length,'released'],['Entregues hoje',deliveredToday,'delivered']];
+ document.querySelector('#kpis').innerHTML=kpiItems.map(([label,value,k])=>`<div class="kpi"><div class="kpi-value kpi-${k}">${icon(k)}<span>${value}</span></div><span class="kpi-label">${label}</span></div>`).join('');
+ document.querySelector('.demo').textContent='Atualizado '+new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'}).format(lastSuccess)+(pages>1?' · '+(pageIndex+1)+'/'+pages:'');
+}
+function cell(v,d){ const cls='day'+(d===0?' today':''); const flag=v.due===d?icon('flag'):''; if(v.released) return `<div class="${cls}">${flag}</div>`; const all=pending(v); const tasks=all.filter(t=>t.d<=d&&t.e>=d); let content=tasks.map(t=>{const [full,short,sector]=activities[t.k]; return `<span class="task ${sector}" role="img" aria-label="${esc(full)}${v.paused?' — pausado':''}" title="${esc(full)}${v.paused?' — pausado':''}">${sectorIcon(sector)}</span>`}).join(''); if(!content&&d===0&&!all.some(t=>t.e>=0)) content='<span class="notice empty" aria-label="Sem programação" title="Sem programação">—</span>'; return `<div class="${cls}">${content}${flag}</div>`; }
+function groupRow(g){ const meta=groupMeta[g]; let inner=''; if(!meta.icon) inner=''; else if(meta.icon==='flag') inner='<span class="group-icon">•</span>'; else inner=`<span class="group-icon">${sectorIcon(meta.icon)}</span>`; return `<div class="grid group-row${g==='done'?' outside-program':''}" style="--accent:${meta.accent}"><div class="label">${inner}<span>${meta.label}</span></div></div>`; }
+function vehicleRow(v){ return `<div class="grid vehicle ${v.paused?'paused':''} ${v.released?'released':''}"><div class="statuscell">${v.paused?icon('pause'):''}${v.due!==null&&v.due<0?icon('late'):''}${v.released?icon('released'):''}${v.inspection?icon('inspection'):''}</div><div class="identity"><span class="model" title="${esc(v.name)}">${esc(v.name)}</span><span class="plate">${v.plate?'('+esc(v.plate)+')':'—'}</span></div><div class="due ${v.due==null?'none':''}">${fmt(v.due)}</div>${days.map(d=>cell(v,d)).join('')}</div>`; }
+const sectorLabels={fun:'Funilaria',pre:'Preparação',pin:'Pintura',mon:'Desm. / Mont.',est:'Estética',ger:'Geral',ext:'Apoio técnico'};
+document.querySelector('#legend').innerHTML=Object.entries(sectorLabels).map(([k,label])=>`<span><i class="legend-sector task ${k}">${sectorIcon(k)}</i>${label}</span>`).join('')+'<b class="legend-divider"></b>'+['inspection','pause','late','released','flag'].map(k=>`<span>${icon(k)} ${labels[k]}</span>`).join('');
+const phaseMap={'disassembly':'des','bodywork':'fun','preparation':'pre','paint':'pin','technical-services':'tec','detailing':'est','cleaning':'lim'};
+const groupFor=k=>activities[k]?.[2]??'done';
+const offset=(d,base)=>Math.round((Date.parse(d+'T00:00:00Z')-Date.parse(base+'T00:00:00Z'))/86400000);
+const localDay=d=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(d));
+function project(yard,plan){
+ if(!Array.isArray(yard.vehicles)||!Array.isArray(plan.plans)||!Array.isArray(plan.days)||yard.today!==plan.today||plan.days[0]?.day!==yard.today)throw Error('Dados do planejamento inconsistentes');
+ const byVehicle=new Map();
+ for(const p of plan.plans){if(p.sourceChanged||p.actualEnd||!phaseMap[p.phase])continue;const list=byVehicle.get(p.experienceId)??[];list.push(p);byVehicle.set(p.experienceId,list);}
+ const vehicles=yard.vehicles.filter(v=>v.present&&!v.departedAt).map(v=>{
+ const released=v.phase==='finished';const inspection=!v.phaseProjected&&!v.awaitingStart&&['entry-inspection','exit-inspection'].includes(v.phase);
+ const raw=(byVehicle.get(v.experienceId)??[]).sort((a,b)=>a.start.localeCompare(b.start)||a.priority-b.priority||a.sourceId.localeCompare(b.sourceId));
+ const tasks=[];const seen=new Set();
+ if(!released)for(const p of raw)for(const day of plan.days.slice(0,6)){
+ if(day.weekend||day.holiday||day.day<p.start||day.day>p.end)continue;
+ const k=phaseMap[p.phase],d=offset(day.day,yard.today),key=groupFor(k)+':'+d;
+ if(!seen.has(key)){seen.add(key);tasks.push({k,d,e:d,s:'p'});}}
+ const actualGroup=!v.phaseProjected&&!v.awaitingStart?groupFor(phaseMap[v.phase]):'done';
+ const group=released?'done':actualGroup!=='done'?actualGroup:tasks.length?groupFor(tasks[0].k):'done';
+ return {name:v.model||'Veículo',plate:v.plate||'',due:v.deliveryDate?offset(v.deliveryDate,yard.today):null,paused:v.blocked===true,released,inspection,tasks,group};});
+ return {vehicles,deliveredToday:yard.vehicles.filter(v=>v.departedAt&&localDay(v.departedAt)===yard.today).length,today:yard.today};
+}
+let lastSuccess=null;let loading=false;
+async function request(path){const r=await fetch('/api/erp/workshop'+path,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(12000)});if(r.status===401)throw Error('Sessão encerrada. Entre no FunixApp e recarregue.');if(!r.ok)throw Error('Consulta indisponível');return r.json();}
+function clearBoard(message){vehicles=[];root.innerHTML='<div class="message" role="alert">'+esc(message)+'</div>';document.querySelector('#kpis').innerHTML='';document.querySelector('.demo').textContent='Sem dados atualizados';}
+async function refresh(){if(loading)return;loading=true;try{const yard=await request('/yard');const plan=await request('/planning?days=7&start='+encodeURIComponent(yard.today));const data=project(yard,plan);baseDay=data.today;vehicles=data.vehicles;deliveredToday=data.deliveredToday;lastSuccess=new Date();
+ const dateLabel=d=>new Intl.DateTimeFormat('pt-BR',{timeZone:'UTC',weekday:'short',day:'2-digit',month:'2-digit'}).format(new Date(Date.parse(baseDay+'T00:00:00Z')+d*86400000)).replaceAll('.','').replace(',','').toUpperCase();
+ document.querySelector('.meta>span').textContent=dateLabel(0);document.querySelector('.head .today span').textContent=dateLabel(0);document.querySelectorAll('.head .future').forEach((el,i)=>el.textContent=dateLabel(i+1));render();
+ }catch(e){lastSuccess=null;clearBoard(e.message==='Consulta indisponível'||e.message.startsWith('Sessão encerrada')?e.message:'Não foi possível atualizar o painel.');}finally{loading=false;}}
+clearBoard('Carregando programação…');refresh();setInterval(refresh,30000);setInterval(()=>{if(lastSuccess&&vehicles.length>20){pageIndex++;render();}},15000);
+function fit(){ const s=document.querySelector('#screen'); s.style.transform=`translate(-50%,-50%) scale(${Math.min(innerWidth/1920,innerHeight/1080)})`; } addEventListener('resize',fit); fit();
+async function fullscreen(){ try{ if(document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }catch(e){} }
+document.querySelector('.full').addEventListener('click',fullscreen); addEventListener('keydown',e=>{ if(e.key.toLowerCase()==='f') fullscreen(); });
+
+</script></body></html>

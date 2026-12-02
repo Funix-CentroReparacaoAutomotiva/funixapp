@@ -14,7 +14,7 @@ export const modules = [
   ] },
   { id: 'biblioteca', label: 'Biblioteca', icon: 'biblioteca', links: [['/biblioteca/historico', 'Histórico']] },
   { id: 'gestao', label: 'Gestão', icon: 'gestao', links: [
-    ['/gestao/configuracoes', 'Configurações'], ['/gestao/sac', 'SAC'], ['/atualizacoes', 'Atualizações'],
+    ['/gestao/gestao-a-vista', 'Gestão à Vista'], ['/gestao/configuracoes', 'Configurações'], ['/gestao/sac', 'SAC'], ['/atualizacoes', 'Atualizações'],
   ] },
 ] as const
 
