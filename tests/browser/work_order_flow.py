@@ -429,10 +429,11 @@ db.close()
             with fitz.open(stream=data, filetype="pdf") as document:
                 return " ".join(p.get_text() for p in document)
 
-        if expected_date:
-            assert "02/12/2026" in pdf_text(pdf_bytes)
-        else:
-            assert "02/12/2026" not in pdf_text(pdf_bytes)
+        # Creation/authorization may occur on the same date as the fixture.
+        # Assert the frozen delivery field itself, not dates elsewhere in the PDF.
+        delivery_label = "/".join(reversed(expected_date.split("-"))) if expected_date else "—"
+        delivery_fields = re.findall(r"(?m)^Data prevista de entrega:\s*([^\n]+)", pdf_text(pdf_bytes))
+        assert [value.strip() for value in delivery_fields] == [delivery_label], delivery_fields
         assert "R01" not in pdf_text(pdf_bytes)
         assert count_orders() == 1
         assert len(await get(base + "/os/revisoes")) == 1
