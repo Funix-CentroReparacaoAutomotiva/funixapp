@@ -7,6 +7,7 @@ import {join} from 'node:path'
 import {test} from 'node:test'
 import {aiToolsHmlOrigin,aiToolsPath,aiToolsTokenHeader,initAiTools} from '../ai-tools.ts'
 import {createApp} from '../app.ts'
+import {encryptedTestClient} from './ai-encrypted-client.ts'
 import {openDatabase} from '../database.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
@@ -40,9 +41,14 @@ for(const mode of ['hml','production-supervised'] as const) test('Operador IA pa
     runtime.store.observePage(jid,messages,1)
     app.listen(0,'127.0.0.1');await once(app,'listening')
     const address=app.address();assert(address&&typeof address==='object')
-    const call=(operation:string,args:unknown,credential=token)=>fetch('http://127.0.0.1:'+address.port+aiToolsPath,{
-      method:'POST',headers:{'Content-Type':'application/json',[aiToolsTokenHeader]:credential},body:JSON.stringify({operation,arguments:args}),
-    })
+    const encryptedClient=encryptedTestClient()
+    const url='http://127.0.0.1:'+address.port+aiToolsPath
+    const call=(operation:string,args:unknown,credential=token)=>encryptedClient.send(url,{'Content-Type':'application/json',[aiToolsTokenHeader]:credential},{operation,arguments:args})
+    if(prod){
+      const refused=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',[aiToolsTokenHeader]:token},body:JSON.stringify({operation:'conversas.mensagens',arguments:{atendimentoId:at.id,conversationId:conv}})})
+      assert.equal(refused.status,400)
+      assert.equal((await refused.json()).error.code,'AI_RESPONSE_ENCRYPTION_REQUIRED')
+    }
     const success=async(operation:string,args:unknown)=>{
       const res=await call(operation,args);assert.equal(res.status,200,operation+': '+(res.status!==200?await res.text():''));return (await res.json()).data
     }

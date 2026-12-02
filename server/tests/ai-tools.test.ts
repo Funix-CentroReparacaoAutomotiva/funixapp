@@ -7,6 +7,7 @@ import {join} from 'node:path'
 import {test} from 'node:test'
 import {aiToolsHmlOrigin, aiToolsPath, aiToolsTokenHeader, initAiTools} from '../ai-tools.ts'
 import {createApp} from '../app.ts'
+import {encryptedTestClient} from './ai-encrypted-client.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {openDatabase} from '../database.ts'
 
@@ -198,6 +199,7 @@ test('Operador IA: ambientes explícitos e escopos independentes, produção som
   const legacy = mk('qa-legacy', ['read','operate'])
   const prod = mk('qa-prod-reader', ['read','operate-read'], 'production')
   const supervised = mk('qa-prod-supervised', ['read','operate-read','operate-write'], 'production')
+  const encryptedClient = encryptedTestClient()
   const save = (file: string, entries: unknown[]) => writeFileSync(file, JSON.stringify(entries), {mode: 0o600})
   save(hmlFile, [reader.entry, writer.entry, legacy.entry])
   save(prodFile, [prod.entry])
@@ -214,17 +216,19 @@ test('Operador IA: ambientes explícitos e escopos independentes, produção som
     assert.equal(initAiTools(db, prodOrigin, ':memory:', {mode:'production-read',productionOrigin:prodOrigin}), undefined)
     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='ai_tool_mutations'").get()?.n, 0)
     const at = repo.create({name:'Fixture sintética ambiente',phone:'+5511000000099'})
-    const run = async (origin: string, credentials: ReturnType<typeof initAiTools>, phase: (call: (token:string, operation:string, args:unknown, key?:string, confirmation?:unknown)=>Promise<Response>)=>Promise<void>) => {
+    const run = async (origin: string, credentials: ReturnType<typeof initAiTools>, phase: (call: (token:string, operation:string, args:unknown, key?:string, confirmation?:unknown, encrypt?:boolean)=>Promise<Response>)=>Promise<void>) => {
       const app = createApp({atendimentos:repo,password:'synthetic-operator-password',origin,aiToolCredentials:credentials})
       app.listen(0,'127.0.0.1')
       await once(app,'listening')
       try {
         const address = app.address()
         assert(address && typeof address === 'object')
-        await phase((token,operation,args,key,confirmation) => fetch('http://127.0.0.1:'+address.port+aiToolsPath, {
-          method:'POST',headers:{'Content-Type':'application/json',[aiToolsTokenHeader]:token},
-          body:JSON.stringify({operation,arguments:args,idempotencyKey:key,confirmation}),
-        }))
+        await phase((token,operation,args,key,confirmation,encrypt=token===supervised.token&&operation!=='operacoes.listar') => {
+          const url='http://127.0.0.1:'+address.port+aiToolsPath
+          const headers={'Content-Type':'application/json',[aiToolsTokenHeader]:token}
+          const body={operation,arguments:args,idempotencyKey:key,confirmation}
+          return encrypt?encryptedClient.send(url,headers,body):fetch(url,{method:'POST',headers,body:JSON.stringify(body)})
+        })
       } finally {app.close(); await once(app,'close')}
     }
     const edit = {id:at.id,revision:at.revision,appendNote:'Anotação sintética de teste'}
@@ -295,6 +299,14 @@ test('Operador IA: ambientes explícitos e escopos independentes, produção som
       assert.equal((await call(reader.token,'operacoes.listar',{})).status,401)
       const args={atendimentoId:at.id,fields:{title:'Tarefa sintética supervisão',sector:'Compras'}}
       const key=randomUUID()
+      const beforeEncryption=db.prepare('SELECT count(*) AS n FROM ai_tool_mutations').get()?.n
+      const missingEncryption=await call(supervised.token,'tarefas.criar',args,key,'user-confirmed',false)
+      assert.equal(missingEncryption.status,400)
+      assert.equal((await missingEncryption.json()).error.code,'AI_RESPONSE_ENCRYPTION_REQUIRED')
+      assert.equal(db.prepare('SELECT count(*) AS n FROM ai_tool_mutations').get()?.n,beforeEncryption)
+      const plaintextRead=await call(supervised.token,'atendimento.consultar',{id:at.id},undefined,undefined,false)
+      assert.equal(plaintextRead.status,400)
+      assert.equal((await plaintextRead.json()).error.code,'AI_RESPONSE_ENCRYPTION_REQUIRED')
       const denied=await call(supervised.token,'tarefas.criar',args,key)
       assert.equal(denied.status,403)
       assert.equal((await denied.json()).error.code,'AI_CONFIRMATION_REQUIRED')

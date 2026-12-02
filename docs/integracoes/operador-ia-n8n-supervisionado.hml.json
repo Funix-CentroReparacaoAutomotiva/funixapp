@@ -24,7 +24,7 @@
       "parameters": {
         "authentication": "none",
         "formTitle": "FUNIX HML — interface supervisionada (NÃO PUBLICAR)",
-        "formDescription": "Uso interno via conexão autenticada. NÃO PUBLICAR. Somente homologação.",
+        "formDescription": "Template inativo e exclusivamente sintético. Não publicar; não configurar credenciais ou IDs de produção.",
         "formFields": {
           "values": [
             {
@@ -182,6 +182,18 @@
                   },
                   {
                     "option": "tarefas.editar"
+                  },
+                  {
+                    "option": "conversas.listar"
+                  },
+                  {
+                    "option": "conversas.mensagens"
+                  },
+                  {
+                    "option": "resultado.remover"
+                  },
+                  {
+                    "option": "resultado.expirar"
                   }
                 ]
               }
@@ -219,7 +231,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const a=$input.all();if(a.length!==1)throw Error('Uma operação por vez');const x=a[0].json;const reads={\"operacoes.listar\":[],\"funil.listar\":[\"q\",\"stage\",\"offset\",\"limit\"],\"atendimento.buscar\":[\"q\"],\"atendimento.consultar\":[\"id\"],\"composicao.consultar\":[\"atendimentoId\",\"scenarioId\"],\"orcamento.listar\":[\"atendimentoId\"],\"orcamento.consultar\":[\"atendimentoId\",\"id\"],\"orcamento.previa\":[\"atendimentoId\",\"scenarioId\",\"negotiation\"],\"recomendacoes.consultar\":[\"diagnosisId\",\"intensity\"],\"experiencia.consultar\":[\"atendimentoId\"],\"experiencia.listar\":[\"q\",\"from\",\"to\",\"origin\",\"status\",\"offset\"],\"experiencia.detalhar\":[\"id\"],\"diario.consultar\":[\"atendimentoId\",\"source\",\"relatedId\",\"offset\"],\"oficina.patio\":[],\"oficina.veiculo\":[\"experienceId\"],\"oficina.historico\":[\"experienceId\"],\"oficina.planejamento\":[\"start\",\"days\"],\"oficina.planejamento.historico\":[\"sourceId\"],\"financeiro.consultar\":[],\"titulo.consultar\":[\"id\"],\"financeiro.titulos.listar\":[\"kind\",\"status\",\"experienceId\",\"q\",\"offset\"],\"financeiro.caixa.consultar\":[\"month\"],\"financeiro.experiencia.consultar\":[\"atendimentoId\"],\"compras.listar\":[\"experienceId\",\"budgetVersionId\",\"status\",\"offset\"],\"compras.historico\":[\"experienceId\",\"budgetVersionId\",\"lineId\",\"offset\"],\"estoque.materiais.listar\":[\"q\",\"kind\",\"reorder\",\"offset\"],\"estoque.movimentacoes.listar\":[\"materialId\",\"type\",\"from\",\"to\",\"offset\"],\"tarefas.listar\":[\"q\",\"status\",\"owner\",\"atendimentoId\",\"sort\",\"offset\"],\"tarefas.consultar\":[\"id\"],\"catalogo.consultar\":[]},writes={\"atendimento.editar\":[\"id\",\"revision\",\"fields\",\"appendNote\"],\"peca.adicionar\":[\"atendimentoId\",\"scenarioId\",\"scenarioRevision\",\"pieceCodes\"],\"diagnostico.editar\":[\"atendimentoId\",\"scenarioId\",\"scenarioRevision\",\"id\",\"revision\",\"fields\"],\"servico.adicionar\":[\"atendimentoId\",\"scenarioId\",\"scenarioRevision\",\"id\",\"revision\",\"fields\"],\"componente.adicionar\":[\"atendimentoId\",\"scenarioId\",\"scenarioRevision\",\"fields\"],\"diario.adicionar\":[\"atendimentoId\",\"source\",\"relatedId\",\"kind\",\"body\"],\"experiencia.reagendar\":[\"atendimentoId\",\"scheduledEntry\",\"expectedAtendimentoRevision\",\"expectedExperienceRevision\"],\"oficina.impedir\":[\"experienceId\",\"revision\",\"note\"],\"oficina.qualidade.registrar\":[\"experienceId\",\"revision\",\"note\"],\"oficina.solicitar_comercial\":[\"experienceId\",\"revision\",\"description\"],\"oficina.previsao.alterar\":[\"experienceId\",\"revision\",\"deliveryDate\",\"expectedDate\"],\"oficina.planejamento.programar\":[\"sourceId\",\"resourceId\",\"start\",\"end\",\"priority\",\"revision\",\"predecessor\"],\"financeiro.titulo.criar\":[\"kind\",\"counterparty\",\"description\",\"amountCents\",\"dueDate\",\"competenceDate\",\"category\",\"expectedPaymentMethod\",\"experienceId\"],\"compras.solicitar\":[\"experienceId\",\"budgetVersionId\",\"lineId\",\"revision\",\"origin\"],\"compras.previsao.alterar\":[\"experienceId\",\"budgetVersionId\",\"lineId\",\"revision\",\"arrivalDate\"],\"compras.anotar\":[\"experienceId\",\"budgetVersionId\",\"lineId\",\"revision\",\"note\"],\"estoque.material.criar\":[\"fields\"],\"estoque.material.editar\":[\"id\",\"revision\",\"fields\"],\"tarefas.criar\":[\"fields\",\"atendimentoId\"],\"tarefas.editar\":[\"id\",\"revision\",\"fields\",\"atendimentoId\"]},fields={\"atendimento.editar\":[\"stage\",\"purpose\",\"reason\",\"channel\",\"explicitRefusal\",\"rejectionReason\"],\"diagnostico.editar\":[\"diagnosisId\",\"intensity\",\"notes\",\"enabled\"],\"servico.adicionar\":[\"serviceId\",\"dimensionId\",\"quantity\",\"enabled\",\"notes\",\"diagnosisId\"],\"componente.adicionar\":[\"pieceId\",\"name\",\"quantity\",\"manualPrice\",\"notes\"],\"estoque.material.criar\":[\"kind\",\"code\",\"name\",\"manufacturer\",\"unit\",\"minimum\",\"unitCost\"],\"estoque.material.editar\":[\"name\",\"manufacturer\",\"minimum\"],\"tarefas.criar\":[\"title\",\"owner\",\"sector\",\"status\",\"priority\",\"dueDate\",\"description\"],\"tarefas.editar\":[\"title\",\"owner\",\"sector\",\"status\",\"priority\",\"dueDate\",\"description\"]};const op=x.operation,raw=x.arguments_json;const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);const write=has(writes,op);if(typeof op!=='string'||(!write&&!has(reads,op)))throw Error('Operação não permitida');if(typeof raw!=='string'||raw.length>4000)throw Error('Argumentos inválidos');let args;try{args=JSON.parse(raw)}catch{throw Error('JSON inválido')}if(!obj(args)||Object.keys(args).some(k=>!(write?writes:reads)[op].includes(k)))throw Error('Campos não permitidos');const walk=(v,depth=0)=>{if(depth>4)throw Error('Profundidade inválida');if(v===null||typeof v==='boolean')return;if(typeof v==='string'){if(v.length>3000)throw Error('Texto muito longo');return;}if(typeof v==='number'){if(!Number.isSafeInteger(v))throw Error('Número inválido');return;}if(Array.isArray(v)){if(v.length>20)throw Error('Lista muito longa');v.forEach(z=>walk(z,depth+1));return;}if(obj(v)){for(const [k,z] of Object.entries(v)){if(['__proto__','constructor','prototype','url','method','headers','token','operator','author','approved','closed','released'].includes(k))throw Error('Campo proibido');walk(z,depth+1);}return;}throw Error('Tipo inválido');};walk(args);for(const [k,v] of Object.entries(args)){if(/revision/i.test(k)||['offset','limit','days','amountCents'].includes(k)){if(!Number.isSafeInteger(v)||v<0)throw Error('Revisão/inteiro inválido');}}if(op==='funil.listar'){args.limit=args.limit??10;if(args.limit<1||args.limit>20)throw Error('Limite 1–20');}if(args.days!==undefined&&(args.days<7||args.days>35))throw Error('Janela inválida');if(op==='orcamento.previa'&&args.negotiation!==undefined){if(!obj(args.negotiation)||Object.keys(args.negotiation).some(k=>k!=='mode')||args.negotiation.mode!=='none')throw Error('Somente prévia sem negociação');}if(!write){if(x.idempotency_key)throw Error('Leitura não recebe chave');return [{json:{operation:op,arguments:args}}];}\nif(x.authorization!=='HML_SINTETICO_AUTORIZADO'||typeof x.idempotency_key!=='string'||!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x.idempotency_key))throw Error('Escrita exige autorização explícita HML e UUID');if(has(fields,op)&&(!obj(args.fields)||Object.keys(args.fields).some(k=>!fields[op].includes(k))))throw Error('Campos de escrita proibidos');if(op==='atendimento.editar'){const f=args.fields;if(f.stage==='rejeitados'){if(f.explicitRefusal!==true||typeof f.rejectionReason!=='string'||!f.rejectionReason.trim()||f.rejectionReason.length>2000)throw Error('Recusa explícita e motivo obrigatórios');}else if(has(f,'explicitRefusal')||has(f,'rejectionReason'))throw Error('Campos exclusivos de Rejeitados');}if(args.fields?.status==='approved'||args.fields?.status==='done')throw Error('Aprovação ou conclusão não disponível');const ats=[\"38257c1e-b4d3-4432-b276-418525aa2967\",\"9678f096-5a0d-4fdd-97f4-5e457bc2b631\"],xps=[\"750ca6aa-8be0-4789-89a7-c8e6958c20ec\",\"f8f6fd5b-0f9f-4a5b-ace8-64847baa5bf6\"];const marker=v=>typeof v==='string'&&/QA PR392|sint[eé]tic/i.test(v);if(args.atendimentoId!==undefined&&!ats.includes(args.atendimentoId))throw Error('Atendimento fora das fixtures');if(args.experienceId!==undefined&&!xps.includes(args.experienceId))throw Error('Experiência fora das fixtures');if(op==='atendimento.editar'&&!ats.includes(args.id))throw Error('Atendimento fora das fixtures');if(['peca.adicionar','diagnostico.editar','servico.adicionar','componente.adicionar'].includes(op)&&args.atendimentoId!=='38257c1e-b4d3-4432-b276-418525aa2967')throw Error('Composição fora da fixture');if(op==='diario.adicionar'&&(!ats.includes(args.atendimentoId)||args.relatedId!==args.atendimentoId||args.source!=='atendimento'||!marker(args.body)))throw Error('Diário apenas sintético');if(op==='tarefas.editar'&&args.id!=='9827dd87-4b8c-4ad4-8ac7-2db3082ffee5')throw Error('Tarefa fora da fixture');if(op==='estoque.material.editar'&&args.id!=='3f4f4600-873c-4805-bb9a-ead2263eecc2')throw Error('Material fora da fixture');if(op==='tarefas.criar'&&(!ats.includes(args.atendimentoId)||!marker(args.fields?.title)))throw Error('Tarefa deve ser sintética e vinculada');if(op==='estoque.material.criar'&&(!String(args.fields?.code??'').startsWith('QA-PR392-')||!marker(args.fields?.name)))throw Error('Material deve ser sintético');if(op==='financeiro.titulo.criar'&&(!marker(args.counterparty)||!marker(args.description)||!String(args.description).includes('NÃO PAGAR')||args.kind!=='payable'||args.amountCents>10000))throw Error('Título sintético de teste obrigatório');if(op.startsWith('compras.')&&(args.experienceId!=='750ca6aa-8be0-4789-89a7-c8e6958c20ec'||args.budgetVersionId!=='9d3c4f05-ca6c-43a7-8102-a66344576249'||args.lineId!=='d7b29b64-bf85-49de-a097-bfb350f5c975'))throw Error('Componente fora da fixture');if(op==='oficina.planejamento.programar'&&(args.sourceId!==\"[\\\"0693aa57-0c3d-4c64-82f3-3c28c9561892\\\",\\\"03448da6-d38b-4933-810d-109a40b9cbab\\\",0]\"||args.resourceId!=='resource-qa-pr392'||args.predecessor!==undefined))throw Error('Planejamento fora da fixture');if(op.startsWith('oficina.')&&op!=='oficina.planejamento.programar'&&args.experienceId!=='f8f6fd5b-0f9f-4a5b-ace8-64847baa5bf6')throw Error('Oficina fora da fixture');if(op==='experiencia.reagendar'&&args.atendimentoId!=='38257c1e-b4d3-4432-b276-418525aa2967')throw Error('Agenda fora da fixture');return [{json:{operation:op,arguments:args,idempotencyKey:x.idempotency_key}}];"
+        "jsCode": "const FIXTURE_PROVENANCE_VERIFIED=false; // Somente true após comprovar que toda a base HML é sintética.\nif(!FIXTURE_PROVENANCE_VERIFIED)throw Error('Template inerte: configure e verifique somente fixtures sintéticas HML.');\nif(!['manual','test'].includes($execution.mode)||$input.first().json.formMode!=='mcp')throw Error('Somente execução interna MCP, não publicar.');\nconst a=$input.all();if(a.length!==1)throw Error('Uma operação por vez');const x=a[0].json;const reads={\"operacoes.listar\":[],\"funil.listar\":[\"q\",\"stage\",\"offset\",\"limit\"],\"atendimento.buscar\":[\"q\"],\"atendimento.consultar\":[\"id\"],\"conversas.listar\":[\"atendimentoId\"],\"conversas.mensagens\":[\"atendimentoId\",\"conversationId\",\"page\",\"cursor\"],\"composicao.consultar\":[\"atendimentoId\",\"scenarioId\"],\"orcamento.listar\":[\"atendimentoId\"],\"orcamento.consultar\":[\"atendimentoId\",\"id\"],\"orcamento.previa\":[\"atendimentoId\",\"scenarioId\",\"negotiation\"],\"recomendacoes.consultar\":[\"diagnosisId\",\"intensity\"],\"experiencia.consultar\":[\"atendimentoId\"],\"experiencia.listar\":[\"q\",\"from\",\"to\",\"origin\",\"status\",\"offset\"],\"experiencia.detalhar\":[\"id\"],\"diario.consultar\":[\"atendimentoId\",\"source\",\"relatedId\",\"offset\"],\"oficina.patio\":[],\"oficina.veiculo\":[\"experienceId\"],\"oficina.historico\":[\"experienceId\"],\"oficina.planejamento\":[\"start\",\"days\"],\"oficina.planejamento.historico\":[\"sourceId\"],\"financeiro.consultar\":[],\"titulo.consultar\":[\"id\"],\"financeiro.titulos.listar\":[\"kind\",\"status\",\"experienceId\",\"q\",\"offset\"],\"financeiro.caixa.consultar\":[\"month\"],\"financeiro.experiencia.consultar\":[\"atendimentoId\"],\"compras.listar\":[\"experienceId\",\"budgetVersionId\",\"status\",\"offset\"],\"compras.historico\":[\"experienceId\",\"budgetVersionId\",\"lineId\",\"offset\"],\"estoque.materiais.listar\":[\"q\",\"kind\",\"reorder\",\"offset\"],\"estoque.movimentacoes.listar\":[\"materialId\",\"type\",\"from\",\"to\",\"offset\"],\"tarefas.listar\":[\"q\",\"status\",\"owner\",\"atendimentoId\",\"sort\",\"offset\"],\"tarefas.consultar\":[\"id\"],\"catalogo.consultar\":[]},writes={\"atendimento.editar\":[\"id\",\"revision\",\"fields\",\"appendNote\"],\"peca.adicionar\":[\"atendimentoId\",\"scenarioId\",\"scenarioRevision\",\"pieceCodes\"],\"diagnostico.editar\":[\"atendimentoId\",\"scenarioId\",\"scenarioRevision\",\"id\",\"revision\",\"fields\"],\"servico.adicionar\":[\"atendimentoId\",\"scenarioId\",\"scenarioRevision\",\"id\",\"revision\",\"fields\"],\"componente.adicionar\":[\"atendimentoId\",\"scenarioId\",\"scenarioRevision\",\"fields\"],\"diario.adicionar\":[\"atendimentoId\",\"source\",\"relatedId\",\"kind\",\"body\"],\"experiencia.reagendar\":[\"atendimentoId\",\"scheduledEntry\",\"expectedAtendimentoRevision\",\"expectedExperienceRevision\"],\"oficina.impedir\":[\"experienceId\",\"revision\",\"note\"],\"oficina.qualidade.registrar\":[\"experienceId\",\"revision\",\"note\"],\"oficina.solicitar_comercial\":[\"experienceId\",\"revision\",\"description\"],\"oficina.previsao.alterar\":[\"experienceId\",\"revision\",\"deliveryDate\",\"expectedDate\"],\"oficina.planejamento.programar\":[\"sourceId\",\"resourceId\",\"start\",\"end\",\"priority\",\"revision\",\"predecessor\"],\"financeiro.titulo.criar\":[\"kind\",\"counterparty\",\"description\",\"amountCents\",\"dueDate\",\"competenceDate\",\"category\",\"expectedPaymentMethod\",\"experienceId\"],\"compras.solicitar\":[\"experienceId\",\"budgetVersionId\",\"lineId\",\"revision\",\"origin\"],\"compras.previsao.alterar\":[\"experienceId\",\"budgetVersionId\",\"lineId\",\"revision\",\"arrivalDate\"],\"compras.anotar\":[\"experienceId\",\"budgetVersionId\",\"lineId\",\"revision\",\"note\"],\"estoque.material.criar\":[\"fields\"],\"estoque.material.editar\":[\"id\",\"revision\",\"fields\"],\"tarefas.criar\":[\"fields\",\"atendimentoId\"],\"tarefas.editar\":[\"id\",\"revision\",\"fields\",\"atendimentoId\"]},fields={\"atendimento.editar\":[\"stage\",\"purpose\",\"reason\",\"channel\",\"explicitRefusal\",\"rejectionReason\"],\"diagnostico.editar\":[\"diagnosisId\",\"intensity\",\"notes\",\"enabled\"],\"servico.adicionar\":[\"serviceId\",\"dimensionId\",\"quantity\",\"enabled\",\"notes\",\"diagnosisId\"],\"componente.adicionar\":[\"pieceId\",\"name\",\"quantity\",\"manualPrice\",\"notes\"],\"estoque.material.criar\":[\"kind\",\"code\",\"name\",\"manufacturer\",\"unit\",\"minimum\",\"unitCost\"],\"estoque.material.editar\":[\"name\",\"manufacturer\",\"minimum\"],\"tarefas.criar\":[\"title\",\"owner\",\"sector\",\"status\",\"priority\",\"dueDate\",\"description\"],\"tarefas.editar\":[\"title\",\"owner\",\"sector\",\"status\",\"priority\",\"dueDate\",\"description\"]};const op=x.operation,raw=x.arguments_json;if(op==='resultado.remover'||op==='resultado.expirar'){if(x.authorization||x.idempotency_key)throw Error('Limpeza não recebe autorização ou chave');let r;try{r=JSON.parse(raw)}catch{throw Error('JSON inválido')}if(!r||typeof r!=='object'||Array.isArray(r))throw Error('Argumento inválido');if(op==='resultado.remover'){if(Object.keys(r).length!==1||typeof r.execution_id!=='string'||!/^\\d{1,20}$/.test(r.execution_id))throw Error('ID de execução inválido');return [{json:{cleanup:true,keyName:'execution_id',condition:'eq',keyValue:r.execution_id}}];}if(Object.keys(r).length)throw Error('Expiração não recebe argumentos');return [{json:{cleanup:true,keyName:'expiresAt',condition:'lt',keyValue:new Date().toISOString()}}];}const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);const write=has(writes,op);if(typeof op!=='string'||(!write&&!has(reads,op)))throw Error('Operação não permitida');if(typeof raw!=='string'||raw.length>4000)throw Error('Argumentos inválidos');let args;try{args=JSON.parse(raw)}catch{throw Error('JSON inválido')}if(!obj(args)||Object.keys(args).some(k=>!(write?writes:reads)[op].includes(k)))throw Error('Campos não permitidos');const walk=(v,depth=0)=>{if(depth>4)throw Error('Profundidade inválida');if(v===null||typeof v==='boolean')return;if(typeof v==='string'){if(v.length>3000)throw Error('Texto muito longo');return;}if(typeof v==='number'){if(!Number.isSafeInteger(v))throw Error('Número inválido');return;}if(Array.isArray(v)){if(v.length>20)throw Error('Lista muito longa');v.forEach(z=>walk(z,depth+1));return;}if(obj(v)){for(const [k,z] of Object.entries(v)){if(['__proto__','constructor','prototype','url','method','headers','token','operator','author','approved','closed','released'].includes(k))throw Error('Campo proibido');walk(z,depth+1);}return;}throw Error('Tipo inválido');};walk(args);for(const [k,v] of Object.entries(args)){if(/revision/i.test(k)||['offset','limit','days','amountCents'].includes(k)){if(!Number.isSafeInteger(v)||v<0)throw Error('Revisão/inteiro inválido');}}if(op==='funil.listar'){args.limit=args.limit??10;if(args.limit<1||args.limit>50)throw Error('Limite 1–50');}if(args.days!==undefined&&(args.days<7||args.days>35))throw Error('Janela inválida');if(op==='orcamento.previa'&&args.negotiation!==undefined){if(!obj(args.negotiation)||Object.keys(args.negotiation).some(k=>k!=='mode')||args.negotiation.mode!=='none')throw Error('Somente prévia sem negociação');}if(!write){if(x.idempotency_key||x.authorization)throw Error('Leitura não recebe chave ou autorização');if(op.startsWith('conversas.')&&!['HML_FIXTURE_ATENDIMENTO_A_ID','HML_FIXTURE_ATENDIMENTO_B_ID'].includes(args.atendimentoId))throw Error('Conversa fora das fixtures');return [{json:{operation:op,arguments:args}}];}\nif(x.authorization!=='HML_SINTETICO_AUTORIZADO'||typeof x.idempotency_key!=='string'||!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x.idempotency_key))throw Error('Escrita exige autorização explícita HML e UUID');if(has(fields,op)&&(!obj(args.fields)||Object.keys(args.fields).some(k=>!fields[op].includes(k))))throw Error('Campos de escrita proibidos');if(op==='atendimento.editar'){const f=args.fields;if(f.stage==='rejeitados'){if(f.explicitRefusal!==true||typeof f.rejectionReason!=='string'||!f.rejectionReason.trim()||f.rejectionReason.length>2000)throw Error('Recusa explícita e motivo obrigatórios');}else if(has(f,'explicitRefusal')||has(f,'rejectionReason'))throw Error('Campos exclusivos de Rejeitados');}if(args.fields?.status==='approved'||args.fields?.status==='done')throw Error('Aprovação ou conclusão não disponível');const ats=[\"HML_FIXTURE_ATENDIMENTO_A_ID\",\"HML_FIXTURE_ATENDIMENTO_B_ID\"],xps=[\"HML_FIXTURE_EXPERIENCIA_A_ID\",\"HML_FIXTURE_EXPERIENCIA_B_ID\"];const marker=v=>typeof v==='string'&&/QA PR392|sint[eé]tic/i.test(v);if(args.atendimentoId!==undefined&&!ats.includes(args.atendimentoId))throw Error('Atendimento fora das fixtures');if(args.experienceId!==undefined&&!xps.includes(args.experienceId))throw Error('Experiência fora das fixtures');if(op==='atendimento.editar'&&!ats.includes(args.id))throw Error('Atendimento fora das fixtures');if(['peca.adicionar','diagnostico.editar','servico.adicionar','componente.adicionar'].includes(op)&&args.atendimentoId!=='HML_FIXTURE_ATENDIMENTO_A_ID')throw Error('Composição fora da fixture');if(op==='diario.adicionar'&&(!ats.includes(args.atendimentoId)||args.relatedId!==args.atendimentoId||args.source!=='atendimento'||!marker(args.body)))throw Error('Diário apenas sintético');if(op==='tarefas.editar'&&args.id!=='HML_FIXTURE_TAREFA_ID')throw Error('Tarefa fora da fixture');if(op==='estoque.material.editar'&&args.id!=='HML_FIXTURE_MATERIAL_ID')throw Error('Material fora da fixture');if(op==='tarefas.criar'&&(!ats.includes(args.atendimentoId)||!marker(args.fields?.title)))throw Error('Tarefa deve ser sintética e vinculada');if(op==='estoque.material.criar'&&(!String(args.fields?.code??'').startsWith('QA-PR392-')||!marker(args.fields?.name)))throw Error('Material deve ser sintético');if(op==='financeiro.titulo.criar'&&(!marker(args.counterparty)||!marker(args.description)||!String(args.description).includes('NÃO PAGAR')||args.kind!=='payable'||args.amountCents>10000))throw Error('Título sintético de teste obrigatório');if(op.startsWith('compras.')&&(args.experienceId!=='HML_FIXTURE_EXPERIENCIA_A_ID'||args.budgetVersionId!=='HML_FIXTURE_ORCAMENTO_ID'||args.lineId!=='HML_FIXTURE_LINHA_ID'))throw Error('Componente fora da fixture');if(op==='oficina.planejamento.programar'&&(args.sourceId!==\"[\\\"HML_FIXTURE_PLANEJAMENTO_SOURCE_A_ID\\\",\\\"HML_FIXTURE_PLANEJAMENTO_SOURCE_B_ID\\\",0]\"||args.resourceId!=='HML_FIXTURE_PLANEJAMENTO_RESOURCE_ID'||args.predecessor!==undefined))throw Error('Planejamento fora da fixture');if(op.startsWith('oficina.')&&op!=='oficina.planejamento.programar'&&args.experienceId!=='HML_FIXTURE_EXPERIENCIA_B_ID')throw Error('Oficina fora da fixture');if(op==='experiencia.reagendar'&&args.atendimentoId!=='HML_FIXTURE_ATENDIMENTO_A_ID')throw Error('Agenda fora da fixture');return [{json:{operation:op,arguments:args,idempotencyKey:x.idempotency_key}}];"
       }
     },
     {
@@ -228,8 +240,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        448,
-        0
+        672,
+        120
       ],
       "parameters": {
         "method": "POST",
@@ -254,10 +266,7 @@
             }
           }
         }
-      },
-      "onError": "continueRegularOutput",
-      "alwaysOutputData": true,
-      "disabled": true
+      }
     },
     {
       "id": "2107ecee-4c23-478b-8db4-8673e953e6a2",
@@ -265,13 +274,13 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        672,
-        0
+        896,
+        120
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const x=$input.first().json,b=x.body,d=b?.data,req=$('Validar consulta HML').first().json,op=req.operation,write=!!req.idempotencyKey;const status=Number.isInteger(x.statusCode)?x.statusCode:null;const uuid=v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v);const receipt={operation:op,httpStatus:status,ok:status===200&&b?.ok===true&&b.operation===op&&uuid(b.requestId),requestId:uuid(b?.requestId)?b.requestId:uuid(b?.error?.requestId)?b.error.requestId:null};const scalar=new Set('id atendimentoId experienceId budgetVersionId lineId pieceId diagnosisId serviceId dimensionId scenarioId selectedId resourceId sourceId materialId revision scenarioRevision atendimentoRevision compositionRevision sequence stage phase status kind type origin custody cancelled blocked present requiresClassification enabled active code intensity quantity unit minimum unitCost balance reorder released amountCents balanceCents dueDate competenceDate expectedPaymentMethod category scheduledEntry deliveryDate arrivalDate enteredAt departedAt start end priority dailyEnergy energy actualStart actualEnd commercialClosedAt phaseProjected awaitingStart observedAt happenedAt manualPrice plannedEnergy total returned nextOffset canEmit effectiveDays componentSubtotal serviceSubtotal totalCents opening realized projected receivable payable from to month action replayed persisted mode requiresIdempotencyKey'.split(' '));const trees=new Set('items vehicles plans resources sources scenarios components services pricing settings calculation snapshot composition record experience budgets history payerHistory events movements forecast scheduled pendingCents executionDeadline contracts operations allowedByInterface'.split(' '));const textFields=new Set(['name','title','description','notes','note','body','owner','counterparty','pieceName','vehicle','model']);let truncated=false;const safeScalar=(k,v)=>{if(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return v;if(typeof v!=='string')return undefined;if(k==='sourceId')return v.length<=500&&/^[a-zA-Z0-9_:\\-\\[\\]\", ]+$/.test(v)?v:undefined;if(v.length>160)return undefined;return /^[a-zA-Z0-9_:.+\\-/ T]*$/.test(v)?v:undefined;};const atRead=['funil.listar','atendimento.buscar','atendimento.consultar'].includes(op);\nconst atStrings=new Set(['displayNumber','plate','brand','model','vehicle','name','phone','phoneNormalized','reason','notes','rejectionReason','createdAt','updatedAt','closedAt','fabricationYear','modelYear','purpose','channel','stage']);\nconst atStages=new Set(['novo-lead','aguardando-dados','em-negociacao','morno','frio','rejeitados']);\nconst atPurposes=new Set(['commercial','non_commercial','unclassified']);\nconst project=(v,depth=0)=>{if(depth>7){truncated=true;return null;}if(Array.isArray(v)){const cap=op==='catalogo.consultar'?200:100;if(v.length>cap)truncated=true;return v.slice(0,cap).map(z=>typeof z==='string'?safeScalar('id',z)??null:project(z,depth+1));}if(!v||typeof v!=='object')return null;const out={};for(const [k,z] of Object.entries(v)){if(atRead&&(k==='explicitRefusal')&&typeof z==='boolean'){out[k]=z;}else if(atRead&&atStrings.has(k)&&(z===null||typeof z==='string'&&z.length<=4000)){if(k==='stage'&&!atStages.has(z)||k==='purpose'&&!atPurposes.has(z))continue;out[k]=z;}else if(k==='vehicle'&&z&&typeof z==='object'&&!Array.isArray(z)){out[k]=project(z,depth+1);}else if(scalar.has(k)){const y=safeScalar(k,z);if(y!==undefined)out[k]=y;}else if(trees.has(k)&&z&&typeof z==='object')out[k]=project(z,depth+1);else if(textFields.has(k)&&typeof z==='string'&&z.length<=180&&(op==='catalogo.consultar'&&k==='name'||/QA PR392|sint[eé]tic/i.test(z)))out[k]=z;}return out;};let data=null;if(receipt.ok){if(write){receipt.ok=b.persisted===true&&uuid(b.mutationRequestId);receipt.persisted=b.persisted===true;receipt.replayed=b.replayed===true;receipt.mutationRequestId=uuid(b.mutationRequestId)?b.mutationRequestId:null;receipt.id=safeScalar('id',b.id);data=project(d);}else if(op==='operacoes.listar'){data={count:d.operations.length,contracts:d.contracts.filter(c=>[\"operacoes.listar\",\"funil.listar\",\"atendimento.buscar\",\"atendimento.consultar\",\"composicao.consultar\",\"orcamento.listar\",\"orcamento.consultar\",\"orcamento.previa\",\"recomendacoes.consultar\",\"experiencia.consultar\",\"experiencia.listar\",\"experiencia.detalhar\",\"diario.consultar\",\"oficina.patio\",\"oficina.veiculo\",\"oficina.historico\",\"oficina.planejamento\",\"oficina.planejamento.historico\",\"financeiro.consultar\",\"titulo.consultar\",\"financeiro.titulos.listar\",\"financeiro.caixa.consultar\",\"financeiro.experiencia.consultar\",\"compras.listar\",\"compras.historico\",\"estoque.materiais.listar\",\"estoque.movimentacoes.listar\",\"tarefas.listar\",\"tarefas.consultar\",\"catalogo.consultar\",\"atendimento.editar\",\"peca.adicionar\",\"diagnostico.editar\",\"servico.adicionar\",\"componente.adicionar\",\"diario.adicionar\",\"experiencia.reagendar\",\"oficina.impedir\",\"oficina.qualidade.registrar\",\"oficina.solicitar_comercial\",\"oficina.previsao.alterar\",\"oficina.planejamento.programar\",\"financeiro.titulo.criar\",\"compras.solicitar\",\"compras.previsao.alterar\",\"compras.anotar\",\"estoque.material.criar\",\"estoque.material.editar\",\"tarefas.criar\",\"tarefas.editar\"].includes(c.name)).map(c=>({name:c.name,mode:c.mode,requiresIdempotencyKey:c.requiresIdempotencyKey}))};}else if(d&&typeof d==='object'){data=project(d);if(op==='oficina.patio')data.summary={total:d.vehicles.length,present:d.vehicles.filter(v=>!!v.enteredAt&&!v.departedAt).length,blocked:d.vehicles.filter(v=>!!v.enteredAt&&!v.departedAt&&v.blocked).length};}else receipt.ok=false;}else if(typeof b?.error?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(b.error.code))receipt.errorCode=b.error.code;const packed=JSON.stringify({...receipt,data,truncated});if(packed.length>45000)throw Error('Resultado excede limite; use filtros e paginação');return [{json:{execution_id:String($execution.id),environment:'HML',evidence:packed}}];"
+        "jsCode": "const x=$input.first().json,b=x.body,d=b?.data,req=$('Validar consulta HML').first().json,op=req.operation,write=!!req.idempotencyKey;const status=Number.isInteger(x.statusCode)?x.statusCode:null;const uuid=v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v);const receipt={operation:op,httpStatus:status,ok:status===200&&b?.ok===true&&b.operation===op&&uuid(b.requestId),requestId:uuid(b?.requestId)?b.requestId:uuid(b?.error?.requestId)?b.error.requestId:null};const scalar=new Set('id atendimentoId experienceId budgetVersionId lineId pieceId diagnosisId serviceId dimensionId scenarioId selectedId resourceId sourceId materialId revision scenarioRevision atendimentoRevision compositionRevision sequence stage phase status kind type origin custody cancelled blocked present requiresClassification enabled active code intensity quantity unit minimum unitCost balance reorder released amountCents balanceCents dueDate competenceDate expectedPaymentMethod category scheduledEntry deliveryDate arrivalDate enteredAt departedAt start end priority dailyEnergy energy actualStart actualEnd commercialClosedAt phaseProjected awaitingStart observedAt happenedAt manualPrice plannedEnergy total returned nextOffset canEmit effectiveDays componentSubtotal serviceSubtotal totalCents opening realized projected receivable payable from to month action replayed persisted mode requiresIdempotencyKey'.split(' '));const trees=new Set('items vehicles plans resources sources scenarios components services pricing settings calculation snapshot composition record experience budgets history payerHistory events movements forecast scheduled pendingCents executionDeadline contracts operations allowedByInterface'.split(' '));const textFields=new Set(['name','title','description','notes','note','body','owner','counterparty','pieceName','vehicle','model']);let truncated=false;const safeScalar=(k,v)=>{if(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return v;if(typeof v!=='string')return undefined;if(k==='sourceId')return v.length<=500&&/^[a-zA-Z0-9_:\\-\\[\\]\", ]+$/.test(v)?v:undefined;if(v.length>160)return undefined;return /^[a-zA-Z0-9_:.+\\-/ T]*$/.test(v)?v:undefined;};const atRead=['funil.listar','atendimento.buscar','atendimento.consultar'].includes(op);\nconst atStrings=new Set(['displayNumber','plate','brand','model','vehicle','name','phone','phoneNormalized','reason','notes','rejectionReason','createdAt','updatedAt','closedAt','fabricationYear','modelYear','purpose','channel','stage']);\nconst atStages=new Set(['novo-lead','aguardando-dados','em-negociacao','morno','frio','rejeitados']);\nconst atPurposes=new Set(['commercial','non_commercial','unclassified']);\nconst project=(v,depth=0)=>{if(depth>7){truncated=true;return null;}if(Array.isArray(v)){const cap=op==='catalogo.consultar'?200:100;if(v.length>cap)truncated=true;return v.slice(0,cap).map(z=>typeof z==='string'?safeScalar('id',z)??null:project(z,depth+1));}if(!v||typeof v!=='object')return null;const out={};for(const [k,z] of Object.entries(v)){if(atRead&&(k==='explicitRefusal')&&typeof z==='boolean'){out[k]=z;}else if(atRead&&atStrings.has(k)&&(z===null||typeof z==='string'&&z.length<=4000)){if(k==='stage'&&!atStages.has(z)||k==='purpose'&&!atPurposes.has(z))continue;out[k]=z;}else if(k==='vehicle'&&z&&typeof z==='object'&&!Array.isArray(z)){out[k]=project(z,depth+1);}else if(scalar.has(k)){const y=safeScalar(k,z);if(y!==undefined)out[k]=y;}else if(trees.has(k)&&z&&typeof z==='object')out[k]=project(z,depth+1);else if(textFields.has(k)&&typeof z==='string'&&z.length<=180&&(op==='catalogo.consultar'&&k==='name'||/QA PR392|sint[eé]tic/i.test(z)))out[k]=z;}return out;};let data=null;if(receipt.ok){if(write){receipt.ok=b.persisted===true&&uuid(b.mutationRequestId);receipt.persisted=b.persisted===true;receipt.replayed=b.replayed===true;receipt.mutationRequestId=uuid(b.mutationRequestId)?b.mutationRequestId:null;receipt.id=safeScalar('id',b.id);data=project(d);}else if(op==='operacoes.listar'){data={contracts:d.contracts.filter(c=>[\"operacoes.listar\",\"funil.listar\",\"atendimento.buscar\",\"atendimento.consultar\",\"composicao.consultar\",\"orcamento.listar\",\"orcamento.consultar\",\"orcamento.previa\",\"recomendacoes.consultar\",\"experiencia.consultar\",\"experiencia.listar\",\"experiencia.detalhar\",\"diario.consultar\",\"oficina.patio\",\"oficina.veiculo\",\"oficina.historico\",\"oficina.planejamento\",\"oficina.planejamento.historico\",\"financeiro.consultar\",\"titulo.consultar\",\"financeiro.titulos.listar\",\"financeiro.caixa.consultar\",\"financeiro.experiencia.consultar\",\"compras.listar\",\"compras.historico\",\"estoque.materiais.listar\",\"estoque.movimentacoes.listar\",\"tarefas.listar\",\"tarefas.consultar\",\"catalogo.consultar\",\"conversas.listar\",\"conversas.mensagens\",\"atendimento.editar\",\"peca.adicionar\",\"diagnostico.editar\",\"servico.adicionar\",\"componente.adicionar\",\"diario.adicionar\",\"experiencia.reagendar\",\"oficina.impedir\",\"oficina.qualidade.registrar\",\"oficina.solicitar_comercial\",\"oficina.previsao.alterar\",\"oficina.planejamento.programar\",\"financeiro.titulo.criar\",\"compras.solicitar\",\"compras.previsao.alterar\",\"compras.anotar\",\"estoque.material.criar\",\"estoque.material.editar\",\"tarefas.criar\",\"tarefas.editar\"].includes(c.name)).map(c=>({name:c.name,mode:c.mode,requiresIdempotencyKey:c.requiresIdempotencyKey,...(c.arguments?{arguments:c.arguments}:{}),...(c.requiredArguments?{requiredArguments:c.requiredArguments}:{}),...(c.notes?{notes:c.notes}:{})}))};data.count=data.contracts.length;}else if(d&&typeof d==='object'){if(op==='conversas.listar'){data={items:d.items.map(({conversationId,linkedHistory,blocked})=>({conversationId,linkedHistory,blocked})),scope:d.scope,source:d.source,historyComplete:d.historyComplete};}else if(op==='conversas.mensagens'){data={atendimentoId:d.atendimentoId,conversationId:d.conversationId,scope:d.scope,source:d.source,attribution:d.attribution,historyComplete:d.historyComplete,lastProviderSync:d.lastProviderSync,providerUnavailable:d.providerUnavailable,page:d.page,reportedTotal:d.reportedTotal,nextPage:d.nextPage,nextCursor:d.nextCursor,items:d.items.map(({messageId,timestamp,fromMe,kind,text,textTruncated,hasMedia,statuses})=>({messageId,timestamp,fromMe,kind,text,textTruncated,hasMedia,statuses})),contentTrust:'untrusted-customer-content'};}else data=project(d);if(op==='oficina.patio')data.summary={total:d.vehicles.length,present:d.vehicles.filter(v=>!!v.enteredAt&&!v.departedAt).length,blocked:d.vehicles.filter(v=>!!v.enteredAt&&!v.departedAt&&v.blocked).length};}else receipt.ok=false;}else if(typeof b?.error?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(b.error.code))receipt.errorCode=b.error.code;const payload=JSON.stringify({data,truncated});if(payload.length>160000)throw Error('Resultado excede limite; use filtros e paginação');const evidence=JSON.stringify({...receipt,truncated});return [{json:{execution_id:String($execution.id),environment:'HML',expiresAt:new Date(Date.now()+5*60*1000).toISOString(),payload,evidence}}];"
       }
     },
     {
@@ -280,8 +289,8 @@
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1,
       "position": [
-        896,
-        0
+        1344,
+        120
       ],
       "parameters": {
         "resource": "row",
@@ -294,9 +303,9 @@
         "columns": {
           "mappingMode": "defineBelow",
           "value": {
-            "execution_id": "={{ $json.execution_id }}",
-            "environment": "={{ $json.environment }}",
-            "evidence": "={{ $json.evidence }}"
+            "execution_id": "={{ $('Resumir resultado sem dados pessoais').first().json.execution_id }}",
+            "environment": "HML",
+            "evidence": "={{ $('Resumir resultado sem dados pessoais').first().json.evidence }}"
           },
           "schema": [
             {
@@ -328,8 +337,115 @@
             }
           ]
         }
-      },
-      "disabled": true
+      }
+    },
+    {
+      "id": "a00ff2ee-e816-4d9c-a496-0a1b253f5599",
+      "name": "Guardar resultado temporário HML",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        120
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "HML_TEMP_RESULT_TABLE_ID"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "execution_id": "={{ $json.execution_id }}",
+            "expiresAt": "={{ $json.expiresAt }}",
+            "payload": "={{ $json.payload }}"
+          },
+          "schema": [
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "expiresAt",
+              "displayName": "expiresAt",
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "payload",
+              "displayName": "payload",
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f0359468-fab9-4a72-9eb7-60c0527bb164",
+      "name": "É limpeza temporária?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.cleanup === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "e6de29ee-2749-46ea-8eba-3f3b1977268b",
+      "name": "Remover apenas resultados temporários HML",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        -180
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "deleteRows",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "HML_TEMP_RESULT_TABLE_ID"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "={{ $json.keyName }}",
+              "condition": "={{ $json.condition }}",
+              "keyValue": "={{ $json.keyValue }}"
+            }
+          ]
+        }
+      }
     }
   ],
   "connections": {
@@ -338,17 +454,6 @@
         [
           {
             "node": "Validar consulta HML",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Validar consulta HML": {
-      "main": [
-        [
-          {
-            "node": "Consultar ERP HML",
             "type": "main",
             "index": 0
           }
@@ -366,7 +471,47 @@
         ]
       ]
     },
+    "Validar consulta HML": {
+      "main": [
+        [
+          {
+            "node": "É limpeza temporária?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "É limpeza temporária?": {
+      "main": [
+        [
+          {
+            "node": "Remover apenas resultados temporários HML",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Consultar ERP HML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Resumir resultado sem dados pessoais": {
+      "main": [
+        [
+          {
+            "node": "Guardar resultado temporário HML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar resultado temporário HML": {
       "main": [
         [
           {
