@@ -411,6 +411,10 @@
    the header's available width (including safe-area and any shell width). */
 .workspace-module-tabs, .workspace-header-actions .workspace-mobile-account { display: none; }
 @media (max-width: 760px) {
+  /* Release the legacy phone-width cap only on global ERP workspaces.
+     Login and contextual record screens retain their existing dimensions. */
+  #root .workspace-shell.workspace-authenticated:has(.workspace-header) { max-width: none; }
+  .workspace-layout:has(> .workspace-header) { grid-template-columns: minmax(0, 1fr); }
   .workspace-header {
     min-width: 0; gap: 2px;
     padding: 0 max(2px, env(safe-area-inset-right, 0px)) 0 max(2px, env(safe-area-inset-left, 0px));
