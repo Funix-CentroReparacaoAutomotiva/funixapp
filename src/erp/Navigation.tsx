@@ -88,16 +88,27 @@ export function WorkspacePages({ module, path, navigate }: Navigation) {
   </nav>
 }
 
-export function WorkspacePicker({ module, navigate, close, onAccount }: Omit<Navigation, 'path'> & { close: () => void; onAccount: () => void }) {
-  return <WorkspaceDialog label="Selecionar módulo" close={close} className="workspace-picker">
-    <div className="workspace-dialog-heading"><h2>Módulos</h2>
-      <button className="workspace-icon" aria-label="Fechar seletor" onClick={close}><WorkspaceIcon name="close" /></button></div>
-    <div className="workspace-mosaic">{modules.map(item => <button key={item.id} type="button"
-      aria-pressed={item.id === module.id}
-      onClick={() => { if (item.id === module.id || navigate(preferredPage(item))) close() }}>
-      <WorkspaceIcon name={item.icon} /><span>{item.label}</span>
-    </button>)}</div>
-    <button className="workspace-account-exit workspace-picker-account" type="button" aria-haspopup="dialog"
-      onClick={onAccount}><WorkspaceIcon name="conta" />Minha conta</button>
-  </WorkspaceDialog>
+export function WorkspaceTabs({ module, navigate }: Omit<Navigation, 'path'>) {
+  const strip = useRef<HTMLElement>(null)
+  const active = useRef<HTMLAnchorElement>(null)
+  useEffect(() => {
+    const container = strip.current, tab = active.current
+    if (!container || !tab || !container.clientWidth) return
+    const bounds = container.getBoundingClientRect(), item = tab.getBoundingClientRect()
+    if (item.left < bounds.left) container.scrollLeft += item.left - bounds.left
+    else if (item.right > bounds.right) container.scrollLeft += item.right - bounds.right
+  }, [module.id])
+
+  return <nav ref={strip} className="workspace-module-tabs" aria-label="Módulos do ERP">
+    {modules.map(item => {
+      const href = preferredPage(item), selected = item.id === module.id
+      return <a key={item.id} ref={selected ? active : undefined} href={href}
+        aria-current={selected ? 'true' : undefined}
+        onClick={event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          if (!selected) navigate(href)
+        }}><span>{item.label}</span></a>
+    })}
+  </nav>
 }
