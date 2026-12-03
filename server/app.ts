@@ -1,8 +1,10 @@
+import {prepareAiBudgetEmission} from './ai-yard.ts'
+import {AiBatches} from './ai-batches.ts'
 import { erpHandlers } from './erp/index.ts'
 import {createExperienceCopilot,openAIExperienceAdvisor,type ExperienceAdvisor} from './experience-copilot.ts'
 import {conversationReadOps} from './ai-conversations.ts'
 import {aiHttpResponse} from './ai-response-encryption.ts'
-import {aiToolsPath, aiToolsTokenHeader, authenticateAiTool, executeAiTool} from './ai-tools.ts'
+import {aiBatchPath, aiToolsPath, aiToolsTokenHeader, authenticateAiTool, executeAiTool} from './ai-tools.ts'
 import {SharedConversationIdentity} from './chat/shared-identity.ts'
 import {ShortNumberReview,reviewedNumber} from './chat/short-number-review.ts'
 import {ContactChannels} from './chat/contact-channels.ts'
@@ -94,7 +96,7 @@ export interface AppOptions {
   trustedLoginProxies?: ReadonlySet<string> // synthetic QA injection; production config is parsed strictly
 }
 
-export function createRequestHandler(options: AppOptions) {
+export function createRequestHandler(options: AppOptions, startBatchWorker?: (tick: () => Promise<boolean>) => void) {
   const contactChannels=options.evolutionChat?.contacts??new ContactChannels(options.atendimentos.db,{checkNumber:async()=>{throw Error('disabled')},findMessages:async()=>{throw Error('disabled')}},'disabled')
   const customerView=(id:string)=>{const r=contactChannels.customers.record(id);return r.kind==='entity'?contactChannels.entity(id):r.kind==='contact'?{...r,whatsapp:contactChannels.status(r.id)}:r}
   const commercial = new CommercialRepository(options.atendimentos.db)
@@ -134,6 +136,15 @@ export function createRequestHandler(options: AppOptions) {
   const voiceContextMode=options.voiceContextMode??(process.env.FUNIX_VOICE_CONTEXT_MODE==='omit_recommendations'?'omit_recommendations':'standard')
   const voice=createVoiceEndpoint(options.atendimentos.db,options.voiceProvider===undefined?openAIVoiceProvider():options.voiceProvider??undefined,options.voiceProcessingMs,voiceContextMode)
   const now = options.now ?? Date.now
+  const aiServices = {atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}
+  const batches = options.aiToolCredentials && new AiBatches(options.atendimentos.db, options.aiToolCredentials,
+    (credential, body, requestId) => executeAiTool(aiServices, credential, body, requestId, now, true), now,
+    (raw, key) => {
+      const exists = Boolean(options.atendimentos.db.prepare('SELECT 1 FROM budget_versions WHERE idempotency_key=? LIMIT 1').get(key))
+      const emission = prepareAiBudgetEmission(production,raw,exists)
+      return budgets.emit(emission.at,{...emission.input,idempotencyKey:key})
+    })
+  if (batches) startBatchWorker?.(() => batches.tick())
   const experienceCopilot=createExperienceCopilot(options.atendimentos.db,options.experienceAdvisor===undefined?openAIExperienceAdvisor():options.experienceAdvisor??undefined,now)
   const ingest = createIngestEndpoint(chat, options.whatsappIngest, now, options.conversationRuntime?.store, options.conversationRuntime?.providerIdentity)
   const codaIntake = options.codaSync && !options.conversationRuntime?.authority ? createCodaSyncEndpoint({ ...options.codaSync, now }) : null
@@ -177,20 +188,21 @@ export function createRequestHandler(options: AppOptions) {
     }
     try {
       const url = new URL(req.url ?? '/', 'http://localhost')
-      if (url.pathname === aiToolsPath) {
+      if (url.pathname === aiToolsPath || url.pathname === aiBatchPath) {
         if (!options.aiToolCredentials) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
         if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
         authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
         if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
           return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
         }
-        const body = await readJson(req, 16384)
+        const body = await readJson(req, url.pathname === aiBatchPath ? 2 * 1024 * 1024 : 16384)
         const credential = authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
+        if (url.pathname === aiBatchPath && batches) return send(200, {ok:true,requestId,data:batches.request(credential,body)})
         const operation = body && typeof body === 'object' && 'operation' in body ? body.operation : undefined
         const requiresEncryptedReply = credential.environment === 'production' && credential.productionWriteEnabled === true &&
           conversationReadOps.some(name => name === operation)
         const result = aiHttpResponse(body, requestId, requiresEncryptedReply,
-          domainBody => executeAiTool({atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}, credential, domainBody, requestId, now))
+          domainBody => executeAiTool(aiServices, credential, domainBody, requestId, now))
         return send(result.status, result.body)
       }
       if (!url.pathname.startsWith('/api/')) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
@@ -1187,4 +1199,25 @@ async function readJson(req: IncomingMessage, maximum: number): Promise<unknown>
   catch { throw new ServiceError(400, 'INVALID_JSON', 'JSON inválido.') }
 }
 
-export function createApp(options: AppOptions) { return createServer(createRequestHandler(options)) }
+export function createApp(options: AppOptions) {
+  let tick: (() => Promise<boolean>) | undefined
+  let timer: NodeJS.Timeout | undefined
+  let stopped = true
+  const server = createServer(createRequestHandler(options, run => { tick = run }))
+  const work = async () => {
+    let ran = false
+    try { ran = await tick?.() ?? false }
+    catch { console.error('FUNIX AI: falha ao processar lote. As ações pendentes permanecem no banco.') }
+    if (!stopped) timer = setTimeout(work, ran ? 50 : 1000).unref()
+  }
+  server.on('listening', () => {
+    if (!tick) return
+    stopped = false
+    timer = setTimeout(work, 0).unref()
+  })
+  server.on('close', () => {
+    stopped = true
+    if (timer) clearTimeout(timer)
+  })
+  return server
+}

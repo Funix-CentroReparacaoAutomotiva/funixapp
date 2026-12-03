@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict'
+import {createHash,randomBytes,randomUUID} from 'node:crypto'
+import {once} from 'node:events'
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {createServer} from 'node:http'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import test from 'node:test'
+import {AiBatches} from '../ai-batches.ts'
+import {aiBatchPath,aiToolsPath,aiToolsTokenHeader,authenticateAiTool,executeAiTool,initAiTools} from '../ai-tools.ts'
+import {createApp,createRequestHandler} from '../app.ts'
+import {AtendimentoRepository} from '../atendimentos.ts'
+import {openDatabase} from '../database.ts'
+import {FinanceRepository} from '../finance.ts'
+import {ProductionRepository} from '../production.ts'
+import {commercialFixture} from './fixtures/commercial.ts'
+import {BudgetRepository, syntheticRenderer} from './fixtures/budget-renderer.ts'
+import {identifyForProduction} from './fixtures/production.ts'
+
+const origin='https://app.funix.com.br'
+const instant=Date.parse('2026-12-03T11:00:00Z')
+const token=randomBytes(32).toString('base64url')
+const actor={actor:'operador-sintetico',sha256:createHash('sha256').update(token).digest('hex'),
+  scopes:['read','operate-read','operate-write'],environment:'production'} as const
+
+test('lote de 320 ações retoma após reabertura e separa conflito de veículo independente',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'funix-batch-')),file=join(dir,'funix.sqlite')
+  writeFileSync(join(dir,'ai-tools.production.credentials.json'),JSON.stringify([actor]),{mode:0o600})
+  let db=openDatabase(file)
+  let crash=false
+  function reopen() {
+    const credentials=initAiTools(db,origin,file,{mode:'production-supervised',productionOrigin:origin})!
+    const services={atendimentos:new AtendimentoRepository(db),production:new ProductionRepository(db),finance:new FinanceRepository(db)}
+    const credential=authenticateAiTool(token,credentials)
+    const batches=new AiBatches(db,credentials,(identity,body,requestId)=>{
+      const applied=executeAiTool(services,identity,body,requestId,()=>instant,true)
+      if(crash)throw Error('interrupção sintética antes de confirmar a transação')
+      return applied
+    },()=>instant,async()=>{throw Error('sem renderer neste teste')})
+    return {send:(operation:string,args:unknown,confirmation?:string)=>
+      batches.request(credential,{operation,arguments:args,confirmation}),batches}
+  }
+  try{
+    const {send,batches}=reopen(), id=randomUUID()
+    const actions=Array.from({length:320},(_,i)=>({id:'t'+i,group:'v'+i,operation:'tarefas.criar',arguments:{fields:{title:'QA '+i}}}))
+    actions[170]!.group='grupo-conflito'
+    actions[170]!.operation='tarefas.editar'
+    actions[170]!.arguments={id:randomUUID(),revision:999,fields:{title:'QA inexistente'}} as typeof actions[number]['arguments']
+    actions[171]!.group='grupo-conflito'
+    const raw=JSON.stringify({operation:'lote.preparar',arguments:{id,actions}})
+    assert.ok(Buffer.byteLength(raw)>16384)
+    const server=createServer(createRequestHandler({atendimentos:new AtendimentoRepository(db),origin,
+      aiToolCredentials:initAiTools(db,origin,file,{mode:'production-supervised',productionOrigin:origin})}))
+    server.listen(0,'127.0.0.1')
+    await once(server,'listening')
+    const address=server.address()
+    assert(address&&typeof address==='object')
+    let plan
+    try {
+      const res=await fetch('http://127.0.0.1:'+address.port+aiBatchPath,{method:'POST',
+        headers:{'content-type':'application/json',[aiToolsTokenHeader]:token},body:raw})
+      assert.equal(res.status,200)
+      plan=(await res.json()).data
+    } finally {server.close();await once(server,'close')}
+    assert.equal(plan.state,'draft')
+    assert.equal(plan.total,320)
+    assert.equal(plan.nextOffset,25)
+    assert.equal(send('lote.consultar',{id,offset:300}).actions.length,20)
+    assert.equal(await batches.tick(),false)
+    assert.throws(()=>send('lote.confirmar',{id,digest:plan.digest}),{code:'AI_CONFIRMATION_REQUIRED'})
+    assert.throws(()=>send('lote.confirmar',{id,digest:'diferente'},'user-confirmed'),{code:'AI_BATCH_CONFLICT'})
+    assert.throws(()=>send('lote.preparar',{id,actions:actions.slice(1)}),{code:'AI_BATCH_CONFLICT'})
+    assert.equal(send('lote.confirmar',{id,digest:plan.digest},'user-confirmed').state,'queued')
+    for(let i=0;i<160;i++)assert.equal(await batches.tick(),true)
+    crash=true
+    await assert.rejects(batches.tick(),/interrupção sintética/)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM erp_tasks').get()?.n,160)
+    db.close()
+    db=openDatabase(file)
+    crash=false
+    const resumed=reopen()
+    assert.equal(resumed.send('lote.consultar',{id}).counts.applied,160)
+    for(let i=0;i<170;i++)if(!await resumed.batches.tick()) break
+    const end=resumed.send('lote.consultar',{id,offset:150})
+    assert.equal(end.state,'complete')
+    assert.deepEqual(end.counts,{pending:0,applied:318,failed:1,skipped:1})
+    assert.equal(end.actions[20]?.state,'failed')
+    assert.equal(end.actions[21]?.state,'skipped')
+    assert.equal(db.prepare('SELECT count(*) AS n FROM erp_tasks').get()?.n,318)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ai_tool_mutations').get()?.n,318)
+    assert.equal(resumed.send('lote.confirmar',{id,digest:plan.digest},'user-confirmed').state,'complete')
+    assert.equal(await resumed.batches.tick(),false)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('pátio pela API usa conciliação sem escrita e lote confirmado emite orçamento, registra entrada e gera OS',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'funix-yard-')),file=join(dir,'funix.sqlite'),db=openDatabase(file)
+  writeFileSync(join(dir,'ai-tools.production.credentials.json'),JSON.stringify([actor]),{mode:0o600})
+  const f=commercialFixture(db)
+  new AtendimentoRepository(db).update(f.at.id,{revision:f.at.revision,plate:'QAZ1B23'})
+  const at=identifyForProduction(db,f.at.id).id
+  const current=new AtendimentoRepository(db).get(at)
+  const budgetRepo=new BudgetRepository(db)
+  const preview=budgetRepo.preview(at,{scenarioId:f.scenario.id,negotiation:{mode:'none'}})
+  const credentials=initAiTools(db,origin,file,{mode:'production-supervised',productionOrigin:origin})
+  // Same deterministic renderer used by the existing tests.
+  const app=createApp({atendimentos:new AtendimentoRepository(db),origin,password:'qa-password-operador',now:()=>instant,
+    aiToolCredentials:credentials,budgetRenderer:syntheticRenderer})
+  app.listen(0,'127.0.0.1')
+  await once(app,'listening')
+  const address=app.address()
+  assert(address&&typeof address==='object')
+  const call=async(path:string,operation:string,args:unknown,confirmation?:string)=>{
+    const response=await fetch('http://127.0.0.1:'+address.port+path,{method:'POST',
+      headers:{'content-type':'application/json',[aiToolsTokenHeader]:token},body:JSON.stringify({operation,arguments:args,confirmation})})
+    const reply=await response.json()
+    assert.equal(response.status,200,JSON.stringify(reply))
+    return reply.data
+  }
+  try{
+    const plate=current.plate
+    const before=await call(aiToolsPath,'oficina.conciliar_patio',{plates:[plate.slice(0,3)+'-'+plate.slice(3),plate]})
+    assert.equal(before.items.length,1)
+    assert.equal(before.items[0].status,'sem-experiencia')
+    const id=randomUUID(), group='QA'
+    const plan=await call(aiBatchPath,'lote.preparar',{id,actions:[
+      {id:'budget',group,operation:'orcamento.emitir',arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,
+        scenarioId:f.scenario.id,negotiation:{mode:'none'},previewToken:preview.token}},
+      {id:'consent',group,operation:'orcamento.registrar_consentimento',recordFrom:{budgetVersionId:'budget'},
+        arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,expectedTotal:preview.snapshot.calculation.total,
+          commercialConfirmed:true,approvalSource:'Aceite sintético da versão'}},
+      {id:'experience',group,operation:'experiencia.criar',recordFrom:{budgetIds:'budget'},
+        arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,scheduledEntry:'2026-12-03',deliveryDate:null}},
+      {id:'entry',group,operation:'experiencia.registrar_entrada',recordFrom:{experienceId:'experience'},
+        arguments:{plate,revision:0,presenceConfirmed:true}},
+      {id:'order',group,operation:'os.autorizar_tecnicamente',recordFrom:{budgetVersionId:'budget'},
+        arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,expectedTotal:preview.snapshot.calculation.total,
+          operator:'Supervisor sintético',technicalConfirmed:true}}
+    ]})
+    assert.equal(db.prepare('SELECT count(*) AS n FROM work_orders').get()?.n,0)
+    await call(aiBatchPath,'lote.confirmar',{id,digest:plan.digest},'user-confirmed')
+    let end
+    for(let i=0;i<80;i++){
+      end=await call(aiBatchPath,'lote.consultar',{id})
+      if(end.state==='complete')break
+      await new Promise(resolve=>setTimeout(resolve,30))
+    }
+    assert.equal(end.state,'complete')
+    assert.deepEqual(end.counts,{pending:0,applied:5,failed:0,skipped:0},JSON.stringify(end))
+    const after=await call(aiToolsPath,'oficina.conciliar_patio',{plates:[plate]})
+    assert.equal(after.items[0].status,'presente')
+    assert.equal(after.items[0].candidates[0].budgets[0].state,'authorized')
+    assert.equal(db.prepare('SELECT count(*) AS n FROM work_orders').get()?.n,1)
+  }finally{app.close();await once(app,'close');db.close();rmSync(dir,{recursive:true,force:true})}
+})

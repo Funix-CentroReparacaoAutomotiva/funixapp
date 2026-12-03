@@ -4,6 +4,7 @@
 import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
 const readArguments: Record<string, string[]> = {
   "operacoes.listar": [],
+  "oficina.conciliar_patio": ["plates"],
   "funil.listar": [
     "q",
     "stage",
@@ -330,6 +331,7 @@ type Parameter = {type?:string; enum?:string[]; minimum?:number; maximum?:number
 const stage:Parameter={type:'string',enum:ATENDIMENTO_STAGES.map(s=>s.id)}
 const specific:Record<string, {arguments:Record<string,Parameter>;requiredArguments?:string[];notes?:string}> = {
   'funil.listar': {arguments:{q:{type:'string',maxLength:150},stage,offset:{type:'integer',minimum:0,maximum:1000000},limit:{type:'integer',minimum:1,maximum:50}},notes:'Paginação por nextOffset; não inclui Experiências.'},
+  'oficina.conciliar_patio':{arguments:{plates:{type:'array',description:'De 1 a 500 placas confirmadas'}},requiredArguments:['plates'],notes:'Somente leitura. Ausência no inventário não autoriza saída.'},
   'atendimento.buscar':{arguments:{q:{type:'string',maxLength:100}},requiredArguments:['q']},
   'atendimento.consultar':{arguments:{id:{type:'string'}},requiredArguments:['id']},
   'atendimento.editar':{arguments:{id:{type:'string'},revision:{type:'integer',minimum:1},fields:{type:'object',allowedFields:editFields['atendimento.editar'],properties:{stage,explicitRefusal:{type:'boolean'},rejectionReason:{type:'string',maxLength:2000}}},appendNote:{type:'string',maxLength:4000}},requiredArguments:['id','revision'],notes:'Rejeitados exige explicitRefusal=true e motivo confirmado; campos exclusivos dessa transição. Registros encerrados e Experiências protegidos. Escrita produtiva exige confirmação específica e UUID.'},

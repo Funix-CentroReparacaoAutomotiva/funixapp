@@ -280,7 +280,7 @@ test('Operador IA: ambientes explícitos e escopos independentes, produção som
     const config={mode:'production-supervised',productionOrigin:prodOrigin}
     await run(prodOrigin,initAiTools(db,prodOrigin,database,config),async call=>{
       const catalog=await (await call(supervised.token,'operacoes.listar',{})).json()
-      assert.equal(catalog.data.contracts.filter((c:{mode:string})=>c.mode==='read').length,32)
+      assert.equal(catalog.data.contracts.filter((c:{mode:string})=>c.mode==='read').length,33)
       assert.equal(catalog.data.contracts.filter((c:{mode:string})=>c.mode==='write').length,20)
       assert.ok(catalog.data.operations.includes('tarefas.criar'))
       assert.ok(catalog.data.operations.includes('conversas.listar'))

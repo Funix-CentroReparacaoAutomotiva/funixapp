@@ -1,0 +1,163 @@
+import type {DatabaseSync} from 'node:sqlite'
+import {AtendimentoRepository, normalizedPlate} from './atendimentos.ts'
+import {handleWorkshop, listWorkshopVehicles} from './erp/workshop.ts'
+import {ServiceError} from './errors.ts'
+import type {ProductionRepository} from './production.ts'
+import {inputObject} from './scenarios.ts'
+
+const plateFormat = /^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/
+const validPlateInput = /^[A-Z0-9 -]{7,12}$/i
+
+export function reconcileAiYard(db: DatabaseSync, production: ProductionRepository, input: unknown, now: number) {
+  const {plates} = inputObject(input,['plates'])
+  if (!Array.isArray(plates) || !plates.length || plates.length>500 ||
+      plates.some(p=>typeof p!=='string'||!validPlateInput.test(p)||!plateFormat.test(normalizedPlate(p))))
+    throw new ServiceError(400,'AI_INPUT_INVALID','Informe de 1 a 500 placas válidas.')
+  const physical = new Set((plates as string[]).map(normalizedPlate))
+  const yard = listWorkshopVehicles(db,now)
+  const atendimentos=new AtendimentoRepository(db)
+  const casesByPlate = new Map<string,Array<{id:string,revision:number,stage:string,closed:boolean}>>()
+  for (const row of db.prepare("SELECT id, plate, revision, stage, closed_at FROM atendimentos WHERE plate<>'' ORDER BY id").all()) {
+    const plate = normalizedPlate(String(row.plate))
+    if (!physical.has(plate)) continue
+    const cases=casesByPlate.get(plate)??[]
+    cases.push({id:String(row.id),revision:Number(row.revision),stage:String(row.stage),closed:row.closed_at!==null})
+    casesByPlate.set(plate,cases)
+  }
+  for (const vehicle of yard) {
+    const plate=normalizedPlate(vehicle.plate)
+    if (!physical.has(plate) || casesByPlate.get(plate)?.some(item=>item.id===vehicle.atendimentoId)) continue
+    const row=db.prepare('SELECT revision,stage,closed_at FROM atendimentos WHERE id=?').get(vehicle.atendimentoId)!
+    const cases=casesByPlate.get(plate)??[]
+    cases.push({id:vehicle.atendimentoId,revision:Number(row.revision),stage:String(row.stage),closed:row.closed_at!==null})
+    casesByPlate.set(plate,cases)
+  }
+  return {
+    items:[...physical].map(plate=>{
+      const cases=casesByPlate.get(plate)??[]
+      const candidates=cases.filter(item=>!item.closed&&item.stage!=='rejeitados')
+      const matches=(candidates.length?candidates:cases).map(item=>{
+        const v=yard.find(row=>row.atendimentoId===item.id)
+        const overview=production.get(item.id)
+        const record=atendimentos.get(item.id)
+        const timing=v?db.prepare(`SELECT change_json FROM ai_tool_mutations WHERE record_id=?
+          AND operation='experiencia.registrar_entrada' ORDER BY occurred_at DESC LIMIT 1`).get(v.experienceId):undefined
+        const arrival=timing?JSON.parse(String(timing.change_json)) as Record<string,unknown>:null
+        return {...item, displayNumber:record.displayNumber,brand:record.brand,model:record.model||record.vehicle,
+          fabricationYear:record.fabricationYear,modelYear:record.modelYear,purpose:record.purpose,
+          originalArrivalAt:arrival?.originalArrivalAt??null,presenceConfirmedAt:arrival?.presenceConfirmedAt??null,
+          entryRecordedAt:arrival?.recordedAt??v?.enteredAt??null,experienceId:overview.experience?.id??null,experienceRevision:overview.experience?.revision??null,
+          movementRevision:v?.revision??null,present:v?.present??false,enteredAt:v?.enteredAt??null,departedAt:v?.departedAt??null,
+          phase:v?.phase??null,blocked:v?.blocked??false,deliveryDate:overview.deliveryDate,
+          budgets:overview.budgets.map(b=>({id:b.id,total:b.total,state:b.state,workOrderNumber:b.workOrderNumber,workOrderStatus:b.workOrderStatus}))}
+      })
+      const first=matches[0]
+      const status=cases.length>1?'duplicado':!first?'sem-atendimento':first.closed||first.stage==='rejeitados'?'atendimento-encerrado':
+        !first.experienceId?'sem-experiencia':first.present?'presente':first.departedAt?'saida-registrada':'entrada-pendente'
+      const nextAction={duplicado:'conferir-vinculos','sem-atendimento':'cadastrar-atendimento','atendimento-encerrado':'revisar-comercialmente',
+        'sem-experiencia':'conferir-orcamento-e-experiencia',presente:'conferir-os','saida-registrada':'verificar-movimentacao','entrada-pendente':'confirmar-presenca-e-entrada'}[status]
+      const authorizedWithoutOrder=matches.flatMap(item=>item.budgets
+        .filter(b=>['authorized','executed'].includes(b.state??'')&&!b.workOrderNumber).map(b=>b.id))
+      return {plate,status,nextAction,authorizedWithoutOrder,candidates:matches,otherCandidates:cases.filter(item=>!matches.some(m=>m.id===item.id))}
+    }),
+    presentOnlyInSystem:yard.filter(v=>v.present&&!physical.has(normalizedPlate(v.plate)))
+      .map(v=>({plate:v.plate,experienceId:v.experienceId,atendimentoId:v.atendimentoId,movementRevision:v.revision})),
+  }
+}
+
+export const yardBudgetEmission = 'orcamento.emitir'
+
+export const yardBatchOperations = [
+  'patio.atendimento.criar','orcamento.registrar_consentimento','experiencia.criar',
+  'experiencia.registrar_entrada','os.autorizar_tecnicamente',
+] as const
+
+const invalid = (message: string): never => {throw new ServiceError(400,'AI_INPUT_INVALID',message)}
+const conflict = (message: string): never => {throw new ServiceError(409,'AI_YARD_CONFLICT',message)}
+const id = (value:unknown) => typeof value==='string'&&/^[a-zA-Z0-9_:-]{1,100}$/.test(value) ? value : invalid('Informe o identificador do registro.')
+const plateOf = (value:unknown) => typeof value==='string'&&validPlateInput.test(value)&&plateFormat.test(normalizedPlate(value)) ? normalizedPlate(value) : invalid('Informe uma placa válida.')
+function activeCases(db:DatabaseSync,plate:string) {
+  return db.prepare("SELECT id,plate FROM atendimentos WHERE closed_at IS NULL AND stage<>'rejeitados' AND plate<>''").all()
+    .filter(row=>normalizedPlate(String(row.plate))===plate)
+}
+
+export function executeAiYardWrite(db:DatabaseSync,production:ProductionRepository,operation:string,input:unknown,actor:string,now:()=>number,requestId:string) {
+  const atendimentos=new AtendimentoRepository(db)
+  if (operation==='patio.atendimento.criar') {
+    const args=inputObject(input,['plate','name','vehicle','brand','model','fabricationYear','modelYear','reason','references'])
+    const plate=plateOf(args.plate)
+    if (activeCases(db,plate).length || listWorkshopVehicles(db,now()).some(v=>v.present&&normalizedPlate(v.plate)===plate))
+      return conflict('Já existe um registro ativo para esta placa. Confira os vínculos antes de criar outro.')
+    const record=atendimentos.create({...args,plate,purpose:'commercial'},true,true)
+    if (normalizedPlate(record.plate)!==plate) return conflict('A placa cadastrada diverge da placa confirmada no plano.')
+    return {id:record.id,data:record,change:{revision:record.revision,plate}}
+  }
+  if (operation==='experiencia.registrar_entrada') {
+    const args=inputObject(input,['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note'])
+    const experienceId=id(args.experienceId),plate=plateOf(args.plate)
+    if (args.presenceConfirmed!==true) return invalid('Confirme a presença física atual no plano.')
+    const recordedAt=new Date(now()).toISOString()
+    function timestamp(raw:unknown, fallback:string|null) {
+      if(raw===undefined || raw===null)return fallback
+      if(typeof raw!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(raw) ||
+        !Number.isFinite(Date.parse(raw)) || Date.parse(raw)>now() || new Date(raw).toISOString()!==raw)
+        return invalid('Informe data ISO 8601 conhecida e anterior à regularização.')
+      return raw
+    }
+    const originalArrivalAt=timestamp(args.originalArrivalAt,null)
+    const presenceConfirmedAt=timestamp(args.presenceConfirmedAt,recordedAt)!
+    if(originalArrivalAt&&originalArrivalAt>presenceConfirmedAt) return invalid('A chegada original não pode ser posterior à confirmação da presença.')
+    const yard=listWorkshopVehicles(db,now())
+    const v=yard.find(item=>item.experienceId===experienceId)
+    if (!v || normalizedPlate(v.plate)!==plate || v.requiresClassification || activeCases(db,plate).some(row=>row.id!==v.atendimentoId) ||
+        yard.some(item=>item.experienceId!==experienceId&&item.present&&normalizedPlate(item.plate)===plate))
+      return conflict('O veículo tem vínculo conflitante ou classificação pendente.')
+    const at=atendimentos.get(v.atendimentoId)
+    if (at.closedAt || at.stage==='rejeitados') return conflict('O Atendimento está encerrado.')
+    const data=handleWorkshop({db,now,method:'POST',path:'/movement',query:new URLSearchParams(),participate:true,
+      body:{experienceId,requestId,revision:args.revision,action:'entry',operator:'IA:'+actor,note:args.note}})
+    return {id:experienceId,data,change:{experienceId,presenceConfirmedAt,originalArrivalAt,recordedAt}}
+  }
+  if (operation==='experiencia.criar') {
+    const args=inputObject(input,['atendimentoId','expectedAtendimentoRevision','budgetIds','parties','scheduledEntry','deliveryDate'])
+    const at=id(args.atendimentoId),record=atendimentos.get(at)
+    const plate=plateOf(record.plate)
+    if (record.closedAt || record.stage==='rejeitados' || activeCases(db,plate).some(row=>row.id!==at) ||
+        listWorkshopVehicles(db,now()).some(v=>v.present&&normalizedPlate(v.plate)===plate))
+      return conflict('O Atendimento está encerrado ou a placa possui vínculo conflitante.')
+    const prior=production.get(at,true)
+    if (prior.experience || prior.atendimentoRevision!==args.expectedAtendimentoRevision)
+      return conflict('Confira a revisão e reutilize a Experiência existente.')
+    if (!Array.isArray(args.budgetIds) || args.budgetIds.some(b=>!prior.budgets.some(item=>item.id===b&&['consented','authorized','executed'].includes(item.state??''))))
+      return conflict('Registre o consentimento específico antes de agendar a Experiência.')
+    const {atendimentoId:_,...schedule}=args
+    const data=production.schedule(at,{...schedule,expectedExperienceRevision:null},true)
+    return {id:data.experience!.id,data,change:{atendimentoId:at,revision:data.experience!.revision}}
+  }
+  const args=inputObject(input,operation==='orcamento.registrar_consentimento'
+    ? ['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource']
+    : ['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','reason','technicalConfirmed'])
+  const at=id(args.atendimentoId),version=id(args.budgetVersionId)
+  const record=atendimentos.get(at),current=production.get(at,true)
+  const budget=current.budgets.find(item=>item.id===version)
+  if (record.closedAt||record.stage==='rejeitados'||record.revision!==args.expectedAtendimentoRevision||!budget||budget.total!==args.expectedTotal)
+    return conflict('Confira o Atendimento aberto, a revisão, a versão e o valor do orçamento.')
+  if (operation==='orcamento.registrar_consentimento') {
+    if (args.commercialConfirmed!==true||typeof args.approvalSource!=='string'||!args.approvalSource.trim()||args.approvalSource.length>200)
+      return invalid('Registre a origem do aceite comercial específico da versão.')
+    const data=production.confirmCommercialConsent(at,version,{confirmed:true},true)
+    return {id:version,data,change:{atendimentoId:at,before:budget.state,after:'consented',approvalSource:args.approvalSource}}
+  }
+  if (args.technicalConfirmed!==true) return invalid('A emissão exige autorização técnica explícita do supervisor.')
+  const data=production.authorize(at,version,{confirmed:true,operator:args.operator,...(args.reason===undefined?{}:{reason:args.reason})},true,true)
+  return {id:data.id,data,change:{atendimentoId:at,budgetVersionId:version,operator:args.operator,orderNumber:data.number}}
+}
+
+export function prepareAiBudgetEmission(production:ProductionRepository,input:unknown,exists:boolean) {
+  const args=inputObject(input,['atendimentoId','scenarioId','negotiation','previewToken','expectedAtendimentoRevision'])
+  const at=id(args.atendimentoId)
+  const now=production.get(at,true)
+  if (!exists && (!Number.isSafeInteger(args.expectedAtendimentoRevision) || now.atendimentoRevision!==args.expectedAtendimentoRevision))
+    return conflict('Confira a revisão atual do Atendimento antes de emitir o orçamento.')
+  return {at,input:{scenarioId:args.scenarioId,negotiation:args.negotiation,previewToken:args.previewToken}}
+}

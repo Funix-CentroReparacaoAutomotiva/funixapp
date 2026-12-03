@@ -1,3 +1,4 @@
+import {executeAiYardWrite, reconcileAiYard, yardBatchOperations, yardBudgetEmission} from './ai-yard.ts'
 import {createHash, randomUUID, timingSafeEqual} from 'node:crypto'
 import {closeSync, constants, fstatSync, openSync, readSync} from 'node:fs'
 import {dirname, join} from 'node:path'
@@ -23,16 +24,17 @@ import type {AtendimentoStage} from '../shared/contracts.ts'
 
 export const aiToolsTokenHeader = 'x-funix-ai-token'
 export const aiToolsPath = '/api/integrations/ai-tools/v1'
+export const aiBatchPath = aiToolsPath + '/lotes'
 export const aiToolsHmlOrigin = 'https://hml.funix.com.br'
 // Legacy operate remains HML-only. New identities can receive independent scopes.
 type Scope = 'read' | 'write' | 'operate' | 'operate-read' | 'operate-write'
-type Credential = {actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production', productionWriteEnabled?: boolean}
+export type Credential = {actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production', productionWriteEnabled?: boolean}
 type AiToolsConfig = {mode?: string, productionOrigin?: string}
 
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
-const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, 'funil.listar']
+const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, 'funil.listar', 'oficina.conciliar_patio']
 const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps, ...managementWriteOps]
 // Freeze the productive MVP to the 20 write operations exercised through the HML interface.
 // Adding a new handler does not automatically grant production authority.
@@ -43,7 +45,7 @@ const productionWriteOps = new Set([
   'financeiro.titulo.criar','compras.solicitar','compras.previsao.alterar','compras.anotar',
   'estoque.material.criar','estoque.material.editar','tarefas.criar','tarefas.editar',
 ])
-const operationAllowed = (credential: Credential, operation: string) => {
+export const operationAllowed = (credential: Credential, operation: string) => {
   const {scopes, environment} = credential
   const legacyOperate = environment !== 'production' && scopes.includes('operate')
   if (environment === 'production') {
@@ -118,10 +120,15 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
 export function authenticateAiTool(token: string | string[] | undefined, credentials: () => unknown) {
   const unauthorized = () => new ServiceError(401, 'AI_AUTH_REQUIRED', 'Credencial de integração inválida.')
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw unauthorized()
+  return resolveAiCredential(digest(token), credentials)
+}
+
+export function resolveAiCredential(sha256: string, credentials: () => unknown) {
+  const unauthorized = () => new ServiceError(401, 'AI_AUTH_REQUIRED', 'Credencial de integração inválida.')
   let entries: unknown
   try { entries = credentials() } catch { throw unauthorized() }
   if (!Array.isArray(entries) || entries.length > 32) throw unauthorized()
-  const supplied = Buffer.from(digest(token), 'hex')
+  const supplied = Buffer.from(sha256, 'hex')
   const accepted: Credential[] = []
   for (const entry of entries) {
     if (!entry || typeof entry.actor !== 'string' || !opaqueId.test(entry.actor) ||
@@ -140,7 +147,7 @@ function identifier(value: unknown): string {
   return invalid('Informe o identificador do registro.')
 }
 
-function canonical(value: unknown, depth = 0): string {
+export function canonical(value: unknown, depth = 0): string {
   if (depth > 12) return invalid('Estrutura JSON muito profunda.')
   if (Array.isArray(value)) return '[' + value.map(item => canonical(item, depth + 1)).join(',') + ']'
   if (value && typeof value === 'object') {
@@ -150,16 +157,25 @@ function canonical(value: unknown, depth = 0): string {
   return JSON.stringify(value)
 }
 
+export function canBatchWrite(credential: Credential, operation: string) {
+  if (operation===yardBudgetEmission || yardBatchOperations.some(op=>op===operation))
+    return credential.environment==='production'
+      ? credential.productionWriteEnabled===true&&credential.scopes.includes('operate-write')
+      : credential.environment==='hml'&&(credential.scopes.includes('operate')||credential.scopes.includes('operate-write'))
+  return (writeOps.includes(operation) || operatorWriteOps.includes(operation)) && operationAllowed(credential, operation)
+}
+
 export function executeAiTool(
   services: {atendimentos: AtendimentoRepository, production: ProductionRepository, finance: FinanceRepository, conversationRuntime?: ConversationRuntime},
-  credential: Credential, body: unknown, requestId: string, now: () => number,
+  credential: Credential, body: unknown, requestId: string, now: () => number, participate = false,
 ) {
   const {operation, arguments: raw, idempotencyKey, confirmation} = inputObject(body, ['operation', 'arguments', 'idempotencyKey', 'confirmation'])
-  if (typeof operation !== 'string' || ![...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
+  const yardWrite = participate && yardBatchOperations.some(op=>op===operation)
+  if (typeof operation !== 'string' || !yardWrite && ![...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
     throw new ServiceError(404, 'AI_OPERATION_UNKNOWN', 'Operação fora do catálogo de integração.')
   }
-  const write = writeOps.includes(operation) || operatorWriteOps.includes(operation)
-  if (!operationAllowed(credential, operation)) {
+  const write = yardWrite || writeOps.includes(operation) || operatorWriteOps.includes(operation)
+  if (!(yardWrite ? canBatchWrite(credential,operation) : operationAllowed(credential, operation))) {
     throw new ServiceError(403, 'AI_SCOPE_REQUIRED', 'Credencial sem escopo para esta operação.')
   }
   if (credential.environment === 'production' && write && confirmation !== 'user-confirmed') {
@@ -176,8 +192,10 @@ export function executeAiTool(
     case 'operacoes.listar': {
       inputObject(raw, [])
       const operations = [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential, op))
-      return response({operations, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name), ...describeAiOperation(name)}))})
+      return response({operations, batch: credential.scopes.includes('operate-write') || credential.scopes.includes('operate') ? {path:aiBatchPath, operations:['lote.preparar','lote.confirmar','lote.consultar'], writes:[...writeOps,...operatorWriteOps,...yardBatchOperations,yardBudgetEmission].filter(op=>canBatchWrite(credential,op))} : undefined, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name), ...describeAiOperation(name)}))})
     }
+    case 'oficina.conciliar_patio':
+      return response(reconcileAiYard(atendimentos.db,production,raw,now()))
     case 'funil.listar': {
       const {q,stage,offset,limit} = inputObject(raw,['q','stage','offset','limit'])
       if(q!==undefined&&(typeof q!=='string'||q.length>150))return invalid('Busca inválida.')
@@ -324,7 +342,8 @@ export function executeAiTool(
         break
       }
       default: {
-        const result = compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw)
+        const result = yardWrite ? executeAiYardWrite(db,production,operation,raw,credential.actor,now,requestId)
+          : compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw)
           : operationalWriteOps.some(op => op === operation) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
           : managementWriteOps.some(op => op === operation) ? executeManagementWrite(db, operation, raw, credential.actor, now)
           : (() => {throw new Error('Operação de escrita sem implementação.')})()
@@ -338,5 +357,5 @@ export function executeAiTool(
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(credential.actor, idempotencyKey, fingerprint, operation, id, requestId,
       new Date(now()).toISOString(), JSON.stringify(change))
     return {...response(data, id), persisted: true, replayed: false, mutationRequestId: requestId}
-  })
+  }, participate)
 }
