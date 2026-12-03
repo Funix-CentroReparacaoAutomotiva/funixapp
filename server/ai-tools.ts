@@ -1,3 +1,4 @@
+import {aiDocumentCatalog,canReadAiDocuments} from './ai-documents.ts'
 import {executeAiYardWrite, reconcileAiYard, yardBatchOperations, yardBudgetEmission} from './ai-yard.ts'
 import {createHash, randomUUID, timingSafeEqual} from 'node:crypto'
 import {closeSync, constants, fstatSync, openSync, readSync} from 'node:fs'
@@ -192,7 +193,7 @@ export function executeAiTool(
     case 'operacoes.listar': {
       inputObject(raw, [])
       const operations = [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential, op))
-      return response({operations, batch: credential.scopes.includes('operate-write') || credential.scopes.includes('operate') ? {path:aiBatchPath, operations:['lote.preparar','lote.confirmar','lote.consultar'], writes:[...writeOps,...operatorWriteOps,...yardBatchOperations,yardBudgetEmission].filter(op=>canBatchWrite(credential,op))} : undefined, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name), ...describeAiOperation(name)}))})
+      return response({operations, documents:canReadAiDocuments(credential)?aiDocumentCatalog:undefined, batch: credential.scopes.includes('operate-write') || credential.scopes.includes('operate') ? {path:aiBatchPath, operations:['lote.preparar','lote.confirmar','lote.consultar'], writes:[...writeOps,...operatorWriteOps,...yardBatchOperations,yardBudgetEmission].filter(op=>canBatchWrite(credential,op))} : undefined, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name), ...describeAiOperation(name)}))})
     }
     case 'oficina.conciliar_patio':
       return response(reconcileAiYard(atendimentos.db,production,raw,now()))

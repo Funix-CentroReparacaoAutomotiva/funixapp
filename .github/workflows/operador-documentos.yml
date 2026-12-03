@@ -1,0 +1,53 @@
+name: Operador IA arquivos e paridade
+on:
+  pull_request:
+    paths:
+      - 'server/ai-documents.ts'
+      - 'server/document-zip.ts'
+      - 'server/document-delivery-page.ts'
+      - 'server/app.ts'
+      - 'server/ai-tools.ts'
+      - 'server/os-pdf-cache.ts'
+      - 'server/tests/ai-documents.test.ts'
+      - 'scripts/operador-n8n/**'
+      - 'scripts/tests/operador-n8n.test.mjs'
+      - '.github/workflows/operador-documentos.yml'
+permissions:
+  contents: read
+jobs:
+  documents:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - run: node --test scripts/tests/operador-n8n.test.mjs
+      - run: node --test server/tests/ai-documents.test.ts
+        env:
+          FUNIX_DOCUMENT_PROOF_DIR: ${{ runner.temp }}/funix-documentos-sinteticos
+      - name: Conferir ZIP e os originais com outro leitor
+        env:
+          FUNIX_DOCUMENT_PROOF_DIR: ${{ runner.temp }}/funix-documentos-sinteticos
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          root = pathlib.Path(os.environ['FUNIX_DOCUMENT_PROOF_DIR'])
+          with zipfile.ZipFile(root/'FUNIX-documentos-sinteticos.zip') as archive:
+              assert archive.testzip() is None
+              entries=json.loads(archive.read('manifesto.json'))
+              assert len(entries)==3
+              for entry in entries:
+                  original=archive.read(entry['filename'])
+                  assert hashlib.sha256(original).hexdigest()==entry['sha256']
+              sample=(root/'FUNIX-orcamento-sintetico.pdf').read_bytes()
+              assert sample.startswith(b'%PDF-')
+              assert sample in [archive.read(e['filename']) for e in entries]
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: funix-documentos-sinteticos
+          path: ${{ runner.temp }}/funix-documentos-sinteticos
+          if-no-files-found: error
+          retention-days: 7
