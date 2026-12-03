@@ -55,7 +55,13 @@ test('contrato n8n em HTTP: cadastro existente, histórico, alvo de 4500, PDF, b
     assert.doesNotMatch(projected.evidence,/Cliente QA Comercial|5511980006106|previewToken|"snapshot"/)
     if(key){
       assert.equal(receipt.encrypted,true)
-      const {httpStatus,...sealed}=JSON.parse(projected.payload)
+      const split=new Function('$input',flow.nodes.find((node:{name:string})=>node.name==='Dividir envelope cifrado').parameters.jsCode)
+      const chunks=split(item(projected)).map((row:{json:{payload:string}})=>{
+        assert.ok(row.json.payload.length<4096)
+        return JSON.parse(row.json.payload)
+      })
+      assert.deepEqual(chunks.map((chunk:{index:number})=>chunk.index),Array.from({length:chunks.length},(_,i)=>i))
+      const {httpStatus,...sealed}=JSON.parse(chunks.map((chunk:{part:string})=>chunk.part).join(''))
       return client.decrypt(sealed,httpStatus,key,operation)
     }
     assert.equal(projected.payload,undefined)

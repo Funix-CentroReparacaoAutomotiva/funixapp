@@ -23,6 +23,8 @@ Quando faltar informação, use `financeiro.recebimento.pendencia` com `atendime
 
 Para leituras detalhadas, configure `protectedResultTableId` para a tabela de envelopes cifrados com limpeza ativa. O conector pede a chave pública efêmera em `response_encryption_json` seguindo o [protocolo existente](operador-ia-mcp-seguro.md). O recibo permanente só contém metadados. A tabela separada contém o envelope cifrado com expiração de cinco minutos. Consulte só o ID da execução e o prazo de validade. A chave privada permanece com o solicitante e nunca passa pelo n8n. Use filtros e páginas quando um retorno ultrapassar o limite do canal.
 
+O conector armazena o envelope em partes para respeitar o limite por campo do MCP. Leia todas as linhas da execução ainda dentro da validade. Confira `count`, a ausência de índices repetidos e a sequência de `index` de zero a `count - 1`. Concatene os valores `part` na ordem para obter o JSON do envelope. A verificação autenticada da cifra continua obrigatória antes da leitura do resultado.
+
 O teste sintético executa o código versionado de entrada e projeção sobre a API HTTP, descriptografa o retorno, consolida versões anteriores e emite PDF por um renderer de teste. Exercita subtotal de R$ 5.572,00, total negociado de R$ 4.500,00, recebimento de R$ 2.000,00 e saldo de R$ 2.500,00. A evidência histórica usa R$ 2.926,00. O valor de referência informado pela direção para esse item difere em R$ 36,00 e não deve sobrescrever o snapshot. O caso real permanece fora dos testes.
 
 A operação completa com dados reais depende de aprovação de release e do cliente que possa manter a chave efêmera e interpretar o envelope. A solução preserva as permissões produtivas e a disponibilidade do conector de produção atual.
