@@ -1,3 +1,4 @@
+import {aiDocumentCatalog,executeAiDocuments} from './ai-documents.ts'
 import {prepareAiBudgetEmission} from './ai-yard.ts'
 import {AiBatches} from './ai-batches.ts'
 import { erpHandlers } from './erp/index.ts'
@@ -188,7 +189,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
     }
     try {
       const url = new URL(req.url ?? '/', 'http://localhost')
-      if (url.pathname === aiToolsPath || url.pathname === aiBatchPath) {
+      if (url.pathname === aiToolsPath || url.pathname === aiBatchPath || url.pathname === aiDocumentCatalog.path) {
         if (!options.aiToolCredentials) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
         if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
         authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
@@ -198,6 +199,18 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const body = await readJson(req, url.pathname === aiBatchPath ? 2 * 1024 * 1024 : 16384)
         const credential = authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
         if (url.pathname === aiBatchPath && batches) return send(200, {ok:true,requestId,data:batches.request(credential,body)})
+        if (url.pathname === aiDocumentCatalog.path) {
+          const result=executeAiDocuments(options.atendimentos.db,osCache,credential,body)
+          if (!result.archive) return send(200,{ok:true,requestId,data:result.data})
+          const file=result.archive
+          res.setHeader('Content-Type',file.type)
+          const filename=encodeURIComponent(file.name).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16))
+          res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+filename)
+          res.setHeader('Content-Length',file.bytes.length)
+          res.setHeader('X-Content-Type-Options','nosniff')
+          res.setHeader('X-Funix-Document-State',file.status)
+          res.writeHead(200);res.end(file.bytes);return
+        }
         const operation = body && typeof body === 'object' && 'operation' in body ? body.operation : undefined
         const requiresEncryptedReply = credential.environment === 'production' && credential.productionWriteEnabled === true &&
           conversationReadOps.some(name => name === operation)
