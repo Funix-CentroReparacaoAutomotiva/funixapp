@@ -24,7 +24,7 @@ export function operatorWorkflow(environment,{credentialId,credentialName,receip
   const config=environments[environment]
   const boundCode=code=>'const FUNIX_OPERATOR_CONFIG='+JSON.stringify({environment,base:config.base,protectedResults:Boolean(protectedResultTableId),commercial})+';\n'+code
   const form=structuredClone(params.form)
-  if(!protectedResultTableId)form.formFields.values[0].fieldOptions.values=form.formFields.values[0].fieldOptions.values.filter(option=>!option.option.startsWith('cadastro.'))
+  if(!protectedResultTableId||environment==='PROD')form.formFields.values[0].fieldOptions.values=form.formFields.values[0].fieldOptions.values.filter(option=>!option.option.startsWith('cadastro.'))
   const nodes=[
     {id:'entrada',name:'Entrada interna',type:'n8n-nodes-base.formTrigger',typeVersion:2.2,parameters:form},
     {id:'validar',name:'Validar chamada interna',type:'n8n-nodes-base.code',typeVersion:2,

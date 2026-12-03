@@ -60,6 +60,7 @@ function checkNegotiation(n){
     n.valueIncludesComponents!==undefined&&(n.mode!=='adjust'||n.valueIncludesComponents!==true))throw Error('Negociação inválida.');
 }
 if(input.response_encryption_json||typeof op==='string'&&op.startsWith('cadastro.')&&Object.hasOwn(commercial.reads,op)){
+ if(FUNIX_OPERATOR_CONFIG.environment==='PROD'&&typeof op==='string'&&op.startsWith('cadastro.'))throw Error('Operação em homologação.');
  if(!FUNIX_OPERATOR_CONFIG.protectedResults||!Object.hasOwn(commercial.reads,op)||input.idempotency_key||input.authorization||
     typeof input.arguments_json!=='string'||input.arguments_json.length>4000||typeof input.response_encryption_json!=='string'||input.response_encryption_json.length>800)
    throw Error('Consulta protegida exige envelope público e argumentos permitidos.');

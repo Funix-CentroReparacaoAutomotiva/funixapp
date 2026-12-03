@@ -84,7 +84,7 @@ test('contrato n8n em HTTP: cadastro existente, histórico, alvo de 4500, PDF, b
   const prepareEmission=async(scenarioId:string,negotiation:object)=>{
     const read=(await preview(scenarioId,negotiation)).data
     assert.equal(read.canEmit,true,JSON.stringify(read.snapshot.calculation.errors))
-    return {atendimentoId:at,scenarioId,negotiation,previewToken:read.token,expectedAtendimentoRevision:read.atendimentoRevision}
+    return {atendimentoId:at,scenarioId,negotiation,previewToken:read.token,expectedAtendimentoRevision:read.snapshot.atendimento.revision}
   }
   try{
     const old=(await run('atendimento.consultar',{id:at},{encrypted:true})).data
@@ -126,9 +126,9 @@ test('contrato n8n em HTTP: cadastro existente, histórico, alvo de 4500, PDF, b
     assert.equal(offer.snapshot.calculation.discount,'1072')
     const result=await batch([
       action('orcamento.emitir',await prepareEmission(scenario,target('4500')),'budget'),
-      action('orcamento.registrar_consentimento',{atendimentoId:at,expectedAtendimentoRevision:offer.atendimentoRevision,expectedTotal:'4500',
+      action('orcamento.registrar_consentimento',{atendimentoId:at,expectedAtendimentoRevision:offer.snapshot.atendimento.revision,expectedTotal:'4500',
         commercialConfirmed:true,approvalSource:'Aceite sintético'},'consent',{budgetVersionId:'budget'}),
-      action('experiencia.criar',{atendimentoId:at,expectedAtendimentoRevision:offer.atendimentoRevision,scheduledEntry:'2026-12-03',deliveryDate:null},
+      action('experiencia.criar',{atendimentoId:at,expectedAtendimentoRevision:offer.snapshot.atendimento.revision,scheduledEntry:'2026-12-03',deliveryDate:null},
         'experience',{budgetIds:'budget'})
     ])
     const [budget,,experience]=result.actions

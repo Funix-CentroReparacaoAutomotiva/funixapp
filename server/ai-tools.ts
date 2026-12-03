@@ -51,6 +51,7 @@ export const operationAllowed = (credential: Credential, operation: string) => {
   const {scopes, environment} = credential
   const legacyOperate = environment !== 'production' && scopes.includes('operate')
   if (environment === 'production') {
+    if(commercialReads.some(name=>name===operation))return false
     // Allow linked, local conversation reads only in the explicitly supervised production mode.
     // The legacy production-read mode remains unchanged; no chat send/sync operation is introduced.
     if (writeOps.includes(operation) || (conversationReadOps.some(op => op === operation) && credential.productionWriteEnabled !== true)) return false
@@ -236,7 +237,7 @@ export function executeAiTool(
     case 'orcamento.previa': {
       const {atendimentoId, scenarioId, negotiation} = inputObject(raw, ['atendimentoId', 'scenarioId', 'negotiation'])
       const at = identifier(atendimentoId)
-      return response({...new BudgetRepository(atendimentos.db).preview(at, {scenarioId: identifier(scenarioId), negotiation: negotiation ?? {mode: 'none'}}),atendimentoRevision:atendimentos.get(at).revision}, at)
+      return response(new BudgetRepository(atendimentos.db).preview(at, {scenarioId: identifier(scenarioId), negotiation: negotiation ?? {mode: 'none'}}), at)
     }
     case 'orcamento.listar': {
       const at = identifier(inputObject(raw, ['atendimentoId']).atendimentoId)
