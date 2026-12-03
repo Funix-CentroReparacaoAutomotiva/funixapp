@@ -12,12 +12,7 @@ const environments={
   PROD:{base:'https://app.funix.com.br/api/integrations/ai-tools/v1',credentialType:'httpHeaderAuth'},
 }
 const commercial={batch:commercialBatchArguments,reads:protectedCommercialReads}
-const splitProtectedResult=`const {execution_id,expiresAt,payload}=$input.first().json;
-const size=3000;
-const count=Math.ceil(payload.length/size);
-return Array.from({length:count},(_,index)=>({json:{execution_id,expiresAt,
-  payload:JSON.stringify({index,count,part:payload.slice(index*size,(index+1)*size)})}}));`
-export const contractHash=createHash('sha256').update(entrada).update(recibo).update(splitProtectedResult).update(JSON.stringify({params,commercial})).digest('hex')
+export const contractHash=createHash('sha256').update(entrada).update(recibo).update(JSON.stringify({params,commercial})).digest('hex')
 
 export function operatorWorkflow(environment,{credentialId,credentialName,receiptTableId,protectedResultTableId}) {
   if(!Object.hasOwn(environments,environment)) throw Error('Use HML ou PROD.')
@@ -44,19 +39,16 @@ export function operatorWorkflow(environment,{credentialId,credentialName,receip
   ].map((node,index)=>({...node,position:[240*index,0]}))
   const connections=Object.fromEntries(nodes.slice(0,-1).map((n,i)=>[n.name,{main:[[{node:nodes[i+1].name,type:'main',index:0}]]}]))
   if(protectedResultTableId){
-    const guard='Há resposta cifrada?', split='Dividir envelope cifrado', store='Guardar resultado cifrado'
+    const guard='Há resposta cifrada?', store='Guardar resultado cifrado'
     nodes.push({id:'verificar-cifra',name:guard,type:'n8n-nodes-base.if',typeVersion:2.2,position:[960,240],
       parameters:{conditions:{options:{caseSensitive:true,leftValue:'',typeValidation:'strict',version:2},
         conditions:[{leftValue:'={{ typeof $json.payload === "string" }}',rightValue:true,operator:{type:'boolean',operation:'true',singleValue:true}}],combinator:'and'}}},
-    {id:'partes-cifradas',name:split,type:'n8n-nodes-base.code',typeVersion:2,position:[1200,240],
-      parameters:{mode:'runOnceForAllItems',language:'javaScript',jsCode:splitProtectedResult}},
-    {id:'resposta-cifrada',name:store,type:'n8n-nodes-base.dataTable',typeVersion:1.1,position:[1440,240],
+    {id:'resposta-cifrada',name:store,type:'n8n-nodes-base.dataTable',typeVersion:1.1,position:[1200,240],
       parameters:{resource:'row',operation:'insert',dataTableId:{__rl:true,mode:'id',value:protectedResultTableId},columns:{mappingMode:'defineBelow',
         value:{execution_id:'={{ $json.execution_id }}',expiresAt:'={{ $json.expiresAt }}',payload:'={{ $json.payload }}'},
         schema:Object.entries({execution_id:'string',expiresAt:'date',payload:'string'}).map(([id,type])=>({id,displayName:id,type,canBeUsedToMatch:true}))}}})
     connections[nodes[3].name].main[0].push({node:guard,type:'main',index:0})
-    connections[guard]={main:[[{node:split,type:'main',index:0}],[]]}
-    connections[split]={main:[[{node:store,type:'main',index:0}]]}
+    connections[guard]={main:[[{node:store,type:'main',index:0}],[]]}
   }
   return {name:'FUNIX | '+environment+' | Operador IA (INTERNO)',active:false,nodes,connections,
     settings:{executionOrder:'v1',saveManualExecutions:false,saveDataSuccessExecution:'none',saveDataErrorExecution:'none',
