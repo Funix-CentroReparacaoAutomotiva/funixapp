@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
+import {commercialBatchArguments,protectedCommercialReads} from '../../shared/ai-commercial-contract.ts'
 
 const asset=name=>readFileSync(new URL(name,import.meta.url),'utf8')
 const entrada=asset('entrada.js')
@@ -10,17 +11,22 @@ const environments={
   HML:{base:'https://hml.funix.com.br/api/integrations/ai-tools/v1',credentialType:'httpCustomAuth'},
   PROD:{base:'https://app.funix.com.br/api/integrations/ai-tools/v1',credentialType:'httpHeaderAuth'},
 }
-export const contractHash=createHash('sha256').update(entrada).update(recibo).update(JSON.stringify(params)).digest('hex')
+const commercial={batch:commercialBatchArguments,reads:protectedCommercialReads}
+export const contractHash=createHash('sha256').update(entrada).update(recibo).update(JSON.stringify({params,commercial})).digest('hex')
 
-export function operatorWorkflow(environment,{credentialId,credentialName,receiptTableId}) {
+export function operatorWorkflow(environment,{credentialId,credentialName,receiptTableId,protectedResultTableId}) {
   if(!Object.hasOwn(environments,environment)) throw Error('Use HML ou PROD.')
   if(![credentialId,receiptTableId].every(id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(id))||
      typeof credentialName!=='string'||!credentialName.trim()||credentialName.length>150)
     throw Error('Informe referências de credencial e tabela existentes. Nenhum segredo faz parte do artefato.')
+  if(protectedResultTableId!==undefined&&(typeof protectedResultTableId!=='string'||!(/^[a-zA-Z0-9_-]{1,128}$/).test(protectedResultTableId)||protectedResultTableId===receiptTableId))
+    throw Error('Use a tabela cifrada temporária com expiração, separada dos recibos.')
   const config=environments[environment]
-  const boundCode=code=>'const FUNIX_OPERATOR_CONFIG='+JSON.stringify({environment,base:config.base})+';\n'+code
+  const boundCode=code=>'const FUNIX_OPERATOR_CONFIG='+JSON.stringify({environment,base:config.base,protectedResults:Boolean(protectedResultTableId),commercial})+';\n'+code
+  const form=structuredClone(params.form)
+  if(!protectedResultTableId)form.formFields.values[0].fieldOptions.values=form.formFields.values[0].fieldOptions.values.filter(option=>!option.option.startsWith('cadastro.'))
   const nodes=[
-    {id:'entrada',name:'Entrada interna',type:'n8n-nodes-base.formTrigger',typeVersion:2.2,parameters:params.form},
+    {id:'entrada',name:'Entrada interna',type:'n8n-nodes-base.formTrigger',typeVersion:2.2,parameters:form},
     {id:'validar',name:'Validar chamada interna',type:'n8n-nodes-base.code',typeVersion:2,
       parameters:{mode:'runOnceForAllItems',language:'javaScript',jsCode:boundCode(entrada)}},
     {id:'erp',name:'Consultar o FunixApp',type:'n8n-nodes-base.httpRequest',typeVersion:4.2,
@@ -32,6 +38,18 @@ export function operatorWorkflow(environment,{credentialId,credentialName,receip
       parameters:{...params.receipt,dataTableId:{__rl:true,mode:'id',value:receiptTableId}}},
   ].map((node,index)=>({...node,position:[240*index,0]}))
   const connections=Object.fromEntries(nodes.slice(0,-1).map((n,i)=>[n.name,{main:[[{node:nodes[i+1].name,type:'main',index:0}]]}]))
+  if(protectedResultTableId){
+    const guard='Há resposta cifrada?', store='Guardar resultado cifrado'
+    nodes.push({id:'verificar-cifra',name:guard,type:'n8n-nodes-base.if',typeVersion:2.2,position:[960,240],
+      parameters:{conditions:{options:{caseSensitive:true,leftValue:'',typeValidation:'strict',version:2},
+        conditions:[{leftValue:'={{ typeof $json.payload === "string" }}',rightValue:true,operator:{type:'boolean',operation:'true',singleValue:true}}],combinator:'and'}}},
+    {id:'resposta-cifrada',name:store,type:'n8n-nodes-base.dataTable',typeVersion:1.1,position:[1200,240],
+      parameters:{resource:'row',operation:'insert',dataTableId:{__rl:true,mode:'id',value:protectedResultTableId},columns:{mappingMode:'defineBelow',
+        value:{execution_id:'={{ $json.execution_id }}',expiresAt:'={{ $json.expiresAt }}',payload:'={{ $json.payload }}'},
+        schema:Object.entries({execution_id:'string',expiresAt:'date',payload:'string'}).map(([id,type])=>({id,displayName:id,type,canBeUsedToMatch:true}))}}})
+    connections[nodes[3].name].main[0].push({node:guard,type:'main',index:0})
+    connections[guard]={main:[[{node:store,type:'main',index:0}],[]]}
+  }
   return {name:'FUNIX | '+environment+' | Operador IA (INTERNO)',active:false,nodes,connections,
     settings:{executionOrder:'v1',saveManualExecutions:false,saveDataSuccessExecution:'none',saveDataErrorExecution:'none',
       saveExecutionProgress:false,callerPolicy:'none',executionTimeout:60}}

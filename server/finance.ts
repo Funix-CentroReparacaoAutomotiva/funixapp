@@ -156,9 +156,10 @@ export class FinanceRepository {
 
   private titles(id?: string, experienceId?: string): FinancialTitle[] {
     const query = this.db.prepare(`
-      SELECT t.*, s.id AS settlement_id, s.amount_cents AS settled_cents, s.date, s.reversed_at, s.payment_method, s.installments, s.discount_cents, s.withheld_iss_cents, s.discount_reason, s.invoice_number, a.transaction_id
+      SELECT t.*, s.id AS settlement_id, s.amount_cents AS settled_cents, s.date, s.reversed_at, s.payment_method, s.installments, s.discount_cents, s.withheld_iss_cents, s.discount_reason, s.invoice_number, a.transaction_id, x.target_account
       FROM financial_titles t LEFT JOIN financial_settlements s ON s.title_id = t.id
       LEFT JOIN financial_transaction_allocations a ON a.settlement_id = s.id
+      LEFT JOIN financial_transactions x ON x.id = a.transaction_id
       ${id !== undefined ? 'WHERE t.id = ?' : experienceId !== undefined ? 'WHERE t.experience_id = ?' : ''}
       ORDER BY t.due_date, t.id, s.date DESC, s.rowid DESC
     `)
@@ -189,6 +190,7 @@ export class FinanceRepository {
           ...(row.discount_cents ? {discountCents:Number(row.discount_cents),discountReason:row.discount_reason as DiscountReason} : {}),
           ...(row.withheld_iss_cents ? {withheldIssCents:Number(row.withheld_iss_cents)} : {}),
           ...(row.transaction_id ? {transactionId: String(row.transaction_id)} : {}),
+          ...(row.target_account ? {account:String(row.target_account)} : {}),
           reversedAt: row.reversed_at as string | null,
         }
         title.settlements.push(settlement)

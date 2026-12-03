@@ -29,6 +29,7 @@ export interface FinancialSettlement {
   amountCents: number
   date: string
   transactionId?: string
+  account?: string
   reversedAt: string | null
   invoiceNumber?: string
   discountCents?: number

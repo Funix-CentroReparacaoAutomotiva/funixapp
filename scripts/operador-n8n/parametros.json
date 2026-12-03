@@ -27,6 +27,12 @@
                 "option": "atendimento.consultar"
               },
               {
+                "option": "cadastro.buscar"
+              },
+              {
+                "option": "cadastro.consultar"
+              },
+              {
                 "option": "composicao.consultar"
               },
               {
@@ -193,6 +199,11 @@
         {
           "fieldLabel": "authorization",
           "fieldType": "text",
+          "requiredField": false
+        },
+        {
+          "fieldLabel": "response_encryption_json",
+          "fieldType": "textarea",
           "requiredField": false
         }
       ]

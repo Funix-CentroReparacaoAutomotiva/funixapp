@@ -20,6 +20,7 @@ import {managementReadOps, managementWriteOps, executeManagementRead, executeMan
 import {recommendations} from './diagnosis-recommendations.ts'
 import {conversationReadOps,executeConversationRead} from './ai-conversations.ts'
 import {describeAiOperation} from './ai-contracts.ts'
+import {commercialReads,commercialWrites,commercialRead,commercialWrite} from './ai-commercial.ts'
 import type {ConversationRuntime} from './chat/conversation-runtime.ts'
 import type {AtendimentoStage} from '../shared/contracts.ts'
 
@@ -35,7 +36,7 @@ type AiToolsConfig = {mode?: string, productionOrigin?: string}
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
-const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, 'funil.listar', 'oficina.conciliar_patio']
+const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, ...commercialReads, 'funil.listar', 'oficina.conciliar_patio']
 const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps, ...managementWriteOps]
 // Freeze the productive MVP to the 20 write operations exercised through the HML interface.
 // Adding a new handler does not automatically grant production authority.
@@ -159,6 +160,7 @@ export function canonical(value: unknown, depth = 0): string {
 }
 
 export function canBatchWrite(credential: Credential, operation: string) {
+  if(commercialWrites.some(op=>op===operation))return credential.environment==='hml'&&(credential.scopes.includes('operate')||credential.scopes.includes('operate-write'))
   if (operation===yardBudgetEmission || yardBatchOperations.some(op=>op===operation))
     return credential.environment==='production'
       ? credential.productionWriteEnabled===true&&credential.scopes.includes('operate-write')
@@ -172,11 +174,13 @@ export function executeAiTool(
 ) {
   const {operation, arguments: raw, idempotencyKey, confirmation} = inputObject(body, ['operation', 'arguments', 'idempotencyKey', 'confirmation'])
   const yardWrite = participate && yardBatchOperations.some(op=>op===operation)
-  if (typeof operation !== 'string' || !yardWrite && ![...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
+  const commercialBatchWrite=participate&&commercialWrites.some(op=>op===operation)
+  const batchWrite=yardWrite||commercialBatchWrite
+  if (typeof operation !== 'string' || !batchWrite && ![...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
     throw new ServiceError(404, 'AI_OPERATION_UNKNOWN', 'Operação fora do catálogo de integração.')
   }
-  const write = yardWrite || writeOps.includes(operation) || operatorWriteOps.includes(operation)
-  if (!(yardWrite ? canBatchWrite(credential,operation) : operationAllowed(credential, operation))) {
+  const write = batchWrite || writeOps.includes(operation) || operatorWriteOps.includes(operation)
+  if (!(batchWrite ? canBatchWrite(credential,operation) : operationAllowed(credential, operation))) {
     throw new ServiceError(403, 'AI_SCOPE_REQUIRED', 'Credencial sem escopo para esta operação.')
   }
   if (credential.environment === 'production' && write && confirmation !== 'user-confirmed') {
@@ -189,11 +193,13 @@ export function executeAiTool(
   if (conversationReadOps.some(op => op === operation)) return response(executeConversationRead(atendimentos.db, services.conversationRuntime, operation, raw))
   if (operationalReadOps.some(op => op === operation)) return response(executeOperationalRead(atendimentos.db, operation, raw, now))
   if (managementReadOps.some(op => op === operation)) return response(executeManagementRead(atendimentos.db, finance, operation, raw, now))
+  if (commercialReads.some(op => op === operation)) return response(commercialRead(atendimentos.db,operation,raw,identifier))
   switch (operation) {
     case 'operacoes.listar': {
       inputObject(raw, [])
       const operations = [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential, op))
-      return response({operations, documents:canReadAiDocuments(credential)?aiDocumentCatalog:undefined, batch: credential.scopes.includes('operate-write') || credential.scopes.includes('operate') ? {path:aiBatchPath, operations:['lote.preparar','lote.confirmar','lote.consultar'], writes:[...writeOps,...operatorWriteOps,...yardBatchOperations,yardBudgetEmission].filter(op=>canBatchWrite(credential,op))} : undefined, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name), ...describeAiOperation(name)}))})
+      const batchWrites=[...writeOps,...operatorWriteOps,...yardBatchOperations,yardBudgetEmission,...commercialWrites].filter(op=>canBatchWrite(credential,op))
+      return response({operations, documents:canReadAiDocuments(credential)?aiDocumentCatalog:undefined, batch: credential.scopes.includes('operate-write') || credential.scopes.includes('operate') ? {path:aiBatchPath, operations:['lote.preparar','lote.confirmar','lote.consultar'], writes:batchWrites,contracts:batchWrites.flatMap(name=>{const info=describeAiOperation(name);return Object.keys(info).length?[{name,...info}]:[]})} : undefined, contracts: operations.map(name => ({name, mode: writeOps.includes(name) || operatorWriteOps.includes(name) ? 'write' : 'read', requiresIdempotencyKey: writeOps.includes(name) || operatorWriteOps.includes(name), ...describeAiOperation(name)}))})
     }
     case 'oficina.conciliar_patio':
       return response(reconcileAiYard(atendimentos.db,production,raw,now()))
@@ -206,8 +212,15 @@ export function executeAiTool(
       return response(atendimentos.list({q:typeof q==='string'?q:'',stage:stage as AtendimentoStage|undefined,offset:typeof offset==='number'?offset:0,limit:typeof limit==='number'?limit:50,funnel:true}))
     }
     case 'catalogo.consultar': {
-      inputObject(raw, [])
-      return response(new CommercialRepository(atendimentos.db).catalogs())
+      const {kind,q,offset=0,limit=50}=inputObject(raw,['kind','q','offset','limit'])
+      const catalog=new CommercialRepository(atendimentos.db).catalogs()
+      if(Object.keys(raw as object).length===0)return response(catalog)
+      if(!Number.isSafeInteger(offset)||Number(offset)<0||!Number.isSafeInteger(limit)||Number(limit)<1||Number(limit)>100||
+        kind!==undefined&&typeof kind!=='string'||q!==undefined&&(typeof q!=='string'||q.length>100))return invalid('Filtros ou paginação do catálogo inválidos.')
+      const needle=typeof q==='string'?q.toLocaleLowerCase('pt-BR'):''
+      const items=catalog.items.filter(item=>(kind===undefined||item.kind===kind)&&(!needle||item.name.toLocaleLowerCase('pt-BR').includes(needle)))
+      const end=Number(offset)+Number(limit)
+      return response({items:items.slice(Number(offset),end),nextOffset:end<items.length?end:null,total:items.length})
     }
     case 'composicao.consultar': {
       const {atendimentoId, scenarioId} = inputObject(raw, ['atendimentoId', 'scenarioId'])
@@ -223,7 +236,7 @@ export function executeAiTool(
     case 'orcamento.previa': {
       const {atendimentoId, scenarioId, negotiation} = inputObject(raw, ['atendimentoId', 'scenarioId', 'negotiation'])
       const at = identifier(atendimentoId)
-      return response(new BudgetRepository(atendimentos.db).preview(at, {scenarioId: identifier(scenarioId), negotiation: negotiation ?? {mode: 'none'}}), at)
+      return response({...new BudgetRepository(atendimentos.db).preview(at, {scenarioId: identifier(scenarioId), negotiation: negotiation ?? {mode: 'none'}}),atendimentoRevision:atendimentos.get(at).revision}, at)
     }
     case 'orcamento.listar': {
       const at = identifier(inputObject(raw, ['atendimentoId']).atendimentoId)
@@ -344,6 +357,8 @@ export function executeAiTool(
       }
       default: {
         const result = yardWrite ? executeAiYardWrite(db,production,operation,raw,credential.actor,now,requestId)
+          : operation==='cenario.consolidar_orcamentos' ? executeCompositionWrite(db,operation,raw)
+          : commercialBatchWrite ? commercialWrite(db,operation,raw,identifier,now,credential.actor)
           : compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw)
           : operationalWriteOps.some(op => op === operation) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
           : managementWriteOps.some(op => op === operation) ? executeManagementWrite(db, operation, raw, credential.actor, now)

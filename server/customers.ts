@@ -88,7 +88,7 @@ export class CustomerRepository {
     for(const kind of kinds){if(!Array.isArray(source[kind])||source[kind].length>100)invalid();result[kind]=(source[kind] as unknown[]).map(r=>this.validateReference(r,kind))}
     return result
   }
-  private vehiclesByPlate(plate:string) {
+  vehiclesByPlate(plate:string) {
     return this.db.prepare("SELECT id FROM customer_records WHERE kind='vehicle' AND upper(replace(replace(trim(coalesce(json_extract(data,'$.plate'),'')),'-',''),' ',''))=?").all(plate)
       .map(row=>this.record(String(row.id)))
   }
@@ -412,7 +412,7 @@ export class CustomerRepository {
     return this.db.prepare("SELECT id,data FROM customer_records WHERE kind='contact'").all()
       .filter(r=>normalizePhone(String(JSON.parse(String(r.data)).text??''))===phone).map(r=>this.record(String(r.id)))
   }
-  save(raw:unknown,id?:string) {
+  save(raw:unknown,id?:string,participate=false) {
     const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts'])
     const {contacts,...record}=input
     if(contacts!==undefined&&(!Array.isArray(contacts)||contacts.length>50||(id?this.record(id).kind:input.kind)!=='entity'))invalid()
@@ -452,7 +452,7 @@ export class CustomerRepository {
         if(this.contacts(saved.id).length>50)throw new ServiceError(400,'CONTACT_LIMIT','Limite de 50 números por cadastro.')
       }
       return saved
-    })
+    },participate)
   }
   private provisionalChannelOwner(name:string) {
     const owner=this.saveRecord({kind:'entity',text:name.trim()||'Sem nome'})
