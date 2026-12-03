@@ -108,8 +108,9 @@ function search(db:DatabaseSync,raw:unknown) {
   if(q!==undefined){
     const needle=text(q,100)
     conditions.push(`(instr(lower(d.name),lower(?))>0 OR instr(lower(d.number),lower(?))>0 OR instr(lower(a.name),lower(?))>0
-      OR instr(lower(a.vehicle),lower(?))>0 OR ('AT'||printf('%06d',a.display_number))=upper(?) OR d.ref=?)`)
-    args.push(needle,needle,needle,needle,needle,needle)
+      OR instr(lower(a.vehicle),lower(?))>0 OR EXISTS(SELECT 1 FROM atendimento_numbers n WHERE n.atendimento_id=a.id AND n.number=?) OR d.ref=?)`)
+    const displayNumber=/^AT\s*0*(\d{1,12})$/i.exec(needle)
+    args.push(needle,needle,needle,needle,displayNumber?Number(displayNumber[1]):null,needle)
   }
   if(!conditions.length)return invalid('Use pelo menos um filtro de busca documental.')
   const rows=db.prepare(`${references} SELECT d.* FROM documents d JOIN atendimentos a ON a.id=d.at

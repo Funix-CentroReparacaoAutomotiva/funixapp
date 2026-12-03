@@ -69,6 +69,9 @@ test('documentos autenticados são localizados e entregues como arquivos origina
     const refs=[`orcamento:${budget.id}`,`os:${order.id}`,`anexo:${attachment.id}:0`]
     assert.deepEqual(new Set(found.data.items.map((row:{ref:string})=>row.ref)),new Set(refs))
     assert.ok(found.data.items.every((row:{originalAvailable:boolean})=>row.originalAvailable))
+    const byNumber=await (await call('documentos.buscar',{q:f.atendimentos.get(at)!.displayNumber})).json()
+    assert.equal(byNumber.data.items.length,3)
+    assert.equal((await call('documentos.entrega',{format:'zip',filters:{q:'orcamento:00000000-0000-4000-8000-000000000406'}})).status,404)
     assert.equal((await call('documentos.buscar',{})).status,400)
     const budgetOriginal=await call('documentos.baixar',{ref:refs[0]})
     assert.equal(budgetOriginal.status,200)
