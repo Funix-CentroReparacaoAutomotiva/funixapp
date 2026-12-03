@@ -220,7 +220,7 @@ export class ProductionRepository {
     return {customer,vehicle,payer}
   }
 
-  confirmCommercialConsent(at:string,versionId:string,input:unknown) {
+  confirmCommercialConsent(at:string,versionId:string,input:unknown,participate=false) {
     if(inputObject(input,['confirmed']).confirmed!==true)
       throw new ServiceError(422,'BUDGET_CONSENT_REQUIRED','Confirme o aceite do cliente para este orçamento.')
     return transaction(this.db,()=>{
@@ -230,7 +230,7 @@ export class ProductionRepository {
         throw new ServiceError(409,'BUDGET_NOT_CONSENTABLE','Este orçamento está indisponível para consentimento.')
       this.append(at,versionId,'negotiating','consented','commercial',new Date(this.now()).toISOString())
       return this.overview(at)
-    })
+    },participate)
   }
 
   issueCommercialProvisionalOrder(at:string,versionId:string,input:unknown) {
@@ -247,7 +247,7 @@ export class ProductionRepository {
     })
   }
 
-  authorize(at: string, versionId: string, input: unknown, inspection=false) {
+  authorize(at: string, versionId: string, input: unknown, inspection=false, participate=false) {
     const data=inputObject(input,inspection?['confirmed','operator','reason']:['confirmed'])
     const operator=typeof data.operator==='string'?data.operator.trim():''
     const reason=typeof data.reason==='string'?data.reason.trim():''
@@ -284,7 +284,7 @@ export class ProductionRepository {
       capturePlansForAtendimento(this.db,at,now,operator||'Sistema','autorização de OS')
       if(reason)requestCommercialReview(this.db,at,'Aprovado com ressalvas: '+reason,now,operator,version.documentNumber??version.label)
       return order
-    })
+    },participate)
   }
 
   reject(at: string, versionId: string, origin: BudgetTransition['origin'], input: unknown, inspection=false) {

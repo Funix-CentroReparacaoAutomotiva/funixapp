@@ -28,7 +28,7 @@ export class PossibleDuplicateAtendimentoError extends ServiceError {
   }
 }
 
-function normalizedPlate(value:string) {return value.toUpperCase().replace(/[^A-Z0-9]/g,'')}
+export function normalizedPlate(value:string) {return value.toUpperCase().replace(/[^A-Z0-9]/g,'')}
 
 function validate(input: unknown, patch: boolean) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid('Envie os campos do Atendimento em um objeto JSON.')
