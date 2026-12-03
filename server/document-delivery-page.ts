@@ -3,12 +3,15 @@ import {createHash} from 'node:crypto'
 const script=String.raw`
 const button=document.querySelector('button');
 const status=document.querySelector('[role="status"]');
-const ticket=location.hash.slice(1);
-if(!/^[A-Za-z0-9_-]{43}$/.test(ticket)){
-  status.textContent='Link inválido. Solicite outro ao Operador IA.';
-  button.disabled=true;
+function validateLink(){
+  const valid=/^[A-Za-z0-9_-]{43}$/.test(location.hash.slice(1));
+  status.textContent=valid?'':'Link inválido. Solicite outro ao Operador IA.';
+  button.disabled=!valid;
 }
+validateLink();
+addEventListener('hashchange',validateLink);
 button.addEventListener('click',async()=>{
+  const ticket=location.hash.slice(1);
   button.disabled=true;
   status.textContent='Preparando o download…';
   try{
