@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {createHash,randomBytes,randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
@@ -41,7 +42,9 @@ test('documentos autenticados são localizados e entregues como arquivos origina
   const attachment=appendExperienceDiary(db,{atendimentoId:at,source:'atendimento',sourceId:randomUUID(),kind:'note',
     body:'Nota sintética',author:'QA',occurredAt:new Date().toISOString(),
     attachments:[{name:'anexo-qa.txt',type:'text/plain',data:note.toString('base64')}]})
-  const app=createApp({atendimentos:new AtendimentoRepository(db),password:'senha-sintetica-qa-documentos',origin:aiToolsHmlOrigin,
+  let now=Date.now()
+  const password='senha-sintetica-qa-documentos'
+  const app=createApp({atendimentos:new AtendimentoRepository(db),password,origin:aiToolsHmlOrigin,now:()=>now,
     aiToolCredentials:initAiTools(db,aiToolsHmlOrigin,path,{mode:'hml'})})
   app.listen(0,'127.0.0.1')
   await once(app,'listening')
@@ -81,6 +84,53 @@ test('documentos autenticados são localizados e entregues como arquivos origina
     assert.ok(zipped.includes(pdf))
     assert.ok(zipped.includes(note))
     assert.equal((await call('documentos.zip',{refs:[refs[0],refs[0]]})).status,400)
+    const format={format:'arquivo',filters:{plate:'QAZ1B23',kind:'orcamento'}}
+    assert.equal((await call('documentos.entrega',format,reader)).status,403)
+    assert.equal((await call('documentos.entrega',{format:'arquivo',filters:{plate:'QAZ1B23'}})).status,409)
+    const single=await (await call('documentos.entrega',format)).json()
+    const bundle=await (await call('documentos.entrega',{format:'zip',filters:{plate:'QAZ1B23'}})).json()
+    assert.equal(single.data.count,1)
+    assert.equal(bundle.data.count,3)
+    const base='http://127.0.0.1:'+address.port
+    const page=await fetch(base+single.data.path)
+    assert.match(page.headers.get('Content-Security-Policy')??'',/script-src 'sha256-/)
+    assert.doesNotMatch(await page.text(),new RegExp(budget.id))
+    const login=await fetch(base+'/api/session',{method:'POST',headers:{origin:aiToolsHmlOrigin,'content-type':'application/json'},body:JSON.stringify({password})})
+    assert.equal(login.status,200)
+    const cookie=login.headers.get('set-cookie')!.split(';')[0]!
+    const redeem=(path:string,session?:string,origin=aiToolsHmlOrigin)=>{
+      const [endpoint,ticket]=path.split('#')
+      assert.match(ticket??'',/^[A-Za-z0-9_-]{43}$/)
+      return fetch(base+endpoint,{method:'POST',headers:{origin,'content-type':'application/json',...(session?{cookie:session}:{})},body:JSON.stringify({ticket})})
+    }
+    assert.equal((await redeem(single.data.path)).status,401)
+    assert.equal((await redeem(single.data.path,cookie,'https://example.invalid')).status,403)
+    const delivered=await redeem(single.data.path,cookie)
+    assert.equal(delivered.status,200)
+    assert.deepEqual(Buffer.from(await delivered.arrayBuffer()),b.pdf(at,budget.id))
+    const bundled=await redeem(bundle.data.path,cookie)
+    assert.equal(bundled.status,200)
+    assert.deepEqual(Buffer.from(await bundled.arrayBuffer()),zipped)
+    if(process.env.FUNIX_DOCUMENT_CHROMIUM){
+      const {chromium}=createRequire(import.meta.url)('playwright')
+      const browser=await chromium.launch({executablePath:process.env.FUNIX_DOCUMENT_CHROMIUM,args:['--no-sandbox']})
+      try{
+        const context=await browser.newContext({extraHTTPHeaders:{Origin:aiToolsHmlOrigin}})
+        const browserPage=await context.newPage()
+        await browserPage.goto(base+single.data.path)
+        await browserPage.getByRole('button',{name:'Baixar arquivo'}).click()
+        await browserPage.getByText('Entre no FunixApp pelo link abaixo e tente novamente nesta página.').waitFor()
+        await context.addCookies([{name:'funix_session',value:cookie.split('=')[1],url:base}])
+        for(const [link,name] of [[single.data.path,/\.pdf$/],[bundle.data.path,/\.zip$/]] as const){
+          await browserPage.goto(base+link)
+          const download=browserPage.waitForEvent('download')
+          await browserPage.getByRole('button',{name:'Baixar arquivo'}).click()
+          assert.match((await download).suggestedFilename(),name)
+        }
+      }finally{await browser.close()}
+    }
+    now+=901000
+    assert.equal((await redeem(single.data.path,cookie)).status,404)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
     const evidence=process.env.FUNIX_DOCUMENT_PROOF_DIR
     if(evidence){

@@ -1,4 +1,5 @@
-import {aiDocumentCatalog,executeAiDocuments} from './ai-documents.ts'
+import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
+import {documentPage,documentPagePolicy} from './document-delivery-page.ts'
 import {prepareAiBudgetEmission} from './ai-yard.ts'
 import {AiBatches} from './ai-batches.ts'
 import { erpHandlers } from './erp/index.ts'
@@ -39,7 +40,7 @@ import { PricingConfigurationRepository } from './pricing-config.ts'
 import { ComponentRepository } from './components.ts'
 import { calculate } from './pricing-engine.ts'
 import {pieceFinancialSummary} from './piece-financial-summary.ts'
-import { ScenarioRepository, selectedScenario } from './scenarios.ts'
+import { inputObject, ScenarioRepository, selectedScenario } from './scenarios.ts'
 import { CommercialRepository } from './commercial.ts'
 import { ServiceError } from './errors.ts'
 import {resolveVoiceOption,reviseVoiceComponent} from './voice-resolution.ts'
@@ -137,6 +138,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const voiceContextMode=options.voiceContextMode??(process.env.FUNIX_VOICE_CONTEXT_MODE==='omit_recommendations'?'omit_recommendations':'standard')
   const voice=createVoiceEndpoint(options.atendimentos.db,options.voiceProvider===undefined?openAIVoiceProvider():options.voiceProvider??undefined,options.voiceProcessingMs,voiceContextMode)
   const now = options.now ?? Date.now
+  const deliveries = documentDeliveries(options.atendimentos.db,osCache,now)
   const aiServices = {atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}
   const batches = options.aiToolCredentials && new AiBatches(options.atendimentos.db, options.aiToolCredentials,
     (credential, body, requestId) => executeAiTool(aiServices, credential, body, requestId, now, true), now,
@@ -172,6 +174,14 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     const send = (status: number, value: unknown) => { res.writeHead(status); res.end(JSON.stringify(value)) }
     const fail = (status: number, code: string, message: string) => send(status, { error: { code, message, requestId } })
+    const sendDocument = (file:{bytes:Buffer,name:string,type:string,status:string}) => {
+      const filename=encodeURIComponent(file.name).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16))
+      res.setHeader('Content-Type',file.type)
+      res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+filename)
+      res.setHeader('Content-Length',file.bytes.length)
+      res.setHeader('X-Funix-Document-State',file.status)
+      res.writeHead(200);res.end(file.bytes)
+    }
     const providerFailure = (cause: unknown, operation: 'list' | 'history') => {
       if(cause instanceof ServiceError)return fail(cause.status,cause.code,cause.message)
       const reason = cause instanceof EvolutionReadError ? cause.code : 'UNKNOWN'
@@ -200,16 +210,13 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const credential = authenticateAiTool(req.headers[aiToolsTokenHeader], options.aiToolCredentials)
         if (url.pathname === aiBatchPath && batches) return send(200, {ok:true,requestId,data:batches.request(credential,body)})
         if (url.pathname === aiDocumentCatalog.path) {
+          if(body&&typeof body==='object'&&'operation' in body&&body.operation==='documentos.entrega'){
+            const {arguments:args}=inputObject(body,['operation','arguments'])
+            return send(200,{ok:true,requestId,data:deliveries.prepare(credential,args)})
+          }
           const result=executeAiDocuments(options.atendimentos.db,osCache,credential,body)
           if (!result.archive) return send(200,{ok:true,requestId,data:result.data})
-          const file=result.archive
-          res.setHeader('Content-Type',file.type)
-          const filename=encodeURIComponent(file.name).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16))
-          res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+filename)
-          res.setHeader('Content-Length',file.bytes.length)
-          res.setHeader('X-Content-Type-Options','nosniff')
-          res.setHeader('X-Funix-Document-State',file.status)
-          res.writeHead(200);res.end(file.bytes);return
+          return sendDocument(result.archive)
         }
         const operation = body && typeof body === 'object' && 'operation' in body ? body.operation : undefined
         const requiresEncryptedReply = credential.environment === 'production' && credential.productionWriteEnabled === true &&
@@ -261,6 +268,21 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       const cookie = req.headers.cookie?.split(';').map(item => item.trim()).find(item => item.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1) ?? ''
       const authenticated = (sessions.get(cookie) ?? 0) > now()
       if (cookie && !authenticated) sessions.delete(cookie)
+
+      if(url.pathname===documentDeliveryPath){
+        if(req.method==='GET'){
+          res.setHeader('Content-Type','text/html; charset=utf-8')
+          res.setHeader('Content-Security-Policy',documentPagePolicy)
+          res.writeHead(200);res.end(documentPage);return
+        }
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
+        if(!authenticated)return fail(401,'AUTH_REQUIRED','Entre no FunixApp para baixar o arquivo.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem da solicitação não autorizada.')
+        if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))return fail(415,'JSON_REQUIRED','Envie JSON.')
+        const request=await readJson(req,512)
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a solicitação.')
+        return sendDocument(deliveries.redeem(request))
+      }
 
       if (url.pathname === '/api/session') {
         if (req.method === 'GET') return send(200, { authenticated, configured })

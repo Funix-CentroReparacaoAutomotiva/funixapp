@@ -84,11 +84,20 @@ if(op.startsWith('lote.')){
 }
 // Keep the result in memory for an authenticated consumer. Only the operational receipt is mapped to the table.
 if(op==='operacoes.listar'&&receipt.ok&&data?.documents?.path==='/api/integrations/ai-tools/v1/documentos')
- receipt.data.documents={path:data.documents.path,operations:['documentos.buscar','documentos.baixar','documentos.zip'].filter(op=>data.documents.operations?.includes(op))};
+ receipt.data.documents={path:data.documents.path,operations:['documentos.entrega'].filter(op=>data.documents.operations?.includes(op))};
 const details=receipt.data;
 if(JSON.stringify(details)?.length>45000)throw Error('Resultado grande. Consulte uma página menor.');
 const technical={...receipt};
 delete technical.data;
 if(op.startsWith('lote.'))technical.batch=details;
+if(op==='documentos.entrega'){
+ technical.ok=x.statusCode===200&&x.body?.ok===true&&uuid(x.body.requestId)&&
+  typeof data?.path==='string'&&/^\/api\/documentos\/entrega#[A-Za-z0-9_-]{43}$/.test(data.path)&&
+  Number.isSafeInteger(data.count)&&data.count>=1&&data.count<=20&&data.expiresInSeconds===900;
+ if(technical.ok){
+  delete technical.errorCode;
+  technical.delivery={url:FUNIX_OPERATOR_CONFIG.base.split('/api/')[0]+data.path,count:data.count,expiresInSeconds:data.expiresInSeconds};
+ }
+}
 return [{json:{execution_id:String($execution.id),environment:FUNIX_OPERATOR_CONFIG.environment,
  evidence:JSON.stringify(technical),result:details}}];

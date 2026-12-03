@@ -51,6 +51,16 @@ function checkValue(value,depth=0){
  throw Error('Valor inválido.');
 }
 const byteLength=s=>encodeURIComponent(s).replace(/%[0-9A-F]{2}/g,'_').length;
+if(op==='documentos.entrega'){
+ if(input.idempotency_key||input.authorization||typeof input.arguments_json!=='string'||input.arguments_json.length>1500)
+  throw Error('Entrega documental requer somente os filtros e o formato.');
+ let args;try{args=JSON.parse(input.arguments_json)}catch{throw Error('JSON inválido.');}
+ if(!exact(args,['format','filters'])||!['arquivo','zip'].includes(args.format)||
+    !exact(args.filters,['q','plate','atendimentoId','experienceId','kind','state','from','to'])||
+    !Object.keys(args.filters).length||Object.values(args.filters).some(v=>typeof v!=='string'||!v.trim()||v.length>100))
+  throw Error('Informe filtros documentais válidos.');
+ return [{json:{endpoint:base+'/documentos',payload:{operation:op,arguments:args}}}];
+}
 const allowed=['oficina.conciliar_patio','lote.preparar','lote.confirmar','lote.consultar'];
 if(!allowed.includes(op)){
  const [{json:payload}]=validateProd($input.all(),reads,writes,fields);

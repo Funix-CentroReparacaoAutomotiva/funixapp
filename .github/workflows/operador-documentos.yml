@@ -4,6 +4,7 @@ on:
     paths:
       - 'server/ai-documents.ts'
       - 'server/document-zip.ts'
+      - 'server/document-delivery-page.ts'
       - 'server/app.ts'
       - 'server/ai-tools.ts'
       - 'server/os-pdf-cache.ts'

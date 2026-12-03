@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto'
+import {createHash,randomBytes} from 'node:crypto'
 import type {DatabaseSync,SQLInputValue,SQLOutputValue} from 'node:sqlite'
 import type {Credential} from './ai-tools.ts'
 import {documentZip} from './document-zip.ts'
@@ -27,7 +27,7 @@ export function canReadAiDocuments(credential:Credential) {
 
 export const aiDocumentCatalog = {
   path:'/api/integrations/ai-tools/v1/documentos',
-  operations:['documentos.buscar','documentos.baixar','documentos.zip'],
+  operations:['documentos.buscar','documentos.baixar','documentos.zip','documentos.entrega'],
   maxFiles,maxBytes,
 }
 
@@ -146,9 +146,13 @@ export function executeAiDocuments(db:DatabaseSync,cache:WorkOrderPdfCache,crede
   if(!canReadAiDocuments(credential))throw new ServiceError(403,'AI_SCOPE_REQUIRED','Credencial sem escopo para documentos.')
   const {operation,arguments:args}=inputObject(raw,['operation','arguments'])
   if(operation==='documentos.buscar')return {data:search(db,args)}
+  return {archive:documentArchive(db,cache,operation,args)}
+}
+
+function documentArchive(db:DatabaseSync,cache:WorkOrderPdfCache,operation:unknown,args:unknown):DocumentFile {
   if(operation==='documentos.baixar'){
     const {ref}=inputObject(args,['ref'])
-    return {archive:file(db,cache,ref)}
+    return file(db,cache,ref)
   }
   if(operation!=='documentos.zip')return invalid('Operação documental desconhecida.')
   const {refs}=inputObject(args,['refs'])
@@ -163,6 +167,44 @@ export function executeAiDocuments(db:DatabaseSync,cache:WorkOrderPdfCache,crede
   })
   const manifest=files.map(f=>({ref:f.ref,filename:f.name,contentType:f.type,state:f.status,
     sha256:createHash('sha256').update(f.bytes).digest('hex')}))
-  return {archive:{bytes:documentZip([...files,{name:'manifesto.json',bytes:Buffer.from(JSON.stringify(manifest,null,2))}]),
-    name:'FUNIX-documentos.zip',type:'application/zip',status:'originals'}}
+  return {bytes:documentZip([...files,{name:'manifesto.json',bytes:Buffer.from(JSON.stringify(manifest,null,2))}]),
+    name:'FUNIX-documentos.zip',type:'application/zip',status:'originals'}
+}
+
+export const documentDeliveryPath='/api/documentos/entrega'
+const deliveryLifetime=15*60*1000
+const maxDeliveries=256
+
+export function documentDeliveries(db:DatabaseSync,cache:WorkOrderPdfCache,now:()=>number) {
+  const pending=new Map<string,{refs:unknown[],format:'arquivo'|'zip',expires:number}>()
+  return {
+    prepare(credential:Credential,raw:unknown){
+      if(!canReadAiDocuments(credential))throw new ServiceError(403,'AI_SCOPE_REQUIRED','Credencial sem escopo para documentos.')
+      const {format,filters}=inputObject(raw,['format','filters'])
+      if(format!=='arquivo'&&format!=='zip')return invalid('Use arquivo ou zip.')
+      const query=inputObject(filters,['q','plate','atendimentoId','experienceId','kind','state','from','to'])
+      const result=search(db,{...query,limit:maxFiles})
+      if(!result.items.length)return missing()
+      if(result.nextOffset!==null||format==='arquivo'&&result.items.length!==1)
+        throw new ServiceError(409,'AI_DOCUMENT_REFINE_SEARCH','Refine os filtros para um arquivo ou até 20 itens no ZIP.')
+      if(result.items.some(item=>!item.originalAvailable))return unavailable()
+      const clock=now()
+      for(const [key,value] of pending)if(value.expires<=clock)pending.delete(key)
+      if(pending.size>=maxDeliveries)throw new ServiceError(503,'AI_DOCUMENT_DELIVERY_LIMIT','Limite temporário de entregas. Tente novamente mais tarde.')
+      const ticket=randomBytes(32).toString('base64url'),expires=clock+deliveryLifetime
+      pending.set(ticket,{refs:result.items.map(item=>item.ref),format,expires})
+      return {path:documentDeliveryPath+'#'+ticket,count:result.items.length,expiresInSeconds:deliveryLifetime/1000}
+    },
+    redeem(raw:unknown){
+      const {ticket}=inputObject(raw,['ticket'])
+      if(typeof ticket!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(ticket))return invalid('Link de entrega inválido.')
+      const delivery=pending.get(ticket)
+      if(!delivery||delivery.expires<=now()){
+        pending.delete(ticket)
+        throw new ServiceError(404,'AI_DOCUMENT_DELIVERY_EXPIRED','Link expirado. Solicite outro no Operador IA.')
+      }
+      return delivery.format==='arquivo'?documentArchive(db,cache,'documentos.baixar',{ref:delivery.refs[0]}):
+        documentArchive(db,cache,'documentos.zip',{refs:delivery.refs})
+    }
+  }
 }

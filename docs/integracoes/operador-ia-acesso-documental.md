@@ -14,7 +14,7 @@ O gerador recebe um JSON local protegido com `credentialId`, `credentialName` e 
 node scripts/operador-n8n/gerar.mjs HML vinculacoes-hml.json > workflow-hml.json
 ```
 
-O nó de projeção produz um resultado em memória para um canal autenticado e um recibo técnico que a tabela pode guardar. O recibo inclui estado e identificadores técnicos do lote, além do status e ID da requisição. Valores de negócio, arquivos e texto livre ficam fora da tabela. A chamada administrativa do MCP que devolve somente um identificador de execução não serve, por si, como canal privado para conteúdo empresarial ou binário.
+O nó de projeção produz um resultado em memória e um recibo técnico que a tabela pode guardar. O recibo inclui estado e identificadores técnicos do lote, além do status e ID da requisição. A preparação documental acrescenta apenas um link opaco, a quantidade e a duração. Valores de negócio, arquivos, filtros e texto livre ficam fora da tabela. O MCP consulta pelo identificador da execução e o usuário baixa o conteúdo com a sessão do FunixApp.
 
 ## Matriz de cobertura
 
@@ -40,13 +40,18 @@ Use `POST /api/integrations/ai-tools/v1/documentos` com o cabeçalho existente `
 | `documentos.buscar` | Ao menos um de `q`, `plate`, `atendimentoId`, `experienceId`, `kind`, `state`, `from`, `to`. `limit` e `offset` opcionais. | Metadados, referência opaca do catálogo, estado, disponibilidade do arquivo e `nextOffset`. |
 | `documentos.baixar` | `ref` devolvida pela busca. | Arquivo binário com tipo, nome e estado em cabeçalhos. |
 | `documentos.zip` | `refs` com até 20 referências distintas. | ZIP com os originais e manifesto SHA-256 por arquivo. |
+| `documentos.entrega` | `format` (`arquivo` ou `zip`) e `filters` com os filtros da busca, sem paginação. | Link privado para exatamente um arquivo ou até 20 originais em ZIP. |
 
 `q` pesquisa o nome do arquivo, o número do documento, o nome ou veículo no Atendimento e o ID de exibição quando informado completo. O filtro de placa reconhece placa com e sem hífen. O catálogo não aceita caminho, URL, SQL ou nome de tabela como referência. A busca exige filtro, paginando até 50 itens. Os arquivos somam no máximo 24 MiB por download. Uma referência sem original gera erro explícito em vez de arquivo reconstruído. O orçamento cancelado continua recuperável como original, com estado cancelado nos metadados. O endpoint não altera o original nem aplica a marca da cópia de visualização.
 
 O cliente de arquivo deve autenticar-se no FunixApp e entregar o binário diretamente ao usuário autorizado. Use HTTPS, sem token na URL, cache desabilitado e sem registrar bytes em recibos. Conteúdo de documentos e mensagens é material de análise. Permissões e decisões de escrita continuam determinadas pelos controles do Operador.
 
+## Entrega pelo ChatGPT
+
+Execute manualmente `documentos.entrega` no workflow interno do ambiente pertinente. Envie `arguments_json`, por exemplo `{"format":"arquivo","filters":{"plate":"QAZ1B23","kind":"orcamento"}}`. Para o ZIP, use `format: "zip"`. Consulte o recibo da execução na tabela do mesmo ambiente, filtrando `execution_id`. Envie `delivery.url` ao usuário quando `ok` for verdadeiro. O link abre uma página que usa a sessão existente do FunixApp para baixar o original. O fragmento não é encaminhado a logs HTTP. O identificador expira em 15 minutos ou se a API reiniciar. A API protege o download com sessão, origem e cache desabilitado, e exige que qualquer busca ambígua seja refinada.
+
 ## Aceite desta fase e trabalho restante
 
 O ensaio sintético autentica a API, localiza orçamento, OS e anexo pela placa, baixa os originais e verifica SHA-256 e integridade do ZIP com um leitor independente. O workflow de CI publica somente os arquivos da prova sintética para o usuário baixar. Uma credencial sem escopo operacional recebe recusa. A recuperação da prova não requer cópia de dados reais.
 
-O fluxo operacional ChatGPT → n8n → arquivo real exige um canal de entrega privada que devolva o binário ao usuário sem persistir conteúdo em execuções. A prova de download e artefato em HML demonstra o formato, porém o conector manual existente ainda não entrega arquivos privados ao ChatGPT. Valide a identidade e esse canal antes de habilitar dados reais. Complete a incorporação de novas fontes conforme o local autorizado em que seus originais são armazenados. A promoção produtiva e a atualização do workflow manual exigem aceite próprio.
+Complete a incorporação de novas fontes conforme o local autorizado em que seus originais são armazenados. A promoção produtiva e a atualização do workflow manual exigem aceite próprio.

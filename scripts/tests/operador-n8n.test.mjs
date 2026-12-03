@@ -37,3 +37,22 @@ test('projeção operacional fica no resultado, enquanto recibo omite o conteúd
   assert.equal(JSON.parse(out.json.evidence).data,undefined)
   assert.equal(JSON.parse(out.json.evidence).httpStatus,200)
 })
+
+test('entrega documental inclui somente o link temporário no recibo, com host do ambiente',()=>{
+  for(const environment of ['HML','PROD']){
+    const flow=operatorWorkflow(environment,fixture)
+    const validate=new Function('$input','$execution',flow.nodes[1].parameters.jsCode)
+    const entry={formMode:'mcp',operation:'documentos.entrega',arguments_json:JSON.stringify({format:'arquivo',filters:{plate:'QAZ1B23',kind:'orcamento'}})}
+    const request=validate(item(entry),{mode:'manual'})[0].json
+    assert.match(request.endpoint,/\/documentos$/)
+    assert.throws(()=>validate(item({...entry,authorization:'user-confirmed'}),{mode:'manual'}))
+    const project=new Function('$input','$','$execution',flow.nodes[3].parameters.jsCode)
+    const data={path:'/api/documentos/entrega#'+'t'.repeat(43),expiresInSeconds:900,count:1,name:'fixture confidencial'}
+    const projection=body=>JSON.parse(project(item({statusCode:200,body}),()=>item(request),{id:'42'})[0].json.evidence)
+    const evidence=projection({ok:true,requestId:id,data})
+    assert.equal(evidence.ok,true)
+    assert.match(evidence.delivery.url,new RegExp('^https://'+(environment==='HML'?'hml':'app')+'\\.funix\\.com\\.br/api/documentos/entrega#'))
+    assert.doesNotMatch(JSON.stringify(evidence),/QAZ1B23|fixture confidencial/)
+    assert.equal(projection({ok:true,requestId:id,data:{...data,path:'https://example.invalid'}}).delivery,undefined)
+  }
+})

@@ -15,6 +15,9 @@
                 "option": "operacoes.listar"
               },
               {
+                "option": "documentos.entrega"
+              },
+              {
                 "option": "funil.listar"
               },
               {
