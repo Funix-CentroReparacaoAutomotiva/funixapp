@@ -3,7 +3,7 @@ import type {CiliaReviewPreview} from '../shared/cilia-comparison'
 import {ciliaHourlyLabels,groupCiliaHourly} from '../shared/cilia-hourly'
 import {money} from './money'
 const PAGE_SIZE=15
-export function CiliaHourlyPieceGrouping({preview,pieces,onPieceChange}:{preview:CiliaReviewPreview;pieces:Record<string,string>;onPieceChange:(rowId:string,pieceId:string)=>void}){
+export function CiliaHourlyPieceGrouping({preview,pieces,onPieceChange,prepareDisabled,onPrepare}:{preview:CiliaReviewPreview;pieces:Record<string,string>;prepareDisabled:boolean;onPrepare:()=>void;onPieceChange:(rowId:string,pieceId:string)=>void}){
  const [filter,setFilter]=useState<'pending'|'all'>('pending'),[page,setPage]=useState(0)
  const result=groupCiliaHourly(preview,pieces)
  const pendingRows=new Set(result.pending.map(p=>p.rowId))
@@ -23,7 +23,7 @@ export function CiliaHourlyPieceGrouping({preview,pieces,onPieceChange}:{preview
     const candidates=new Set(r.piece.candidates.map(c=>c.pieceId)),suggestions=preview.reviewCatalog.pieces.filter(v=>candidates.has(v.id)),others=preview.reviewCatalog.pieces.filter(v=>!candidates.has(v.id))
     return <article className="cilia-priced" key={r.id}>
      <strong>{r.name}</strong><small>{r.operations.length} operação(ões) · {r.scope??'Cobertura não informada'}{r.removalKind?' · Especialidade Cilia: '+r.removalKind:''}</small>
-     <label>Peça FUNIX — {r.name}<select value={pieces[r.id]??''} onChange={e=>onPieceChange(r.id,e.target.value)}><option value="">Sem vínculo — revisar</option>{suggestions.length>0&&<optgroup label="Sugestões">{suggestions.map(v=><option key={v.id} value={v.id}>{v.name} · {v.code}</option>)}</optgroup>}{others.length>0&&<optgroup label="Outras peças existentes">{others.map(v=><option key={v.id} value={v.id}>{v.name} · {v.code}</option>)}</optgroup>}</select></label>
+     <label>Peça FUNIX — {r.name}<select disabled={prepareDisabled} value={pieces[r.id]??''} onChange={e=>onPieceChange(r.id,e.target.value)}><option value="">Sem vínculo — revisar</option>{suggestions.length>0&&<optgroup label="Sugestões">{suggestions.map(v=><option key={v.id} value={v.id}>{v.name} · {v.code}</option>)}</optgroup>}{others.length>0&&<optgroup label="Outras peças existentes">{others.map(v=><option key={v.id} value={v.id}>{v.name} · {v.code}</option>)}</optgroup>}</select></label>
      {needsReview(r)&&<small className="cilia-warning">Vínculo a conferir; nenhuma peça nova é cadastrada.</small>}
     </article>
    })}
@@ -33,6 +33,8 @@ export function CiliaHourlyPieceGrouping({preview,pieces,onPieceChange}:{preview
    <summary>Ver composição por peça e serviço ({result.groups.length})</summary>
    {result.groups.map(g=><article key={g.pieceId+':'+g.serviceId} className="cilia-priced"><strong>{g.pieceName} · {ciliaHourlyLabels[g.category]}</strong><span>{g.hours===null?'Horas indisponíveis':g.hours.replace('.',',')+' h'} · {g.timeCount}/{g.operationIds.length} operações com tempo elegível</span><span>Referência Cilia: {g.sourceAmount===null?'Indisponível':money(g.sourceAmount)} ({g.sourceCount}/{g.operationIds.length} operações)</span>{g.reviewRows>0&&<small className="cilia-warning">{g.reviewRows} vínculos de peça a conferir</small>}<details><summary>Itens de origem</summary><ul>{g.rowIds.map(id=><li key={id}>{byRow.get(id)?.name}</li>)}</ul></details></article>)}
   </details>
-  <p className="cilia-notice">Agrupamento provisório de escopo. As escolhas desta prévia não são aplicadas ao editor técnico; ainda é necessário confirmar peças, serviços e dimensionamento na revisão FUNIX. Nenhuma composição é gravada.</p>
+  <button type="button" className="primary-btn" disabled={prepareDisabled||!result.groups.length} onClick={onPrepare}>Preparar {result.groups.length} grupos para revisão</button>
+  {prepareDisabled&&<p className="cilia-muted">Preparação indisponível enquanto a revisão estiver em andamento, bloqueada ou já editada. Ajuste os vínculos na revisão individual.</p>}
+  <p className="cilia-notice">Agrupamento provisório de escopo. Preparar a revisão transfere os vínculos e serviços para o rascunho técnico, sem aceitar dimensões, quantidades, preços ou reparos. Nenhuma composição é gravada.</p>
  </section>
 }

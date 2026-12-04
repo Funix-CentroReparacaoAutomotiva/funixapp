@@ -9,7 +9,7 @@ const sourceLabels={assembly:'Mão de obra',repair:'Reparação',paint:'Pintura'
 const pendingReasons:Record<NonNullable<CiliaHourlyLine['reason']>,string>={'outside-impact':'Fora do escopo de impacto','manual':'Serviço manual: revisar separadamente','unknown-time':'Tempo individual não informado','zero-time':'Tempo zero: conferir escopo','quantity-review':'Quantidade do item diferente de 1: conferir se as horas são unitárias ou totais'}
 const hours=(v:string|null)=>v===null?'Não informado':v.replace('.',',')+' h'
 const rate=(v:string|null)=>v===null?'Não informado ou variável':money(v)+'/h'
-export function CiliaHourlyCalculator({preview}:{preview:CiliaReviewPreview}){
+export function CiliaHourlyCalculator({preview,prepareDisabled,onPrepare}:{preview:CiliaReviewPreview;prepareDisabled:boolean;onPrepare:(pieces:Record<string,string>)=>void}){
  const [open,setOpen]=useState(false),[onlyPending,setOnlyPending]=useState(false),[pieces,setPieces]=useState(()=>initialCiliaHourlyPieces(preview))
  const reference=ciliaHourlyReferenceRates(preview),r=summarizeCiliaHourlyReference(preview)
  return <section className="cilia-hourly" aria-label="Referência comercial Cilia">
@@ -40,7 +40,7 @@ export function CiliaHourlyCalculator({preview}:{preview:CiliaReviewPreview}){
      {!l.eligible&&<small className="cilia-warning">{pendingReasons[l.reason!]}</small>}
     </article>)}
    </details>
-   <CiliaHourlyPieceGrouping preview={preview} pieces={pieces} onPieceChange={(rowId,pieceId)=>setPieces(v=>({...v,[rowId]:pieceId}))}/>
+   <CiliaHourlyPieceGrouping preview={preview} pieces={pieces} prepareDisabled={prepareDisabled} onPrepare={()=>onPrepare(pieces)} onPieceChange={(rowId,pieceId)=>setPieces(v=>({...v,[rowId]:pieceId}))}/>
   </>}
  </section>
 }

@@ -8,6 +8,10 @@ import type {CiliaComparison,CiliaReviewPreview,CiliaScopeReview} from '../share
 import type {CiliaSteering} from '../shared/cilia-preview'
 import {CILIA_SPECIALTY_TITLE_REVIEW} from '../shared/cilia-preview'
 import {CiliaBatchReview} from './CiliaBatchReview'
+import {CiliaHourlyCalculator} from './CiliaHourlyCalculator'
+import {CiliaGroupedReview} from './CiliaGroupedReview'
+import {prepareCiliaGroupedReview,ciliaPreparedGroupReady} from '../shared/cilia-grouped-review'
+import type {CiliaPreparedGroup} from '../shared/cilia-grouped-review'
 import {applyCiliaReviewBatch,ciliaInitialPieces,ciliaInitialOperations,ciliaOperationLabels as labels,ciliaOperationClass as kindClass,ciliaRemembered as remembered} from '../shared/cilia-review-batch'
 import type {CiliaPieceDraft as PieceDraft,CiliaOpDraft as OpDraft,CiliaBatchSelection} from '../shared/cilia-review-batch'
 
@@ -46,6 +50,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
  const [operations,setOperations]=useState<Record<string,OpDraft>>(()=>ciliaInitialOperations(preview))
  const [parts,setParts]=useState<Record<string,ComponentDraft>>(()=>Object.fromEntries(preview.rows.filter(r=>r.replacement&&r.supplyKind==='workshop').map(r=>[r.id,{enabled:false,quantity:'',manualCost:'',reason:''}])))
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<CiliaComparison|null>(null)
+ const [draftEdited,setDraftEdited]=useState(false),[preparedGroups,setPreparedGroups]=useState<CiliaPreparedGroup[]|null>(null),[prepareError,setPrepareError]=useState('')
  const [lastReview,setLastReview]=useState<CiliaScopeReview|null>(null)
  const pending=useRef<AbortController|null>(null)
  useEffect(()=>()=>pending.current?.abort(),[])
@@ -69,18 +74,36 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
  const rowSelected=(r:typeof preview.rows[number])=>r.operations.some(o=>operations[o.sourceId]?.enabled)||!!parts[r.id]?.enabled
  const visibleRows=preview.rows.filter(r=>rowFilter==='all'||(rowFilter==='pending'?rowPending(r):rowSelected(r)))
  const clear=()=>{setResult(null);setLastReview(null);setError('')}
- function editPiece(id:string,patch:Partial<PieceDraft>){clear();setPieces(prev=>({...prev,[id]:{...prev[id]!,...patch}}))}
- function editOp(id:string,patch:Partial<OpDraft>){clear();setOperations(prev=>({...prev,[id]:{...prev[id]!,...patch}}))}
- function editPart(id:string,patch:Partial<ComponentDraft>){clear();setParts(prev=>({...prev,[id]:{...prev[id]!,...patch}}))}
+ function editPiece(id:string,patch:Partial<PieceDraft>){setDraftEdited(true);clear();setPieces(prev=>({...prev,[id]:{...prev[id]!,...patch}}))}
+ function editOp(id:string,patch:Partial<OpDraft>){setDraftEdited(true);clear();setOperations(prev=>({...prev,[id]:{...prev[id]!,...patch}}))}
+ function editPart(id:string,patch:Partial<ComponentDraft>){setDraftEdited(true);clear();setParts(prev=>({...prev,[id]:{...prev[id]!,...patch}}))}
  function applyBatch(selection:CiliaBatchSelection){
   if(disabled||busy||!vehicleReviewed)return 0
   const next=applyCiliaReviewBatch(preview,pieces,operations,selection)
   if(!next)return 0
-  clear();setPieces(next.pieces);setOperations(next.operations)
+  setDraftEdited(true);clear();setPieces(next.pieces);setOperations(next.operations)
   return next.count
  }
+ const preparedIncomplete=preparedGroups?.some(g=>operations[g.anchorId]?.enabled&&!ciliaPreparedGroupReady(preview,g,pieces,operations))??false
+ const prepareDisabled=disabled||busy||draftEdited||preview.plateComparison==='mismatch'
+ function prepare(assignments:Record<string,string>){
+  if(prepareDisabled)return
+  const next=prepareCiliaGroupedReview(preview,assignments)
+  if(next.state==='blocked'){setPrepareError(next.reason);return}
+  setPrepareError('');clear();setDraftEdited(true);setPreparedGroups(next.draft.groups);setPieces(next.draft.pieces);setOperations(next.draft.operations)
+  setRowFilter('all');setOpen(true)
+ }
+ function editPreparedGroup(g:CiliaPreparedGroup,patch:Partial<Pick<OpDraft,'enabled'|'dimensionId'|'quantity'|'reason'>>){
+  clear()
+  setOperations(prev=>{
+   const next={...prev}
+   if(patch.enabled!==undefined)for(const id of g.operationIds)next[id]={...prev[id]!,enabled:patch.enabled}
+   next[g.anchorId]={...next[g.anchorId]!,...patch}
+   return next
+  })
+ }
  async function simulate(){
-  if(disabled||busy||!vehicleReviewed||(!selected.length&&!partCount))return
+  if(disabled||busy||!vehicleReviewed||preparedIncomplete||(!selected.length&&!partCount))return
   clear()
   const anchors=selected.filter(op=>!operations[op.sourceId]!.joinTo)
   const groupIds=new Map(anchors.map(op=>[op.sourceId,[op.sourceId]]))
@@ -108,12 +131,15 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
   }catch(e){if(!ctrl.signal.aborted){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}}
   finally{if(!ctrl.signal.aborted)setBusy(false)}
  }
- if(preview.plateComparison==='mismatch')return <p className="cilia-warning">Simulação bloqueada: a placa do arquivo diverge do Atendimento.</p>
- return <section className="cilia-scope" aria-label="Revisão técnica Cilia">
+ return <>
+  <CiliaHourlyCalculator preview={preview} prepareDisabled={prepareDisabled} onPrepare={prepare}/>
+  {prepareError&&<p role="alert" className="cilia-warning">{prepareError}</p>}
+  {preview.plateComparison==='mismatch'?<p className="cilia-warning">Simulação bloqueada: a placa do arquivo diverge do Atendimento.</p>:<section className="cilia-scope" aria-label="Revisão técnica Cilia">
   <button type="button" className="primary-btn" disabled={disabled||busy} aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?'Ocultar revisão técnica':'Revisar composição FUNIX'}</button>
   {open&&<>
    <p>Escolha serviços e dimensões que descrevam o reparo, independentemente do valor Cilia. O tempo da fonte é referência, não quantidade nativa. Operações não selecionadas permanecem pendentes; não serão consideradas zero no Cilia.</p>
    <label className="cilia-filter"><input type="checkbox" checked={vehicleReviewed} disabled={busy||disabled} onChange={e=>{clear();setVehicleReviewed(e.target.checked);setVehicleReviewRevision(v=>v+1)}}/> Conferi o veículo e o arquivo para esta simulação</label>
+   {preparedGroups?<CiliaGroupedReview preview={preview} groups={preparedGroups} pieces={pieces} operations={operations} disabled={disabled||busy} onGroupChange={editPreparedGroup} onPieceReason={(id,reason)=>editPiece(id,{reason})} onIndividual={()=>{clear();setPreparedGroups(null);setExpanded(Object.fromEntries(preview.rows.filter(rowSelected).map(r=>[r.id,true])));setRowFilter('all')}}/>:<>
    <CiliaBatchReview preview={preview} pieces={pieces} operations={operations} disabled={disabled||busy} vehicleReviewed={vehicleReviewed} vehicleReviewRevision={vehicleReviewRevision} onApply={applyBatch}/>
    <label className="cilia-row-filter">Exibir itens da revisão<select value={rowFilter} onChange={e=>setRowFilter(e.target.value as typeof rowFilter)}><option value="all">Todos ({preview.rows.length})</option><option value="pending">Com pendências de preenchimento ({preview.rows.filter(rowPending).length})</option><option value="selected">Com seleção ({preview.rows.filter(rowSelected).length})</option></select></label>
    {!visibleRows.length&&<p>Nenhum item neste filtro. Blocos não interpretados continuam pendentes na prévia.</p>}
@@ -154,14 +180,16 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
      </div>}
     </details>
    })}
+   </>}
    <p>{selected.length} operações e {partCount} componentes selecionados para simulação.</p>
-   <button type="button" className="primary-btn" disabled={disabled||busy||!vehicleReviewed||(!selected.length&&!partCount)} onClick={()=>void simulate()}>{busy?'Calculando…':'Simular composição FUNIX'}</button>
+   <button type="button" className="primary-btn" disabled={disabled||busy||!vehicleReviewed||preparedIncomplete||(!selected.length&&!partCount)} onClick={()=>void simulate()}>{busy?'Calculando…':'Simular composição FUNIX'}</button>
    {error&&<p role="alert" className="form-error">{error}</p>}
    {result&&<ComparisonResult value={result} preview={preview}/>}
    {canApply&&result&&lastReview&&<CiliaApplyPanel comparison={result} review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired} onBusy={onBusy} onOpenScenario={onOpenScenario}/>}
    {result&&lastReview&&!result.calculation.errors.length&&<CiliaRemember review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/>}
   </>}
- </section>
+ </section>}
+ </>
 }
 
 function CiliaRemember({review,preview,file,steering,url,disabled,onAuthRequired}:{review:CiliaScopeReview;preview:CiliaReviewPreview;file:File;steering:CiliaSteering;url:string;disabled:boolean;onAuthRequired:()=>void}){

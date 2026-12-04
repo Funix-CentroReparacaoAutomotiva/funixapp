@@ -61,3 +61,9 @@
 .cilia-hourly-grouping{margin-top:14px;padding-top:10px;border-top:1px solid #dbe4ef}
 .cilia-hourly-grouping label{display:flex;flex-direction:column;gap:4px;font-size:12px;min-width:0}
 .cilia-hourly-grouping select{font:inherit;width:100%;max-width:100%;min-width:0;padding:7px;border:1px solid #cbd8e8;border-radius:6px}
+
+.cilia-grouped-review{margin:12px 0;min-width:0;overflow-wrap:anywhere}
+.cilia-grouped-review h3{font-size:15px;margin:6px 0}
+.cilia-grouped-card{margin:9px 0}
+.cilia-grouped-card .cilia-review-body{padding-top:0}
+.cilia-grouped-card ul{padding-left:20px;font-size:12px}

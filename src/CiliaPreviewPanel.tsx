@@ -1,10 +1,10 @@
 import {useEffect,useEffectEvent,useRef,useState} from 'react'
+import type {ReactNode} from 'react'
 import {api} from './api'
 import type {RequestFailure} from './api'
 import {money} from './money'
 import type {CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering,CiliaPdfFinancial} from '../shared/cilia-preview'
 import './cilia-preview.css'
-import {CiliaHourlyCalculator} from './CiliaHourlyCalculator'
 import {CiliaScopeEditor} from './CiliaScopeEditor'
 import {CiliaImportHistory} from './CiliaApplyPanel'
 import type {CiliaDictionary} from '../shared/cilia-dictionary'
@@ -82,7 +82,7 @@ function PdfFinancialSummary({summary}:{summary:CiliaPdfFinancial}){
   <Issues issues={summary.issues}/>
  </section>
 }
-function Results({r}:{r:CiliaReviewPreview}){
+function Results({r,children}:{r:CiliaReviewPreview;children:ReactNode}){
  const [onlyPending,setOnlyPending]=useState(false)
  const pending=(row:CiliaPreviewRow)=>row.issues.length>0||row.piece.state!=='candidate'||row.operations.some(op=>op.issues.length>0||!op.candidates.length||op.candidates.every(c=>!c.dimensions.length))
  const rows=onlyPending?r.rows.filter(pending):r.rows
@@ -96,7 +96,7 @@ function Results({r}:{r:CiliaReviewPreview}){
   ].map(([label,amount])=><div key={label}><dt>{label}</dt><dd>{money(amount)}</dd></div>)}</dl></div>}
   {r.pdfFinancial&&<PdfFinancialSummary summary={r.pdfFinancial}/>}
   <p className="cilia-notice">{r.financialIntegrity==='verified'?'A origem XML conciliou no perfil suportado. Isso não valida o orçamento FUNIX.':r.format==='pdf'?'O resumo do PDF não comprova valores líquidos individuais nem a identidade do veículo. A comparação integral e o desconto automático permanecem indisponíveis.':'A conciliação da origem XML requer revisão.'} A prévia não altera o Atendimento, não cria cenário ou orçamento e não aprova nenhuma composição.</p>
-  <CiliaHourlyCalculator preview={r}/>
+  {children}
   <Issues issues={r.issues}/>
   {r.unresolved.length>0&&<details className="cilia-unresolved"><summary>Linhas não interpretadas ({r.unresolved.length})</summary>{r.unresolved.map(b=><div key={b.page+':'+b.line}><strong>Página {b.page} · linha {b.line}</strong><Issues issues={b.issues}/><pre>{b.rawLines.join('\n')}</pre></div>)}</details>}
   <label className="cilia-filter"><input type="checkbox" checked={onlyPending} onChange={e=>setOnlyPending(e.target.checked)}/> Só itens com pendências</label>
@@ -141,7 +141,7 @@ export function CiliaPreviewPanel({at,disabled,onAuthRequired,onBusy,onOpenScena
     <label>Posição do volante<select value={steering} disabled={busy||disabled} onChange={e=>{setSteering(e.target.value as CiliaSteering);setResult(null)}}><option value="unknown">Não confirmado</option><option value="left">Esquerdo</option><option value="right">Direito</option></select></label></div>
    <button type="button" className="primary-btn" disabled={!file||busy||disabled} onClick={()=>void consult()}>{busy?'Analisando arquivo…':'Conferir prévia'}</button>
    {error&&<p className="form-error" role="alert">{error}</p>}
-   {result&&file&&<><Results key={result.evidenceSha256} r={result}/><CiliaScopeEditor key={result.evidenceSha256} preview={result} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired} canApply={capability.canApply===true} onBusy={onBusy} onOpenScenario={onOpenScenario}/></>}
+   {result&&file&&<Results key={result.evidenceSha256} r={result}><CiliaScopeEditor preview={result} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired} canApply={capability.canApply===true} onBusy={onBusy} onOpenScenario={onOpenScenario}/></Results>}
   </>}
  </section>
 }
