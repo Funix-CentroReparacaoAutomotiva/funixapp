@@ -152,3 +152,27 @@ jobs:
           Get-Content -Raw -Encoding UTF8 (Join-Path $env:RUNNER_TEMP 'funix-signed-fixture.json') | & $python scripts/fiscal/nfse-verify-reserved-fixture.py (Join-Path $xsd 'DPS_v1.01.xsd')
           if ($LASTEXITCODE -ne 0) { throw 'Independent Windows signature verification failed' }
           Write-Host 'Windows signed DPS: independent XSD and XMLDSig verification passed.'
+
+      - name: Validate Windows dispatch preconditions offline
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . scripts/fiscal/nfse-windows-submit.ps1
+          $fixture = Get-Content -Raw -Encoding UTF8 (Join-Path $env:RUNNER_TEMP 'funix-signed-fixture.json') | ConvertFrom-Json
+          $xsd = Join-Path $env:RUNNER_TEMP 'funix-xsd'
+          Assert-FunixTrialXsd $fixture.draft $xsd
+          Assert-FunixTrialXsd $fixture.signed $xsd
+          $rejected=$false
+          try { Assert-FunixTrialXsd ($fixture.draft.Replace('<finNFSe>0</finNFSe>','')) $xsd } catch { $rejected=$true }
+          if (-not $rejected) { throw 'Invalid XSD accepted' }
+          foreach ($amb in @(0,2)) {
+            $response=@{status=404;body=(@{tipoAmbiente=$amb;erro=@{codigo='E2404'}} | ConvertTo-Json -Compress)}
+            if (-not (Test-FunixTrialUnused $response)) { throw 'Expected not-found response rejected' }
+          }
+          foreach ($status in @(200,400,403,500)) {
+            if (Test-FunixTrialUnused @{status=$status;body='{"tipoAmbiente":2,"erro":{"codigo":"E2404"}}'}) { throw 'Unexpected status accepted' }
+          }
+          if (Test-FunixTrialUnused @{status=404;body='{"tipoAmbiente":1,"erro":{"codigo":"E2404"}}'}) { throw 'Production response accepted' }
+          if (Test-FunixTrialUnused @{status=404;body='{"tipoAmbiente":2,"erro":{"codigo":"E2400"}}'}) { throw 'Malformed identifier accepted' }
+          if (Test-FunixTrialUnused @{status=404;body='not json'}) { throw 'Invalid JSON accepted' }
+          Write-Host 'Windows XSD and dispatch preconditions passed; no network submission executed.'
