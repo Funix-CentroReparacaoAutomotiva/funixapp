@@ -21,6 +21,7 @@ type Execute = (credential: Credential, body: unknown, requestId: string) => Rec
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const label = /^[a-zA-Z0-9_-]{1,80}$/
 const references = new Set(['id', 'atendimentoId', 'experienceId', 'budgetVersionId', 'budgetIds'])
+export const batchApprovalPath='/api/ia/lotes/aprovacao'
 const invalid = (message: string): never => {throw new ServiceError(400, 'AI_BATCH_INVALID', message)}
 const forbidden = (): never => {throw new ServiceError(403, 'AI_SCOPE_REQUIRED', 'Credencial sem escopo para esta operação.')}
 const notFound = (): never => {throw new ServiceError(404, 'AI_BATCH_NOT_FOUND', 'Lote não encontrado.')}
@@ -57,11 +58,15 @@ export class AiBatches {
         PRIMARY KEY(batch_id,position), UNIQUE(batch_id,action_id)
       ) STRICT;
       CREATE INDEX IF NOT EXISTS ai_batch_actions_state ON ai_batch_actions(batch_id,state,position);
+      CREATE TABLE IF NOT EXISTS ai_batch_human_approvals (
+        batch_id TEXT PRIMARY KEY REFERENCES ai_batches(id), plan_digest TEXT NOT NULL,
+        session_digest TEXT, approved_at INTEGER, request_id TEXT
+      ) STRICT;
     `)
   }
 
   request(credential: Credential, raw: unknown) {
-    if (!credential.scopes.includes('operate-write') && !(credential.environment === 'hml' && credential.scopes.includes('operate'))) forbidden()
+    if (credential.delegation!==undefined || credential.scopes.includes('delegate') || (!credential.scopes.includes('operate-write') && !(credential.environment === 'hml' && credential.scopes.includes('operate')))) forbidden()
     const body = inputObject(raw, ['operation','arguments','confirmation'])
     if (body.operation !== 'lote.confirmar' && body.confirmation !== undefined) invalid('Confirmação exclusiva do lote.')
     if (body.operation === 'lote.preparar') {
@@ -72,6 +77,7 @@ export class AiBatches {
     }
     if (body.operation === 'lote.confirmar') {
       const args = inputObject(body.arguments,['id','digest'])
+      if (credential.scopes.includes('supervise')) throw new ServiceError(403,'AI_HUMAN_APPROVAL_REQUIRED','Aprove o plano na sessão autenticada do ERP.')
       if (body.confirmation !== 'user-confirmed') throw new ServiceError(403,'AI_CONFIRMATION_REQUIRED','Confirme explicitamente o plano exibido.')
       const id = string(args.id,uuid,'Informe o UUID do lote.')
       return this.approve(credential,id,args.digest)
@@ -108,10 +114,12 @@ export class AiBatches {
       const old = this.db.prepare('SELECT * FROM ai_batches WHERE id=?').get(id)
       if (old) {
         this.owner(credential,id)
+        if(Boolean(this.humanRecord(id))!==credential.scopes.includes('supervise')) forbidden()
         if (old.plan_digest !== digest) throw new ServiceError(409,'AI_BATCH_CONFLICT','O identificador já pertence a outro plano.')
       } else {
         this.db.prepare("INSERT INTO ai_batches(id,actor,credential_sha,plan_digest,state,created_at) VALUES(?,?,?,?,'draft',?)")
           .run(id,credential.actor,credential.sha256,digest,this.now())
+        if(credential.scopes.includes('supervise'))this.db.prepare('INSERT INTO ai_batch_human_approvals(batch_id,plan_digest) VALUES(?,?)').run(id,digest)
         const insert = this.db.prepare('INSERT INTO ai_batch_actions(batch_id,position,action_json,action_id,group_id,operation,mutation_key) VALUES(?,?,?,?,?,?,?)')
         actions.forEach((action,position)=>insert.run(id,position,JSON.stringify(action),action.id,action.group,action.operation,randomUUID()))
       }
@@ -119,14 +127,39 @@ export class AiBatches {
     })
   }
 
-  private approve(credential: Credential,id:string,digest: unknown) {
+  private humanRecord(id:string){return this.db.prepare('SELECT * FROM ai_batch_human_approvals WHERE batch_id=?').get(id)}
+
+  // Called only by the same-origin ERP session route, never by an integration credential.
+  humanRequest(raw:unknown,sessionDigest:string,requestId:string){
+    const args=inputObject(raw,['action','id','offset','digest'])
+    const id=string(args.id,uuid,'Informe o UUID do lote.')
+    const batch=this.db.prepare('SELECT * FROM ai_batches WHERE id=?').get(id)??notFound()
+    const marker=this.humanRecord(id)
+    if(!marker||marker.plan_digest!==batch.plan_digest) return notFound()
+    const credential=resolveAiCredential(String(batch.credential_sha),this.credentials)
+    if(credential.actor!==batch.actor||!credential.scopes.includes('supervise'))return forbidden()
+    if(args.action==='consultar'){
+      const offset=args.offset??0
+      if(args.digest!==undefined||!Number.isSafeInteger(offset)||Number(offset)<0||Number(offset)>1000)return invalid('Página inválida.')
+      return {...this.view(credential,id,Number(offset)),actor:credential.actor}
+    }
+    if(args.action!=='aprovar'||args.offset!==undefined||! /^[a-f0-9]{64}$/.test(sessionDigest))return invalid('Ação de aprovação inválida.')
+    return this.approve(credential,id,args.digest,{sessionDigest,requestId})
+  }
+
+  private approve(credential: Credential,id:string,digest: unknown,human?:{sessionDigest:string,requestId:string}) {
     return transaction(this.db,() => {
       const batch = this.owner(credential,id)
+      const marker=this.humanRecord(id)
+      if(Boolean(marker)!==credential.scopes.includes('supervise')||Boolean(marker)!==Boolean(human)||
+         marker&&marker.plan_digest!==batch.plan_digest) return forbidden()
       if (digest !== batch.plan_digest) throw new ServiceError(409,'AI_BATCH_CONFLICT','A confirmação deve usar o digest do plano exibido.')
       if (batch.state==='draft') {
         const operations = this.db.prepare('SELECT DISTINCT operation FROM ai_batch_actions WHERE batch_id=?').all(id)
         if (operations.some(row=>!canBatchWrite(credential,String(row.operation)))) forbidden()
-        this.db.prepare("UPDATE ai_batches SET state='queued',approved_at=? WHERE id=?").run(this.now(),id)
+        const approvedAt=this.now()
+        if(human)this.db.prepare('UPDATE ai_batch_human_approvals SET session_digest=?,approved_at=?,request_id=? WHERE batch_id=?').run(human.sessionDigest,approvedAt,human.requestId,id)
+        this.db.prepare("UPDATE ai_batches SET state='queued',approved_at=? WHERE id=?").run(approvedAt,id)
       }
       return this.view(credential,id,0)
     })
@@ -144,7 +177,10 @@ export class AiBatches {
     }
     const total=Object.values(counts).reduce((sum,n)=>sum+n,0)
     const rows=this.db.prepare('SELECT * FROM ai_batch_actions WHERE batch_id=? ORDER BY position LIMIT 25 OFFSET ?').all(id,offset)
+    const marker=this.humanRecord(id)
+    if(Boolean(marker)!==credential.scopes.includes('supervise'))return forbidden()
     return {id,digest:batch.plan_digest,state:batch.state,approvedAt:batch.approved_at,counts,total,
+      ...(marker?{approvalRequired:true,approvalPath:batchApprovalPath+'#'+id}:{}),
       nextOffset:offset+rows.length<total?offset+rows.length:null,
       actions:rows.map(row=>{
         const plan=batch.state==='draft' ? JSON.parse(String(row.action_json)) as Action : undefined
@@ -168,7 +204,9 @@ export class AiBatches {
         this.db.prepare("UPDATE ai_batches SET state='blocked' WHERE id=?").run(batchId)
         return true
       }
-      if (credential.actor!==job.actor) {
+      const marker=this.humanRecord(batchId)
+      if (credential.actor!==job.actor || Boolean(marker)!==credential.scopes.includes('supervise') ||
+          marker&&(marker.plan_digest!==job.plan_digest||marker.approved_at===null||marker.approved_at!==job.approved_at||!marker.session_digest||!marker.request_id)) {
         this.db.prepare("UPDATE ai_batches SET state='blocked' WHERE id=?").run(batchId)
         return true
       }
@@ -197,7 +235,7 @@ export class AiBatches {
           return {batchId,row,actor:credential.actor,token,args}
         }
         receipt=this.execute(credential,{operation:action.operation,arguments:args,idempotencyKey:row.mutation_key,
-          ...(credential.environment==='production'?{confirmation:'user-confirmed'}:{})},randomUUID())
+          ...(credential.environment==='production'&&!credential.scopes.includes('supervise')?{confirmation:'user-confirmed'}:{})},randomUUID())
       } catch (error) {
         this.db.exec('ROLLBACK TO ai_batch_action; RELEASE ai_batch_action')
         if (!(error instanceof ServiceError)) throw error

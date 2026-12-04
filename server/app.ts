@@ -1,7 +1,8 @@
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
 import {documentPage,documentPagePolicy} from './document-delivery-page.ts'
 import {prepareAiBudgetEmission} from './ai-yard.ts'
-import {AiBatches} from './ai-batches.ts'
+import {AiBatches,batchApprovalPath} from './ai-batches.ts'
+import {batchApprovalPage,batchApprovalPolicy} from './ai-batch-approval-page.ts'
 import {TvAccess,tvSessionSeconds} from './tv-access.ts'
 import {readTv01} from './erp/tv01.ts'
 import { erpHandlers } from './erp/index.ts'
@@ -24,7 +25,7 @@ import type{VoiceProvider}from'./voice-provider.ts'
 import{applySuggestedServices}from'./apply-recommendations.ts'
 import{recommendations}from'./diagnosis-recommendations.ts'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { loginRateLimitIdentity, parseTrustedLoginProxies } from './login-rate-limit.ts'
 import type { AtendimentoRepository } from './atendimentos.ts'
 import {PossibleDuplicateAtendimentoError} from './atendimentos.ts'
@@ -142,7 +143,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const voice=createVoiceEndpoint(options.atendimentos.db,options.voiceProvider===undefined?openAIVoiceProvider():options.voiceProvider??undefined,options.voiceProcessingMs,voiceContextMode)
   const now = options.now ?? Date.now
   const tvAccess = new TvAccess(options.atendimentos.db,now)
-  const deliveries = documentDeliveries(options.atendimentos.db,osCache,now)
+  const deliveries = documentDeliveries(options.atendimentos.db,osCache,now,options.aiToolCredentials)
   const aiServices = {atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}
   const batches = options.aiToolCredentials && new AiBatches(options.atendimentos.db, options.aiToolCredentials,
     (credential, body, requestId) => executeAiTool(aiServices, credential, body, requestId, now, true), now,
@@ -322,6 +323,22 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           if(body.action==='revoke'&&'id' in body)return send(200,tvAccess.revoke(body.id))
         }
         return fail(400,'TV_ACTION','Ação inválida.')
+      }
+
+      if(url.pathname===batchApprovalPath){
+        if(!batches)return fail(404,'NOT_FOUND','Rota não encontrada.')
+        if(req.method==='GET'){
+          res.setHeader('Content-Type','text/html; charset=utf-8')
+          res.setHeader('Content-Security-Policy',batchApprovalPolicy)
+          res.writeHead(200);res.end(batchApprovalPage);return
+        }
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST.')
+        if(!authenticated)return fail(401,'AUTH_REQUIRED','Entre no FunixERP para revisar o lote.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))return fail(415,'JSON_REQUIRED','Envie JSON.')
+        const body=await readJson(req,1024)
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+        return send(200,{ok:true,requestId,data:batches.humanRequest(body,createHash('sha256').update(cookie).digest('hex'),requestId)})
       }
 
       if(url.pathname===documentDeliveryPath){
