@@ -30,8 +30,8 @@
             return
         }
         # Identificador deliberadamente ficticio. Nenhum documento de cliente.
-        $id = 'DPS' + '3118601' + '2' + ('0' * 14) + '00123' + '000000000000001'
-        $url = 'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/dps/' + $id
+        $id = '3118601' + '2' + ('0' * 14) + '00123' + '000000000000001'
+        $url = 'https://sefin.producaorestrita.nfse.gov.br/SefinNacional/dps/' + $id
         $req = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($url)
         $req.Method = 'HEAD'
         $req.AllowAutoRedirect = $false
