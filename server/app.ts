@@ -6,6 +6,7 @@ import { erpHandlers } from './erp/index.ts'
 import {createExperienceCopilot,openAIExperienceAdvisor,type ExperienceAdvisor} from './experience-copilot.ts'
 import {conversationReadOps} from './ai-conversations.ts'
 import {aiHttpResponse} from './ai-response-encryption.ts'
+import {commercialReads} from './ai-commercial.ts'
 import {aiBatchPath, aiToolsPath, aiToolsTokenHeader, authenticateAiTool, executeAiTool} from './ai-tools.ts'
 import {SharedConversationIdentity} from './chat/shared-identity.ts'
 import {ShortNumberReview,reviewedNumber} from './chat/short-number-review.ts'
@@ -145,6 +146,11 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
     (raw, key) => {
       const exists = Boolean(options.atendimentos.db.prepare('SELECT 1 FROM budget_versions WHERE idempotency_key=? LIMIT 1').get(key))
       const emission = prepareAiBudgetEmission(production,raw,exists)
+      if(!exists&&emission.input.negotiation&&typeof emission.input.negotiation==='object'&&'valueIncludesComponents' in emission.input.negotiation){
+        const {snapshot}=budgets.preview(emission.at,{scenarioId:emission.input.scenarioId,negotiation:emission.input.negotiation})
+        if(snapshot.requestedTotal!==snapshot.calculation.total)
+          throw new ServiceError(409,'AI_BUDGET_TARGET_UNREACHED','O motor não atingiu exatamente o total solicitado. Confira o valor e o resíduo na prévia oficial.')
+      }
       return budgets.emit(emission.at,{...emission.input,idempotencyKey:key})
     })
   if (batches) startBatchWorker?.(() => batches.tick())
@@ -219,7 +225,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return sendDocument(result.archive)
         }
         const operation = body && typeof body === 'object' && 'operation' in body ? body.operation : undefined
-        const requiresEncryptedReply = credential.environment === 'production' && credential.productionWriteEnabled === true &&
+        const requiresEncryptedReply = commercialReads.some(name=>name===operation) || credential.environment === 'production' && credential.productionWriteEnabled === true &&
           conversationReadOps.some(name => name === operation)
         const result = aiHttpResponse(body, requestId, requiresEncryptedReply,
           domainBody => executeAiTool(aiServices, credential, domainBody, requestId, now))

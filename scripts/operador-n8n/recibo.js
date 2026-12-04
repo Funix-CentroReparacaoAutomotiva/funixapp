@@ -61,9 +61,31 @@ const projectProd=function projectProd(x,req,executionId,reads,writes){
  return [{json:{execution_id:String(executionId),environment:FUNIX_OPERATOR_CONFIG.environment,evidence:packed}}];
 };
 const x=$input.first().json,req=$('Validar chamada interna').first().json.payload, op=req.operation;
+if(req.responseEncryption){
+ const b=x.body,e=b?.encrypted,status=x.statusCode;
+ const shape=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+ const match=(v,re)=>typeof v==='string'&&re.test(v);
+ const id=match(b?.requestId,/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)?b.requestId:null;
+ const valid=Number.isInteger(status)&&status>=200&&status<=599&&shape(b,['ok','requestId','operation','encrypted'])&&
+   b.ok===(status===200)&&b.operation===op&&id!==null&&shape(e,['version','algorithm','nonce','keyId','wrappedKey','iv','tag','ciphertext'])&&
+   e.version==='funix-ai-response-v1'&&e.algorithm==='RSA-OAEP-256+A256GCM'&&e.nonce===req.responseEncryption.nonce&&
+   match(e.keyId,/^[A-Za-z0-9_-]{43}$/)&&match(e.wrappedKey,/^[A-Za-z0-9_-]{342}$/)&&match(e.iv,/^[A-Za-z0-9_-]{16}$/)&&
+   match(e.tag,/^[A-Za-z0-9_-]{22}$/)&&typeof e.ciphertext==='string'&&e.ciphertext.length<=158000&&match(e.ciphertext,/^[A-Za-z0-9_-]+$/);
+ const technical={operation:op,httpStatus:status,requestId:id,ok:valid&&b.ok,encrypted:Boolean(valid)};
+ if(!valid)technical.errorCode='ENCRYPTED_RESULT_UNAVAILABLE';
+ return [{json:{execution_id:String($execution.id),environment:FUNIX_OPERATOR_CONFIG.environment,evidence:JSON.stringify(technical),
+   ...(valid?{expiresAt:new Date(Date.now()+5*60*1000).toISOString(),payload:JSON.stringify({httpStatus:status,...b})}:{})}}];
+}
 const reads={"operacoes.listar":[],"funil.listar":["q","stage","offset","limit"],"atendimento.buscar":["q"],"atendimento.consultar":["id"],"composicao.consultar":["atendimentoId","scenarioId"],"orcamento.listar":["atendimentoId"],"orcamento.consultar":["atendimentoId","id"],"orcamento.previa":["atendimentoId","scenarioId","negotiation"],"recomendacoes.consultar":["diagnosisId","intensity"],"experiencia.consultar":["atendimentoId"],"experiencia.listar":["q","from","to","origin","status","offset"],"experiencia.detalhar":["id"],"diario.consultar":["atendimentoId","source","relatedId","offset"],"oficina.patio":[],"oficina.veiculo":["experienceId"],"oficina.historico":["experienceId"],"oficina.planejamento":["start","days"],"oficina.planejamento.historico":["sourceId"],"financeiro.consultar":[],"titulo.consultar":["id"],"financeiro.titulos.listar":["kind","status","experienceId","q","offset"],"financeiro.caixa.consultar":["month"],"financeiro.experiencia.consultar":["atendimentoId"],"compras.listar":["experienceId","budgetVersionId","status","offset"],"compras.historico":["experienceId","budgetVersionId","lineId","offset"],"estoque.materiais.listar":["q","kind","reorder","offset"],"estoque.movimentacoes.listar":["materialId","type","from","to","offset"],"tarefas.listar":["q","status","owner","atendimentoId","sort","offset"],"tarefas.consultar":["id"],"catalogo.consultar":[],"oficina.conciliar_patio":["plates"]},writes={"atendimento.editar":["id","revision","fields","appendNote"],"peca.adicionar":["atendimentoId","scenarioId","scenarioRevision","pieceCodes"],"diagnostico.editar":["atendimentoId","scenarioId","scenarioRevision","id","revision","fields"],"servico.adicionar":["atendimentoId","scenarioId","scenarioRevision","id","revision","fields"],"componente.adicionar":["atendimentoId","scenarioId","scenarioRevision","fields"],"diario.adicionar":["atendimentoId","source","relatedId","kind","body"],"experiencia.reagendar":["atendimentoId","scheduledEntry","expectedAtendimentoRevision","expectedExperienceRevision"],"oficina.impedir":["experienceId","revision","note"],"oficina.qualidade.registrar":["experienceId","revision","note"],"oficina.solicitar_comercial":["experienceId","revision","description"],"oficina.previsao.alterar":["experienceId","revision","deliveryDate","expectedDate"],"oficina.planejamento.programar":["sourceId","resourceId","start","end","priority","revision","predecessor"],"financeiro.titulo.criar":["kind","counterparty","description","amountCents","dueDate","competenceDate","category","expectedPaymentMethod","experienceId"],"compras.solicitar":["experienceId","budgetVersionId","lineId","revision","origin"],"compras.previsao.alterar":["experienceId","budgetVersionId","lineId","revision","arrivalDate"],"compras.anotar":["experienceId","budgetVersionId","lineId","revision","note"],"estoque.material.criar":["fields"],"estoque.material.editar":["id","revision","fields"],"tarefas.criar":["fields","atendimentoId"],"tarefas.editar":["id","revision","fields","atendimentoId"]},batchWrites=["atendimento.editar","peca.adicionar","diagnostico.editar","servico.adicionar","componente.adicionar","diario.adicionar","experiencia.reagendar","oficina.impedir","oficina.qualidade.registrar","oficina.solicitar_comercial","oficina.previsao.alterar","oficina.planejamento.programar","financeiro.titulo.criar","compras.solicitar","compras.previsao.alterar","compras.anotar","estoque.material.criar","estoque.material.editar","tarefas.criar","tarefas.editar","patio.atendimento.criar","orcamento.emitir","orcamento.registrar_consentimento","experiencia.criar","experiencia.registrar_entrada","os.autorizar_tecnicamente"];
 const out=projectProd(x,req,$execution.id,reads,writes);
+if(FUNIX_OPERATOR_CONFIG.environment==='HML')batchWrites.push(...Object.keys(FUNIX_OPERATOR_CONFIG.commercial.batch));
 const receipt=JSON.parse(out[0].json.evidence),data=x.body?.data;
+if(op==='operacoes.listar'&&receipt.ok&&FUNIX_OPERATOR_CONFIG.protectedResults&&Array.isArray(receipt.data?.contracts)){
+ const allowed=FUNIX_OPERATOR_CONFIG.commercial.reads;
+ const extra=data.contracts.filter(c=>Object.hasOwn(allowed,c.name)&&!receipt.data.contracts.some(known=>known.name===c.name));
+ for(const c of extra)receipt.data.contracts.push({name:c.name,mode:'read',requiresIdempotencyKey:false});
+ receipt.data.count=receipt.data.contracts.length;
+}
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
@@ -80,7 +102,9 @@ if(op.startsWith('lote.')){
    recordId:uuid(a.recordId)?a.recordId:null,mutationRequestId:uuid(a.mutationRequestId)?a.mutationRequestId:null,errorCode:errorCode(a.errorCode)})):[]}:null;
 } else if(op==='operacoes.listar'&&receipt.ok&&data?.batch?.path==='/api/integrations/ai-tools/v1/lotes'){
  receipt.data.batch={path:data.batch.path,operations:['lote.preparar','lote.confirmar','lote.consultar'].filter(op=>data.batch.operations?.includes(op)),
- writes:batchWrites.filter(op=>data.batch.writes?.includes(op))};
+ writes:batchWrites.filter(op=>data.batch.writes?.includes(op)),
+ contracts:batchWrites.filter(op=>data.batch.writes?.includes(op)&&Object.hasOwn(FUNIX_OPERATOR_CONFIG.commercial.batch,op))
+  .map(name=>({name,arguments:FUNIX_OPERATOR_CONFIG.commercial.batch[name]}))};
 }
 // Keep the result in memory for an authenticated consumer. Only the operational receipt is mapped to the table.
 if(op==='operacoes.listar'&&receipt.ok&&data?.documents?.path==='/api/integrations/ai-tools/v1/documentos')

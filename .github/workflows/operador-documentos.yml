@@ -10,6 +10,8 @@ on:
       - 'server/os-pdf-cache.ts'
       - 'server/tests/ai-documents.test.ts'
       - 'scripts/operador-n8n/**'
+      - 'shared/ai-commercial-contract.ts'
+      - 'server/tests/ai-commercial-workflow.test.ts'
       - 'scripts/tests/operador-n8n.test.mjs'
       - '.github/workflows/operador-documentos.yml'
 permissions:
@@ -24,6 +26,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: node --test scripts/tests/operador-n8n.test.mjs
+      - run: node --test server/tests/ai-commercial-workflow.test.ts
       - run: node --test server/tests/ai-documents.test.ts
         env:
           FUNIX_DOCUMENT_PROOF_DIR: ${{ runner.temp }}/funix-documentos-sinteticos
