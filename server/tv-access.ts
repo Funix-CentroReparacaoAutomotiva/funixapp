@@ -12,7 +12,9 @@ export function migrateTvAccess(db:DatabaseSync){
   db.exec("CREATE TABLE IF NOT EXISTS tv_devices (id TEXT PRIMARY KEY, label TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, state TEXT NOT NULL CHECK(state IN ('pending','active')), expires_at INTEGER NOT NULL)")
 }
 export class TvAccess {
-  constructor(private db:DatabaseSync,private now:()=>number){}
+  private db:DatabaseSync
+  private now:()=>number
+  constructor(db:DatabaseSync,now:()=>number){this.db=db;this.now=now}
   list(){
     return this.db.prepare('SELECT id,label,state,expires_at AS expiresAt FROM tv_devices WHERE expires_at>? ORDER BY label,id').all(this.now())
   }
