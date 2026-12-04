@@ -13,6 +13,14 @@ export type CiliaPreviewRow={
  operations:{sourceId:string;kind:'T'|'RI'|'R'|'P'|'manual';hours:string|null;rate:string|null;amount:string|null;issues:string[];
   candidates:{serviceId:string;name:string;dimensions:{dimensionId:string;name:string}[]}[]}[]
 }
+/** Title-based specialty hypotheses must never be preselected. A previously
+ * reviewed exact dictionary entry is handled separately by the operator UI. */
+export const CILIA_SPECIALTY_TITLE_REVIEW='SPECIALTY_TITLE_REVIEW'
+export function ciliaInitialServiceId(op:CiliaPreviewRow['operations'][number],services:readonly {id:string}[]):string{
+ if(op.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW)||op.candidates.length!==1)return ''
+ const id=op.candidates[0]!.serviceId
+ return services.some(s=>s.id===id)?id:''
+}
 export type CiliaPreview={
  format:CiliaFormat;evidenceSha256:string;attendance:{id:string;plate:string;revision:number};plateComparison:'match'|'mismatch'|'unknown'
  identity:{number:string;revision:string;plate:string|null;issuerName:string;status:string}|null

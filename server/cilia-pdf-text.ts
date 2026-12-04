@@ -180,5 +180,5 @@ export function readCiliaPdfLayout(text:string):PdfResult{
 /** Share the XML path's existing candidate dictionaries, while never
  * guessing item category, removal specialty, hourly rates or amounts. */
 export function suggestCiliaPdfRow(row:CiliaPdfRow,catalog:Parameters<typeof suggestCiliaServices>[1],steering:Parameters<typeof suggestCiliaServices>[2]='unknown'){
- return suggestCiliaServices({...row,scope:row.scope??''},catalog,steering)
+ return suggestCiliaServices({...row,scope:row.scope??''},catalog,steering,'pdf')
 }

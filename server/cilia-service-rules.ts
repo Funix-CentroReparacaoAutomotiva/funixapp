@@ -1,6 +1,8 @@
 import {normalizeCiliaPieceTitle,suggestCiliaPiece} from './cilia-piece-rules.ts'
+import {suggestCiliaRemovalSpecialty} from './cilia-removal-specialty.ts'
+import {CILIA_SPECIALTY_TITLE_REVIEW} from '../shared/cilia-preview.ts'
 
-export const CILIA_SERVICE_RULE_VERSION='cilia-service-candidates-v1'
+export const CILIA_SERVICE_RULE_VERSION='cilia-service-candidates-v2'
 const prefix='coda:2zsjI-nqWr:grid-lhdFxol6x-:'
 const ids={montagem:prefix+'i-vmJ3Org23i',funilaria:prefix+'i-q8IL0mnuIJ',pintura:prefix+'i-XDTMBmueos',degrade:prefix+'i-SW0n7TLbtf',reparo:prefix+'i-5zkNjBv-Zg',eletrica:prefix+'i-6FW6UIOr8H',mecanica:prefix+'i-RoaRcVLUCo',vidracaria:prefix+'i-6v-u7Wk73b',tapecaria:prefix+'i-kNfje5jSDQ'} as const
 export type CiliaServiceSource={id:string;name:string;typeKind:string;scope:string;removalKind:string|null;netPrice:string|null;supplyKind:string;rawFlags:{troca:boolean};operations:readonly {kind:'T'|'RI'|'R'|'P';hours:string|null;rate:string|null;amount:string|null}[]}
@@ -13,7 +15,7 @@ const norm=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toUpperCase().tr
 
 /** Proposals only. Never deduplicate operations by native piece, price, or
  * service. Never choose a dimension, quantity, diagnosis or grouping. */
-export function suggestCiliaServices<T extends CiliaServiceSource>(row:T,catalog:Catalog,steering:Steering='unknown'){
+export function suggestCiliaServices<T extends CiliaServiceSource>(row:T,catalog:Catalog,steering:Steering='unknown',format:'xml'|'pdf'='xml'){
  const piece=suggestCiliaPiece(row.name,catalog,steering)
  const title=normalizeCiliaPieceTitle(row.name),category=norm(row.removalKind??'')
  const baseIssues=[...piece.issues]
@@ -42,7 +44,15 @@ export function suggestCiliaServices<T extends CiliaServiceSource>(row:T,catalog
    else if(category==='VIDRACARIA'){keys=['vidracaria'];extra.push('SPECIALTY_METHOD_REVIEW')}
    else if(category==='TAPECARIA'){keys=['montagem','tapecaria'];extra.push('SPECIALTY_METHOD_REVIEW')}
    else if(category==='FUNILARIA')keys=['montagem']
-   else extra.push('REMOVAL_METHOD_REVIEW')
+   else {
+    extra.push('REMOVAL_METHOD_REVIEW')
+    // Only the PDF path can use title hypotheses, and only when the
+    // source specialty is absent. Explicit source labels always prevail.
+    if(format==='pdf'&&!category){
+     keys=[...suggestCiliaRemovalSpecialty(row.name)]
+     if(keys.length)extra.push(CILIA_SPECIALTY_TITLE_REVIEW)
+    }
+   }
   }else if(op.kind==='R'){
    keys=plastic.test(title)?['funilaria','reparo']:['funilaria']
    if(keys.length>1)extra.push('REPAIR_METHOD_REVIEW')

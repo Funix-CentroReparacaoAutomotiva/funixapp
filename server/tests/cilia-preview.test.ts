@@ -5,12 +5,12 @@ import {Readable} from 'node:stream'
 import type {IncomingMessage,ServerResponse} from 'node:http'
 import {consultCiliaPreview,readCiliaPreviewUpload} from '../cilia-preview.ts'
 import {extractCiliaPdfLayout} from '../cilia-pdf-extract.ts'
-import {CILIA_UPLOAD_MAX_BYTES} from '../../shared/cilia-preview.ts'
+import {CILIA_UPLOAD_MAX_BYTES,CILIA_SPECIALTY_TITLE_REVIEW,ciliaInitialServiceId} from '../../shared/cilia-preview.ts'
 import type {CatalogItem} from '../../shared/commercial.ts'
 import {openDatabase} from '../database.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {createRequestHandler} from '../app.ts'
-import {pdf,xml,upload} from './fixtures/cilia-preview.ts'
+import {pdf,pdfLines,xml,upload} from './fixtures/cilia-preview.ts'
 
 const hasPoppler=existsSync('/usr/bin/pdfinfo')&&existsSync('/usr/bin/pdftotext')
 const attendance={id:'qa-atendimento',plate:'ZZZ-0Z00',revision:1}
@@ -54,6 +54,24 @@ test('native PDF extraction and preview preserve missing price, hours, and unver
  assert.equal(row.operations[0]!.hours,'0.80');assert.equal(row.operations[0]!.amount,null)
  assert.deepEqual(row.operations[0]!.candidates[0]?.dimensions,[{dimensionId:'qa-paint',name:'Dimensão pintura'}])
  assert.equal(r.canWrite,false);assert.equal(r.evidenceSha256.length,64)
+})
+test('title hypotheses never preselect even a unique usable service in scope editor drafts',async()=>{
+ const p=await consultCiliaPreview(upload('xml',xml()),catalog,attendance),op=p.rows[0]!.operations[0]!
+ const services=[{id:assembly}]
+ assert.equal(ciliaInitialServiceId(op,services),assembly)
+ assert.equal(ciliaInitialServiceId({...op,issues:[CILIA_SPECIALTY_TITLE_REVIEW]},services),'')
+ assert.equal(ciliaInitialServiceId(op,[]),'')
+ assert.equal(ciliaInitialServiceId({...op,candidates:[...op.candidates,...op.candidates]},services),'')
+})
+test('native PDF T/R&I preview retains unknown specialty and proposes a service without preselection', {skip:!hasPoppler},async()=>{
+ const file=pdf(pdfLines().map(l=>l.replace('P 0,80','T 0,80')))
+ const r=await consultCiliaPreview(upload('pdf',file),catalog,attendance)
+ const row=r.rows[0]!,operation=row.operations[0]!
+ assert.equal(row.removalKind,null);assert.equal(operation.kind,'T');assert.equal(operation.hours,'0.80')
+ assert.equal(operation.amount,null);assert.equal(operation.rate,null)
+ assert.deepEqual(operation.candidates,[{serviceId:assembly,name:'Montagem',dimensions:[{dimensionId:'qa-assembly',name:'Dimensão montagem'}]}])
+ assert.ok(operation.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW));assert.equal(ciliaInitialServiceId(operation,[{id:assembly}]),'')
+ assert.equal(r.requiresOperatorReview,true);assert.equal(r.canWrite,false)
 })
 test('PDF rejects malformed, over-page-limit and textless input without source diagnostics', {skip:!hasPoppler},async()=>{
  await assert.rejects(()=>extractCiliaPdfLayout(Buffer.from('not PDF')),{code:'CILIA_PDF_INVALID'})

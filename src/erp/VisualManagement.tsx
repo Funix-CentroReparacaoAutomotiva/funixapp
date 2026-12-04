@@ -127,6 +127,36 @@ function Board({data,tv,error,clock,demo}:{data:VisualBoard;tv:boolean;error:str
     </footer>
   </section>
 }
+
+type TvDevice={id:string;label:string;state:'pending'|'active';expiresAt:number}
+function TvDevices(){
+  const [devices,setDevices]=useState<TvDevice[]>([]),[label,setLabel]=useState('TV da oficina'),[link,setLink]=useState(''),[failure,setFailure]=useState(''),[busy,setBusy]=useState(false)
+  const path='/api/erp/tv/devices'
+  async function load(){const r=await api<{devices:TvDevice[]}>(path);setDevices(r.devices)}
+  useEffect(()=>{const ctrl=new AbortController();api<{devices:TvDevice[]}>(path,{signal:ctrl.signal}).then(r=>setDevices(r.devices)).catch(e=>{if(!ctrl.signal.aborted)setFailure(e.message)});return()=>ctrl.abort()},[])
+  async function action(body:object){
+    setBusy(true);setFailure('');setLink('')
+    try{
+      const r=await api<{token?:string}>(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+      if(r.token)setLink(window.location.origin+'/tv/1#'+r.token)
+      await load()
+    }catch(e){setFailure((e as Error).message)}finally{setBusy(false)}
+  }
+  return <section className="vb-devices" aria-label="Acesso das televisões">
+    <h2>Acesso independente — TV 01</h2>
+    <p>Gere um link para abrir uma única vez no navegador da TV. Depois, salve <strong>/tv/1</strong> como favorito. O link de ativação vence em 10 minutos; não o compartilhe.</p>
+    <form onSubmit={e=>{e.preventDefault();void action({action:'issue',label})}}>
+      <label>Nome do aparelho <input required maxLength={80} value={label} onChange={e=>setLabel(e.target.value)}/></label>{' '}
+      <button type="submit" disabled={busy||!label.trim()}>Gerar link de ativação</button>
+    </form>
+    {link&&<p><label>Link de uso único <input readOnly value={link} onFocus={e=>e.target.select()} style={{width:'min(100%,36rem)'}}/></label>{' '}<button type="button" onClick={()=>{navigator.clipboard?.writeText(link).catch(()=>setFailure('Selecione e copie o link manualmente.'))}}>Copiar</button></p>}
+    {failure&&<p role="alert">{failure}</p>}
+    <button type="button" onClick={()=>{void load().catch(e=>setFailure(e.message))}}>Atualizar lista</button>
+    <ul>{devices.map(d=><li key={d.id}>{d.label} · {d.state==='active'?'Autorizado':'Aguardando ativação'} · até {new Date(d.expiresAt).toLocaleDateString('pt-BR')}{' '}<button type="button" disabled={busy} onClick={()=>{if(window.confirm('Revogar o acesso deste aparelho?'))void action({action:'revoke',id:d.id})}}>Revogar</button></li>)}</ul>
+    <a href="/tv/1" target="_blank" rel="noopener noreferrer">Abrir endereço da TV</a>
+  </section>
+}
+
 export default function VisualManagement({tv=false,onAuthRequired}:{tv?:boolean;onAuthRequired:()=>void}){
   const [data,setData]=useState<VisualBoard|null>(null),[error,setError]=useState(''),[clock,setClock]=useState(()=>new Date())
   const refresh=useAutoRefresh(tv,15000)
@@ -144,6 +174,6 @@ export default function VisualManagement({tv=false,onAuthRequired}:{tv?:boolean;
     <div className="vb-home-views"><a href="/tv01.html" target="_blank" rel="noopener noreferrer"><small>TV 01</small><strong>Planejamento da produção</strong><span>Abrir visão em tela exclusiva</span></a>
       {demoAllowed()&&<a className="vb-demo-link" href={route+'?tv=1&demo=1'} target="_blank" rel="noopener noreferrer"><small>HOMOLOGAÇÃO · 20 VEÍCULOS FICTÍCIOS</small><strong>Demonstração TV 01</strong><span>Sem gravar dados no ERP</span></a>}
       <div><small>TV 02</small><strong>A definir</strong><span>Visão ainda não configurada</span></div>
-      <div><small>TV 03</small><strong>A definir</strong><span>Visão ainda não configurada</span></div></div></section>
+      <div><small>TV 03</small><strong>A definir</strong><span>Visão ainda não configurada</span></div></div><TvDevices/></section>
   return data?<Board data={demo?demoBoard(data):data} tv={tv} error={error} clock={clock} demo={demo}/>:<section className="vb-loading"><strong>FUNIX · Planejamento da produção</strong><p role={error?'alert':'status'}>{error||'Carregando…'}</p><a href={route}>Voltar à Gestão à Vista</a></section>
 }

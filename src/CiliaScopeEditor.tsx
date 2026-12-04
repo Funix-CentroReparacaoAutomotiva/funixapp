@@ -4,6 +4,7 @@ import type {RequestFailure} from './api'
 import {money} from './money'
 import type {CiliaAlternative,CiliaAlternativeGroup,CiliaOptimization,CiliaComparison,CiliaReviewPreview,CiliaScopeReview} from '../shared/cilia-comparison'
 import type {CiliaSteering} from '../shared/cilia-preview'
+import {CILIA_SPECIALTY_TITLE_REVIEW,ciliaInitialServiceId} from '../shared/cilia-preview'
 
 type PieceDraft={pieceId:string;reason:string}
 type OpDraft={enabled:boolean;serviceId:string;dimensionId:string;quantity:string;reason:string;joinTo:string}
@@ -47,7 +48,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
  const [open,setOpen]=useState(false),[vehicleReviewed,setVehicleReviewed]=useState(false)
  const [expanded,setExpanded]=useState<Record<string,boolean>>(()=>preview.rows.length===1?{[preview.rows[0]!.id]:true}:{})
  const [pieces,setPieces]=useState<Record<string,PieceDraft>>(()=>Object.fromEntries(preview.rows.map(r=>[r.id,{pieceId:rememberedPiece(preview,r)??(r.piece.candidates.length===1&&r.piece.state==='candidate'?r.piece.candidates[0]!.pieceId:''),reason:''}])))
- const [operations,setOperations]=useState<Record<string,OpDraft>>(()=>Object.fromEntries(preview.rows.flatMap(r=>r.operations.map(o=>[o.sourceId,{enabled:false,serviceId:rememberedService(preview,r,o.sourceId)??(o.candidates.length===1&&preview.reviewCatalog.services.some(s=>s.id===o.candidates[0]!.serviceId)?o.candidates[0]!.serviceId:''),dimensionId:'',quantity:'',reason:'',joinTo:''}]))))
+ const [operations,setOperations]=useState<Record<string,OpDraft>>(()=>Object.fromEntries(preview.rows.flatMap(r=>r.operations.map(o=>[o.sourceId,{enabled:false,serviceId:rememberedService(preview,r,o.sourceId)??ciliaInitialServiceId(o,preview.reviewCatalog.services),dimensionId:'',quantity:'',reason:'',joinTo:''}]))))
  const [parts,setParts]=useState<Record<string,ComponentDraft>>(()=>Object.fromEntries(preview.rows.filter(r=>r.replacement&&r.supplyKind==='workshop').map(r=>[r.id,{enabled:false,quantity:'',manualCost:'',reason:''}])))
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<CiliaComparison|null>(null)
  const [lastReview,setLastReview]=useState<CiliaScopeReview|null>(null)
@@ -105,6 +106,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
       <label>Justificativa da peça/cobertura (se pendente ou diferente)<input value={piece.reason} maxLength={300} disabled={busy||disabled} onChange={e=>editPiece(r.id,{reason:e.target.value})}/></label>
       {r.operations.map(op=>{
        const d=operations[op.sourceId]!,service=preview.reviewCatalog.services.find(s=>s.id===d.serviceId),memory=remembered(preview,op.sourceId)
+       const candidateIds=new Set(op.candidates.map(c=>c.serviceId)),suggested=preview.reviewCatalog.services.filter(s=>candidateIds.has(s.id)),others=preview.reviewCatalog.services.filter(s=>!candidateIds.has(s.id))
        const possible=selected.filter(o=>piece.pieceId&&o.sourceId!==op.sourceId&&o.kind!=='manual'&&op.kind!=='manual'&&kindClass(o.kind)===kindClass(op.kind)&&pieces[o.rowId]?.pieceId===piece.pieceId&&!operations[o.sourceId]?.joinTo)
        return <fieldset className="cilia-review-operation" key={op.sourceId}>
         <legend>{labels[op.kind]} · {op.hours===null?'Tempo não informado':op.hours.replace('.',',')+' h Cilia'}</legend>
@@ -113,7 +115,8 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
         {d.enabled&&<>
          {(possible.length>0||d.joinTo)&&<label>Agrupar com outra operação selecionada<select value={d.joinTo} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{joinTo:e.target.value})}><option value="">Serviço independente</option>{d.joinTo&&!possible.some(o=>o.sourceId===d.joinTo)&&<option value={d.joinTo}>Agrupamento indisponível — escolha novamente</option>}{possible.map(o=><option key={o.sourceId} value={o.sourceId}>{o.rowName} · {labels[o.kind]} ({o.sourceId})</option>)}</select></label>}
          {d.joinTo?<small>Dimensionamento e justificativa são definidos na operação que recebe o grupo.</small>:<>
-          <label>Serviço FUNIX<select value={d.serviceId} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{serviceId:e.target.value,dimensionId:''})}><option value="">Selecionar serviço</option>{preview.reviewCatalog.services.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          {op.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW)&&<small className="cilia-warning">O PDF não informa a especialidade. {suggested.length?'Confira as sugestões por nomenclatura ou escolha outro serviço.':'Não há sugestão com dimensão disponível no catálogo de revisão.'} Justifique a escolha técnica.</small>}
+          <label>Serviço FUNIX<select value={d.serviceId} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{serviceId:e.target.value,dimensionId:''})}><option value="">Selecionar serviço</option>{suggested.length>0&&<optgroup label="Sugestões a conferir">{suggested.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>}{others.length>0&&<optgroup label={suggested.length?'Outros serviços FUNIX':'Serviços FUNIX'}>{others.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>}</select></label>
           <div className="cilia-review-grid"><label>Dimensão FUNIX<select value={d.dimensionId} disabled={busy||disabled||!d.serviceId} onChange={e=>editOp(op.sourceId,{dimensionId:e.target.value})}><option value="">Selecionar dimensão</option>{service?.dimensions.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
            <label>Quantidade nativa<input inputMode="decimal" placeholder="Ex.: 1" value={d.quantity} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{quantity:e.target.value})}/></label></div>
           <label>Justificativa técnica (obrigatória em agrupamentos ou pendências)<input maxLength={300} value={d.reason} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{reason:e.target.value})}/></label>

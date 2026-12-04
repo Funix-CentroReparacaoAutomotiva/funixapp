@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {suggestCiliaServices} from '../cilia-service-rules.ts'
 import type {CiliaServiceSource} from '../cilia-service-rules.ts'
+import {CILIA_REMOVAL_SPECIALTY_RULE_COUNT,suggestCiliaRemovalSpecialty} from '../cilia-removal-specialty.ts'
+import {CILIA_SPECIALTY_TITLE_REVIEW} from '../../shared/cilia-preview.ts'
 const prefix='coda:2zsjI-nqWr:grid-lhdFxol6x-:'
 const catalog=[...['capo','para_choque_traseiro','porta_traseira__motorista','farol__passageiro','longarina_dianteira__motorista','veiculo_completo'].map(code=>({id:code,kind:'peca',code,name:code,active:true})),...['i-vmJ3Org23i','i-q8IL0mnuIJ','i-XDTMBmueos','i-SW0n7TLbtf','i-5zkNjBv-Zg','i-6FW6UIOr8H','i-RoaRcVLUCo','i-6v-u7Wk73b','i-kNfje5jSDQ'].map(id=>({id:prefix+id,kind:'servico',code:null,name:id,active:true}))]
 const op=(kind:'T'|'RI'|'R'|'P',hours:string|null='1',amount:string|null='50')=>({kind,hours,rate:'50',amount})
@@ -37,4 +39,40 @@ test('Cilia services never infer absent catalog identity or merge repeated opera
  const repeated=suggest({operations:[op('T'),op('T')]})
  assert.equal(repeated.operations.length,2);assert.notEqual(repeated.operations[0]!.sourceId,repeated.operations[1]!.sourceId)
  assert.equal(suggest({name:'PEÇA DESCONHECIDA'}).operations[0]!.state,'review')
+})
+test('PDF T/R&I suggests only exact generic titles, with explicit review and no inferred source specialty',()=>{
+ assert.equal(CILIA_REMOVAL_SPECIALTY_RULE_COUNT,125)
+ const pdf=(name:string,kind:'T'|'RI'='T')=>suggestCiliaServices(row({name,removalKind:null,typeKind:'unknown',operations:[op(kind,'0.8',null)]}),catalog,'unknown','pdf')
+ const expected=[['CAPÔ',['i-vmJ3Org23i']],['FAROL DIREITO',['i-vmJ3Org23i','i-6FW6UIOr8H']],['VIDRO DA PORTA DIANT ESQ',['i-6v-u7Wk73b']],['FORRO DA TAMPA TRASEIRA',['i-vmJ3Org23i','i-kNfje5jSDQ']],['LONGARINA DIANT ESQ',['i-vmJ3Org23i','i-q8IL0mnuIJ']],['RADIADOR',['i-RoaRcVLUCo']]] as const
+ for(const [title,ids] of expected)for(const kind of ['T','RI'] as const){
+  const p=pdf(title,kind),operation=p.operations[0]!
+  assert.equal(p.source.removalKind,null);assert.equal(p.canWrite,false);assert.equal(p.componentReview,false)
+  assert.deepEqual(operation.candidates.map(c=>c.serviceId),ids.map(id=>prefix+id))
+  assert.equal(operation.state,'review');assert.equal(operation.requiresOperatorReview,true);assert.equal(operation.amount,null)
+  assert.ok(operation.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW));assert.ok(operation.issues.includes('REMOVAL_METHOD_REVIEW'))
+ }
+ assert.deepEqual(suggestCiliaRemovalSpecialty('FAROL DIREITO INTERNO'),[])
+ assert.deepEqual(suggestCiliaRemovalSpecialty('PARACHOQUE (MODELO DESCONHECIDO)'),[])
+ assert.deepEqual(pdf('ITEM SEM IDENTIDADE').operations[0]!.candidates,[])
+ assert.ok(pdf('FAROL DIREITO').operations[0]!.issues.includes('STEERING_REVIEW'))
+})
+test('PDF hints do not override explicit specialty, XML or other operation kinds',()=>{
+ const source=row({name:'FAROL DIREITO',removalKind:'Funilaria',operations:[op('T')]})
+ const explicit=suggestCiliaServices(source,catalog,'left','pdf').operations[0]!
+ assert.deepEqual(explicit.candidates,[{serviceId:prefix+'i-vmJ3Org23i'}]);assert.ok(!explicit.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW))
+ for(const [format,removalKind] of [['xml',null],['pdf','Especialidade desconhecida']] as const){
+  const o=suggestCiliaServices({...source,removalKind},catalog,'left',format).operations[0]!
+  assert.deepEqual(o.candidates,[]);assert.ok(!o.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW))
+ }
+ const others=suggestCiliaServices({...source,removalKind:null,operations:[op('R'),op('P')]},catalog,'left','pdf')
+ assert.ok(others.operations.every(o=>!o.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW)))
+})
+test('inferred specialties do not promote unavailable/duplicate services or manufacture a substitute',()=>{
+ const source=row({name:'CAPÔ',removalKind:null,typeKind:'unknown',operations:[op('T')]})
+ const id=prefix+'i-vmJ3Org23i',entry=catalog.find(c=>c.id===id)!
+ for(const target of [catalog.filter(c=>c.id!==id),[...catalog,entry],catalog.map(c=>c.id===id?{...c,active:false}:c)]){
+  const p=suggestCiliaServices(source,target,'left','pdf').operations[0]!
+  assert.deepEqual(p.candidates,[]);assert.ok(p.issues.includes('SERVICE_CATALOG_UNAVAILABLE:montagem'))
+  assert.ok(p.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW))
+ }
 })

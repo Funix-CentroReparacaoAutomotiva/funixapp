@@ -24,3 +24,10 @@ A imagem API passa a incluir `poppler-utils`. O runtime continua não privilegia
 ## Próxima etapa
 
 Editor de revisão de escopo com escolhas explícitas (peça, agrupamento, operação, dimensão e quantidade) e comparação em memória pelo motor nativo de precificação. Preços de Cilia não viram escopo/quantidade nativa; PDF sem totais não pode ser apresentado como conciliado. Escrita, confirmação técnica/comercial, rastreabilidade persistente, homologação e exportação reversa permanecem etapas separadas.
+
+## Especialidades T/R&I — hipóteses versionadas (v2)
+
+- `cilia-removal-specialty.ts`: 125 títulos genéricos exatos após a normalização controlada já utilizada para peças. Somente na origem PDF, em operações T/R&I sem especialidade explícita, geram até quatro alternativas de serviço por IDs nativos. Não substituem a classificação de origem (`removalKind` permanece nulo). Títulos fora das regras não recebem alternativa genérica automática; qualificadores não são descartados.
+- Montagem, elétrica, vidraçaria, tapeçaria, funilaria e mecânica são hipóteses técnicas distintas. Nos conjuntos com múltiplos métodos, a escolha e o agrupamento permanecem do operador. Serviço ausente, inativo ou ambíguo não recebe candidato; sem dimensão válida, não fica disponível na revisão calculável.
+- `SPECIALTY_TITLE_REVIEW` exige justificativa na simulação; mesmo uma única hipótese não é pré-selecionada. O seletor separa sugestões de outros serviços disponíveis. Somente equivalência exata já revisada e memorizada pode ser recuperada como sugestão conforme o dicionário V37. Não se infere lado, dimensão, quantidade, preço ou execução a partir da nomenclatura.
+- Leitura original, R/P, XML, componente fornecido por terceiro, política de serviços, motor financeiro e bloqueios de escrita permanecem inalterados. Fixtures sintéticas; nenhuma informação de cliente ou orçamento real no repositório.

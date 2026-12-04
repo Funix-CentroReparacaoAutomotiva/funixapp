@@ -13,7 +13,7 @@ const issueLabels:Record<string,string>={
  UNKNOWN_TITLE:'Nome ainda sem equivalência no catálogo',STEERING_REVIEW:'Confirme a posição do volante para definir o lado',
  GROUP_SCOPE_REVIEW:'Revisar agrupamento da peça',IDENTITY_REVIEW:'Identidade da peça a conferir',SCOPE_REVIEW:'Conferir cobertura',
  ITEM_TYPE_REVIEW:'Tipo de item não confirmado',SUPPLY_REVIEW:'Fornecimento a conferir',STRUCTURAL_METHOD_REVIEW:'Método estrutural a conferir',
- SPECIALTY_METHOD_REVIEW:'Especialidade a conferir',MANUAL_OPERATION_REVIEW:'Operação ou tipo de item a conferir',
+ SPECIALTY_METHOD_REVIEW:'Especialidade a conferir',SPECIALTY_TITLE_REVIEW:'Especialidade sugerida pela nomenclatura, não informada no PDF; confirme a operação',MANUAL_OPERATION_REVIEW:'Operação ou tipo de item a conferir',
  REMOVAL_METHOD_REVIEW:'Método de desmontagem/montagem a definir',REPAIR_METHOD_REVIEW:'Método de reparação a definir',
  PAINT_SCOPE_REVIEW:'Escopo de pintura a revisar',AMOUNT_UNKNOWN:'Valor da operação não informado',
  ZERO_TIME_SCOPE_REVIEW:'Tempo zero: confirmar escopo',PDF_SOURCE_REVIEW:'Origem PDF: confira com o documento',
