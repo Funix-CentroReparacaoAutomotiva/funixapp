@@ -1,21 +1,20 @@
 import {useState} from 'react'
 import type {CiliaReviewPreview} from '../shared/cilia-comparison'
-import type {CiliaHourlyRates} from '../shared/cilia-hourly'
 import {ciliaHourlyLabels,groupCiliaHourly} from '../shared/cilia-hourly'
 import {money} from './money'
 const PAGE_SIZE=15
-export function CiliaHourlyPieceGrouping({preview,rates,pieces,onPieceChange}:{preview:CiliaReviewPreview;rates:CiliaHourlyRates;pieces:Record<string,string>;onPieceChange:(rowId:string,pieceId:string)=>void}){
+export function CiliaHourlyPieceGrouping({preview,pieces,onPieceChange}:{preview:CiliaReviewPreview;pieces:Record<string,string>;onPieceChange:(rowId:string,pieceId:string)=>void}){
  const [filter,setFilter]=useState<'pending'|'all'>('pending'),[page,setPage]=useState(0)
- const result=groupCiliaHourly(preview,rates,pieces)
+ const result=groupCiliaHourly(preview,pieces)
  const pendingRows=new Set(result.pending.map(p=>p.rowId))
  const native=new Map(preview.reviewCatalog.pieces.map(p=>[p.id,p]))
  const needsReview=(r:CiliaReviewPreview['rows'][number])=>!native.has(pieces[r.id]??'')||r.piece.state!=='candidate'||r.piece.candidates.length!==1||r.piece.candidates[0]?.pieceId!==pieces[r.id]||pendingRows.has(r.id)
  const records=preview.rows.filter(r=>filter==='all'||needsReview(r)),pages=Math.max(1,Math.ceil(records.length/PAGE_SIZE)),p=Math.min(page,pages-1)
  const byRow=new Map(preview.rows.map(r=>[r.id,r]))
- return <section className="cilia-hourly-grouping" aria-label="Agrupar horas nas peças FUNIX">
-  <h4>Agrupar horas nas peças FUNIX</h4>
-  <p>Montagem, Funilaria e Pintura são definidos pelo tipo de hora. Sugestões de peças únicas (inclusive peça-mãe) entram como agrupamento provisório. Confira componentes, lado, variantes, duplicidades e escopo antes de utilizar.</p>
-  <div className="cilia-summary"><div><strong>{result.grouped}/{result.eligible}</strong><small>Operações horárias agrupadas</small></div><div><strong>{result.groups.length}</strong><small>Grupos peça + serviço</small></div><div><strong>{new Set(result.groups.map(g=>g.pieceId)).size}</strong><small>Peças existentes</small></div><div><strong>{result.pending.length}</strong><small>Operações horárias sem grupo</small></div></div>
+ return <section className="cilia-hourly-grouping" aria-label="Agrupar operações nas peças FUNIX">
+  <h4>Agrupar operações nas peças FUNIX</h4>
+  <p>Montagem, Funilaria e Pintura são definidos pelo tipo de operação. Horas ausentes não impedem a sugestão de escopo. Sugestões de peças únicas (inclusive peça-mãe) entram como agrupamento provisório. Confira componentes, lado, variantes, duplicidades e escopo antes de utilizar.</p>
+  <div className="cilia-summary"><div><strong>{result.grouped}/{result.eligible}</strong><small>Operações agrupadas</small></div><div><strong>{result.groups.length}</strong><small>Grupos peça + serviço</small></div><div><strong>{new Set(result.groups.map(g=>g.pieceId)).size}</strong><small>Peças existentes</small></div><div><strong>{result.pending.length}</strong><small>Operações sem grupo</small></div></div>
   <details>
    <summary>Conferir ou alterar vínculos de peças ({preview.rows.length} itens)</summary>
    <label className="cilia-row-filter">Exibir itens<select value={filter} onChange={e=>{setFilter(e.target.value==='all'?'all':'pending');setPage(0)}}><option value="pending">A conferir</option><option value="all">Todos</option></select></label>
@@ -32,8 +31,8 @@ export function CiliaHourlyPieceGrouping({preview,rates,pieces,onPieceChange}:{p
   </details>
   <details>
    <summary>Ver composição por peça e serviço ({result.groups.length})</summary>
-   {result.groups.map(g=><article key={g.pieceId+':'+g.serviceId} className="cilia-priced"><strong>{g.pieceName} · {ciliaHourlyLabels[g.category]}</strong><span>{g.hours.replace('.',',')} h · {g.operationIds.length} operações de origem</span><span>Cilia: {money(g.sourceAmount)} ({g.sourceCount}) · FUNIX: {money(g.funixAmount)} ({g.funixCount})</span>{g.reviewRows>0&&<small className="cilia-warning">{g.reviewRows} vínculos de peça a conferir</small>}<details><summary>Itens de origem</summary><ul>{g.rowIds.map(id=><li key={id}>{byRow.get(id)?.name}</li>)}</ul></details></article>)}
+   {result.groups.map(g=><article key={g.pieceId+':'+g.serviceId} className="cilia-priced"><strong>{g.pieceName} · {ciliaHourlyLabels[g.category]}</strong><span>{g.hours===null?'Horas indisponíveis':g.hours.replace('.',',')+' h'} · {g.timeCount}/{g.operationIds.length} operações com tempo elegível</span><span>Referência Cilia: {g.sourceAmount===null?'Indisponível':money(g.sourceAmount)} ({g.sourceCount}/{g.operationIds.length} operações)</span>{g.reviewRows>0&&<small className="cilia-warning">{g.reviewRows} vínculos de peça a conferir</small>}<details><summary>Itens de origem</summary><ul>{g.rowIds.map(id=><li key={id}>{byRow.get(id)?.name}</li>)}</ul></details></article>)}
   </details>
-  <p className="cilia-notice">Agrupamento comercial provisório. Nenhuma peça, serviço, dimensão ou cenário é gravado; não é aprovação do reparo.</p>
+  <p className="cilia-notice">Agrupamento provisório de escopo. As escolhas desta prévia não são aplicadas ao editor técnico; ainda é necessário confirmar peças, serviços e dimensionamento na revisão FUNIX. Nenhuma composição é gravada.</p>
  </section>
 }

@@ -4,7 +4,7 @@ import type {RequestFailure} from './api'
 import {money} from './money'
 import {CiliaApplyPanel} from './CiliaApplyPanel'
 import {ciliaDimensionIssueLabel} from '../shared/cilia-comparison'
-import type {CiliaAlternative,CiliaAlternativeGroup,CiliaOptimization,CiliaComparison,CiliaReviewPreview,CiliaScopeReview} from '../shared/cilia-comparison'
+import type {CiliaComparison,CiliaReviewPreview,CiliaScopeReview} from '../shared/cilia-comparison'
 import type {CiliaSteering} from '../shared/cilia-preview'
 import {CILIA_SPECIALTY_TITLE_REVIEW} from '../shared/cilia-preview'
 import {CiliaBatchReview} from './CiliaBatchReview'
@@ -32,10 +32,10 @@ function ComparisonResult({value,preview}:{value:CiliaComparison;preview:CiliaRe
   </article>)}
   {value.thirdParty.length>0&&<details><summary>Peças fornecidas por terceiros ({value.thirdParty.length}) · fora do faturamento FUNIX</summary><ul>{value.thirdParty.map(p=><li key={p.rowId}>{p.name} · Qtd. {p.quantity} · {p.supply} · {amount(p.sourceNetPrice)}</li>)}</ul></details>}
   {preview.pdfFinancial?.state==='summary-verified'&&<div className="cilia-totals"><h4>Referência do PDF · resumo conciliado</h4><dl><div><dt>Mão de obra Cilia (documento inteiro)</dt><dd>{amount(preview.pdfFinancial.values.labor)}</dd></div><div><dt>Peças da oficina Cilia (documento inteiro)</dt><dd>{amount(preview.pdfFinancial.values.workshopParts)}</dd></div><div><dt>Total geral informado pelo Cilia</dt><dd>{amount(preview.pdfFinancial.values.generalTotal)}</dd></div></dl><p className="cilia-warning">Referência do documento inteiro; não corresponde necessariamente ao escopo simulado. Não foi calculada diferença nem desconto.</p></div>}
-  {f.state==='comparable'?<div className="cilia-totals"><h4>Diferenças · FUNIX menos Cilia</h4><dl>{[
+  {f.state==='comparable'?<div className="cilia-totals"><h4>Diferenças · FUNIX menos Cilia</h4><dl><div><dt>Mão de obra de referência FUNIX</dt><dd>{amount(c.originalServiceSubtotal)}</dd></div><div><dt>Mão de obra oferecida pelo Cilia</dt><dd>{amount(f.sourceLabor)}</dd></div><div><dt>Aderência da mão de obra Cilia ao FUNIX</dt><dd>{f.sourceLaborPercentOfFunix===null?'Indisponível':f.sourceLaborPercentOfFunix.replace('.',',')+'%'}</dd></div>{[
    ['Mão de obra',f.laborDifference],['Peças da oficina',f.componentsDifference],['Total líquido',f.totalDifference]
   ].map(([name,v])=><div key={name}><dt>{name}</dt><dd>{amount(v)}</dd></div>)}</dl>
-   {f.laborDiscount&&<p className="cilia-notice">Hipótese calculada pelo motor: desconto elegível de <b>{money(f.laborDiscount.amount)}</b> igualaria somente a mão de obra ({money(f.laborDiscount.serviceNet)}). Total hipotético: {money(f.laborDiscount.total)}. Nada aplicado.</p>}
+   {f.laborDiscount&&<p className="cilia-notice">Referência para a negociação existente: desconto elegível de <b>{money(f.laborDiscount.amount)}</b> igualaria somente a mão de obra ({money(f.laborDiscount.serviceNet)}). Total hipotético: {money(f.laborDiscount.total)}. Nada aplicado. Mantenha a composição técnica; negocie somente após a revisão.</p>}
   </div>:<p className="cilia-warning">Comparação financeira integral indisponível: origem não conciliada, identidade, escopo ou configuração pendente. O total simulado não é o total aprovado do Cilia.</p>}
  </section>
 }
@@ -112,7 +112,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
  return <section className="cilia-scope" aria-label="Revisão técnica Cilia">
   <button type="button" className="primary-btn" disabled={disabled||busy} aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?'Ocultar revisão técnica':'Revisar composição FUNIX'}</button>
   {open&&<>
-   <p>Escolha serviços e dimensões que descrevam o reparo. O tempo da fonte é referência, não quantidade nativa. Operações não selecionadas permanecem pendentes; não serão consideradas zero no Cilia.</p>
+   <p>Escolha serviços e dimensões que descrevam o reparo, independentemente do valor Cilia. O tempo da fonte é referência, não quantidade nativa. Operações não selecionadas permanecem pendentes; não serão consideradas zero no Cilia.</p>
    <label className="cilia-filter"><input type="checkbox" checked={vehicleReviewed} disabled={busy||disabled} onChange={e=>{clear();setVehicleReviewed(e.target.checked);setVehicleReviewRevision(v=>v+1)}}/> Conferi o veículo e o arquivo para esta simulação</label>
    <CiliaBatchReview preview={preview} pieces={pieces} operations={operations} disabled={disabled||busy} vehicleReviewed={vehicleReviewed} vehicleReviewRevision={vehicleReviewRevision} onApply={applyBatch}/>
    <label className="cilia-row-filter">Exibir itens da revisão<select value={rowFilter} onChange={e=>setRowFilter(e.target.value as typeof rowFilter)}><option value="all">Todos ({preview.rows.length})</option><option value="pending">Com pendências de preenchimento ({preview.rows.filter(rowPending).length})</option><option value="selected">Com seleção ({preview.rows.filter(rowSelected).length})</option></select></label>
@@ -160,72 +160,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
    {result&&<ComparisonResult value={result} preview={preview}/>}
    {canApply&&result&&lastReview&&<CiliaApplyPanel comparison={result} review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired} onBusy={onBusy} onOpenScenario={onOpenScenario}/>}
    {result&&lastReview&&!result.calculation.errors.length&&<CiliaRemember review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/>}
-   {result&&lastReview&&<CiliaOptimizer baseline={result} review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/>}
   </>}
- </section>
-}
-
-type OptionDraft=CiliaAlternative&{groupIndex:number;key:number}
-const optimizationMessages:Record<Exclude<CiliaOptimization['state'],'matched'>,string>={
- 'no-match':'Nenhuma combinação revisada alcança a mão de obra Cilia pelas regras de desconto FUNIX. Não se alterou o reparo nem se forçou ajuste positivo.',
- 'unverified':'O documento, veículo, escopo ou valores de origem não permitem otimização financeira verificada.',
- 'search-limit':'A busca excede 20 mil combinações. Reduza o número de alternativas simultâneas. Nenhuma solução foi eleita.',
- 'native-conflict':'A composição proposta não passou na conferência final do motor FUNIX. Nenhuma solução foi eleita.'
-}
-function CiliaOptimizer({baseline,review,preview,file,steering,url,disabled,onAuthRequired}:{baseline:CiliaComparison;review:CiliaScopeReview;preview:CiliaReviewPreview;file:File;steering:CiliaSteering;url:string;disabled:boolean;onAuthRequired:()=>void}){
- const [drafts,setDrafts]=useState<OptionDraft[]>([]),[group,setGroup]=useState(''),[approved,setApproved]=useState(false)
- const [busy,setBusy]=useState(false),[error,setError]=useState(''),[out,setOut]=useState<CiliaOptimization|null>(null)
- const seq=useRef(0),pending=useRef<AbortController|null>(null)
- useEffect(()=>()=>pending.current?.abort(),[])
- if(baseline.financial.state!=='comparable')return <p className="cilia-warning">Otimização financeira indisponível: exige XML conciliado, veículo correspondente e escopo integral validado. O PDF continua disponível para simulação técnica e consulta do resumo financeiro.</p>
- if(!review.groups.length)return null
- const label=(i:number)=>{const line=baseline.calculation.lines.find(l=>l.id===baseline.groups[i]?.lineId);return `${i+1}. ${line?.pieceName??''} · ${line?.name??''} · ${line?.dimension??''} · ${amount(baseline.groups[i]?.sourceAmount)} (origem)`}
- const clear=()=>{setOut(null);setError('');setApproved(false)}
- const edit=(key:number,patch:Partial<OptionDraft>)=>{clear();setDrafts(old=>old.map(d=>d.key===key?{...d,...patch}:d))}
- const canAdd=group!==''&&drafts.length<48&&drafts.filter(d=>d.groupIndex===Number(group)).length<7&&(drafts.some(d=>d.groupIndex===Number(group))||new Set(drafts.map(d=>d.groupIndex)).size<12)
- async function optimize(){
-  if(disabled||busy||!approved||!drafts.length)return
-  setError('');setOut(null)
-  if(drafts.some(d=>!selectableDimension(preview,d.serviceId,d.dimensionId)||!d.quantity.trim()||!d.reason.trim())){setError('Complete e justifique cada alternativa técnica.');return}
-  const byGroup=new Map<number,CiliaAlternative[]>()
-  for(const d of drafts){const options=byGroup.get(d.groupIndex)??[];options.push({serviceId:d.serviceId,dimensionId:d.dimensionId,quantity:decimal(d.quantity),reason:d.reason});byGroup.set(d.groupIndex,options)}
-  const alternatives:CiliaAlternativeGroup[]=[...byGroup].map(([groupIndex,options])=>({groupIndex,options}))
-  const ctrl=new AbortController();pending.current?.abort();pending.current=ctrl;setBusy(true)
-  try{
-   const bytes=new Uint8Array(await file.arrayBuffer());let binary=''
-   for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
-   if(ctrl.signal.aborted)return
-   const result=await api<CiliaOptimization>(url+'/otimizar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:preview.format,fileBase64:btoa(binary),steering,review,alternativesReviewed:true,alternatives}),signal:ctrl.signal})
-   if(!ctrl.signal.aborted)setOut(result)
-  }catch(e){if(!ctrl.signal.aborted){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}}
-  finally{if(!ctrl.signal.aborted)setBusy(false)}
- }
- return <section className="cilia-simulation" aria-label="Otimização de alternativas técnicas">
-  <h3>Otimizar alternativas técnicas</h3>
-  <p>Compare somente opções que você já considera equivalentes ao reparo. Peças, operações de origem e componentes permanecem fixos. A composição inicial também participa da busca.</p>
-  <div className="cilia-review-body">
-   <label>Grupo a revisar<select value={group} disabled={disabled||busy} onChange={e=>setGroup(e.target.value)}><option value="">Selecione um grupo</option>{review.groups.map((_,i)=><option key={i} value={i}>{label(i)}</option>)}</select></label>
-   <button type="button" className="primary-btn" disabled={disabled||busy||!canAdd} onClick={()=>{clear();const key=++seq.current;setDrafts(old=>[...old,{key,groupIndex:Number(group),serviceId:'',dimensionId:'',quantity:'',reason:''}])}}>Adicionar alternativa revisada</button>
-   {drafts.map(d=><fieldset className="cilia-review-operation" key={d.key}>
-    <legend>{label(d.groupIndex)}</legend>
-    <label>Serviço alternativo<select disabled={busy||disabled} value={d.serviceId} onChange={e=>edit(d.key,{serviceId:e.target.value,dimensionId:''})}><option value="">Selecionar serviço</option>{preview.reviewCatalog.services.map(s=><option key={s.id} value={s.id}>{serviceLabel(s)}</option>)}</select></label>
-    <div className="cilia-review-grid"><label>Dimensão alternativa<select disabled={busy||disabled||!d.serviceId} value={d.dimensionId} onChange={e=>edit(d.key,{dimensionId:e.target.value})}><option value="">Selecionar dimensão</option>{preview.reviewCatalog.services.find(s=>s.id===d.serviceId)?.dimensions.map(s=><option key={s.id} value={s.id} disabled={!!s.configurationIssue}>{dimensionLabel(s)}</option>)}</select></label><label>Quantidade alternativa<input disabled={busy||disabled} inputMode="decimal" value={d.quantity} onChange={e=>edit(d.key,{quantity:e.target.value})}/></label></div>
-    <label>Justificativa da equivalência técnica<input maxLength={300} disabled={busy||disabled} value={d.reason} onChange={e=>edit(d.key,{reason:e.target.value})}/></label>
-    <button type="button" disabled={busy||disabled} onClick={()=>{clear();setDrafts(old=>old.filter(x=>x.key!==d.key))}}>Remover alternativa</button>
-   </fieldset>)}
-   {drafts.length>0&&<label className="cilia-checkbox"><input type="checkbox" checked={approved} disabled={busy||disabled} onChange={e=>{setOut(null);setError('');setApproved(e.target.checked)}}/> Confirmei que todas as alternativas são tecnicamente equivalentes e mantêm o escopo do reparo</label>}
-   <button type="button" className="primary-btn" disabled={busy||disabled||!approved||!drafts.length} onClick={()=>void optimize()}>{busy?'Comparando alternativas…':'Buscar melhor combinação'}</button>
-  </div>
-  {error&&<p role="alert" className="form-error">{error}</p>}
-  {out&&<div aria-live="polite">
-   <p>{out.tested} de {out.combinations} combinações examinadas.</p>
-   {out.state!=='matched'?<p className="cilia-warning">{optimizationMessages[out.state]}</p>:<>
-    <h4>Melhor combinação revisada · sugestão, não aplicada</h4>
-    <p>Menor desvio absoluto dos grupos em relação à origem: {amount(out.groupDeviation)}. Desempate por menor desconto elegível. A mão de obra pode ser igualada; diferenças em componentes permanecem explícitas.</p>
-    {out.selection.map(s=><article className="cilia-priced" key={s.groupIndex}><strong>{label(s.groupIndex)}</strong><span>{preview.reviewCatalog.services.find(v=>v.id===s.option.serviceId)?.name} · {preview.reviewCatalog.services.find(v=>v.id===s.option.serviceId)?.dimensions.find(v=>v.id===s.option.dimensionId)?.name} · Qtd. {s.option.quantity} · {amount(s.price)}</span><small>{s.option.reason||'Composição inicial mantida'}</small></article>)}
-    {out.comparison&&<ComparisonResult value={out.comparison} preview={preview}/>}
-   </>}
-  </div>}
  </section>
 }
 

@@ -55,9 +55,6 @@
 .cilia-hourly{margin:12px 0;border:1px solid #dbe4ef;border-radius:8px;padding:10px;min-width:0;overflow-wrap:anywhere;font-size:13px}
 .cilia-hourly-rates{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
 .cilia-hourly-rates>div{display:flex;flex-direction:column;gap:5px;background:#f5f8fc;border-radius:6px;padding:8px;min-width:0}
-.cilia-hourly-rates label{display:flex;flex-direction:column;gap:4px;font-size:12px}
-.cilia-hourly-rates input{font:inherit;width:100%;box-sizing:border-box;min-width:0;padding:7px;border-radius:6px;border:1px solid #cbd8e8}
-.cilia-hourly-rates input[aria-invalid=true]{border-color:#8a4a00}
 .cilia-hourly .cilia-summary strong{font-size:15px;overflow-wrap:anywhere}
 @media(max-width:600px){.cilia-hourly-rates{grid-template-columns:minmax(0,1fr)}}
 

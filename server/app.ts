@@ -1,6 +1,6 @@
 import {CiliaDictionaryRepository,readCiliaRememberRequest,readCiliaRevokeRequest} from './cilia-dictionary.ts'
 import {CiliaImportRepository,readCiliaApplyRequest} from './cilia-import.ts'
-import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,optimizeCiliaScope,readCiliaComparisonRequest,readCiliaOptimizationRequest,sameCiliaContext} from './cilia-comparison.ts'
+import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,readCiliaComparisonRequest,sameCiliaContext} from './cilia-comparison.ts'
 import {consultCiliaPreview,readCiliaPreviewUpload} from './cilia-preview.ts'
 import {CILIA_UPLOAD_MAX_BYTES} from '../shared/cilia-preview.ts'
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
@@ -1140,6 +1140,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(!ciliaPreviewEnabled)return fail(403,'CILIA_PREVIEW_DISABLED','A prévia Cilia não está habilitada.')
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
+        if(ciliaPreviewRoute[2]==='otimizar')return fail(410,'CILIA_OPTIMIZATION_RETIRED','A composição técnica FUNIX não pode ser otimizada pelo preço Cilia. Utilize a comparação e a negociação existente.')
         if(ciliaPreviewRoute[2]==='revogar'){
           options.atendimentos.get(ciliaPreviewRoute[1]!)
           const body=await readJson(req,1024)
@@ -1153,10 +1154,9 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         ciliaPreviewBusy=true
         try{
           const a=options.atendimentos.get(ciliaPreviewRoute[1]!,true)
-          const optimization=ciliaPreviewRoute[2]==='otimizar'?readCiliaOptimizationRequest(body):null
           const remember=ciliaPreviewRoute[2]==='memorizar'?readCiliaRememberRequest(body):null
           const application=ciliaPreviewRoute[2]==='aplicar'?readCiliaApplyRequest(body):null
-          const request=application??remember??optimization??(ciliaPreviewRoute[2]?readCiliaComparisonRequest(body):null)
+          const request=application??remember??(ciliaPreviewRoute[2]?readCiliaComparisonRequest(body):null)
           const catalog=commercial.catalogs().items,configuration=pricing.get(),state=pricing.settings(a.id)
           const context=ciliaReviewContext(catalog,configuration.revision,state.revision)
           const result=await consultCiliaPreview(request?request.upload:body,catalog,{id:a.id,plate:a.plate,revision:a.revision})
@@ -1171,7 +1171,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             if(comparison.calculation.errors.length)return fail(422,'CILIA_DICTIONARY_INVALID','Corrija a configuração técnica antes de memorizar equivalências.')
             return send(200,ciliaDictionary.remember(result,readCiliaPreviewUpload(remember.upload).steering,remember.review,remember.operationIds,remember.dictionaryRevision,catalog))
           }
-          return send(200,optimization?optimizeCiliaScope(result,optimization.review,optimization.alternatives,catalog,configuration,state):request?compareCiliaScope(result,request.review,catalog,configuration,state):{...result,reviewContext:context,reviewCatalog:ciliaReviewCatalog(catalog,configuration.config),dictionary:ciliaDictionary.preview(result,readCiliaPreviewUpload(body).steering,catalog)})
+          return send(200,request?compareCiliaScope(result,request.review,catalog,configuration,state):{...result,reviewContext:context,reviewCatalog:ciliaReviewCatalog(catalog,configuration.config),dictionary:ciliaDictionary.preview(result,readCiliaPreviewUpload(body).steering,catalog)})
         }finally{ciliaPreviewBusy=false}
       }
       const budgetRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos(?:\/([^/]{1,100}))?(\/pdf)?$/.exec(url.pathname)

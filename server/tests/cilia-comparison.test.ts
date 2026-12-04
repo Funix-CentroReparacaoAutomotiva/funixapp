@@ -6,7 +6,7 @@ import type {PricingConfiguration,PricingSettings} from '../../shared/pricing.ts
 import type {CiliaScopeReview} from '../../shared/cilia-comparison.ts'
 import type {CiliaPreview} from '../../shared/cilia-preview.ts'
 import {consultCiliaPreview} from '../cilia-preview.ts'
-import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,optimizeCiliaScope,readCiliaComparisonRequest,readCiliaOptimizationRequest} from '../cilia-comparison.ts'
+import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,readCiliaComparisonRequest} from '../cilia-comparison.ts'
 import {xml,pdf,pdfLines,pdfSummaryLines,upload} from './fixtures/cilia-preview.ts'
 
 const assembly='coda:2zsjI-nqWr:grid-lhdFxol6x-:i-vmJ3Org23i',painting='coda:2zsjI-nqWr:grid-lhdFxol6x-:i-XDTMBmueos'
@@ -30,7 +30,7 @@ test('verified XML comparison uses native rounding, quantity and energy, preserv
  assert.equal(p.rows[0]!.operations[0]!.hours,'2');assert.equal(out.calculation.serviceSubtotal,'100.05');assert.equal(out.calculation.componentSubtotal,'0')
  assert.equal(out.calculation.total,'100.05');assert.equal(out.calculation.energy,'5');assert.equal(out.calculation.days,'2')
  assert.equal(out.thirdParty.length,1);assert.equal(out.thirdParty[0]!.sourceNetPrice,'200')
- assert.equal(out.financial.state,'comparable');assert.equal(out.financial.laborDifference,'20.05');assert.equal(out.financial.totalDifference,'20.05')
+ assert.equal(out.financial.state,'comparable');assert.equal(out.financial.sourceLaborPercentOfFunix,'79.96');assert.equal(out.financial.laborDifference,'20.05');assert.equal(out.financial.totalDifference,'20.05')
  assert.deepEqual(out.financial.laborDiscount,{amount:'20.05',serviceNet:'80',total:'80'})
  assert.equal(out.calculation.discount,'0')
 })
@@ -98,80 +98,29 @@ test('specialty comparison never asserts external execution authorization',async
  assert.equal(out.calculation.lines[0]!.executionConfirmed,false);assert.equal(out.canWrite,false)
 })
 
-test('optimization compares only reviewed choices using exact native prices, keeps source groups, and leaves discount unapplied',async()=>{
- const p=await read(),r=review(p),original=structuredClone(r)
- const alternatives=[{groupIndex:0,options:[{serviceId:assembly,dimensionId:'assembly-dim',quantity:'0.8',reason:'Alternativa sintética equivalente'},{serviceId:assembly,dimensionId:'assembly-dim',quantity:'0.7996',reason:'Alternativa abaixo do alvo'}]}]
- const req={...upload('xml',xml()),review:r,alternativesReviewed:true,alternatives}
- assert.deepEqual(readCiliaOptimizationRequest(req).alternatives,alternatives)
- const out=optimizeCiliaScope(p,r,alternatives,catalog,pricing,state)
- assert.equal(out.state,'matched');assert.equal(out.combinations,3);assert.equal(out.tested,3)
- assert.equal(out.selection[0]!.option.quantity,'0.8');assert.equal(out.groupDeviation,'0.04')
- assert.equal(out.comparison!.calculation.serviceSubtotal,'80.04')
- assert.deepEqual(out.comparison!.financial.laborDiscount,{amount:'0.04',serviceNet:'80',total:'80'})
- assert.equal(out.comparison!.calculation.discount,'0')
- assert.deepEqual(out.comparison!.groups[0]!.operationIds,r.groups[0]!.operationIds)
- assert.deepEqual(r,original);assert.equal(out.canWrite,false)
-})
-test('optimizer cannot use discount on ineligible labor or a positive adjustment; exact match needs no discount',async()=>{
- const p=await read(),r=review(p,painting,'paint-dim')
- const opts=(quantity:string)=>[{groupIndex:0,options:[{serviceId:painting,dimensionId:'paint-dim',quantity,reason:'Equivalente no teste'}]}]
- r.groups[0]!.quantity='2'
- assert.equal(optimizeCiliaScope(p,r,opts('1.5'),catalog,pricing,state).state,'no-match')
- const exact=optimizeCiliaScope(p,r,opts('1.6'),catalog,pricing,state)
- assert.equal(exact.state,'matched');assert.equal(exact.comparison!.financial.laborDifference,'0');assert.equal(exact.comparison!.financial.laborDiscount,null)
-})
-test('optimizer requires verified source, explicit equivalence, fixed scope and strict no-price input',async()=>{
- const p=await read(),r=review(p),option={serviceId:assembly,dimensionId:'assembly-dim',quantity:'0.8',reason:'Equivalente'}
- const alternatives=[{groupIndex:0,options:[option]}],req={...upload('xml',xml()),review:r,alternativesReviewed:true,alternatives}
- for(const bad of [{...req,alternativesReviewed:false},{...req,alternatives:[{groupIndex:0,options:[{...option,price:'80'}]}]},{...req,alternatives:[{groupIndex:0,options:[{...option,reason:''}]}]},{...req,alternatives:[...alternatives,...alternatives]}])assert.throws(()=>readCiliaOptimizationRequest(bad),{code:'CILIA_SCOPE_INVALID'})
- assert.equal(optimizeCiliaScope({...p,financialIntegrity:'review'},r,alternatives,catalog,pricing,state).state,'unverified')
- assert.equal(optimizeCiliaScope({...p,plateComparison:'unknown'},r,alternatives,catalog,pricing,state).state,'unverified')
- assert.throws(()=>optimizeCiliaScope(p,r,[{groupIndex:0,options:[{...option,quantity:'1'}]}],catalog,pricing,state),{code:'CILIA_SCOPE_INVALID'})
- const invalidConfig=structuredClone(pricing);invalidConfig.config.services[1]!.dimensions[0]!.stages=[]
- assert.throws(()=>optimizeCiliaScope(p,r,[{groupIndex:0,options:[{...option,serviceId:painting,dimensionId:'paint-dim'}]}],catalog,invalidConfig,state),{code:'CILIA_SCOPE_INVALID'})
-})
-test('optimizer caps combinatorial growth without labelling an incomplete search optimal',async()=>{
- const p=await read(),r=review(p)
- for(let i=1;i<5;i++){
-  const row=structuredClone(p.rows[0]!);row.id='optimization-row-'+i;row.operations[0]!.sourceId='op-'+i;p.rows.push(row)
-  r.assignments.push({rowId:row.id,pieceId:'hood',reason:'Teste sintético'})
-  r.groups.push({...r.groups[0]!,operationIds:[row.operations[0]!.sourceId]})
- }
- p.reportedTotals!.labor='400';p.reportedTotals!.workshopNet='400'
- const alternatives=r.groups.map((_,groupIndex)=>({groupIndex,options:Array.from({length:7},(_,i)=>({serviceId:assembly,dimensionId:'assembly-dim',quantity:String(i+2),reason:'Equivalente sintético'}))}))
- const out=optimizeCiliaScope(p,r,alternatives,catalog,pricing,state)
- assert.equal(out.state,'search-limit');assert.equal(out.combinations,32768);assert.equal(out.tested,0);assert.equal(out.comparison,null)
-})
-test('optimizer searches the joint combination, not independently nearest groups, and keeps non-discountable totals intact',async()=>{
- const p=await read(),r=review(p,painting,'paint-dim')
- const row=structuredClone(p.rows[0]!);row.id='joint-row';row.operations[0]!.sourceId='joint-op';p.rows.push(row)
- r.groups[0]!.quantity='2';r.assignments.push({rowId:row.id,pieceId:'hood',reason:'Teste sintético'})
- r.groups.push({...r.groups[0]!,operationIds:['joint-op']})
- p.reportedTotals!.labor='160';p.reportedTotals!.workshopNet='160'
- const alternatives=[{groupIndex:0,options:[{serviceId:painting,dimensionId:'paint-dim',quantity:'1.5',reason:'QA equivalente'}]},{groupIndex:1,options:[{serviceId:painting,dimensionId:'paint-dim',quantity:'1.7',reason:'QA equivalente'}]}]
- const out=optimizeCiliaScope(p,r,alternatives,catalog,pricing,state)
- assert.equal(out.state,'matched');assert.equal(out.combinations,4);assert.equal(out.groupDeviation,'10')
- assert.equal(out.comparison!.calculation.serviceSubtotal,'160');assert.equal(out.comparison!.financial.laborDiscount,null)
- assert.deepEqual(out.selection.map(s=>s.price),['75','85'])
-})
-test('optimizer rejects alternative changes to execution or billing classification',async()=>{
- const p=await read(),external='coda:2zsjI-nqWr:grid-lhdFxol6x-:i-6FW6UIOr8H',free='coda:2zsjI-nqWr:grid-lhdFxol6x-:i-lMM5GA_1uz'
- const cat=[...catalog,entry(external,'servico','Externo'),entry('ext-dim','dimensao','Externo',null,external),entry(free,'servico','Sem cobrança'),entry('free-dim','dimensao','Sem cobrança',null,free)]
- const config=structuredClone(pricing),base=config.config.services[0]!
- config.config.services.push({...base,serviceId:external,dimensions:[{...base.dimensions[0]!,dimensionId:'ext-dim'}]},{...base,serviceId:free,dimensions:[{...base.dimensions[0]!,dimensionId:'free-dim'}]})
- const r=review(p);r.context=ciliaReviewContext(cat,config.revision,state.revision)
- for(const [serviceId,dimensionId] of [[external,'ext-dim'],[free,'free-dim']] as const)
-  assert.throws(()=>optimizeCiliaScope(p,r,[{groupIndex:0,options:[{serviceId,dimensionId,quantity:'1',reason:'QA'}]}],cat,config,state),{code:'CILIA_SCOPE_INVALID'})
+test('partner price changes comparisons, never native technical calculation',async()=>{
+ const p=await read(),r=review(p),before=structuredClone(r)
+ const baseline=calculate(p,r)
+ const alternate=structuredClone(p)
+ alternate.rows[0]!.operations[0]!.amount='95'
+ alternate.rows[0]!.operations[0]!.rate='47.5'
+ alternate.reportedTotals!.labor='95'
+ alternate.reportedTotals!.workshopNet='95'
+ const updated=calculate(alternate,r)
+ assert.deepEqual(updated.calculation,baseline.calculation)
+ assert.notEqual(updated.financial.laborDifference,baseline.financial.laborDifference)
+ assert.equal(updated.financial.sourceLaborPercentOfFunix,'94.95')
+ assert.equal(updated.calculation.discount,'0')
+ assert.deepEqual(r,before)
 })
 
-test('PDF summary arithmetic never enables full financial comparison or optimization, even with all recognized rows covered', {skip:!existsSync('/usr/bin/pdftotext')},async()=>{
+test('PDF summary arithmetic never enables full financial comparison even with all recognized rows covered', {skip:!existsSync('/usr/bin/pdftotext')},async()=>{
  const p=await consultCiliaPreview(upload('pdf',pdf([...pdfLines(),...pdfSummaryLines()])),catalog,at)
  assert.equal(p.pdfFinancial?.state,'summary-verified')
  const r=review(p,painting,'paint-dim')
  const out=calculate(p,r)
  assert.equal(out.scope,'recognized-complete');assert.equal(out.financial.state,'unverified')
- assert.equal(out.financial.totalDifference,null);assert.equal(out.financial.laborDiscount,null);assert.equal(out.groups[0]!.sourceAmount,null)
- assert.equal(optimizeCiliaScope(p,r,[],catalog,pricing,state).state,'unverified')
+ assert.equal(out.financial.totalDifference,null);assert.equal(out.financial.sourceLaborPercentOfFunix,null);assert.equal(out.financial.laborDiscount,null);assert.equal(out.groups[0]!.sourceAmount,null)
  // Even a synthetic malformed internal preview cannot elevate PDF evidence.
  assert.equal(calculate({...p,financialIntegrity:'verified',plateComparison:'match',reportedTotals:{global:'1000',workshopNet:'800',labor:'700',workshopParts:'100',deduction:'0',deductible:'0'}},r).financial.state,'unverified')
 })

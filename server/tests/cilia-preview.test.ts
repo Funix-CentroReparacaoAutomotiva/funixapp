@@ -182,13 +182,12 @@ test('authenticated comparison re-reads original bytes and current pricing, neve
   assert.equal((await h.request(path+'/otimizar','POST',{},optimization)).status,401)
   assert.equal((await h.request(path+'/otimizar','POST',{...headers,Origin:'https://example.invalid'},optimization)).status,403)
   const optimized=await h.request(path+'/otimizar','POST',headers,optimization)
-  assert.equal(optimized.status,200,JSON.stringify(optimized.body));assert.equal(optimized.body.state,'matched')
-  assert.equal(optimized.body.comparison.calculation.serviceSubtotal,'80.04');assert.equal(optimized.body.canWrite,false)
+  assert.equal(optimized.status,410,JSON.stringify(optimized.body));assert.equal(optimized.body.error.code,'CILIA_OPTIMIZATION_RETIRED')
   assert.equal(h.db.prepare('SELECT total_changes() AS n').get()!.n,before)
   assert.equal((await h.request(path+'/comparar','POST',headers,{...req,review:{...req.review,evidenceSha256:'0'.repeat(64)}})).status,409)
   f.pricing.saveSettings(f.at.id,{revision:f.pricing.settings(f.at.id).revision,mrPercent:'5'})
   assert.equal((await h.request(path+'/comparar','POST',headers,req)).status,409)
-  assert.equal((await h.request(path+'/otimizar','POST',headers,optimization)).status,409)
+  assert.equal((await h.request(path+'/otimizar','POST',headers,optimization)).status,410)
  }finally{h.db.close()}
 })
 

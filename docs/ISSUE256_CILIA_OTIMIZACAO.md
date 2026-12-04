@@ -1,3 +1,5 @@
+> **Histórico — funcionalidade descontinuada em 04/12/2026.** A direção decidiu preservar a avaliação técnica independente do preço parceiro; a busca por aproximação de preço não existe mais na UI nem no backend. A rota anterior retorna 410. Consulte a decisão vigente em [ISSUE256_CILIA_IMPORTACAO.md](ISSUE256_CILIA_IMPORTACAO.md).
+
 # Issue #256 — Otimização de alternativas tecnicamente revisadas
 
 Incremento da PR #410, sobre a prévia e comparação unificadas. Não é importação efetiva, homologação de seguradora, nem geração de formato nativo Cilia.
