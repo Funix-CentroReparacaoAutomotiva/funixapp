@@ -1,11 +1,10 @@
 // #176: read-only SEFIN restricted-environment adapter, not an emitter.
 // No POST, automatic retry, real certificate access or fiscal state mutation.
 // Routes from the official manual; JSON shape provisional, from a public mirror.
-import { request } from 'node:https';
+import { jsonExchange } from './nfse-json-exchange.mjs';
 import { createSecureContext } from 'node:tls';
 import { HML, consultationUrl, decodeXml } from './nfse-poc.mjs';
 
-const LIMIT = 2 * 1024 * 1024 + 65536;
 const isKey = value => typeof value === 'string' && /^[0-9]{50}$/.test(value);
 const isId = value => typeof value === 'string' && /^DPS[0-9]{42}$/.test(value);
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -24,43 +23,7 @@ export function createReadOnlySefin({pfx, passphrase, timeoutMs=10000} = {}) {
   let secureContext;
   try { secureContext = createSecureContext({pfx,passphrase,minVersion:'TLSv1.2'}); }
   catch { throw new Error('INVALID_SEFIN_CERTIFICATE'); }
-  function get(url) {
-    return new Promise(resolve => {
-      let timer, req, settled=false;
-      const finish = result => {
-        if (settled) return;
-        settled=true; clearTimeout(timer); resolve(result);
-      };
-      const stop = reason => { finish({kind:'transport_failure',reason}); req?.destroy(); };
-      try {
-        req=request(url,{method:'GET',secureContext,rejectUnauthorized:true,agent:false,headers:{accept:'application/json'}},res=>{
-          res.on('error',()=>stop('response_error'));
-          res.on('aborted',()=>stop('response_aborted'));
-          const status=res.statusCode;
-          if(status!==200) { finish({kind:'http',status,body:null}); res.destroy(); return; }
-          const contentType=String(res.headers['content-type']??'').split(';')[0].trim().toLowerCase();
-          if(contentType!=='application/json') {stop('unexpected_content_type');return;}
-          let size=0;const chunks=[];
-          res.on('data',chunk=>{
-            if(settled)return;
-            size+=chunk.length;
-            if(size>LIMIT){stop('response_limit');return;}
-            chunks.push(chunk);
-          });
-          res.on('end',()=>{
-            if(settled)return;
-            try {
-              const body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
-              finish({kind:'http',status,body});
-            } catch {stop('invalid_json');}
-          });
-        });
-        req.on('error',()=>stop('request_error'));
-        timer=setTimeout(()=>stop('timeout'),timeoutMs);
-        req.end();
-      } catch {stop('request_error');}
-    });
-  }
+  const get = url => jsonExchange(url,{method:'GET',secureContext,timeoutMs,successStatus:200});
   return Object.freeze({
     getDps(id){return get(consultationUrl(id));},
     getNfse(key){return get(nfseConsultationUrl(key));},
