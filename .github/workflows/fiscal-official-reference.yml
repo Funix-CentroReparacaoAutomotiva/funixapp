@@ -1,0 +1,43 @@
+name: Fiscal official reference download
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/fiscal-official-reference.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  reference:
+    if: github.event_name == 'pull_request' && github.head_ref == 'poc/176-nfse-consulta-hml'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Obtain public government reference files (no certificate or authentication)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p fiscal-reference
+          curl --fail --silent --show-error --location --max-redirs 3 --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 25000000 --output fiscal-reference/esquemas-xsd-20261124.zip 'https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/esquemas-xsd-producao-restrita-20261124.zip'
+          curl --fail --silent --show-error --location --max-redirs 3 --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 25000000 --output fiscal-reference/anexo-i-20261124.xlsx 'https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_i-sefin_adn-dps_nfse-snnfse_prodrest-v1-01-20261124.xlsx'
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          import zipfile
+          directory = Path("fiscal-reference")
+          for filename in sorted(directory.iterdir()):
+              with zipfile.ZipFile(filename) as z:
+                  names = z.namelist()
+                  assert sum(info.file_size for info in z.infolist()) <= 200_000_000, "Archive too large"
+                  if filename.suffix == ".xlsx":
+                      assert "xl/workbook.xml" in names, "Not an XLSX"
+                  else:
+                      assert any(n.lower().endswith(".xsd") for n in names), "No XSD files"
+              print(filename.name, hashlib.sha256(filename.read_bytes()).hexdigest())
+          PY
+      - name: Save public reference files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nfse-official-reference-20261124
+          path: fiscal-reference/
+          if-no-files-found: error
+          retention-days: 7
