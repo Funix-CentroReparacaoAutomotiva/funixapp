@@ -99,7 +99,7 @@ class SignatureExperiment(unittest.TestCase):
 import { prepareConfirmation } from './nfse-confirmation.mjs';
 import { draftDps } from './nfse-dps-draft.mjs';
 const p = prepareConfirmation({experienceId:'XP-test',sourceRevision:'r1',profileRevision:'p1',availableCents:320000},{competence:'2026-11-01',tomador:{kind:'CPF',document:'00000000000',name:'Fixture PF'},description:'Reparação & pintura',serviceCents:320000,issRetention:'retained',issRateBps:200});
-console.log(draftDps(p,{profile:{revision:'p1',cnpj:'00000000000000',totalTaxBps:600,nbs:null,federalGroup:'none'},address:{municipality:'3118601',cep:'00000000',street:'Fixture',number:'1',district:'Teste'},series:'123',number:'1',issuedAt:'2026-11-23T14:58:17-03:00'}));
+console.log(draftDps(p,{recipientIsTomador:true,profile:{revision:'p1',cnpj:'00000000000000',totalTaxBps:600,nbs:null,federalGroup:'none'},address:{municipality:'3118601',cep:'00000000',street:'Fixture',number:'1',district:'Teste'},series:'123',number:'1',issuedAt:'2026-11-23T14:58:17-03:00'}));
 """], cwd=Path(__file__).resolve().parent)
         cls.signed = sign_fixture(cls.draft, cls.pfx)
 
