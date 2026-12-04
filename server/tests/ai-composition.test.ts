@@ -121,7 +121,7 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
     const sharedEdit = {...scope(alternative.id), id: piece.id, revision: piece.revision, fields: {id: line.id, quantity: '3'}}
     const rejectedShared = await call('servico.editar', sharedEdit, randomUUID())
     assert.equal(rejectedShared.status,409)
-    assert.equal((await rejectedShared.json()).code,'AI_COMPOSITION_REVIEW_REQUIRED')
+    assert.equal((await rejectedShared.json()).error.code,'AI_COMPOSITION_REVIEW_REQUIRED')
     assert.deepEqual(snapshot(),beforeSharedEdit)
     assert.equal(receipts().length,beforeSharedReceipts)
     await success('cenario.editar', {atendimentoId: at, id: alternative.id, revision: alternative.revision,
