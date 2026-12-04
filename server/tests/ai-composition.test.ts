@@ -23,7 +23,7 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
   const hash = (value: string) => createHash('sha256').update(value).digest('hex')
   writeFileSync(join(dir, 'ai-tools.credentials.json'), JSON.stringify([
     {actor: 'qa-compose', sha256: hash(token), scopes: ['read','operate-read','operate-write','delegate'],
-      delegation:{id:'qa-composition',operations:['componente.adicionar', 'diagnostico.editar', 'operacoes.listar', 'orcamento.previa', 'peca.adicionar', 'recomendacoes.consultar', 'servico.adicionar']}},
+      delegation:{id:'qa-composition',operations:['componente.adicionar', 'diagnostico.editar', 'operacoes.listar', 'orcamento.previa', 'peca.adicionar', 'recomendacoes.consultar', 'servico.adicionar', 'servico.editar', 'cenario.criar', 'cenario.editar']}},
     {actor: 'qa-compose-supervisor', sha256: hash(legacy), scopes: ['read','operate-read','operate-write','supervise']},
   ]), {mode: 0o600})
   const db = openDatabase(database)
@@ -48,7 +48,7 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
       {method: 'POST', headers: {'Content-Type': 'application/json', [aiToolsTokenHeader]: credential},
         body: JSON.stringify({operation, arguments: args, idempotencyKey: key})})
     // Exercise the approved worker branch for composition operations outside the routine grant.
-    const workerOperations = ['servico.editar','componente.editar','cenario.criar','cenario.editar','recomendacoes.aplicar','peca.substituir']
+    const workerOperations = ['componente.editar','recomendacoes.aplicar','peca.substituir']
     const services={atendimentos:f.atendimentos,production:new ProductionRepository(db),finance:new FinanceRepository(db)}
     const supervisor=authenticateAiTool(legacy,credentials!)
     const success = async (operation: string, args: unknown, key?: string) => {
@@ -64,6 +64,7 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
 
     const operations = (await success('operacoes.listar', {})).data.operations
     assert.ok(operations.includes('servico.adicionar') && operations.includes('orcamento.previa'))
+    for (const op of ['servico.editar','cenario.criar','cenario.editar']) assert.ok(operations.includes(op),op)
     assert.ok(!operations.includes('orcamento.emitir') && !operations.includes('peca.excluir'))
     const before = snapshot()
     assert.equal((await call('peca.adicionar', {...scope(), pieceCodes: ['para_choque_dianteiro']}, randomUUID(), legacy)).status, 403)
@@ -116,6 +117,13 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
     const current = scenarios.list(at).find(s => s.id === originalScenario)!
     const alternative = (await success('cenario.criar', {atendimentoId: at, compositionRevision: f.pricing.settings(at).revision,
       name: 'Alternativa QA', duplicateFrom: current.id, sourceRevision: current.revision}, randomUUID())).data
+    const beforeSharedEdit = snapshot(), beforeSharedReceipts = receipts().length
+    const sharedEdit = {...scope(alternative.id), id: piece.id, revision: piece.revision, fields: {id: line.id, quantity: '3'}}
+    const rejectedShared = await call('servico.editar', sharedEdit, randomUUID())
+    assert.equal(rejectedShared.status,409)
+    assert.equal((await rejectedShared.json()).code,'AI_COMPOSITION_REVIEW_REQUIRED')
+    assert.deepEqual(snapshot(),beforeSharedEdit)
+    assert.equal(receipts().length,beforeSharedReceipts)
     await success('cenario.editar', {atendimentoId: at, id: alternative.id, revision: alternative.revision,
       fields: {serviceFlags: {[line.id]: false}, componentFlags: {[component.id]: false}}}, randomUUID())
     assert.equal(scenarios.list(at).find(s => s.id === alternative.id)!.serviceFlags[line.id], false)
