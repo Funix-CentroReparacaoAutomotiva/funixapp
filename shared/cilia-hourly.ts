@@ -57,7 +57,8 @@ export function summarizeCiliaHourlyReference(preview:CiliaPreview){
 }
 
 /** Suggestions, not operator approval. Exact unique and single parent/variant
- * candidates can be grouped provisionally; multiple candidates remain blank.
+ * candidates and explicit scope rules can be grouped provisionally; unresolved
+ * multiple candidates remain blank.
  * Previously curated exact dictionary identity may be reused, independent of
  * its old specialty. Only currently usable catalog identities can appear. */
 export function initialCiliaHourlyPieces(preview:CiliaReviewPreview):Record<string,string>{
@@ -67,7 +68,8 @@ export function initialCiliaHourlyPieces(preview:CiliaReviewPreview):Record<stri
   if(memories.some(e=>e.state==='stale')||new Set(memories.filter(e=>e.state==='active').map(e=>e.pieceId)).size>1)return [r.id,'']
   const remembered=ciliaRememberedPiece(preview,r)
   const ids=[...new Set(r.piece.candidates.map(c=>c.pieceId).filter(id=>native.has(id)))]
-  return [r.id,remembered&&native.has(remembered)?remembered:ids.length===1?ids[0]!:'']
+  const proposed=r.grouping?.pieceId
+  return [r.id,remembered?(native.has(remembered)?remembered:''):r.piece.state==='candidate'&&ids.length===1?ids[0]!:proposed&&native.has(proposed)?proposed:ids.length===1?ids[0]!:'']
  }))
 }
 export type CiliaHourlyGroup={pieceId:string;pieceName:string;pieceCode:string;serviceId:string;category:CiliaHourlyCategory;hours:string|null;timeCount:number;operationIds:string[];rowIds:string[];sourceAmount:string|null;sourceCount:number;reviewRows:number}

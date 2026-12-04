@@ -28,7 +28,7 @@ export function CiliaGroupedReview({preview,groups,pieces,operations,disabled,on
      </div>
      {!service?.dimensions.some(dim=>!dim.configurationIssue)&&<small className="cilia-warning">Sem dimensão com configuração técnica disponível. Não inclua o grupo até resolver a configuração.</small>}
      <label>Justificativa técnica do grupo<input value={d.reason} maxLength={300} disabled={disabled} onChange={e=>onGroupChange(g,{reason:e.target.value})} placeholder="Descreva o reparo e o agrupamento"/></label>
-     {g.rowIds.filter(id=>ciliaGroupPieceRequiresReview(preview,id,g.pieceId)).map(id=><label key={id}>Justificativa do vínculo — {rows.get(id)?.name}<input value={pieces[id]?.reason??''} maxLength={300} disabled={disabled} onChange={e=>onPieceReason(id,e.target.value)}/></label>)}
+     {g.rowIds.filter(id=>ciliaGroupPieceRequiresReview(preview,id,g.pieceId)).map(id=><label key={id}>Justificativa do vínculo — {rows.get(id)?.name}{rows.get(id)?.grouping?.pieceId===g.pieceId&&<small>{rows.get(id)?.grouping?.reason} Confirmação técnica necessária.</small>}<input value={pieces[id]?.reason??''} maxLength={300} disabled={disabled} onChange={e=>onPieceReason(id,e.target.value)}/></label>)}
     </div>}
    </fieldset>
   })}

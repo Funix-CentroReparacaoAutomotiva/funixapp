@@ -7,6 +7,7 @@ import {ServiceError} from './errors.ts'
 import {readCiliaBudgetXml} from './cilia-xml.ts'
 import {readCiliaPdfLayout,suggestCiliaPdfRow} from './cilia-pdf-text.ts'
 import {suggestCiliaServices} from './cilia-service-rules.ts'
+import {suggestCiliaGrouping} from './cilia-grouping-rules.ts'
 import {readCiliaPdfHourlyRates} from './cilia-pdf-hourly.ts'
 import {ciliaHourlyCategory} from '../shared/cilia-hourly.ts'
 import {readCiliaPdfFinancial} from './cilia-pdf-financial.ts'
@@ -65,7 +66,7 @@ export async function consultCiliaPreview(raw:unknown,catalog:readonly CatalogIt
    grossPrice:i.grossPrice,netPrice:i.netPrice,discount:{raw:i.discountPercent,value:i.discountPercent,unit:'percent' as const},
    revisionMarker:null,page:null,line:null,issues:s.issues.filter(issue=>issue.endsWith(':'+i.id)),...decorate(suggestCiliaServices(i,ruleCatalog,steering))}))
   return {...common,identity:{number,revision,plate,issuerName,status},plateComparison:comparePlate(attendance.plate,plate),
-   financialIntegrity:s.financialIntegrity?'verified':'review',reportedTotals:{global:s.totals.valor_total_geral,workshopNet:s.totals.valor_total_liquido_geral,labor:s.totals.valor_liquido_mao_de_obra,workshopParts:s.totals.valor_pecas_pela_oficina,deductible:s.totals.valor_franquia,deduction:s.totals.valor_deducao},rows,unresolved:[],issues:s.issues}
+   financialIntegrity:s.financialIntegrity?'verified':'review',reportedTotals:{global:s.totals.valor_total_geral,workshopNet:s.totals.valor_total_liquido_geral,labor:s.totals.valor_liquido_mao_de_obra,workshopParts:s.totals.valor_pecas_pela_oficina,deductible:s.totals.valor_franquia,deduction:s.totals.valor_deducao},rows:suggestCiliaGrouping(rows,ruleCatalog,steering),unresolved:[],issues:s.issues}
  }
  const layout=await extractCiliaPdfLayout(bytes)
  const s=readCiliaPdfLayout(layout)
@@ -79,5 +80,5 @@ export async function consultCiliaPreview(raw:unknown,catalog:readonly CatalogIt
   const category=ciliaHourlyCategory(op.kind)
   if(category)op.rate=pdfHourlyRates.rates[category]
  }
- return {...common,identity:null,plateComparison:'unknown',financialIntegrity:'not-verified',pdfFinancial,pdfHourlyRates,reportedTotals:null,rows,unresolved:s.unresolved,issues:s.issues}
+ return {...common,identity:null,plateComparison:'unknown',financialIntegrity:'not-verified',pdfFinancial,pdfHourlyRates,reportedTotals:null,rows:suggestCiliaGrouping(rows,ruleCatalog,steering),unresolved:s.unresolved,issues:s.issues}
 }

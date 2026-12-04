@@ -5,11 +5,13 @@ export const CILIA_UPLOAD_MAX_BYTES=512*1024
 export type CiliaFormat='xml'|'pdf'
 export type CiliaSteering='left'|'right'|'unknown'
 export type CiliaPreviewCapabilities={enabled:boolean;maxBytes:number;canWrite:false;canApply?:true}
+export type CiliaGroupingSuggestion={pieceId:string;code:string;name:string;reason:string;version:string;kind:'alias'|'context';anchorRowId?:string}
 export type CiliaPreviewRow={
  id:string;name:string;code:string|null;quantity:string;scope:string|null;area:string|null
  sourceType:string|null;typeKind:string;removalKind:string|null;replacement:boolean;supply:string;supplyKind:string
  grossPrice:string|null;netPrice:string|null;discount:{raw:string;value:string|null;unit:'percent'|'unspecified'}
  revisionMarker:string|null;page:number|null;line:number|null
+ grouping?:CiliaGroupingSuggestion
  issues:string[];piece:{state:'candidate'|'review'|'unmapped';candidates:{pieceId:string;code:string;name:string}[];issues:string[]}
  operations:{sourceId:string;kind:'T'|'RI'|'R'|'P'|'manual';hours:string|null;rate:string|null;amount:string|null;issues:string[];
   candidates:{serviceId:string;name:string;dimensions:{dimensionId:string;name:string}[]}[]}[]

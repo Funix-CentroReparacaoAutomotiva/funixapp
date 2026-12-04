@@ -20,9 +20,10 @@ export function CiliaHourlyPieceGrouping({preview,pieces,onPieceChange,prepareDi
    <label className="cilia-row-filter">Exibir itens<select value={filter} onChange={e=>{setFilter(e.target.value==='all'?'all':'pending');setPage(0)}}><option value="pending">A conferir</option><option value="all">Todos</option></select></label>
    {records.length===0&&<p>Nenhum item neste filtro.</p>}
    {records.slice(p*PAGE_SIZE,(p+1)*PAGE_SIZE).map(r=>{
-    const candidates=new Set(r.piece.candidates.map(c=>c.pieceId)),suggestions=preview.reviewCatalog.pieces.filter(v=>candidates.has(v.id)),others=preview.reviewCatalog.pieces.filter(v=>!candidates.has(v.id))
+    const candidates=new Set([...r.piece.candidates.map(c=>c.pieceId),...(r.grouping?[r.grouping.pieceId]:[])]),suggestions=preview.reviewCatalog.pieces.filter(v=>candidates.has(v.id)),others=preview.reviewCatalog.pieces.filter(v=>!candidates.has(v.id))
     return <article className="cilia-priced" key={r.id}>
      <strong>{r.name}</strong><small>{r.operations.length} operação(ões) · {r.scope??'Cobertura não informada'}{r.removalKind?' · Especialidade Cilia: '+r.removalKind:''}</small>
+     {r.grouping&&<small className="cilia-notice">Sugestão de agrupamento: {r.grouping.name}. {r.grouping.reason}{r.grouping.anchorRowId&&' Referência: '+byRow.get(r.grouping.anchorRowId)?.name}</small>}
      <label>Peça FUNIX — {r.name}<select disabled={prepareDisabled} value={pieces[r.id]??''} onChange={e=>onPieceChange(r.id,e.target.value)}><option value="">Sem vínculo — revisar</option>{suggestions.length>0&&<optgroup label="Sugestões">{suggestions.map(v=><option key={v.id} value={v.id}>{v.name} · {v.code}</option>)}</optgroup>}{others.length>0&&<optgroup label="Outras peças existentes">{others.map(v=><option key={v.id} value={v.id}>{v.name} · {v.code}</option>)}</optgroup>}</select></label>
      {needsReview(r)&&<small className="cilia-warning">Vínculo a conferir; nenhuma peça nova é cadastrada.</small>}
     </article>

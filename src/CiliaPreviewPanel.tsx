@@ -55,6 +55,7 @@ function Row({row,matches}:{row:CiliaPreviewRow;matches:CiliaReviewPreview['dict
   </div>
   <div className="cilia-native"><span className="cilia-kicker">FUNIX · SUGESTÕES</span>
    {row.piece.candidates.length?<><strong>{row.piece.candidates.map(p=>p.name).join(' / ')}</strong><small>{row.piece.state==='candidate'?'Equivalência candidata':'Equivalência a revisar'} · Não aprovada</small></>:<strong className="cilia-warning">Peça sem equivalência confirmada</strong>}
+   {row.grouping&&<small className="cilia-notice">Agrupamento sugerido: {row.grouping.name}. {row.grouping.reason}</small>}
    {row.operations.map(op=><div key={op.sourceId} className="cilia-service"><b>{labels[op.kind]}</b>{op.candidates.length?op.candidates.map(c=><div key={c.serviceId}><span>{c.name}</span>{c.dimensions.length?<details><summary>Dimensões possíveis ({c.dimensions.length})</summary><ul>{c.dimensions.map(d=><li key={d.dimensionId}>{d.name}</li>)}</ul></details>:<small>Sem dimensão disponível</small>}</div>):<small>Serviço a definir</small>}<Issues issues={op.issues}/></div>)}
    <Issues issues={[...row.issues,...row.piece.issues]}/>
    {matches.filter(m=>row.operations.some(op=>op.sourceId===m.operationId)).map(m=><p key={m.operationId} className={m.entry.state==='active'?'cilia-notice':'cilia-warning'}>{m.entry.state==='active'?'Dicionário revisado: '+m.entry.pieceName+' · '+m.entry.serviceName+' (sugestão)':'Dicionário desatualizado — não reutilizado'}</p>)}
