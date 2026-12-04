@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {test} from 'node:test'
 import {openDatabase} from '../database.ts'
-import {executeAiTool,type Credential} from '../ai-tools.ts'
+import {executeAiTool,initAiTools,aiToolsHmlOrigin,type Credential} from '../ai-tools.ts'
 import {ProductionRepository} from '../production.ts'
 import {FinanceRepository} from '../finance.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
@@ -11,7 +14,8 @@ import type {BudgetPreview} from '../../shared/pricing.ts'
 import type {Scenario} from '../../shared/commercial.ts'
 
 for (const environment of ['hml','production'] as const) test('422: revisão delegada de três peças e lavagem com ajuste global de 4500 — '+environment,async()=>{
-  const db=openDatabase(':memory:')
+  const dir=mkdtempSync(join(tmpdir(),'funix-422-')),file=join(dir,'synthetic.sqlite')
+  const db=openDatabase(file)
   try {
     const f=commercialFixture(db),at=f.at.id,source=f.scenario.id
     const {commercial,scenarios,pricing}=f
@@ -52,6 +56,9 @@ for (const environment of ['hml','production'] as const) test('422: revisão del
     const originalIncluded=originalPreview.snapshot.calculation.lines.filter(l=>l.included).map(l=>[l.id,l.name,l.dimension,l.total])
     const credential:Credential={actor:'qa422',sha256:'0'.repeat(64),environment,scopes:['read','operate-read','operate-write','delegate'],
       delegation:{id:'qa422-composition',operations:['cenario.criar','cenario.editar','servico.adicionar','servico.editar','orcamento.previa']}}
+    const production=environment==='production',origin=production?'https://app.funix.com.br':aiToolsHmlOrigin
+    writeFileSync(join(dir,production?'ai-tools.production.credentials.json':'ai-tools.credentials.json'),JSON.stringify([credential]),{mode:0o600})
+    assert.ok(initAiTools(db,origin,file,production?{mode:'production-supervised',productionOrigin:origin}:{mode:'hml'}))
     const services={atendimentos:f.atendimentos,production:new ProductionRepository(db),finance:new FinanceRepository(db)}
     const run=<T>(operation:string,args:object,key?:string)=>executeAiTool(services,credential,{
       operation,arguments:args,...(key?{idempotencyKey:key}:{})
@@ -95,5 +102,5 @@ for (const environment of ['hml','production'] as const) test('422: revisão del
     const receiptCount=db.prepare('SELECT count(*) n FROM ai_tool_mutations WHERE actor=?').get(credential.actor)
     assert.equal(Number(receiptCount?.n),8) // scenario + six new lines + local flags
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
-  }finally{db.close()}
+  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })
