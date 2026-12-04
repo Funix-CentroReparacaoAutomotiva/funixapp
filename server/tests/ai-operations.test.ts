@@ -89,6 +89,30 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     assert.equal(generated.settings.availableInMCP,false)
     assert.equal(generated.settings.saveDataSuccessExecution,'none')
     assert.throws(()=>new Function('$input',generated.nodes[1].parameters.jsCode)({first:()=>({json:{operation:'oficina.patio',arguments_json:'{}'}})}),/ADAPTADOR_NAO_LIBERADO/)
+    // Bound generated adapter is tested with synthetic input; no installed n8n or real ERP.
+    const integratedConfig=join(dir,'integrated.json')
+    writeFileSync(integratedConfig,JSON.stringify({parentId:'qa-parent',childId:'qa-child',credentialId:'qa-credential',credentialName:'QA',activationAuthorized:true}))
+    const integrated=(kind:string,discoveryBody:unknown)=>JSON.parse(execFileSync(process.execPath,[
+      'scripts/operador-n8n/catalogo-integrado.mjs',kind,integratedConfig,
+    ],{input:JSON.stringify(discoveryBody),encoding:'utf8'}))
+    const integratedParent=integrated('parent',discovery),integratedChild=integrated('child',discovery)
+    assert.equal(integratedParent.active,false)
+    assert.equal(integratedParent.nodes[0].parameters.authentication,'n8nOAuth2')
+    assert.equal(integratedParent.nodes.length,plan.directTools.length+1)
+    assert.equal(integratedChild.settings.callerIds,'qa-parent')
+    const makeIntegrated=new Function('$input',integratedChild.nodes[1].parameters.jsCode)
+    const integratedInput=(json:unknown)=>({first:()=>({json})})
+    const integratedKey=randomUUID()
+    const generatedPayload=makeIntegrated(integratedInput({operation:'tarefas.criar',arguments_json:JSON.stringify({fields:{title:'QA'}}),idempotencyKey:integratedKey}))[0].json.payload
+    assert.deepEqual(generatedPayload,{operation:'tarefas.criar',arguments:{fields:{title:'QA'}},idempotencyKey:integratedKey})
+    for(const invalidInput of [
+      {operation:'os.autorizar_tecnicamente',arguments_json:'{}'},
+      {operation:'tarefas.criar',arguments_json:'{"outside":true}',idempotencyKey:integratedKey},
+      {operation:'tarefas.criar',arguments_json:'{"fields":{}}'},
+      {operation:'oficina.patio',arguments_json:'{}',idempotencyKey:integratedKey},
+    ])assert.throws(()=>makeIntegrated(integratedInput(invalidInput)))
+    const limitedPlan=integrated('plan',limited)
+    assert.ok(limitedPlan.directTools.every((t:{contract:{mode:string}})=>t.contract.mode==='read'))
     const [search,consult,experience,yard,edit]=artifact.contracts
     const limited=await (await call('operacoes.listar',{},undefined,readOnly)).json()
     assert.deepEqual(limited.data.contracts.filter((contract:{contractVersion?:number})=>contract.contractVersion===1)

@@ -224,7 +224,8 @@ export function executeAiTool(
           }} : {})}
       })
       const documents=canReadAiDocuments(credential)?aiDocumentCatalog:undefined
-      const inventory=describeAiInventory(credential.environment??'hml',operations,batchWrites,
+      const inventory=describeAiInventory(credential.environment??'hml',operations,
+        credential.scopes.includes('operate-write')||credential.scopes.includes('operate')?batchWrites:[],
         name=>writeOps.includes(name)||operatorWriteOps.includes(name),documents)
       return response({operations, documents, inventory, batch: credential.scopes.includes('operate-write') || credential.scopes.includes('operate') ? {path:aiBatchPath, operations:['lote.preparar','lote.confirmar','lote.consultar'], writes:batchWrites,contracts:batchWrites.flatMap(name=>{const info=describeAiOperation(name);return Object.keys(info).length?[{name,...info}]:[]})} : undefined, contracts})
     }
