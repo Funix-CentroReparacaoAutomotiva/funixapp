@@ -505,3 +505,21 @@ test('Atendimento references resolve equivalent phone through the explicitly sel
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM v20_associations').get()!.n,0)
  }finally{f.db.close()}
 })
+
+test('a transferred number preserves newly received messages in technical history pending ownership review',()=>{
+ const f=fixture()
+ try{
+  const source=f.customers.save({kind:'entity',text:'Titular anterior',contacts:[{text:'+5531999990101'}]})
+  const destination=f.customers.save({kind:'entity',text:'Titular atual'})
+  const [old]=f.customers.contacts(source.id)
+  f.customers.save({text:destination.text,revision:destination.revision,
+    contacts:[{id:old!.id,text:old!.text,revision:old!.revision,transferFrom:source.id}]},destination.id)
+  f.ingest()
+  const [current]=f.customers.contacts(destination.id)
+  assert.equal(current!.conversationId,null)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM chat_messages').get()!.n,1)
+  assert.equal(f.at.list().total,0)
+  assert.equal(f.runtime.authority!.interaction(PN).blocked,true)
+  assert.notEqual(f.runtime.authority!.projection(PN).contactId,current!.id)
+ }finally{f.db.close()}
+})

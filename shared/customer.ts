@@ -38,7 +38,11 @@ export type ContactAvailability = {
 }
 export type EntityContact = CustomerRecord & {whatsapp: ContactAvailability}
 export type EntityRecord = CustomerRecord & {contacts: EntityContact[]}
-export type EntityContactInput = {id?: string; text: string; revision?: number}
+export type EntityContactInput = {
+  id?: string; text: string; revision?: number
+  /** Source owner the operator explicitly confirmed for an unused telephone. */
+  transferFrom?: string
+}
 export type NamePart = { name: string; entityId: string | null }
 export type CommercialConversation = {
   contactId?: string

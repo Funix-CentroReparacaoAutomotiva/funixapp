@@ -411,6 +411,10 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     let channels=this.db.prepare(`SELECT id FROM customer_records WHERE kind='contact' AND conversation_id IN (${scope})`).all(...handles)
     const customers=new CustomerRepository(this.db)
     const matches=initial.phone?customers.phoneMatches(initial.phone):[]
+    if(matches.some(contact=>customers.contactNeedsTransferReview(contact.id))){
+      this.db.prepare('INSERT OR IGNORE INTO chat_local_context_holds VALUES(?,?)').run(id,'contact_transfer_review')
+      return
+    }
     const historicalDialingConflict=!!initial.phone&&customers.hasUnindexedDialingContact(initial.phone)
     if(!historicalDialingConflict&&!plan.blocked&&initial.phone&&e.message.remoteJidAlt&&channels.length===1&&matches.length===1&&channels[0]!.id!==matches[0]!.id){
       const alias=customers.record(String(channels[0]!.id))
