@@ -1,6 +1,6 @@
 import {discoverAiDocuments} from './ai-documents.ts'
 import {describeAiInventory} from './ai-inventory.ts'
-import {validDelegation, delegatedInputAllowed, routineWrites, delegatedDocumentOperations, type Delegation} from './ai-delegation.ts'
+import {validDelegation, delegatedInputAllowed, routineWrites, routineBatchWrites, delegatedDocumentOperations, type Delegation} from './ai-delegation.ts'
 import {executeAiYardWrite, reconcileAiYard, yardBatchOperations, yardBudgetEmission} from './ai-yard.ts'
 import {createHash, timingSafeEqual} from 'node:crypto'
 import {closeSync, constants, fstatSync, openSync, readSync} from 'node:fs'
@@ -164,7 +164,7 @@ export function canBatchWrite(credential: Credential, operation: string) {
   }
   if(commercialWrites.some(op=>op===operation))return credential.environment==='hml'
   if(operation===yardBudgetEmission || yardBatchOperations.some(op=>op===operation))return true
-  return credential.environment==='production' ? routineWrites.includes(operation) : operatorWriteOps.includes(operation)
+  return credential.environment==='production' ? routineBatchWrites.includes(operation) : operatorWriteOps.includes(operation)
 }
 
 export function executeAiTool(
@@ -339,7 +339,7 @@ export function executeAiTool(
         const result = yardWrite ? executeAiYardWrite(db,production,operation,raw,credential.actor,now,requestId)
           : operation==='cenario.consolidar_orcamentos' ? executeCompositionWrite(db,operation,raw)
           : commercialBatchWrite ? commercialWrite(db,operation,raw,identifier,now,credential.actor)
-          : compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw)
+          : compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw, !participate)
           : operationalWriteOps.some(op => op === operation) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
           : managementWriteOps.some(op => op === operation) ? executeManagementWrite(db, operation, raw, credential.actor, now)
           : (() => {throw new Error('Operação de escrita sem implementação.')})()
