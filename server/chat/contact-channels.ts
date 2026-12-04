@@ -47,9 +47,13 @@ export class ContactChannels {
   private technical(phone:string) {return this.identities.identityJids(phone.slice(1)+'@s.whatsapp.net')}
   status(id:string):ContactAvailability {
     const c=this.contact(id),phone=normalizePhone(c.text)
-    if(this.customers.contactOwnershipEnded(id)||this.customers.contactHasCivilRegularization(id))
-      return c.conversationId?{state:'history_only',checkedAt:null,conversationId:c.conversationId}:
-        {state:'conflict',checkedAt:null,conversationId:null}
+    if(this.customers.contactOwnershipEnded(id)||this.customers.contactHasCivilRegularization(id)){
+      if(!c.conversationId)return {state:'conflict',checkedAt:null,conversationId:null}
+      const jid=this.identities.providerJid(c.conversationId)
+      const pn=jid?this.identities.identityJids(jid)?.find(member=>member.endsWith('@s.whatsapp.net')):undefined
+      return {state:'history_only',checkedAt:null,conversationId:c.conversationId,historyIsolated:true,
+        ...(pn?{observedPhone:'+'+pn.split('@')[0]}:{})}
+    }
     if(this.customers.contactNeedsTransferReview(id)||phone&&this.customers.channelHasEndedOwnership(phone))
       return {state:'conflict',checkedAt:null,conversationId:null}
     const review=c.conversationId?reviewedNumber(this.db,c.conversationId):null
@@ -57,7 +61,7 @@ export class ContactChannels {
       {state:'conflict',checkedAt:null,conversationId:null}
     const pending=c.conversationId?pendingShortNumber(this.db,c.conversationId):null
     if(pending)return pending.active===1?{state:'history_only',checkedAt:null,conversationId:c.conversationId??null,
-      observedPhone:'+'+String(pending.jid).split('@')[0]}:{state:'conflict',checkedAt:null,conversationId:null}
+      observedPhone:'+'+String(pending.jid).split('@')[0]}:{state:'conflict',checkedAt:null,conversationId:null,observedPhone:'+'+String(pending.jid).split('@')[0]}
     if(!phone)return {state:'incomplete',checkedAt:null,conversationId:null}
     const check=this.db.prepare('SELECT * FROM contact_channel_checks WHERE contact_id=?').get(id)
     const checkedAt=check?.checked_at?new Date(Number(check.checked_at)).toISOString():null
@@ -126,8 +130,9 @@ export class ContactChannels {
   presentation(conversationId:string) {
     const jid=this.identities.providerJid(conversationId),members=jid?this.identities.identityJids(jid):null
     if(!members)return null
-    const rows=this.db.prepare(`SELECT c.id,c.entity_id,e.data FROM customer_records c JOIN customer_records e ON e.id=c.entity_id AND e.kind='entity' JOIN chat_provider_conversations p ON p.id=c.conversation_id WHERE p.instance='funix_comercial' AND p.remote_jid IN (${members.map(()=>'?').join(',')})`).all(...members)
+    const rows=this.db.prepare(`SELECT c.id,c.entity_id,e.data,coalesce(json_extract(c.data,'$.ownershipEndedAt'),json_extract(c.data,'$.civilPhoneConfirmedAt')) AS isolated FROM customer_records c JOIN customer_records e ON e.id=c.entity_id AND e.kind='entity' JOIN chat_provider_conversations p ON p.id=c.conversation_id WHERE p.instance='funix_comercial' AND p.remote_jid IN (${members.map(()=>'?').join(',')})`).all(...members)
     if(rows.length!==1)return null
+    if(rows[0]!.isolated)return {historyIsolated:true,names:[{name:'Canal em revisão',entityId:null}]}
     return {contactId:String(rows[0]!.id),names:[{name:String(JSON.parse(String(rows[0]!.data)).text),entityId:String(rows[0]!.entity_id)}]}
   }
   context(id:string,conversationId?:string) {
@@ -167,6 +172,17 @@ export class ContactChannels {
     return !!this.db.prepare("SELECT 1 FROM atendimentos WHERE id=? AND closed_at IS NULL AND stage!='rejeitados'").get(id)
   }
   async messages(id:string,conversationId:string,page:number,cursor?:string) {
+    const status=this.status(id)
+    if(status.historyIsolated){
+      if(status.conversationId!==conversationId)return conflict()
+      const jid=this.identities.technicalHistoryJid(conversationId)
+      if(!jid)return conflict()
+      const ceiling=this.identities.ownershipHistoryCeiling(jid)
+      if(!this.local?.read||ceiling===undefined)
+        throw new ServiceError(409,'CHAT_HISTORY_BOUNDARY_UNAVAILABLE','O recorte histórico deste Contato exige o histórico local.')
+      return {conversationId,...this.local.store.page(jid,page,cursor,ceiling),
+        sendTextAvailable:false,mediaSendAvailable:false,mediaReadAvailable:false}
+    }
     const before=this.context(id,conversationId)
     if(this.local?.read&&this.local.store.page(before.jid,1).reportedTotal>0){
       const result=this.local.store.page(before.jid,page,cursor)
