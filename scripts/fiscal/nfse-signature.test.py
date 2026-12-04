@@ -34,7 +34,15 @@ def b64(data):
 
 
 def canon(element):
-    return ET.tostring(element, method='c14n', exclusive=False, with_comments=False)
+    # For these controlled fixtures only: libxml2/lxml can emit spurious xmlns=""
+    # declarations when canonicalizing a nested node under a default namespace.
+    # Serialize/reparse the subtree with its in-scope namespace declarations.
+    # Inherited xml:* attributes are not supported by this fixture helper.
+    for ancestor in element.iterancestors():
+        if any(name.startswith('{http://www.w3.org/XML/1998/namespace}') for name in ancestor.attrib):
+            raise ValueError('Inherited xml attributes outside fixture scope')
+    detached = parse(ET.tostring(element, encoding='UTF-8', with_tail=False))
+    return ET.tostring(detached, method='c14n', exclusive=False, with_comments=False)
 
 
 def child(parent, name, text=None, **attrs):
@@ -102,6 +110,16 @@ const p = prepareConfirmation({experienceId:'XP-test',sourceRevision:'r1',profil
 console.log(draftDps(p,{recipientIsTomador:true,profile:{revision:'p1',cnpj:'00000000000000',totalTaxBps:600,nbs:null,federalGroup:'none'},address:{municipality:'3118601',cep:'00000000',street:'Fixture',number:'1',district:'Teste'},series:'123',number:'1',issuedAt:'2026-11-23T14:58:17-03:00'}));
 """], cwd=Path(__file__).resolve().parent)
         cls.signed = sign_fixture(cls.draft, cls.pfx)
+
+    def test_canonicalization_preserves_inherited_default_namespace(self):
+        root = parse(b'<DPS xmlns="http://www.sped.fazenda.gov.br/nfse"><infDPS Id="x"><a><b>teste</b></a></infDPS></DPS>')
+        expected = b'<infDPS xmlns="http://www.sped.fazenda.gov.br/nfse" Id="x"><a><b>teste</b></a></infDPS>'
+        self.assertEqual(canon(root[0]), expected)
+
+    def test_canonicalization_refuses_inherited_xml_attributes(self):
+        root = parse(b'<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" xml:lang="pt"><infDPS Id="x"/></DPS>')
+        with self.assertRaises(ValueError):
+            canon(root[0])
 
     def test_pfx_sign_and_verify_after_serialization(self):
         verify_fixture(self.signed)
