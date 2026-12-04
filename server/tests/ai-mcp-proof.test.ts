@@ -119,14 +119,14 @@ test('MCP OAuth anuncia o recurso e valida emissor, audiência, validade, escopo
   const {proofOAuth} = await import('../experimental/mcp-proof/oauth.ts')
   const {privateKey, publicKey} = await generateKeyPair('RS256')
   const resource = 'https://mcp.example.test/mcp', issuer = 'https://auth.example.test/'
-  const oauth = proofOAuth({resource, issuer, jwks: issuer + 'jwks', readerSubject: 'reader', writerSubject: 'writer'}, publicKey)
+  const oauth = proofOAuth({resource, issuer, jwks: issuer + 'jwks', readerSubject: 'reader', writerSubject: 'writer', clientId: 'test-client'}, publicKey)
   const proof = await startMcpProof({...hml, oauth})
   t.after(proof.close)
   const request = (token?: string) => fetch(proof.url, {
     method: 'POST', headers: token ? {Authorization: 'Bearer ' + token} : {},
   })
-  const build = (sub: string, aud = resource, iss = issuer, exp = '5m', scope = 'funix.proof') =>
-    new SignJWT({scope}).setProtectedHeader({alg: 'RS256', typ: 'at+jwt'}).setSubject(sub)
+  const build = (sub: string, aud = resource, iss = issuer, exp = '5m', scope = 'funix.proof', clientId = 'test-client') =>
+    new SignJWT({scope, client_id: clientId}).setProtectedHeader({alg: 'RS256', typ: 'at+jwt'}).setSubject(sub)
       .setIssuer(iss).setAudience(aud).setIssuedAt().setExpirationTime(exp).sign(privateKey)
   const anonymous = await request()
   assert.equal(anonymous.status, 401)
@@ -136,6 +136,7 @@ test('MCP OAuth anuncia o recurso e valida emissor, audiência, validade, escopo
     proof.writer.token, await build('stranger'), await build('writer', issuer),
     await build('writer', resource, resource), await build('writer', resource, issuer, '-1m'),
     await build('writer', resource, issuer, '5m', 'other'), await build('writer', resource, issuer, '20m'),
+    await build('writer', resource, issuer, '5m', 'funix.proof', 'another-client'),
   ]) assert.equal((await request(token)).status, 401)
   const reader = await connect(proof.url, await build('reader'))
   const writer = await connect(proof.url, await build('writer'))

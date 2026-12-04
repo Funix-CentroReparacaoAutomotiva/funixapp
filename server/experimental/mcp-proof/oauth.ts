@@ -7,6 +7,7 @@ export type OAuthOptions = {
   jwks: string
   readerSubject: string
   writerSubject: string
+  clientId: string
 }
 export type ProofActor = 'proof-reader' | 'proof-writer'
 
@@ -23,7 +24,7 @@ export function proofOAuth(options: OAuthOptions, testKeys?: Keys) {
   const issuer = httpsUrl(options.issuer)
   const jwks = httpsUrl(options.jwks)
   if (resource.pathname !== '/mcp' || issuer.origin !== jwks.origin ||
-      !options.readerSubject || !options.writerSubject || options.readerSubject === options.writerSubject) {
+      !options.clientId || !options.readerSubject || !options.writerSubject || options.readerSubject === options.writerSubject) {
     throw new Error('Recurso, emissor e sujeitos sintéticos inválidos.')
   }
   const keys = testKeys ?? createRemoteJWKSet(jwks)
@@ -41,9 +42,9 @@ export function proofOAuth(options: OAuthOptions, testKeys?: Keys) {
     async actor(token: string): Promise<ProofActor | undefined> {
       const {payload} = await jwtVerify(token, keys, {
         issuer: options.issuer, audience: options.resource, algorithms: ['RS256'],
-        typ: 'at+jwt', requiredClaims: ['sub', 'iat', 'exp'], maxTokenAge: '10m',
+        typ: 'at+jwt', requiredClaims: ['sub', 'iat', 'exp', 'client_id'], maxTokenAge: '10m',
       })
-      if (payload.aud !== options.resource || payload.exp! - payload.iat! > 600 ||
+      if (payload.client_id !== options.clientId || payload.aud !== options.resource || payload.exp! - payload.iat! > 600 ||
           typeof payload.scope !== 'string' || !payload.scope.split(' ').includes('funix.proof')) return
       if (payload.sub === options.readerSubject) return 'proof-reader'
       if (payload.sub === options.writerSubject) return 'proof-writer'
