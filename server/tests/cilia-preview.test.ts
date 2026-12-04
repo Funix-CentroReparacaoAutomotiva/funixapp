@@ -117,7 +117,8 @@ test('authenticated comparison re-reads original bytes and current pricing, neve
  const h=harness(true)
  try{
   const {commercialFixture}=await import('./fixtures/commercial.ts')
-  const f=commercialFixture(h.db),path='/api/atendimentos/'+f.at.id+'/importar-cilia'
+  const f=commercialFixture(h.db);f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'ZZZ0Z00'})
+  const path='/api/atendimentos/'+f.at.id+'/importar-cilia'
   const Cookie=await h.login(),headers={Cookie,Origin:origin,'Content-Type':'application/json'}
   const file=upload('xml',xml())
   const before=h.db.prepare('SELECT total_changes() AS n').get()!.n
@@ -130,9 +131,16 @@ test('authenticated comparison re-reads original bytes and current pricing, neve
   assert.equal((await h.request(path+'/comparar','POST',{...headers,Origin:'https://example.invalid'},req)).status,403)
   const r=await h.request(path+'/comparar','POST',headers,req)
   assert.equal(r.status,200,JSON.stringify(r.body));assert.equal(r.body.calculation.total,'100.05');assert.equal(r.body.canWrite,false)
+  const optimization={...req,alternativesReviewed:true,alternatives:[{groupIndex:0,options:[{serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'0.8',reason:'Equivalência QA'}]}]}
+  assert.equal((await h.request(path+'/otimizar','POST',{},optimization)).status,401)
+  assert.equal((await h.request(path+'/otimizar','POST',{...headers,Origin:'https://example.invalid'},optimization)).status,403)
+  const optimized=await h.request(path+'/otimizar','POST',headers,optimization)
+  assert.equal(optimized.status,200,JSON.stringify(optimized.body));assert.equal(optimized.body.state,'matched')
+  assert.equal(optimized.body.comparison.calculation.serviceSubtotal,'80.04');assert.equal(optimized.body.canWrite,false)
   assert.equal(h.db.prepare('SELECT total_changes() AS n').get()!.n,before)
   assert.equal((await h.request(path+'/comparar','POST',headers,{...req,review:{...req.review,evidenceSha256:'0'.repeat(64)}})).status,409)
   f.pricing.saveSettings(f.at.id,{revision:f.pricing.settings(f.at.id).revision,mrPercent:'5'})
   assert.equal((await h.request(path+'/comparar','POST',headers,req)).status,409)
+  assert.equal((await h.request(path+'/otimizar','POST',headers,optimization)).status,409)
  }finally{h.db.close()}
 })

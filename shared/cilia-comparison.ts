@@ -28,3 +28,15 @@ export type CiliaComparison={
   laborDiscount:{amount:string;serviceNet:string;total:string}|null}
  canWrite:false;requiresOperatorReview:true
 }
+
+// Explicitly approved alternatives replace only the native representation of
+// an existing group. Source operation IDs, piece and components stay fixed.
+export type CiliaAlternative=Omit<CiliaScopeReview['groups'][number],'operationIds'>
+export type CiliaAlternativeGroup={groupIndex:number;options:CiliaAlternative[]}
+export type CiliaOptimization={
+ state:'matched'|'no-match'|'unverified'|'search-limit'|'native-conflict'
+ combinations:number;tested:number
+ selection:{groupIndex:number;option:CiliaAlternative;price:string}[]
+ groupDeviation:string|null;comparison:CiliaComparison|null
+ canWrite:false;requiresOperatorReview:true
+}

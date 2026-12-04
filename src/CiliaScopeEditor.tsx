@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {api} from './api'
 import type {RequestFailure} from './api'
 import {money} from './money'
-import type {CiliaComparison,CiliaReviewPreview,CiliaScopeReview} from '../shared/cilia-comparison'
+import type {CiliaAlternative,CiliaAlternativeGroup,CiliaOptimization,CiliaComparison,CiliaReviewPreview,CiliaScopeReview} from '../shared/cilia-comparison'
 import type {CiliaSteering} from '../shared/cilia-preview'
 
 type PieceDraft={pieceId:string;reason:string}
@@ -40,13 +40,14 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
  const [operations,setOperations]=useState<Record<string,OpDraft>>(()=>Object.fromEntries(preview.rows.flatMap(r=>r.operations.map(o=>[o.sourceId,{enabled:false,serviceId:o.candidates.length===1&&preview.reviewCatalog.services.some(s=>s.id===o.candidates[0]!.serviceId)?o.candidates[0]!.serviceId:'',dimensionId:'',quantity:'',reason:'',joinTo:''}]))))
  const [parts,setParts]=useState<Record<string,ComponentDraft>>(()=>Object.fromEntries(preview.rows.filter(r=>r.replacement&&r.supplyKind==='workshop').map(r=>[r.id,{enabled:false,quantity:'',manualCost:'',reason:''}])))
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<CiliaComparison|null>(null)
+ const [lastReview,setLastReview]=useState<CiliaScopeReview|null>(null)
  const pending=useRef<AbortController|null>(null)
  useEffect(()=>()=>pending.current?.abort(),[])
  const allOps=preview.rows.flatMap(r=>r.operations.map(o=>({...o,rowId:r.id,rowName:r.name})))
  const byOp=new Map(allOps.map(o=>[o.sourceId,o]))
  const selected=allOps.filter(o=>operations[o.sourceId]?.enabled)
  const partCount=Object.values(parts).filter(p=>p.enabled).length
- const clear=()=>{setResult(null);setError('')}
+ const clear=()=>{setResult(null);setLastReview(null);setError('')}
  function editPiece(id:string,patch:Partial<PieceDraft>){clear();setPieces(prev=>({...prev,[id]:{...prev[id]!,...patch}}))}
  function editOp(id:string,patch:Partial<OpDraft>){clear();setOperations(prev=>({...prev,[id]:{...prev[id]!,...patch}}))}
  function editPart(id:string,patch:Partial<ComponentDraft>){clear();setParts(prev=>({...prev,[id]:{...prev[id]!,...patch}}))}
@@ -74,7 +75,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
    for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
    if(ctrl.signal.aborted)return
    const r=await api<CiliaComparison>(url+'/comparar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:preview.format,fileBase64:btoa(binary),steering,review}),signal:ctrl.signal})
-   if(!ctrl.signal.aborted)setResult(r)
+   if(!ctrl.signal.aborted){setResult(r);setLastReview(review)}
   }catch(e){if(!ctrl.signal.aborted){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}}
   finally{if(!ctrl.signal.aborted)setBusy(false)}
  }
@@ -120,6 +121,71 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
    <button type="button" className="primary-btn" disabled={disabled||busy||!vehicleReviewed||(!selected.length&&!partCount)} onClick={()=>void simulate()}>{busy?'Calculando…':'Simular composição FUNIX'}</button>
    {error&&<p role="alert" className="form-error">{error}</p>}
    {result&&<ComparisonResult value={result}/>}
+   {result&&lastReview&&<CiliaOptimizer baseline={result} review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/>}
   </>}
+ </section>
+}
+
+type OptionDraft=CiliaAlternative&{groupIndex:number;key:number}
+const optimizationMessages:Record<Exclude<CiliaOptimization['state'],'matched'>,string>={
+ 'no-match':'Nenhuma combinação revisada alcança a mão de obra Cilia pelas regras de desconto FUNIX. Não se alterou o reparo nem se forçou ajuste positivo.',
+ 'unverified':'O documento, veículo, escopo ou valores de origem não permitem otimização financeira verificada.',
+ 'search-limit':'A busca excede 20 mil combinações. Reduza o número de alternativas simultâneas. Nenhuma solução foi eleita.',
+ 'native-conflict':'A composição proposta não passou na conferência final do motor FUNIX. Nenhuma solução foi eleita.'
+}
+function CiliaOptimizer({baseline,review,preview,file,steering,url,disabled,onAuthRequired}:{baseline:CiliaComparison;review:CiliaScopeReview;preview:CiliaReviewPreview;file:File;steering:CiliaSteering;url:string;disabled:boolean;onAuthRequired:()=>void}){
+ const [drafts,setDrafts]=useState<OptionDraft[]>([]),[group,setGroup]=useState(''),[approved,setApproved]=useState(false)
+ const [busy,setBusy]=useState(false),[error,setError]=useState(''),[out,setOut]=useState<CiliaOptimization|null>(null)
+ const seq=useRef(0),pending=useRef<AbortController|null>(null)
+ useEffect(()=>()=>pending.current?.abort(),[])
+ if(baseline.financial.state!=='comparable')return <p className="cilia-warning">Otimização financeira indisponível: exige XML conciliado, veículo correspondente e escopo integral validado. O PDF continua disponível para simulação técnica.</p>
+ if(!review.groups.length)return null
+ const label=(i:number)=>{const line=baseline.calculation.lines.find(l=>l.id===baseline.groups[i]?.lineId);return `${i+1}. ${line?.pieceName??''} · ${line?.name??''} · ${line?.dimension??''} · ${amount(baseline.groups[i]?.sourceAmount)} (origem)`}
+ const clear=()=>{setOut(null);setError('');setApproved(false)}
+ const edit=(key:number,patch:Partial<OptionDraft>)=>{clear();setDrafts(old=>old.map(d=>d.key===key?{...d,...patch}:d))}
+ const canAdd=group!==''&&drafts.length<48&&drafts.filter(d=>d.groupIndex===Number(group)).length<7&&(drafts.some(d=>d.groupIndex===Number(group))||new Set(drafts.map(d=>d.groupIndex)).size<12)
+ async function optimize(){
+  if(disabled||busy||!approved||!drafts.length)return
+  setError('');setOut(null)
+  if(drafts.some(d=>!d.serviceId||!d.dimensionId||!d.quantity.trim()||!d.reason.trim())){setError('Complete e justifique cada alternativa técnica.');return}
+  const byGroup=new Map<number,CiliaAlternative[]>()
+  for(const d of drafts){const options=byGroup.get(d.groupIndex)??[];options.push({serviceId:d.serviceId,dimensionId:d.dimensionId,quantity:decimal(d.quantity),reason:d.reason});byGroup.set(d.groupIndex,options)}
+  const alternatives:CiliaAlternativeGroup[]=[...byGroup].map(([groupIndex,options])=>({groupIndex,options}))
+  const ctrl=new AbortController();pending.current?.abort();pending.current=ctrl;setBusy(true)
+  try{
+   const bytes=new Uint8Array(await file.arrayBuffer());let binary=''
+   for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+   if(ctrl.signal.aborted)return
+   const result=await api<CiliaOptimization>(url+'/otimizar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:preview.format,fileBase64:btoa(binary),steering,review,alternativesReviewed:true,alternatives}),signal:ctrl.signal})
+   if(!ctrl.signal.aborted)setOut(result)
+  }catch(e){if(!ctrl.signal.aborted){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}}
+  finally{if(!ctrl.signal.aborted)setBusy(false)}
+ }
+ return <section className="cilia-simulation" aria-label="Otimização de alternativas técnicas">
+  <h3>Otimizar alternativas técnicas</h3>
+  <p>Compare somente opções que você já considera equivalentes ao reparo. Peças, operações de origem e componentes permanecem fixos. A composição inicial também participa da busca.</p>
+  <div className="cilia-review-body">
+   <label>Grupo a revisar<select value={group} disabled={disabled||busy} onChange={e=>setGroup(e.target.value)}><option value="">Selecione um grupo</option>{review.groups.map((_,i)=><option key={i} value={i}>{label(i)}</option>)}</select></label>
+   <button type="button" className="primary-btn" disabled={disabled||busy||!canAdd} onClick={()=>{clear();const key=++seq.current;setDrafts(old=>[...old,{key,groupIndex:Number(group),serviceId:'',dimensionId:'',quantity:'',reason:''}])}}>Adicionar alternativa revisada</button>
+   {drafts.map(d=><fieldset className="cilia-review-operation" key={d.key}>
+    <legend>{label(d.groupIndex)}</legend>
+    <label>Serviço alternativo<select disabled={busy||disabled} value={d.serviceId} onChange={e=>edit(d.key,{serviceId:e.target.value,dimensionId:''})}><option value="">Selecionar serviço</option>{preview.reviewCatalog.services.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+    <div className="cilia-review-grid"><label>Dimensão alternativa<select disabled={busy||disabled||!d.serviceId} value={d.dimensionId} onChange={e=>edit(d.key,{dimensionId:e.target.value})}><option value="">Selecionar dimensão</option>{preview.reviewCatalog.services.find(s=>s.id===d.serviceId)?.dimensions.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Quantidade alternativa<input disabled={busy||disabled} inputMode="decimal" value={d.quantity} onChange={e=>edit(d.key,{quantity:e.target.value})}/></label></div>
+    <label>Justificativa da equivalência técnica<input maxLength={300} disabled={busy||disabled} value={d.reason} onChange={e=>edit(d.key,{reason:e.target.value})}/></label>
+    <button type="button" disabled={busy||disabled} onClick={()=>{clear();setDrafts(old=>old.filter(x=>x.key!==d.key))}}>Remover alternativa</button>
+   </fieldset>)}
+   {drafts.length>0&&<label className="cilia-checkbox"><input type="checkbox" checked={approved} disabled={busy||disabled} onChange={e=>{setOut(null);setError('');setApproved(e.target.checked)}}/> Confirmei que todas as alternativas são tecnicamente equivalentes e mantêm o escopo do reparo</label>}
+   <button type="button" className="primary-btn" disabled={busy||disabled||!approved||!drafts.length} onClick={()=>void optimize()}>{busy?'Comparando alternativas…':'Buscar melhor combinação'}</button>
+  </div>
+  {error&&<p role="alert" className="form-error">{error}</p>}
+  {out&&<div aria-live="polite">
+   <p>{out.tested} de {out.combinations} combinações examinadas.</p>
+   {out.state!=='matched'?<p className="cilia-warning">{optimizationMessages[out.state]}</p>:<>
+    <h4>Melhor combinação revisada · sugestão, não aplicada</h4>
+    <p>Menor desvio absoluto dos grupos em relação à origem: {amount(out.groupDeviation)}. Desempate por menor desconto elegível. A mão de obra pode ser igualada; diferenças em componentes permanecem explícitas.</p>
+    {out.selection.map(s=><article className="cilia-priced" key={s.groupIndex}><strong>{label(s.groupIndex)}</strong><span>{preview.reviewCatalog.services.find(v=>v.id===s.option.serviceId)?.name} · {preview.reviewCatalog.services.find(v=>v.id===s.option.serviceId)?.dimensions.find(v=>v.id===s.option.dimensionId)?.name} · Qtd. {s.option.quantity} · {amount(s.price)}</span><small>{s.option.reason||'Composição inicial mantida'}</small></article>)}
+    {out.comparison&&<ComparisonResult value={out.comparison}/>}
+   </>}
+  </div>}
  </section>
 }

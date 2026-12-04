@@ -1,4 +1,4 @@
-import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,readCiliaComparisonRequest,sameCiliaContext} from './cilia-comparison.ts'
+import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,optimizeCiliaScope,readCiliaComparisonRequest,readCiliaOptimizationRequest,sameCiliaContext} from './cilia-comparison.ts'
 import {consultCiliaPreview} from './cilia-preview.ts'
 import {CILIA_UPLOAD_MAX_BYTES} from '../shared/cilia-preview.ts'
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
@@ -1058,7 +1058,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         return send(201,workOrders.reissue(at,versionId,body))
       }
       // Authenticated operator consultation only; no new scenario or write path.
-      const ciliaPreviewRoute=/^\/api\/atendimentos\/([^/]{1,100})\/importar-cilia(?:\/(comparar))?$/.exec(url.pathname)
+      const ciliaPreviewRoute=/^\/api\/atendimentos\/([^/]{1,100})\/importar-cilia(?:\/(comparar|otimizar))?$/.exec(url.pathname)
       if(ciliaPreviewRoute){
         if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
         if(req.method==='GET'&&!ciliaPreviewRoute[2]){
@@ -1075,7 +1075,8 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         ciliaPreviewBusy=true
         try{
           const a=options.atendimentos.get(ciliaPreviewRoute[1]!,true)
-          const request=ciliaPreviewRoute[2]?readCiliaComparisonRequest(body):null
+          const optimization=ciliaPreviewRoute[2]==='otimizar'?readCiliaOptimizationRequest(body):null
+          const request=optimization??(ciliaPreviewRoute[2]?readCiliaComparisonRequest(body):null)
           const catalog=commercial.catalogs().items,configuration=pricing.get(),state=pricing.settings(a.id)
           const context=ciliaReviewContext(catalog,configuration.revision,state.revision)
           const result=await consultCiliaPreview(request?request.upload:body,catalog,{id:a.id,plate:a.plate,revision:a.revision})
@@ -1084,7 +1085,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           if(current.revision!==a.revision||current.plate!==a.plate)return fail(409,'CILIA_ATTENDANCE_CHANGED','O Atendimento mudou durante a consulta. Atualize a prévia.')
           const currentContext=ciliaReviewContext(commercial.catalogs().items,pricing.get().revision,pricing.settings(a.id).revision)
           if(!sameCiliaContext(context,currentContext))return fail(409,'CILIA_REVIEW_STALE','Catálogo ou parâmetros alterados durante a consulta. Atualize a prévia.')
-          return send(200,request?compareCiliaScope(result,request.review,catalog,configuration,state):{...result,reviewContext:context,reviewCatalog:ciliaReviewCatalog(catalog)})
+          return send(200,optimization?optimizeCiliaScope(result,optimization.review,optimization.alternatives,catalog,configuration,state):request?compareCiliaScope(result,request.review,catalog,configuration,state):{...result,reviewContext:context,reviewCatalog:ciliaReviewCatalog(catalog)})
         }finally{ciliaPreviewBusy=false}
       }
       const budgetRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos(?:\/([^/]{1,100}))?(\/pdf)?$/.exec(url.pathname)
