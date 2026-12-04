@@ -27,7 +27,7 @@ const day = value => {
 // Only the preliminary common domestic CPF/CNPJ, no deductions, MVP test cases.
 export function prepareConfirmation(context, values) {
   exact(context, ['experienceId', 'sourceRevision', 'profileRevision', 'availableCents'], 'context');
-  exact(values, ['competence', 'tomador', 'description', 'serviceCents', 'issRetention'], 'values');
+  exact(values, ['competence', 'tomador', 'description', 'serviceCents', 'issRetention', 'issRateBps'], 'values');
   exact(values.tomador, ['kind', 'document', 'name'], 'tomador');
   const { kind, document, name } = values.tomador;
   if (!['CPF', 'CNPJ'].includes(kind) || typeof document !== 'string' ||
@@ -36,6 +36,14 @@ export function prepareConfirmation(context, values) {
   const availableCents = cents(context.availableCents, 0, 'availableCents');
   const serviceCents = cents(values.serviceCents, 1, 'serviceCents');
   if (serviceCents > availableCents) fail('serviceCents exceeds availableCents');
+  // Only the no-deduction, ISS-only example is covered. The rate must be
+  // supplied explicitly and validated fiscally before any real issuance.
+  // retained means retained by the tomador; other responsible parties unsupported.
+  const rate = values.issRateBps;
+  if (values.issRetention === 'retained') {
+    if (!Number.isSafeInteger(rate) || rate < 1 || rate > 10000) fail('issRateBps');
+  } else if (rate !== null) fail('issRateBps must be null without retention');
+  const retainedCents = rate === null ? 0 : Number((BigInt(serviceCents) * BigInt(rate) + 5000n) / 10000n);
   const snapshot = Object.freeze({
     experienceId: text(context.experienceId, 200, 'experienceId'),
     sourceRevision: text(context.sourceRevision, 200, 'sourceRevision'),
@@ -47,6 +55,9 @@ export function prepareConfirmation(context, values) {
     description: text(values.description, 8000, 'description'),
     serviceCents,
     issRetention: values.issRetention,
+    issRateBps: rate,
+    issRetainedCents: retainedCents,
+    netAfterIssCents: serviceCents - retainedCents,
   });
   const digest = createHash('sha256').update(JSON.stringify(snapshot), 'utf8').digest('hex');
   return Object.freeze({ snapshot, digest });
