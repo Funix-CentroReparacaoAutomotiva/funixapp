@@ -4,7 +4,7 @@ import { request } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export const HML = 'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/';
+export const HML = 'https://sefin.producaorestrita.nfse.gov.br/SefinNacional/';
 const LIMIT = 1024 * 1024;
 const digits = (value, min, max) => typeof value === 'string' && new RegExp(`^[0-9]{${min},${max}}$`).test(value);
 
@@ -30,9 +30,19 @@ export function decodeXml(encoded) {
   return new TextDecoder('utf-8', { fatal: true }).decode(gunzipSync(compressed, { maxOutputLength: LIMIT }));
 }
 
+// XML and internal reservation keep the DPS prefix; the consulted API requires 42 digits.
+export function dpsQueryId(id) {
+  if (typeof id !== 'string' || id.length !== 45 || !/^DPS[0-9]{42}$/.test(id)) throw new Error('Id DPS inválido');
+  return id.slice(3);
+}
 export function consultationUrl(id) {
-  if (typeof id !== 'string' || !/^DPS[0-9]{42}$/.test(id)) throw new Error('Id DPS inválido');
-  return new URL('dps/' + id, HML);
+  return new URL('dps/' + dpsQueryId(id), HML);
+}
+// Success payload representation has not yet been observed in real HML.
+// Accept only an exact identity in either representation, never a different DPS.
+export function matchesDpsResponse(value,id) {
+  const digits = dpsQueryId(id);
+  return value === id || value === digits;
 }
 
 // HEAD apenas. Não segue redirecionamentos, não transmite XML, não repete chamadas.
