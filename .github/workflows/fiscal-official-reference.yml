@@ -72,6 +72,11 @@ jobs:
           "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" -m pip install --disable-pip-version-check 'cryptography==46.0.4'
           "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-signature-crosscheck.py fiscal-reference/xsd/DPS_v1.01.xsd "$prefix/package.json"
           "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-signature.test.py
+          FUNIX_SIGNED_FIXTURE_MODE=1 \
+            FUNIX_FIXTURE_XML_CRYPTO_PACKAGE="$prefix/package.json" \
+            FUNIX_FIXTURE_PYTHON="${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" \
+            FUNIX_FIXTURE_XSD="$PWD/fiscal-reference/xsd/DPS_v1.01.xsd" \
+            node --test scripts/fiscal/nfse-submission-fixture.test.mjs
       - name: Discover public SEFIN restricted Swagger without credentials
         if: ${{ !cancelled() }}
         shell: bash
