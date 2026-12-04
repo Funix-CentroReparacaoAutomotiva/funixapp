@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
-import {commercialBatchArguments,protectedCommercialReads} from '../../shared/ai-commercial-contract.ts'
+import {commercialBatchArguments,protectedCommercialReads,registryReads,registryWrites} from '../../shared/ai-commercial-contract.ts'
 
 const asset=name=>readFileSync(new URL(name,import.meta.url),'utf8')
 const entrada=asset('entrada.js')
@@ -11,7 +11,8 @@ const environments={
   HML:{base:'https://hml.funix.com.br/api/integrations/ai-tools/v1',credentialType:'httpCustomAuth'},
   PROD:{base:'https://app.funix.com.br/api/integrations/ai-tools/v1',credentialType:'httpHeaderAuth'},
 }
-const commercial={batch:commercialBatchArguments,reads:protectedCommercialReads}
+const productionProtectedReads=['atendimento.buscar','atendimento.consultar',...registryReads]
+const commercial={batch:commercialBatchArguments,reads:protectedCommercialReads,registryWrites,productionProtectedReads}
 export const contractHash=createHash('sha256').update(entrada).update(recibo).update(JSON.stringify({params,commercial})).digest('hex')
 
 export function operatorWorkflow(environment,{credentialId,credentialName,receiptTableId,protectedResultTableId}) {
@@ -24,7 +25,7 @@ export function operatorWorkflow(environment,{credentialId,credentialName,receip
   const config=environments[environment]
   const boundCode=code=>'const FUNIX_OPERATOR_CONFIG='+JSON.stringify({environment,base:config.base,protectedResults:Boolean(protectedResultTableId),commercial})+';\n'+code
   const form=structuredClone(params.form)
-  if(!protectedResultTableId||environment==='PROD')form.formFields.values[0].fieldOptions.values=form.formFields.values[0].fieldOptions.values.filter(option=>!option.option.startsWith('cadastro.'))
+  if(!protectedResultTableId)form.formFields.values[0].fieldOptions.values=form.formFields.values[0].fieldOptions.values.filter(option=>!option.option.startsWith('cadastro.'))
   const nodes=[
     {id:'entrada',name:'Entrada interna',type:'n8n-nodes-base.formTrigger',typeVersion:2.2,parameters:form},
     {id:'validar',name:'Validar chamada interna',type:'n8n-nodes-base.code',typeVersion:2,

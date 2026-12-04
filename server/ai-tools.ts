@@ -21,6 +21,7 @@ import {recommendations} from './diagnosis-recommendations.ts'
 import {conversationReadOps,executeConversationRead} from './ai-conversations.ts'
 import {describeAiOperation} from './ai-contracts.ts'
 import {commercialReads,commercialWrites,commercialRead,commercialWrite} from './ai-commercial.ts'
+import {registryWrites} from '../shared/ai-commercial-contract.ts'
 import type {ConversationRuntime} from './chat/conversation-runtime.ts'
 import type {AtendimentoStage} from '../shared/contracts.ts'
 
@@ -30,8 +31,8 @@ export const aiBatchPath = aiToolsPath + '/lotes'
 export const aiToolsHmlOrigin = 'https://hml.funix.com.br'
 // Legacy operate remains HML-only. New identities can receive independent scopes.
 type Scope = 'read' | 'write' | 'operate' | 'operate-read' | 'operate-write'
-export type Credential = {actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production', productionWriteEnabled?: boolean}
-type AiToolsConfig = {mode?: string, productionOrigin?: string}
+export type Credential = {actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production', productionWriteEnabled?: boolean, productionRegistryEnabled?: boolean}
+type AiToolsConfig = {mode?: string, productionOrigin?: string, productionRegistryEnabled?: boolean}
 
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
@@ -51,7 +52,7 @@ export const operationAllowed = (credential: Credential, operation: string) => {
   const {scopes, environment} = credential
   const legacyOperate = environment !== 'production' && scopes.includes('operate')
   if (environment === 'production') {
-    if(commercialReads.some(name=>name===operation))return false
+    if(commercialReads.some(name=>name===operation))return credential.productionRegistryEnabled===true&&scopes.includes('read')&&scopes.includes('operate-read')
     // Allow linked, local conversation reads only in the explicitly supervised production mode.
     // The legacy production-read mode remains unchanged; no chat send/sync operation is introduced.
     if (writeOps.includes(operation) || (conversationReadOps.some(op => op === operation) && credential.productionWriteEnabled !== true)) return false
@@ -99,7 +100,8 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
         ? entry.environment !== 'production' || !Array.isArray(entry.scopes) ||
           !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read' || (supervised && scope === 'operate-write'))
         : entry.environment !== undefined && entry.environment !== 'hml'))) throw new Error('Credenciais incompatíveis com o ambiente.')
-      return entries.map(entry => ({...entry, environment: production ? 'production' : 'hml', productionWriteEnabled: production && supervised}))
+      return entries.map(entry => ({...entry, environment: production ? 'production' : 'hml', productionWriteEnabled: production && supervised,
+        productionRegistryEnabled: production && supervised && config.productionRegistryEnabled===true}))
     } finally {closeSync(fd)}
   }
   try {credentials()} catch {return undefined}
@@ -161,6 +163,7 @@ export function canonical(value: unknown, depth = 0): string {
 }
 
 export function canBatchWrite(credential: Credential, operation: string) {
+  if(credential.environment==='production'&&registryWrites.some(name=>name===operation))return credential.productionRegistryEnabled===true&&credential.productionWriteEnabled===true&&credential.scopes.includes('operate-write')
   if(commercialWrites.some(op=>op===operation))return credential.environment==='hml'&&(credential.scopes.includes('operate')||credential.scopes.includes('operate-write'))
   if (operation===yardBudgetEmission || yardBatchOperations.some(op=>op===operation))
     return credential.environment==='production'

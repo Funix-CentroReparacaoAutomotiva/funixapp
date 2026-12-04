@@ -13,12 +13,26 @@ import {openDatabase} from '../database.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {syntheticRenderer} from './fixtures/budget-renderer.ts'
 import {encryptedTestClient} from './ai-encrypted-client.ts'
+import {canBatchWrite,operationAllowed} from '../ai-tools.ts'
 const {operatorWorkflow}=createRequire(import.meta.url)('../../scripts/operador-n8n/gerar.mjs')
+
+test('ativação cadastral PROD exige escopos existentes e preserva as restrições financeiras',()=>{
+  const base={actor:'qa',sha256:'0'.repeat(64),environment:'production' as const,productionWriteEnabled:true,scopes:['read','operate-read','operate-write'] as ('read'|'operate-read'|'operate-write')[]}
+  assert.equal(operationAllowed(base,'cadastro.buscar'),false)
+  assert.equal(canBatchWrite(base,'cadastro.atendimento.completar'),false)
+  const registry={...base,productionRegistryEnabled:true}
+  assert.equal(operationAllowed(registry,'cadastro.consultar'),true)
+  assert.equal(canBatchWrite(registry,'cadastro.atendimento.completar'),true)
+  assert.equal(operationAllowed({...registry,scopes:['read']},'cadastro.consultar'),false)
+  assert.equal(canBatchWrite({...registry,scopes:['read','operate-read']},'cadastro.salvar'),false)
+  assert.equal(canBatchWrite(registry,'financeiro.recebimento.registrar'),false)
+})
 
 test('contrato n8n em HTTP: cadastro existente, histórico, alvo de 4500, PDF, baixa de 2000 e saldo de 2500',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-ia-comercial-')),filename=join(dir,'funix.sqlite')
   const db=openDatabase(filename),f=commercialFixture(db)
   const at=f.at.id,secret=randomBytes(32).toString('base64url'),now=()=>Date.parse('2026-12-03T11:00:00.000Z')
+  f.atendimentos.update(at,{revision:f.at.revision,name:'Cliente QA Comercial'})
   const actor={actor:'qa-comercial',sha256:createHash('sha256').update(secret).digest('hex'),scopes:['read','operate-read','operate-write']}
   writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([actor]),{mode:0o600})
   const config=f.pricing.get()
@@ -103,8 +117,27 @@ test('contrato n8n em HTTP: cadastro existente, histórico, alvo de 4500, PDF, b
     const found=(await run('cadastro.buscar',{kind:'vehicle',q:'QAZ-1B23'},{encrypted:true})).data.items
     assert.equal(found[0].id,vehicle.recordId)
     assert.equal(f.atendimentos.get(at).modelYear,'2026')
-    assert.throws(()=>validateProd(item({formMode:'mcp',operation:'lote.preparar',arguments_json:JSON.stringify({id:randomUUID(),
-      actions:[action('cadastro.salvar',{kind:'entity',fields:{text:'QA'}})]})}),{mode:'manual'}))
+    const registryPayload={formMode:'mcp',operation:'lote.preparar',arguments_json:JSON.stringify({id:randomUUID(),
+      actions:[action('cadastro.salvar',{kind:'entity',fields:{text:'QA'}})]})}
+    assert.equal(validateProd(item(registryPayload),{mode:'manual'})[0].json.payload.arguments.actions[0].operation,'cadastro.salvar')
+    const unbound=operatorWorkflow('PROD',{...cfg,protectedResultTableId:undefined})
+    assert.throws(()=>new Function('$input','$execution',unbound.nodes[1].parameters.jsCode)(item(registryPayload),{mode:'manual'}))
+    const extra=await batch([action('cadastro.salvar',{kind:'entity',fields:{text:'Pagador adicional sintético'}})])
+    const saved=(await run('atendimento.consultar',{id:at},{encrypted:true})).data
+    const payer={id:extra.actions[0].recordId,payerType:'Terceiro'}
+    const link={id:at,revision:saved.revision,references:{payer:[payer]}}
+    const paymentLink=await batch([action('cadastro.atendimento.completar',link)])
+    assert.equal((await run('lote.confirmar',{id:paymentLink.id,digest:paymentLink.digest},{authorization:'user-confirmed'})).counts.applied,1)
+    const merged=(await run('atendimento.consultar',{id:at},{encrypted:true})).data
+    for(const type of ['person','contact','vehicle'])assert.deepEqual(merged.references[type],saved.references[type])
+    assert.deepEqual(merged.references.payer.map((r:{id:string})=>r.id),[entityId,payer.id])
+    await batch([action('cadastro.atendimento.completar',link)],0)
+    await batch([action('cadastro.atendimento.completar',{...link,revision:merged.revision})])
+    assert.equal(f.atendimentos.get(at).revision,merged.revision)
+    const foreign=await batch([action('cadastro.salvar',{kind:'contact',fields:{entityId:payer.id,text:'+5511980006197'}})])
+    await batch([action('cadastro.atendimento.completar',{id:at,revision:merged.revision,references:{contact:[{
+      id:foreign.actions[0].recordId,text:'+5511980006197'
+    }]}})],0)
     const composition=(await run('composicao.consultar',{atendimentoId:at},{encrypted:true})).data
     assert.ok(composition.items.some((row:{id:string})=>row.id===p.id))
     assert.ok(composition.components.some((row:{name:string})=>row.name==='Insumo sintético'))
@@ -128,7 +161,8 @@ test('contrato n8n em HTTP: cadastro existente, histórico, alvo de 4500, PDF, b
       action('orcamento.emitir',await prepareEmission(scenario,target('4500')),'budget'),
       action('orcamento.registrar_consentimento',{atendimentoId:at,expectedAtendimentoRevision:offer.snapshot.atendimento.revision,expectedTotal:'4500',
         commercialConfirmed:true,approvalSource:'Aceite sintético'},'consent',{budgetVersionId:'budget'}),
-      action('experiencia.criar',{atendimentoId:at,expectedAtendimentoRevision:offer.snapshot.atendimento.revision,scheduledEntry:'2026-12-03',deliveryDate:null},
+      action('experiencia.criar',{atendimentoId:at,expectedAtendimentoRevision:offer.snapshot.atendimento.revision,scheduledEntry:'2026-12-03',deliveryDate:null,
+        parties:{customer:merged.references.person.find((ref:{id:string})=>ref.id===entityId),vehicle:merged.references.vehicle[0],payer:merged.references.payer[0]}},
         'experience',{budgetIds:'budget'})
     ])
     const [budget,,experience]=result.actions

@@ -1,3 +1,6 @@
+export const registryReads = ['cadastro.buscar','cadastro.consultar'] as const
+export const registryWrites = ['cadastro.salvar','cadastro.atendimento.completar'] as const
+
 export const protectedCommercialReads: Record<string,string[]> = {
   'atendimento.buscar':['q'],
   'atendimento.consultar':['id'],
