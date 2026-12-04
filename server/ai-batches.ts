@@ -149,6 +149,16 @@ export class AiBatches {
       if (batch.state==='draft') {
         const operations = this.db.prepare('SELECT DISTINCT operation FROM ai_batch_actions WHERE batch_id=?').all(id)
         if (operations.some(row=>!canBatchWrite(credential,String(row.operation)))) forbidden()
+        // An independent emission must be reviewable now, not only when the
+        // worker later attempts it. Composite plans retain dependency semantics.
+        if(operations.length===1&&operations[0]?.operation===yardBudgetEmission){
+          const rows=this.db.prepare('SELECT action_json FROM ai_batch_actions WHERE batch_id=? LIMIT 2').all(id)
+          if(rows.length===1){
+            const action=JSON.parse(String(rows[0]!.action_json)) as Action
+            if(!businessReview(this.db,action).complete)
+              throw new ServiceError(409,'AI_BUDGET_REVIEW_REQUIRED','A prévia do orçamento está desatualizada ou incompleta. Solicite um novo plano antes de aprovar.')
+          }
+        }
         const approvedAt=this.now()
         this.db.prepare('UPDATE ai_batch_human_approvals SET session_digest=?,approved_at=?,request_id=? WHERE batch_id=?').run(human.sessionDigest,approvedAt,human.requestId,id)
         this.db.prepare("UPDATE ai_batches SET state='queued',approved_at=? WHERE id=?").run(approvedAt,id)
