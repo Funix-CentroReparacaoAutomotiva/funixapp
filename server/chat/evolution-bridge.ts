@@ -494,7 +494,7 @@ export function createEvolutionChatBridge(
           }
         : null
     },
-    async messages(conversationId: string, page: number, cursor?: string, allowsTechnicalRead?: (jid:string)=>boolean) {
+    async messages(conversationId: string, page: number, cursor?: string, allowsTechnicalRead?: (jid:string)=>boolean, historicalCommercial=false) {
       purge()
       const entry = byId.get(conversationId)
       const jid =
@@ -506,12 +506,14 @@ export function createEvolutionChatBridge(
       const active = codaSync && !allowsTechnicalRead ? canonicalFor(jid) : null
       const authorized=()=>allowsTechnicalRead?allowsTechnicalRead(jid):!codaSync||!!active&&canonicalFor(jid)===active
       if (!authorized()) return null
+      const ownershipCeiling=()=>historicalCommercial?contacts?.identities.ownershipHistoryCeiling(jid):undefined
+      if(local?.read!==true&&ownershipCeiling()!==undefined)return null
       if (local?.read) {
         // Local is the authoritative read source. Refresh page 1 only; provider failure
         // cannot be misreported as an empty result if no local message is available.
         let providerUnavailable = false
         if (
-          page === 1 &&
+          page === 1 && ownershipCeiling()===undefined &&
           local.store.page(jid, 1).reportedTotal === 0 &&
           !local.store.health(jid).lastProviderSync
         ) {
@@ -530,7 +532,7 @@ export function createEvolutionChatBridge(
           }
         }
         if (!authorized()) return null
-        const result = local.store.page(jid, page, cursor)
+        const result = local.store.page(jid, page, cursor, ownershipCeiling())
         codaSync?.markRead?.(jid,result.items.map(m=>m.messageId))
         if (providerUnavailable && result.reportedTotal === 0)
           throw new EvolutionReadError('TRANSPORT')
@@ -546,7 +548,7 @@ export function createEvolutionChatBridge(
       local?.store.observePage(jid, result.items, page)
       if(codaSync)codaSync.rememberProviderAliases(result.items,false,'findMessages')
       else contacts?.identities.rememberProviderAliases(result.items,false,'findMessages')
-      if ((contacts&&!contacts.identities.identityJids(jid))||!authorized()) return null
+      if ((contacts&&!contacts.identities.identityJids(jid))||!authorized()||ownershipCeiling()!==undefined) return null
       return {
         conversationId,
         items: result.items.map(

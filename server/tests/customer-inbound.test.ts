@@ -13,6 +13,8 @@ import {V20AssociationRepository} from '../chat/v20-associations.ts'
 import {CustomerRepository} from '../customers.ts'
 import {conversationNames} from '../../shared/customer.ts'
 import {funnelProjection} from '../funnel.ts'
+import {commercialFixture} from './fixtures/commercial.ts'
+import {BudgetRepository} from './fixtures/budget-renderer.ts'
 const PN='5531999990101@s.whatsapp.net',LID='synthetic-origin@lid'
 const env={FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'}
 function event(mid='first',jid=PN,alt:string|null=null,name='Maria') {return {schemaVersion:2,instance:'funix_comercial',eventId:'event-'+mid,type:'message.upsert',occurredAt:'2026-01-01T00:00:00.000Z',displayName:name,message:{remoteJid:jid,remoteJidAlt:alt,messageId:mid,timestamp:1767225600,fromMe:false,kind:'text',text:'Mensagem sintética',media:null,statuses:[]}}}
@@ -522,4 +524,63 @@ test('a transferred number preserves newly received messages in technical histor
   assert.equal(f.runtime.authority!.interaction(PN).blocked,true)
   assert.notEqual(f.runtime.authority!.projection(PN).contactId,current!.id)
  }finally{f.db.close()}
+})
+
+test('transferring a PN with an existing commercial link keeps old history and blocks the new epoch from it',()=>{
+ const f=fixture()
+ try{
+  f.ingest()
+  const at=f.at.get(f.at.list().items[0]!.id,true)
+  const old=f.customers.record(at.references!.contact[0]!.id!)
+  const cid=old.conversationId!
+  const destination=f.customers.save({kind:'entity',text:'Novo titular sintético'})
+  const authority=f.runtime.authority!
+  const token=authority.contextToken(PN)
+  f.customers.save({text:destination.text,revision:destination.revision,contacts:[{
+    id:old.id,text:old.text,revision:old.revision,transferFrom:old.entityId!,
+  }]},destination.id)
+  const [current]=f.customers.contacts(destination.id)
+  assert.equal(current!.conversationId,null)
+  assert.equal(f.customers.phoneMatches(old.text)[0]!.id,current!.id)
+  assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,old.id)
+  assert.equal(authority.linkedHistoryJid(at.id,cid),PN)
+  assert.notEqual(authority.contextToken(PN),token)
+  assert.equal(authority.canonicalChannelSendAllowed(PN),false)
+  f.ingest(event('after-transfer'))
+  assert.equal(f.at.list().total,1)
+  assert.equal(f.runtime.store.page(PN,1).items.length,2)
+  const ceiling=authority.ownershipHistoryCeiling(PN)!
+  assert.equal(f.runtime.store.page(PN,1,undefined,ceiling).items.length,1)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'first',ceiling),true)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'after-transfer',ceiling),false)
+  assert.notEqual(authority.projection(PN).contactId,current!.id)
+ }finally{f.db.close()}
+})
+
+test('an observed WhatsApp number is regularized on the same Contact and reaches preview and PDF',async()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const runtime=loadConversationRuntime({...env,FUNIX_CHAT_AUTONOMOUS_ENABLED:'true'},db)!
+  const short='553188888888@s.whatsapp.net'
+  runtime.store.ingest(JSON.stringify(event('short-to-pdf',short,null,'Titular sintético')))
+  const at=new AtendimentoRepository(db)
+  const ficha=at.get(at.list().items[0]!.id,true)
+  const f=commercialFixture(db,true,ficha.id),repo=new BudgetRepository(db)
+  const customers=new CustomerRepository(db)
+  const id=ficha.references!.contact[0]!.id!,contact=customers.record(id)
+  const owner=customers.record(contact.entityId!)
+  assert.equal(contact.text,'')
+  const phone='+5531999990909'
+  customers.save({text:owner.text,revision:owner.revision,contacts:[{id,revision:contact.revision,text:phone}]},owner.id)
+  assert.deepEqual(customers.contacts(owner.id).map(record=>record.id),[id])
+  assert.equal(at.get(ficha.id,true).phone,phone)
+  assert.equal(runtime.authority!.canonicalChannelSendAllowed(short),false)
+  assert.equal(runtime.authority!.linkedHistoryJid(ficha.id,contact.conversationId!),short)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
+  const preview=repo.preview(ficha.id,input)
+  assert.equal(preview.snapshot.atendimento.phone,phone)
+  const emitted=await repo.emit(ficha.id,{...input,previewToken:preview.token,idempotencyKey:randomUUID()})
+  assert.equal(emitted.snapshot.atendimento.phone,phone)
+  assert.ok(repo.pdf(ficha.id,emitted.id)?.length)
+ }finally{db.close()}
 })

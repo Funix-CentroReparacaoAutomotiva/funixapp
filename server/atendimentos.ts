@@ -132,7 +132,7 @@ export class AtendimentoRepository {
     if (digits&&this.db.prepare("SELECT count(*) AS total FROM sqlite_schema WHERE name IN ('atendimento_references','customer_records')").get()?.total===2) {
       where+=` OR EXISTS (
         SELECT 1 FROM atendimento_references r JOIN customer_records c ON c.id=r.record_id
-        WHERE r.atendimento_id=atendimentos.id AND r.kind='contact' AND c.phone_normalized LIKE ?
+        WHERE r.atendimento_id=atendimentos.id AND r.kind='contact' AND coalesce(json_extract(c.data,'$.civilPhone'),c.phone_normalized) LIKE ?
       )`
       values.push(`%${digits}%`)
     }
@@ -178,7 +178,7 @@ export class AtendimentoRepository {
     const refIdMatch=contactIds.length?`r.record_id IN (${contactIds.map(()=>'?').join(',')})`:'0'
     const refPhoneMatch=phone?`(r.record_id IS NULL AND funix_customer_phone(json_extract(r.data,'$.text'))=?
       OR EXISTS(SELECT 1 FROM customer_records c WHERE c.id=r.record_id
-        AND c.kind='contact' AND c.phone_normalized=?))`:'0'
+        AND c.kind='contact' AND coalesce(json_extract(c.data,'$.civilPhone'),c.phone_normalized)=?))`:'0'
     const conditions=[...(phone?['a.phone_normalized=?']:[]),
       `EXISTS (SELECT 1 FROM atendimento_references r WHERE r.atendimento_id=a.id AND r.kind='contact'
         AND (${refIdMatch} OR (${refPhoneMatch})))`]

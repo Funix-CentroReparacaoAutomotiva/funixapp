@@ -7,6 +7,9 @@ export type CustomerReference = {
   text: string
   entityId?: string|null
   email?: string
+  /** Explicit selection for commercial documents on this Atendimento. */
+  commercialRecipient?: true
+  ownershipEndedAt?: string
   /** Stable grouping key for a participant draft; never an ownership credential. */
   participantKey?: string
   brand?: string

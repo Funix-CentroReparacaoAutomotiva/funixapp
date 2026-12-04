@@ -175,3 +175,24 @@ export function createShortNumberReviewSchema(db:DatabaseSync) {
     BEGIN SELECT RAISE(ABORT,'Reviewed historical number receipt is immutable'); END;
   `)
 }
+
+/** Keep ended ownership records available to historical links. Only active
+ * registrations participate in civil number uniqueness. */
+export function createContactLifecycleSchema(db:DatabaseSync) {
+  db.exec(`
+    DROP INDEX customer_contact_phone_unique;
+    DROP TRIGGER IF EXISTS customer_ended_contact_immutable;
+    CREATE UNIQUE INDEX customer_contact_phone_unique ON customer_records(
+      coalesce(json_extract(data,'$.civilPhone'),phone_normalized))
+    WHERE kind='contact' AND json_extract(data,'$.ownershipEndedAt') IS NULL;
+    CREATE TRIGGER customer_ended_contact_immutable BEFORE UPDATE ON customer_records
+    WHEN json_extract(OLD.data,'$.ownershipEndedAt') IS NOT NULL AND (
+      NEW.kind IS NOT OLD.kind OR NEW.entity_id IS NOT OLD.entity_id OR NEW.conversation_id IS NOT OLD.conversation_id OR
+      NEW.phone_normalized IS NOT OLD.phone_normalized OR
+      json_extract(NEW.data,'$.ownershipEndedAt') IS NOT json_extract(OLD.data,'$.ownershipEndedAt') OR
+      json_extract(NEW.data,'$.ownershipHistoryCeiling') IS NOT json_extract(OLD.data,'$.ownershipHistoryCeiling') OR
+      json_extract(NEW.data,'$.text') IS NOT json_extract(OLD.data,'$.text') OR
+      json_extract(NEW.data,'$.civilPhone') IS NOT json_extract(OLD.data,'$.civilPhone'))
+    BEGIN SELECT RAISE(ABORT,'Ended ownership cannot change its original identity'); END;
+  `)
+}

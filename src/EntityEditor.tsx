@@ -54,8 +54,7 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
      const index=numbers.findIndex(n=>n.id===contact.id)
      const number=numbers[index]!
      return <EntityPhoneField key={contact.id} number={number} index={index} disabled={busy}
-       readOnly={!!contact.conversationId}
-       onRemove={contact.conversationId?undefined:()=>{
+       onRemove={()=>{
          if(!window.confirm('Retirar este telefone do cadastro ao salvar?'))return
          setRetired(previous=>[...previous,{id:contact.id,revision:number.revision!}])
          setNumbers(previous=>previous.filter(n=>n.id!==contact.id))
@@ -96,8 +95,8 @@ function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSe
    </div>
    {number.transferFrom&&<small>Transferência pendente até salvar.</small>}
    {items.length>0&&<div className="smart-suggestions">{items.map(c=>
-     <button key={c.id} type="button" disabled={!!c.conversationId} onClick={()=>onSelect?.(c)}>
-       {c.text}{c.ownerName?' · '+c.ownerName:''}{c.entityId&&!c.conversationId?' · Transferir':''}
+     <button key={c.id} type="button" onClick={()=>onSelect?.(c)}>
+       {c.text}{c.ownerName?' · '+c.ownerName:''}{c.entityId?' · Transferir':''}
      </button>)}</div>}
  </div>
 }

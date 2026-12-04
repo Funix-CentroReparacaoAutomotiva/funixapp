@@ -514,18 +514,26 @@ export class ConversationStore {
       .map((row) => this.projectMessage(row))
       .filter((item) => versions.get(item.messageId) !== item.version)
   }
-  page(jid: string, page: number, cursor?: string) {
+  hasMessageThrough(jid:string,messageId:string,ceiling:number) {
+    const members=this.identities.identityJids(jid)
+    if(!members?.length)return false
+    return !!this.db.prepare(`SELECT 1 FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+      WHERE c.instance=? AND c.remote_jid IN (${members.map(()=>'?').join(',')})
+      AND m.message_id=? AND m.sequence<=? LIMIT 1`).get(instance,...members,messageId,ceiling)
+  }
+
+  page(jid: string, page: number, cursor?: string, ownershipCeiling?: number) {
     const members = this.identities.identityJids(jid)
     if (!members) throw new EvolutionReadError('CONFLICT')
     const token = this.identities.contextToken(jid),
-      scope = hash([members, token])
+      scope = hash([members, token, ownershipCeiling])
     const placeholders = members.map(() => '?').join(',')
     const base = `FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id WHERE c.instance=? AND c.remote_jid IN (${placeholders})`
     const ceiling = Number(
       this.db.prepare(`SELECT COALESCE(MAX(m.sequence),0) AS n ${base}`).get(instance, ...members)!
         .n,
     )
-    let limitSequence = ceiling,
+    let limitSequence = Math.min(ceiling,ownershipCeiling??ceiling),
       beforeTime = '9999',
       beforeSequence = Number.MAX_SAFE_INTEGER
     if (cursor) {
@@ -553,7 +561,7 @@ export class ConversationStore {
         )
       beforeTime = x[1]
       beforeSequence = x[2]
-      limitSequence = x[3]
+      limitSequence = Math.min(x[3],ownershipCeiling??ceiling)
     } else if (page !== 1)
       throw new ServiceError(400, 'CHAT_CURSOR_REQUIRED', 'Atualize a conversa antes de paginar.')
     const sameVersionConflict = this.db

@@ -158,14 +158,25 @@ test('new budgets capture the selected telephone of the first participant and pr
     contact:[{id:other!.id,text:'',participantKey:'b'},{id:first!.id,text:'',participantKey:'a'}],vehicle:[],payer:[]}
   const initial=f.atendimentos.update(f.at.id,{revision:f.at.revision,references},true,true)
   const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
+  assert.throws(()=>repo.preview(f.at.id,input),/Selecione o destinatário/)
+  references.contact[1]={...references.contact[1]!,commercialRecipient:true} as typeof references.contact[number]
+  const selected=f.atendimentos.update(f.at.id,{revision:initial.revision,references},true,true)
   const preview=repo.preview(f.at.id,input)
   assert.equal(preview.snapshot.atendimento.phone,first!.text)
   const issued=await repo.emit(f.at.id,{...input,previewToken:preview.token,idempotencyKey:randomUUID()})
   const bytes=repo.pdf(f.at.id,issued.id)
-  references.contact[1]={id:next!.id,text:'',participantKey:'a'}
-  f.atendimentos.update(f.at.id,{revision:initial.revision,references},true,true)
+  references.contact[1]={id:next!.id,text:'',participantKey:'a',commercialRecipient:true} as typeof references.contact[number]
+  f.atendimentos.update(f.at.id,{revision:selected.revision,references},true,true)
   assert.equal(repo.preview(f.at.id,input).snapshot.atendimento.phone,next!.text)
   assert.deepEqual(repo.get(f.at.id,issued.id),issued)
+  assert.deepEqual(repo.pdf(f.at.id,issued.id),bytes)
+  const current=f.atendimentos.get(f.at.id,true)
+  const explicit=current.references!
+  explicit.contact=explicit.contact.map(({commercialRecipient:_,...c})=>c.id===other!.id?{...c,commercialRecipient:true}:c)
+  f.atendimentos.update(f.at.id,{revision:current.revision,references:explicit},true,true)
+  const after=repo.preview(f.at.id,input).snapshot.atendimento
+  assert.equal(after.phone,other!.text)
+  assert.equal(after.name,b.text)
   assert.deepEqual(repo.pdf(f.at.id,issued.id),bytes)
  }finally{db.close()}
 })

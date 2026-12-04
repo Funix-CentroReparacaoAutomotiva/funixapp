@@ -1,5 +1,6 @@
 import {commercialWorkOrderNumber} from '../shared/work-order.ts'
 import {CustomerRepository} from './customers.ts'
+import {normalizeCustomerPhone} from './phone.ts'
 import{technicalGroups}from'./stage-allocation.ts'
 import{CURATION_STAMP}from'./curation.ts'
 import {createHash,randomUUID} from 'node:crypto'
@@ -43,7 +44,15 @@ export class BudgetRepository {
   return negotiation(input)
  }
  private build(at:string,scenarioId:string,input:NegotiationInput):BudgetPreview{
-  const atendimento=new CustomerRepository(this.db).present([new AtendimentoRepository(this.db).get(at)])[0]!,commercial=new CommercialRepository(this.db),pricing=new PricingConfigurationRepository(this.db)
+  const customers=new CustomerRepository(this.db)
+  const atendimento=customers.present([new AtendimentoRepository(this.db).get(at)])[0]!
+  const recipient=customers.commercialRecipient(at)
+  if(recipient){
+   atendimento.name=recipient.name
+   atendimento.phone=recipient.phone
+   atendimento.phoneNormalized=normalizeCustomerPhone(recipient.phone)
+  }
+  const commercial=new CommercialRepository(this.db),pricing=new PricingConfigurationRepository(this.db)
   selectedScenario(this.db,at,scenarioId)
   const scenario=new ScenarioRepository(this.db).list(at).find(s=>s.id===scenarioId)!,items=commercial.list(at,scenario.id),components=new ComponentRepository(this.db).list(at),catalog=commercial.catalogs().items
   const state=pricing.settings(at),configuration=pricing.get()
@@ -59,7 +68,7 @@ export class BudgetRepository {
   }
   const calculation=calculate(items,components,catalog,scenario,configuration.config,state.settings,deal)
   const referenced=new Set(items.flatMap(item=>[item.pieceId,item.diagnosisId,...item.services.flatMap(l=>[l.serviceId,l.dimensionId,l.diagnosisId])]).filter((v):v is string=>typeof v==='string'))
-  const snapshot:BudgetSnapshot={schema:1,...(scenario.serviceConfirmations?{serviceConfirmations:structuredClone(scenario.serviceConfirmations)}:{}),commercialCuration:{...CURATION_STAMP},...(requestedTotal!==undefined?{requestedTotal}:{}),atendimento,composition:{items,components,catalog:catalog.filter(item=>referenced.has(item.id))},scenarioId:scenario.id,scenarioName:scenarioLabel(scenario),compositionRevision:state.revision,scenarioRevision:scenario.revision,configuration,settings:state.settings,calculation,conditions:configuration.config.conditions}
+  const snapshot:BudgetSnapshot={schema:1,...(recipient?{commercialRecipient:{entityId:recipient.entityId,contactId:recipient.contactId}}:{}),...(scenario.serviceConfirmations?{serviceConfirmations:structuredClone(scenario.serviceConfirmations)}:{}),commercialCuration:{...CURATION_STAMP},...(requestedTotal!==undefined?{requestedTotal}:{}),atendimento,composition:{items,components,catalog:catalog.filter(item=>referenced.has(item.id))},scenarioId:scenario.id,scenarioName:scenarioLabel(scenario),compositionRevision:state.revision,scenarioRevision:scenario.revision,configuration,settings:state.settings,calculation,conditions:configuration.config.conditions}
   const experience=this.db.prepare('SELECT id FROM production_experiences WHERE atendimento_id=?').get(at)
   if(experience)snapshot.complementaryExperienceId=String(experience.id)
   snapshot.pdfPresentation={version:"technical-stage-v1",errors:technicalGroups(snapshot).errors}

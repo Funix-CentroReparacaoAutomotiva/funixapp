@@ -47,7 +47,11 @@ export class ContactChannels {
   private technical(phone:string) {return this.identities.identityJids(phone.slice(1)+'@s.whatsapp.net')}
   status(id:string):ContactAvailability {
     const c=this.contact(id),phone=normalizePhone(c.text)
-    if(this.customers.contactNeedsTransferReview(id))return {state:'conflict',checkedAt:null,conversationId:null}
+    if(this.customers.contactOwnershipEnded(id)||this.customers.contactHasCivilRegularization(id))
+      return c.conversationId?{state:'history_only',checkedAt:null,conversationId:c.conversationId}:
+        {state:'conflict',checkedAt:null,conversationId:null}
+    if(this.customers.contactNeedsTransferReview(id)||phone&&this.customers.channelHasEndedOwnership(phone))
+      return {state:'conflict',checkedAt:null,conversationId:null}
     const review=c.conversationId?reviewedNumber(this.db,c.conversationId):null
     if(review)return review.active===1?{state:'history_only',checkedAt:null,conversationId:c.conversationId??null}:
       {state:'conflict',checkedAt:null,conversationId:null}
@@ -68,7 +72,8 @@ export class ContactChannels {
   }
   async verify(id:string) {
     const c=this.contact(id),phone=normalizePhone(c.text)
-    if(this.customers.contactNeedsTransferReview(id))return this.status(id)
+    if(this.customers.contactNeedsTransferReview(id)||this.customers.contactOwnershipEnded(id)||
+      this.customers.contactHasCivilRegularization(id)||phone&&this.customers.channelHasEndedOwnership(phone))return this.status(id)
     if(c.conversationId&&reviewedNumber(this.db,c.conversationId))return this.status(id)
     if(!phone||!this.unique(id,phone)||!this.technical(phone))return this.status(id)
     const lease=randomUUID(),time=this.now()
@@ -153,7 +158,7 @@ export class ContactChannels {
     const members=this.identities.identityJids(jid)
     const pn=members?.find(member=>member.endsWith('@s.whatsapp.net'))
     const phone=pn?normalizePhone('+'+pn.split('@')[0]):null
-    if(phone&&this.customers.phoneMatches(phone).some(c=>this.customers.contactNeedsTransferReview(c.id)))return false
+    if(phone&&(this.customers.channelHasEndedOwnership(phone)||this.customers.phoneMatches(phone).some(c=>this.customers.contactNeedsTransferReview(c.id))))return false
     const plan=this.interaction(jid)
     return this.isOpen(id)&&!plan.blocked&&(!plan.at||plan.at===id)
   }
