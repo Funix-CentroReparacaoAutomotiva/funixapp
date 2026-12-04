@@ -52,7 +52,11 @@ export function openReservationLedger(filename) {
     "request_id TEXT PRIMARY KEY REFERENCES fiscal_poc_reservations(request_id)," +
     "dps_id TEXT NOT NULL UNIQUE, draft_hash TEXT NOT NULL," +
     "kind TEXT NOT NULL CHECK(kind IN (\'simulated_authorized\',\'simulated_rejected\'))," +
-    "recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);"
+    "recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);" +
+    "CREATE TABLE IF NOT EXISTS fiscal_poc_signed_fixtures (" +
+    "request_id TEXT PRIMARY KEY REFERENCES fiscal_poc_reservations(request_id), dps_id TEXT NOT NULL UNIQUE," +
+    "draft_hash TEXT NOT NULL, signed_hash TEXT NOT NULL, signed_xml TEXT NOT NULL," +
+    "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);"
   );
   const read = db.prepare('SELECT * FROM fiscal_poc_reservations WHERE request_id = ?');
   const byExperience = db.prepare('SELECT request_id FROM fiscal_poc_reservations WHERE experience_id = ?');
@@ -61,6 +65,8 @@ export function openReservationLedger(filename) {
   const insert = db.prepare("INSERT INTO fiscal_poc_reservations(request_id,experience_id,digest,dps_id,issuer,series,number,service_cents,snapshot_json,draft_xml,state) VALUES(?,?,?,?,?,?,?,?,?,?,'reserved')");
   const readOutcome = db.prepare('SELECT * FROM fiscal_poc_simulation_outcomes WHERE request_id = ?');
   const insertOutcome = db.prepare('INSERT INTO fiscal_poc_simulation_outcomes(request_id,dps_id,draft_hash,kind) VALUES(?,?,?,?)');
+  const readSigned = db.prepare('SELECT * FROM fiscal_poc_signed_fixtures WHERE request_id = ?');
+  const insertSigned = db.prepare('INSERT INTO fiscal_poc_signed_fixtures(request_id,dps_id,draft_hash,signed_hash,signed_xml) VALUES(?,?,?,?,?)');
   const claim = db.prepare("UPDATE fiscal_poc_reservations SET state='reconciliation_required', dispatch_started_at=CURRENT_TIMESTAMP WHERE request_id=? AND state='reserved'");
   const transact = work => {
     db.exec('BEGIN IMMEDIATE');
@@ -107,6 +113,23 @@ export function openReservationLedger(filename) {
       return transact(() => {
         if (claim.run(key).changes !== 1) fail('DISPATCH_NOT_AVAILABLE');
         return read.get(key);
+      });
+    },
+    getSignedFixture(requestId) {
+      return readSigned.get(requestKey(requestId)) ?? null;
+    },
+    // Synthetic transport path only. Caller must independently verify XML signature
+    // and equality with reserved draft before invoking this atomic operation.
+    claimSignedFixture(requestId, draftHash, signedXml) {
+      const key = requestKey(requestId);
+      if (typeof signedXml !== 'string' || !signedXml.trim() || Buffer.byteLength(signedXml) > 1024*1024) fail('INVALID_SIGNED_FIXTURE');
+      return transact(() => {
+        const row = read.get(key);
+        const identity = simulationIdentity(row);
+        if (identity.draftHash !== draftHash) fail('STALE_DRAFT');
+        if (claim.run(key).changes !== 1) fail('DISPATCH_NOT_AVAILABLE');
+        insertSigned.run(key, identity.dpsId, draftHash, hash(signedXml), signedXml);
+        return readSigned.get(key);
       });
     },
     getSimulationOutcome(requestId) {
