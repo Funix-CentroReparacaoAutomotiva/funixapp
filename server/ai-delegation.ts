@@ -5,14 +5,18 @@
 // remain necessary. Unknown/new operations are denied by default.
 export type Delegation = {id:string; operations:string[]}
 export const delegatedDocumentOperations = ['documentos.buscar','documentos.entrega'] as const
-// The explicit routine allowlist also caps production writes. New handlers
-// and new credential grants do not add operations to this list.
-export const routineWrites: readonly string[] = [
+// Keep the existing productive supervisor fallback independent of new delegated
+// candidates. Each direct grant is still exact, explicit and revocable.
+export const routineBatchWrites: readonly string[] = [
   'atendimento.editar','peca.adicionar','diagnostico.editar','servico.adicionar','componente.adicionar',
   'diario.adicionar','experiencia.reagendar','oficina.impedir','oficina.qualidade.registrar',
   'oficina.solicitar_comercial','oficina.previsao.alterar','oficina.planejamento.programar',
   'financeiro.titulo.criar','compras.solicitar','compras.previsao.alterar','compras.anotar',
   'estoque.material.criar','estoque.material.editar','tarefas.criar','tarefas.editar',
+]
+// #422: only draft composition operations; no issuance or acceptance.
+export const routineWrites: readonly string[] = [
+  ...routineBatchWrites,'servico.editar','cenario.criar','cenario.editar',
 ]
 export const delegatedAtendimentoFields = ['stage','purpose','reason','channel'] as const
 const plain=(value:unknown):value is Record<string,unknown> =>
