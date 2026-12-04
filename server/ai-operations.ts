@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
+import {aiPilotCapabilities} from './ai-contracts.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
 import {handleWorkshop, listWorkshopVehicles} from './erp/workshop.ts'
@@ -67,7 +68,7 @@ export function executeOperationalRead(db: DatabaseSync,operation:string,raw:unk
         total:data.items.length,nextOffset:offset+50<data.items.length?offset+50:null,legacyNotes:data.legacyNotes}
     }
     case 'oficina.patio':
-      inputObject(raw,[])
+      inputObject(raw,Object.keys(aiPilotCapabilities[operation].arguments))
       return handleWorkshop(request(db,now,'GET','/yard'))
     case 'oficina.veiculo':
     case 'oficina.historico': {

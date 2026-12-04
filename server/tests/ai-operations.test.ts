@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
 import {once} from 'node:events'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
@@ -17,9 +18,11 @@ import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
 test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem simular eventos físicos',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-ai-operations-')),database=join(dir,'synthetic.sqlite')
   const token=randomBytes(32).toString('base64url'),legacy=randomBytes(32).toString('base64url')
+  const readOnly=randomBytes(32).toString('base64url')
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
   writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([
     {actor:'qa-workshop',sha256:hash(token),scopes:['read','operate']},
+    {actor:'qa-read-only',sha256:hash(readOnly),scopes:['read','operate-read']},
     {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','write']},
   ]),{mode:0o600})
   const db=openDatabase(database),now=()=>Date.parse('2026-11-27T12:00:00Z')
@@ -47,7 +50,61 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     const ui=<T=unknown>(path:string,body?:unknown):T=>handleWorkshop({db,path,method:body===undefined?'GET':'POST',query:new URLSearchParams(),body,now}) as T
     const vehicle=()=>listWorkshopVehicles(db,now()).find(v=>v.experienceId===xp)!
     const count=(table:'ai_tool_mutations'|'erp_workshop_events'|'erp_experience_diary'|'erp_tasks'|'erp_workshop_plan')=>Number(db.prepare('SELECT COUNT(*) AS n FROM '+table).get()!.n)
-    const ops=(await success('operacoes.listar',{})).data.operations
+    const discovery=await success('operacoes.listar',{})
+    const ops=discovery.data.operations
+    const artifact=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo.mjs'],{
+      input:JSON.stringify(discovery),encoding:'utf8',
+    }))
+    const pilotNames=['atendimento.buscar','atendimento.consultar','experiencia.consultar','oficina.patio','atendimento.editar']
+    assert.deepEqual(artifact.contracts.map((contract:{name:string})=>contract.name),pilotNames)
+    for(const contract of artifact.contracts){
+      assert.equal(contract.contractVersion,1)
+      assert.ok(contract.purpose && contract.result)
+      assert.equal(contract.mode,contract.effect==='update'?'write':'read')
+      assert.equal(contract.requiresIdempotencyKey,contract.mode==='write')
+      assert.equal(contract.access.direct,true)
+      assert.equal(contract.access.batch,contract.mode==='write')
+      assert.equal(contract.access.requiresConfirmation,false)
+      const response=await call(contract.name,{outsideContract:true},contract.requiresIdempotencyKey?randomUUID():undefined)
+      assert.equal(response.status,400)
+    }
+    const [search,consult,experience,yard,edit]=artifact.contracts
+    const limited=await (await call('operacoes.listar',{},undefined,readOnly)).json()
+    assert.deepEqual(limited.data.contracts.filter((contract:{contractVersion?:number})=>contract.contractVersion===1)
+      .map((contract:{name:string})=>contract.name),pilotNames.slice(0,-1))
+    assert.ok(!limited.data.batch)
+    assert.equal((await call(search.name,{q:'x'.repeat(search.arguments.q.maxLength+1)})).status,400)
+    assert.equal((await call(search.name,{q:' '})).status,400)
+    const matches=(await success(search.name,{q:f.at.name})).data
+    assert.equal(matches.total,1)
+    const found=(await success(consult.name,{id:matches.items[0].id})).data
+    const link=(await success(experience.name,{atendimentoId:found.id})).data
+    assert.equal(link.atendimentoRevision,found.revision)
+    const vehicleFromDiscovery=(await success(yard.name,{})).data.vehicles
+      .find((item:{experienceId:string})=>item.experienceId===link.experience.id)
+    assert.equal(vehicleFromDiscovery.atendimentoId,found.id)
+    const note={id:found.id,revision:found.revision,appendNote:'Revisar pendência sintética antes da entrada.'}
+    const noteKey=randomUUID()
+    assert.equal((await call(edit.name,note,noteKey,readOnly)).status,403)
+    assert.equal((await call(edit.name,note)).status,400)
+    assert.equal((await call(edit.name,{...note,appendNote:'x'.repeat(edit.arguments.appendNote.maxLength+1)},noteKey)).status,400)
+    assert.equal((await call(edit.name,{...note,fields:{outsideContract:true}},noteKey)).status,400)
+    const written=await success(edit.name,note,noteKey)
+    assert.equal(written.persisted,true)
+    const replay=await success(edit.name,note,noteKey)
+    assert.equal(replay.replayed,true)
+    assert.equal(replay.data,null)
+    assert.equal(replay.mutationRequestId,written.mutationRequestId)
+    const stale=await call(edit.name,note,randomUUID())
+    assert.equal(stale.status,409)
+    assert.equal((await stale.json()).error.code,'VERSION_CONFLICT')
+    const changed=await call(edit.name,{...note,appendNote:'Outro texto'},noteKey)
+    assert.equal(changed.status,409)
+    assert.equal((await changed.json()).error.code,'AI_IDEMPOTENCY_CONFLICT')
+    const reread=(await success(consult.name,{id:found.id})).data
+    assert.equal(reread.revision,found.revision+1)
+    assert.equal(reread.notes,[found.notes,note.appendNote].filter(Boolean).join('\n'))
+    assert.equal(count('ai_tool_mutations'),1)
     assert.ok(ops.includes('oficina.planejamento.programar')&&ops.includes('diario.adicionar'))
     for(const name of ['oficina.entrada','oficina.saida','oficina.liberar','oficina.planejamento.setup','oficina.planejamento.realizado','experiencia.autorizar','experiencia.excluir']){
       assert.ok(!ops.includes(name))
@@ -59,7 +116,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     assert.equal((await success('oficina.veiculo',{experienceId:xp})).data.vehicle.present,false)
     assert.equal((await success('oficina.patio',{})).data.vehicles[0].experienceId,xp)
     assert.equal((await call('oficina.impedir',{experienceId:xp,revision:0,note:'Peça pendente'},randomUUID())).status,409)
-    const reschedule={atendimentoId:at,scheduledEntry:'2026-11-20T11:30',expectedAtendimentoRevision:scheduled.atendimentoRevision,
+    const reschedule={atendimentoId:at,scheduledEntry:'2026-11-20T11:30',expectedAtendimentoRevision:reread.revision,
       expectedExperienceRevision:scheduled.experience!.revision}
     const rescheduleKey=randomUUID()
     assert.equal((await success('experiencia.reagendar',reschedule,rescheduleKey)).data.experience.scheduledEntry,reschedule.scheduledEntry)
