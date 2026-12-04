@@ -67,11 +67,11 @@ export class BudgetRepository {
   if(calculation.total!==null)snapshot.installments=installmentSnapshot(calculation.total,new InstallmentRepository(this.db).get())
   return {snapshot,token:hash(snapshot),canEmit:budgetBlockingErrors(snapshot).length===0 && calculation.total!==null && snapshot.executionDeadline.effectiveDays!==null}
  }
- preview(at:string,input:unknown):BudgetPreview{
+ preview(at:string,input:unknown,participate=false):BudgetPreview{
   const data=inputObject(input,['scenarioId','negotiation'])
   if(typeof data.scenarioId!=='string')invalid('Escolha um cenário para a prévia.')
   const id=data.scenarioId,deal=this.requestDeal(data.negotiation)
-  return transaction(this.db,()=>this.build(at,id,deal))
+  return transaction(this.db,()=>this.build(at,id,deal),participate)
  }
  // Transient renderer call: no reservation, INSERT, UPDATE or stored document.
  async previewPdf(at:string,input:unknown):Promise<Buffer>{
