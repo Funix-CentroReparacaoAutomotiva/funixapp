@@ -1,5 +1,4 @@
 import {describeAiOperation, pilotCapability} from './ai-contracts.ts'
-import {delegatedAtendimentoFields} from './ai-delegation.ts'
 import {protectedCommercialReads, registryReads} from '../shared/ai-commercial-contract.ts'
 
 // Additional keys verified against the existing handlers. This inventory
@@ -35,20 +34,14 @@ export function describeAiInventory(
 ) {
   const direct=new Set(directOperations), batch=new Set(batchOperations)
   const capabilities=[...new Set([...direct,...batch])].map(name=>{
-    const info=describeAiOperation(name)
+    const info=describeAiOperation(name,delegated)
     const keys=argumentKeys[name]
     const args='arguments' in info?info.arguments:undefined
-    const edit=delegated&&name==='atendimento.editar'?pilotCapability(name):undefined
-    const editArguments=edit&&'fields' in edit.arguments?{
-      ...edit.arguments,fields:{type:'object',allowedFields:delegatedAtendimentoFields,
-        description:'Somente stage, purpose, reason e channel. Rejeição e classificação não comercial exigem tratamento supervisionado.'},
-    }:undefined
     const argumentsKnown=keys!==undefined||args!==undefined
     const mode=isWrite(name)||batch.has(name)?'write':'read'
     return {
       name,mode,...info,
-      arguments:editArguments??(keys?Object.fromEntries(keys.map(key=>[key,args&&Object.hasOwn(args,key)?(args as Record<string,unknown>)[key]:{}])):args??{}),
-      ...(editArguments?{notes:'Competência rotineira. Não encerra/rejeita Atendimento; respeite a revisão e as regras de Experiência.'}:{}),
+      arguments:keys?Object.fromEntries(keys.map(key=>[key,args&&Object.hasOwn(args,key)?(args as Record<string,unknown>)[key]:{}])):args??{},
       ...('requiredArguments' in info?{}:required[name]?{requiredArguments:required[name]}:{}),
       schemaStatus:pilotCapability(name)?'typed':argumentsKnown?'fields':'unavailable',
       access:{

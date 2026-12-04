@@ -232,7 +232,7 @@ export function executeAiTool(
       const batchWrites=[...writeOps,...operatorWriteOps,...yardBatchOperations,yardBudgetEmission,...commercialWrites].filter(op=>canBatchWrite(credential,op))
       const contracts = operations.map(name => {
         const write = writeOps.includes(name) || operatorWriteOps.includes(name)
-        return {name, mode:write ? 'write' : 'read', requiresIdempotencyKey:write, ...describeAiOperation(name),
+        return {name, mode:write ? 'write' : 'read', requiresIdempotencyKey:write, ...describeAiOperation(name,credential.delegation!==undefined),
           ...(pilotCapability(name) ? {access:{
             environment:credential.environment ?? 'hml', direct:true, batch:batchWrites.includes(name),
             scopeAlternatives: credential.delegation!==undefined ? [readOps.includes(name)?['read','delegate']:write?['operate-write','delegate']:['read','operate-read','delegate']]

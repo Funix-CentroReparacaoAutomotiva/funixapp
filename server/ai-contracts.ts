@@ -2,6 +2,7 @@
 // authoritative; this metadata never grants scopes or replaces input validation.
 // Operations outside this connector's verified subset intentionally have no argument metadata.
 import {ATENDIMENTO_PURPOSES,ATENDIMENTO_STAGES} from '../shared/contracts.ts'
+import {delegatedAtendimentoFields} from './ai-delegation.ts'
 import {commercialBatchArguments,protectedCommercialReads} from '../shared/ai-commercial-contract.ts'
 const readArguments: Record<string, string[]> = {
   "operacoes.listar": [],
@@ -371,7 +372,16 @@ export function pilotCapability(name:string) {
   return Object.hasOwn(aiPilotCapabilities,name) ? aiPilotCapabilities[name as PilotName] : undefined
 }
 
-export function describeAiOperation(name:string) {
+export function describeAiOperation(name:string,delegated=false) {
+  if(delegated&&name==='atendimento.editar'){
+    const edit=aiPilotCapabilities['atendimento.editar']
+    const properties={stage:{...stage,enum:ATENDIMENTO_STAGES.map(s=>s.id).filter(s=>s!=='rejeitados')},
+      purpose:{...atendimentoEditFields.purpose,enum:Object.keys(ATENDIMENTO_PURPOSES).filter(s=>s!=='non_commercial')},
+      reason:atendimentoEditFields.reason,channel:atendimentoEditFields.channel}
+    return {contractVersion:1,...edit,arguments:{...edit.arguments,fields:{type:'object',allowedFields:[...delegatedAtendimentoFields],properties,
+      description:'Campos rotineiros opcionais; não autoriza rejeição nem classificação não comercial.'}},
+      notes:'Competência delegada. Não encerra/rejeita Atendimento; respeite revisão e regras de Experiência.'}
+  }
   const pilot=pilotCapability(name)
   if(pilot)return {contractVersion:1,...pilot}
   const keys=readArguments[name]??writeArguments[name]??protectedCommercialReads[name]??commercialBatchArguments[name]
