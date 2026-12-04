@@ -6,9 +6,11 @@ import type {CiliaSteering} from '../shared/cilia-preview'
 import {ciliaPendingExclusions} from '../shared/cilia-import'
 import type {CiliaApplyResult,CiliaImportReceipt,CiliaExclusionKind} from '../shared/cilia-import'
 import {money} from './money'
+import {CILIA_HOURLY_NATIVE_SERVICES} from '../shared/cilia-hourly'
 const labels={operation:'Operação não incluída',component:'Componente não incluído',unclassified:'Item sem classificação'} as const
 export function CiliaApplyPanel({comparison,review,preview,file,steering,url,disabled,onAuthRequired,onBusy,onOpenScenario}:{comparison:CiliaComparison;review:CiliaScopeReview;preview:CiliaReviewPreview;file:File;steering:CiliaSteering;url:string;disabled:boolean;onAuthRequired:()=>void;onBusy:(value:boolean)=>void;onOpenScenario:(id:string)=>void}){
- const [reasons,setReasons]=useState<Record<string,string>>({}),[confirmed,setConfirmed]=useState(false),[external,setExternal]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[receipt,setReceipt]=useState<CiliaImportReceipt|null>(null)
+ const [reasons,setReasons]=useState<Record<string,string>>({}),[confirmed,setConfirmed]=useState(false),[external,setExternal]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[receipt,setReceipt]=useState<CiliaImportReceipt|null>(null),[independent,setIndependent]=useState<string[]>([])
+ const calibrationGroups=review.groups.flatMap((g,i)=>{const line=comparison.calculation.lines.find(l=>l.id===comparison.groups[i]?.lineId);return line&&Object.values(CILIA_HOURLY_NATIVE_SERVICES).includes(g.serviceId)?[{anchor:g.operationIds[0]!,line}]:[]})
  const pending=ciliaPendingExclusions(comparison.pending),externalCount=comparison.calculation.lines.filter(l=>l.included&&l.execution==='external_confirmation').length
  const key=(kind:CiliaExclusionKind,id:string)=>kind+':'+id
  const complete=pending.every(p=>!!reasons[key(p.kind,p.id)]?.trim())
@@ -19,7 +21,7 @@ export function CiliaApplyPanel({comparison,review,preview,file,steering,url,dis
   setBusy(true);onBusy(true);setError('')
   try{
    const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
-   const r=await api<CiliaApplyResult>(url+'/aplicar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:preview.format,fileBase64:btoa(binary),steering,review,confirmed:true,externalServicesReviewed:external,exclusions:pending.map(p=>({...p,reason:reasons[key(p.kind,p.id)]!}))})})
+   const r=await api<CiliaApplyResult>(url+'/aplicar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:preview.format,fileBase64:btoa(binary),steering,review,confirmed:true,externalServicesReviewed:external,independentGroupAnchors:independent,exclusions:pending.map(p=>({...p,reason:reasons[key(p.kind,p.id)]!}))})})
    setReceipt(r.receipt);onOpenScenario(r.receipt.scenarioId)
   }catch(e){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}
   finally{setBusy(false);onBusy(false)}
@@ -29,6 +31,7 @@ export function CiliaApplyPanel({comparison,review,preview,file,steering,url,dis
   {blocked?<p className="cilia-warning">Corrija a leitura e a configuração do cálculo antes de importar.</p>:<>
    {pending.length>0&&<details open><summary>Escopo parcial · Justifique {pending.length} pendências que ficarão de fora</summary>{pending.map(p=><label key={key(p.kind,p.id)}>{labels[p.kind]} — {label(p.kind,p.id)}<input value={reasons[key(p.kind,p.id)]??''} maxLength={300} disabled={disabled||busy||!!receipt} onChange={e=>{setConfirmed(false);setReasons(prev=>({...prev,[key(p.kind,p.id)]:e.target.value}))}} placeholder="Motivo da exclusão"/></label>)}</details>}
    {externalCount>0&&<label className="cilia-checkbox"><input type="checkbox" checked={external} disabled={disabled||busy||!!receipt} onChange={e=>{setConfirmed(false);setExternal(e.target.checked)}}/> Confirmo a inclusão comercial de {externalCount} serviço(s) de terceiros; não é ordem de execução.</label>}
+   {calibrationGroups.length>0&&<details><summary>Registrar avaliações independentes (opcional) · {independent.length} grupo(s)</summary><p>Marque apenas os grupos cuja dimensão e quantidade você avaliou no veículo ou nas fotos, sem copiar sugestões nem ajustar ao valor do parceiro. Só casos completos, diretos e com tempo elegível poderão contribuir para o histórico.</p>{calibrationGroups.map(({anchor,line})=><label className="cilia-checkbox" key={anchor}><input type="checkbox" checked={independent.includes(anchor)} disabled={disabled||busy||!!receipt} onChange={e=>{setConfirmed(false);setIndependent(prev=>e.target.checked?[...prev,anchor]:prev.filter(id=>id!==anchor))}}/> {line.pieceName} · {line.name} · {line.dimension} · Qtd. {line.quantity}</label>)}</details>}
    <label className="cilia-checkbox"><input type="checkbox" checked={confirmed} disabled={disabled||busy||!!receipt||!complete||(externalCount>0&&!external)} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo a composição e {pending.length?'as exclusões justificadas':'o escopo revisado'}. Criar um novo cenário, sem emitir orçamento.</label>
    <button type="button" className="primary-btn" disabled={disabled||busy||!!receipt||!confirmed||!complete||(externalCount>0&&!external)} onClick={()=>void apply()}>{busy?'Criando cenário…':'Criar cenário Cilia'}</button>
   </>}

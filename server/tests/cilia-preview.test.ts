@@ -167,6 +167,7 @@ test('authenticated preview carries current native dimension recommendation with
   assert.equal(r.status,200);assert.equal(r.body.canWrite,false)
   assert.deepEqual(r.body.dimensionReference.diagnoses,[{id:diag.id,name:diag.name}])
   assert.deepEqual(r.body.dimensionReference.sets,[{diagnosisId:diag.id,intensity:'moderado',rules:[{id:'qa-ref',sourceRowId:'qa',sourceTable:'qa',serviceId:assembly,dimensionId:dim.id,selectedByDefault:true}]}])
+  assert.deepEqual(r.body.dimensionHistory,[])
   assert.equal(h.db.prepare('SELECT total_changes() n').get()!.n,before)
  }finally{h.db.close()}
 })

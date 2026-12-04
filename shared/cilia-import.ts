@@ -1,5 +1,6 @@
 import type {CiliaComparison,CiliaScopeReview} from './cilia-comparison.ts'
 import type {CiliaFormat} from './cilia-preview.ts'
+import type {CiliaTechnicalEvidence} from './cilia-technical-history.ts'
 export type CiliaExclusionKind='operation'|'component'|'unclassified'
 export type CiliaExclusion={kind:CiliaExclusionKind;id:string;reason:string}
 export function ciliaPendingExclusions(p:CiliaComparison['pending']):Omit<CiliaExclusion,'reason'>[]{
@@ -7,4 +8,4 @@ export function ciliaPendingExclusions(p:CiliaComparison['pending']):Omit<CiliaE
 }
 export type CiliaImportReceipt={id:string;scenarioId:string;scenarioName:string;available:boolean;format:CiliaFormat;evidenceSha256:string;scope:'complete'|'reviewed-partial';createdAt:string;originalTotal:string;serviceCount:number;componentCount:number;excludedCount:number}
 export type CiliaApplyResult={receipt:CiliaImportReceipt;created:boolean}
-export type CiliaImportAudit={review:CiliaScopeReview;exclusions:CiliaExclusion[];externalServicesReviewed:boolean;pieceLinks:{rowId:string;nativePieceId:string}[];serviceLinks:{operationIds:string[];nativeServiceLineId:string}[];componentLinks:{rowId:string;nativeComponentId:string}[];thirdPartyRows:string[]}
+export type CiliaImportAudit={review:CiliaScopeReview;exclusions:CiliaExclusion[];externalServicesReviewed:boolean;pieceLinks:{rowId:string;nativePieceId:string}[];serviceLinks:{operationIds:string[];nativeServiceLineId:string}[];componentLinks:{rowId:string;nativeComponentId:string}[];thirdPartyRows:string[];technicalEvidence?:CiliaTechnicalEvidence}

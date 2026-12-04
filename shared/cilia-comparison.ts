@@ -2,6 +2,7 @@ import type {CiliaPreview} from './cilia-preview.ts'
 import type {CiliaDictionaryPreview} from './cilia-dictionary.ts'
 import type {Calculation} from './pricing.ts'
 import type {CiliaDimensionReference} from './cilia-dimension-assistance.ts'
+import type {CiliaDimensionHistory} from './cilia-technical-history.ts'
 
 // Review inputs are choices of native catalog identities and explicit work
 // quantities/costs. Source hours and sale prices are never native inputs.
@@ -15,7 +16,7 @@ export type CiliaReviewCatalog={
  pieces:{id:string;name:string;code:string}[];
  services:{id:string;name:string;dimensions:CiliaReviewDimension[]}[]
 }
-export type CiliaReviewPreview=CiliaPreview&{reviewContext:CiliaReviewContext;reviewCatalog:CiliaReviewCatalog;dictionary:CiliaDictionaryPreview;dimensionReference?:CiliaDimensionReference}
+export type CiliaReviewPreview=CiliaPreview&{reviewContext:CiliaReviewContext;reviewCatalog:CiliaReviewCatalog;dictionary:CiliaDictionaryPreview;dimensionReference?:CiliaDimensionReference;dimensionHistory?:CiliaDimensionHistory[]}
 export type CiliaScopeReview={
  evidenceSha256:string;attendanceRevision:number;context:CiliaReviewContext;vehicleReviewed:true
  assignments:{rowId:string;pieceId:string;reason:string}[]

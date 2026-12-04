@@ -157,6 +157,12 @@ db.close()
                 await reasons.nth(0).fill("Operação fora do ensaio sintético")
                 await expect(confirm).to_be_disabled()
                 await reasons.nth(1).fill("Componente não cotado neste ensaio")
+            if partial:
+                # The optional sampling declaration is off by default. This grouped
+                # repair was assisted, so it must not become an independent label.
+                await editor.get_by_text("Registrar avaliações independentes (opcional)", exact=False).click()
+                independent = editor.get_by_label("Capô · Montagem · Dimensão agrupada QA assembly · Qtd. 1", exact=True)
+                await expect(independent).not_to_be_checked()
             await confirm.check()
             await expect(create).to_be_enabled()
             assert await panel.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
