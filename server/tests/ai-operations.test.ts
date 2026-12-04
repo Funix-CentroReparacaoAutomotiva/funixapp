@@ -74,13 +74,13 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     assert.equal(inventory.environment,'hml')
     assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{direct:boolean}})=>c.access.direct).map((c:{name:string})=>c.name)),new Set(ops))
     assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{batch:boolean}})=>c.access.batch).map((c:{name:string})=>c.name)),new Set(discovery.data.batch.writes))
-    const plan=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo-integrado.mjs','plan'],{
+    const inventoryPlan=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo-integrado.mjs','plan'],{
       input:JSON.stringify(discovery),encoding:'utf8',
     }))
-    assert.ok(plan.directTools.length>5)
-    assert.ok(plan.directTools.some((t:{contract:{name:string}})=>t.contract.name==='tarefas.criar'))
-    assert.ok(plan.special.some((t:{name:string,reason:string})=>t.name==='os.autorizar_tecnicamente'&&t.reason==='lote-supervisionado'))
-    assert.ok(plan.special.some((t:{name:string,reason:string})=>t.name==='cadastro.consultar'&&t.reason==='retorno-protegido'))
+    assert.ok(inventoryPlan.directTools.length>5)
+    assert.ok(inventoryPlan.directTools.some((t:{contract:{name:string}})=>t.contract.name==='tarefas.criar'))
+    assert.ok(inventoryPlan.special.some((t:{name:string,reason:string})=>t.name==='os.autorizar_tecnicamente'&&t.reason==='lote-supervisionado'))
+    assert.ok(inventoryPlan.special.some((t:{name:string,reason:string})=>t.name==='cadastro.consultar'&&t.reason==='retorno-protegido'))
     assert.equal(inventory.capabilities.find((c:{name:string})=>c.name==='catalogo.consultar').arguments.limit!==undefined,true)
     const generated=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo-integrado.mjs','child'],{
       input:JSON.stringify(discovery),encoding:'utf8',
@@ -98,7 +98,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     const integratedParent=integrated('parent',discovery),integratedChild=integrated('child',discovery)
     assert.equal(integratedParent.active,false)
     assert.equal(integratedParent.nodes[0].parameters.authentication,'n8nOAuth2')
-    assert.equal(integratedParent.nodes.length,plan.directTools.length+1)
+    assert.equal(integratedParent.nodes.length,inventoryPlan.directTools.length+1)
     assert.equal(integratedChild.settings.callerIds,'qa-parent')
     const makeIntegrated=new Function('$input',integratedChild.nodes[1].parameters.jsCode)
     const integratedInput=(json:unknown)=>({first:()=>({json})})
@@ -111,13 +111,13 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
       {operation:'tarefas.criar',arguments_json:'{"fields":{}}'},
       {operation:'oficina.patio',arguments_json:'{}',idempotencyKey:integratedKey},
     ])assert.throws(()=>makeIntegrated(integratedInput(invalidInput)))
-    const limitedPlan=integrated('plan',limited)
-    assert.ok(limitedPlan.directTools.every((t:{contract:{mode:string}})=>t.contract.mode==='read'))
     const [search,consult,experience,yard,edit]=artifact.contracts
     const limited=await (await call('operacoes.listar',{},undefined,readOnly)).json()
     assert.deepEqual(limited.data.contracts.filter((contract:{contractVersion?:number})=>contract.contractVersion===1)
       .map((contract:{name:string})=>contract.name),pilotNames.slice(0,-1))
     assert.ok(!limited.data.batch)
+    const limitedPlan=integrated('plan',limited)
+    assert.ok(limitedPlan.directTools.every((t:{contract:{mode:string}})=>t.contract.mode==='read'))
     assert.equal((await call(search.name,{q:'x'.repeat(search.arguments.q.maxLength+1)})).status,400)
     assert.equal((await call(search.name,{q:' '})).status,400)
     const matches=(await success(search.name,{q:f.at.name})).data

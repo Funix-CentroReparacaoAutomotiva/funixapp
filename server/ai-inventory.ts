@@ -30,6 +30,7 @@ export function describeAiInventory(
   batchOperations:readonly string[],
   isWrite:(name:string)=>boolean,
   documents:unknown,
+  delegated=false,
 ) {
   const direct=new Set(directOperations), batch=new Set(batchOperations)
   const capabilities=[...new Set([...direct,...batch])].map(name=>{
@@ -46,13 +47,14 @@ export function describeAiInventory(
       access:{
         environment,direct:direct.has(name),batch:batch.has(name),
         // A batch retains the existing plan/approval flow, never a direct call.
-        requiresConfirmation:mode==='write'&&(environment==='production'||!direct.has(name)),
-        directRequiresConfirmation:direct.has(name)&&mode==='write'&&environment==='production',
+        requiresConfirmation:mode==='write'&&((environment==='production'&&!delegated)||!direct.has(name)),
+        directRequiresConfirmation:direct.has(name)&&mode==='write'&&environment==='production'&&!delegated,
+        delegated:delegated&&direct.has(name),
         batchRequiresConfirmation:batch.has(name),
         protectedResponse:protectedReply(name,environment),
       },
       requiresIdempotencyKey:mode==='write'&&direct.has(name),
     }
   })
-  return {version:1,environment,capabilities,documents}
+  return {version:1,environment,delegated,capabilities,documents}
 }

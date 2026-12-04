@@ -1,0 +1,33 @@
+// A delegation is an explicit, revocable service credential grant, not an
+// agent-provided claim of human approval. Existing scopes and runtime gates
+// remain necessary. Unknown/new operations are denied by default.
+export type Delegation = {id:string; operations:string[]}
+export const routineWrites: readonly string[] = [
+  'atendimento.editar','peca.adicionar','diagnostico.editar','servico.adicionar','componente.adicionar',
+  'diario.adicionar','experiencia.reagendar','oficina.impedir','oficina.qualidade.registrar',
+  'oficina.solicitar_comercial','oficina.previsao.alterar','oficina.planejamento.programar',
+  'financeiro.titulo.criar','compras.solicitar','compras.previsao.alterar','compras.anotar',
+  'estoque.material.criar','estoque.material.editar','tarefas.criar','tarefas.editar',
+]
+const plain=(value:unknown):value is Record<string,unknown> =>
+  value!==null&&typeof value==='object'&&!Array.isArray(value)
+
+export function validDelegation(value:unknown):value is Delegation {
+  if(!plain(value)||Object.keys(value).some(k=>k!=='id'&&k!=='operations')||
+    typeof value.id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(value.id)||
+    !Array.isArray(value.operations)||value.operations.length>100||
+    value.operations.some(op=>typeof op!=='string'||!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(op))) return false
+  return new Set(value.operations).size===value.operations.length
+}
+
+export function delegatedInputAllowed(operation:string,raw:unknown):boolean {
+  if(!routineWrites.includes(operation)||!plain(raw))return false
+  // Ordinary funnel movement and notes are not consent, rejection or closure.
+  // Domain handlers enforce all revisions, allowed fields and protected records.
+  if(operation==='atendimento.editar'&&Object.hasOwn(raw,'fields')){
+    const f=raw.fields
+    if(!plain(f)||Object.keys(f).some(k=>!['stage','purpose','reason','channel'].includes(k))||
+       f.stage==='rejeitados'||f.purpose==='non_commercial')return false
+  }
+  return true
+}

@@ -43,9 +43,8 @@ export function operatorInventory(discovery) {
     const reason=!c.access.direct?'lote-supervisionado':c.access.protectedResponse?'retorno-protegido':
       c.schemaStatus==='unavailable'?'contrato-pendente':
       c.access.directRequiresConfirmation?'confirmacao-supervisionada':
-      // Production writes remain closed until the ERP's explicit delegation
-      // policy is implemented and verified. Never fabricate user-confirmed.
-      inv.environment==='production'&&c.mode==='write'?'delegacao-pendente':null
+      // Never fabricate user-confirmed. Only a dedicated ERP delegation can expose direct production writes.
+      inv.environment==='production'&&c.mode==='write'&&(inv.delegated!==true||c.access.delegated!==true)?'delegacao-pendente':null
     if(reason)special.push({name:c.name,reason,contract:c})
     else directTools.push({name:'funix_'+c.name.replaceAll('.','_'),contract:c})
   }
