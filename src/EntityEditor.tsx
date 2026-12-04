@@ -1,5 +1,6 @@
+import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {ConversationLinksPanel} from './chat/ConversationLinksPanel'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {api} from './api'
 import type {CustomerRecord,EntityRecord,EntityContact,EntityContactInput} from '../shared/customer'
 import {EvolutionAtendimentoChat} from './chat/ChatPanel'
@@ -11,14 +12,14 @@ function readOnlyConversation(contact:EntityContact){
    contact.whatsapp.state==='pending'?contact.conversationId:null
 }
 const contactNumber=(contact:EntityContact)=>contact.text||contact.whatsapp.observedPhone||'Telefone incompleto'
-export function EntityContacts({contacts,onRefresh,primaryContactId}:{contacts:EntityContact[];onRefresh?:()=>void;primaryContactId?:string|null}) {
+export function EntityContacts({contacts,onRefresh,primaryContactId,renderNumber}:{contacts:EntityContact[];onRefresh?:()=>void;primaryContactId?:string|null;renderNumber?:(c:EntityContact)=>ReactNode}) {
  const [chat,setChat]=useState<{contact:EntityContact;conversationId:string;linksEnabled?:boolean;readOnly?:boolean}|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
  const [drafts]=useState(()=>new Map<string,string>())
  async function open(c:EntityContact){setBusy(true);setError('');try{
    const history=readOnlyConversation(c)
    if(history){setChat({contact:c,conversationId:history,readOnly:true});return}
    const r=await api<{conversationId:string;linksEnabled?:boolean;readOnly?:boolean}>('/api/customer-records/'+c.id+'/open-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});setChat({contact:c,...r})}catch(e){setError((e as Error).message);onRefresh?.()}finally{setBusy(false)}}
- return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><span><strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong><small>{c.whatsapp.observedPhone?'Número informado pelo WhatsApp · somente leitura':c.whatsapp.state==='pending'&&c.conversationId?'Conversa existente':labels[c.whatsapp.state]}</small></span>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:null}</div>)}
+ return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<small>{c.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+c.whatsapp.observedPhone:c.whatsapp.state==='pending'&&c.conversationId?'Conversa existente':labels[c.whatsapp.state]}</small></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:null}</div>)}
  {error&&<p role="alert">{error}</p>}{chat&&<ContactChatDialog chat={chat} contacts={contacts.filter(c=>c.whatsapp.state==='available'||readOnlyConversation(c))} onSwitch={open} onClose={()=>setChat(null)} drafts={drafts}/>}
  </div>
 }
@@ -30,29 +31,75 @@ export function ContactChatDialog({chat,contacts,onSwitch,onClose,drafts}:{chat:
 }
 /** One person/organization editor shared by Conversas and Atendimento. Saving is explicit. */
 export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerRecord;onSaved:(r:EntityRecord,addedContactIds:string[])=>void;onClose:()=>void;onLoaded?:(r:EntityRecord)=>void}) {
- const [entity,setEntity]=useState<EntityRecord>({...record,contacts:[]}),[numbers,setNumbers]=useState<EntityContactInput[]>([]),[busy,setBusy]=useState(!!record.id),[failure,setFailure]=useState(''),[loaded,setLoaded]=useState(!record.id)
+ const [entity,setEntity]=useState<EntityRecord>({...record,contacts:[]}),[numbers,setNumbers]=useState<EntityContactInput[]>([]),[busy,setBusy]=useState(!!record.id),[failure,setFailure]=useState(''),[loaded,setLoaded]=useState(!record.id),[retired,setRetired]=useState<Array<{id:string;revision:number}>>([])
  useEffect(()=>{if(!record.id)return;const c=new AbortController();void api<EntityRecord>('/api/customer-records/'+record.id,{signal:c.signal}).then(r=>{if(!c.signal.aborted){setEntity(r);setNumbers(r.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));setLoaded(true);onLoaded?.(r)}}).catch(e=>{if(!c.signal.aborted)setFailure((e as Error).message)}).finally(()=>{if(!c.signal.aborted)setBusy(false)});return()=>c.abort()},[record.id])
- async function refresh(){if(entity.id){const r=await api<EntityRecord>('/api/customer-records/'+entity.id);setEntity(r);setNumbers(p=>p.map(n=>{const c=r.contacts.find(c=>c.id===n.id);return c?{...n,revision:c.revision}:n}))}}
- return <div className="entity-editor" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><h3>Pessoa ou organização</h3><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label><p>Nome e telefone ficam no mesmo cadastro. Salvar não envia mensagens.</p>
- <div aria-label="Números da Entidade">{numbers.map((n,i)=>{
-   const registered=entity.contacts.find(c=>c.id===n.id)
-   const linked=!!registered?.conversationId
-   return <div className="entity-number" key={n.id??'new-'+i}><label>Telefone {i+1}
-     <input aria-label={'Telefone da Entidade '+(i+1)} inputMode="tel" placeholder="+55…" value={n.text||(linked?registered?.whatsapp.observedPhone??'':'')}
-       disabled={busy} readOnly={linked} onChange={e=>setNumbers(numbers.map((v,j)=>j===i?{...v,text:e.target.value}:v))}/>
-     {linked&&<small>{!n.text&&registered?.whatsapp.observedPhone?'Número observado pelo WhatsApp · somente leitura':'Número vinculado ao WhatsApp. O histórico permanece neste número.'}</small>}
-   </label>{!n.id&&<button type="button" aria-label={'Remover telefone '+(i+1)} onClick={()=>setNumbers(numbers.filter((_,j)=>j!==i))}>×</button>}</div>
- })}</div>
- <button type="button" disabled={busy||!loaded||numbers.length>=50} onClick={()=>setNumbers([...numbers,{text:''}])}>Adicionar telefone</button>
- <ExistingContactPicker disabled={busy||!loaded} onSelect={c=>{if(!numbers.some(n=>n.id===c.id))setNumbers([...numbers,{id:c.id,text:c.text,revision:c.revision}])}}/>
- {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||!entity.text.trim()} onClick={async()=>{setBusy(true);setFailure('');try{const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,contacts:numbers})});setEntity(saved);setNumbers(saved.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));onSaved(saved,saved.contacts.filter(c=>!entity.contacts.some(old=>old.id===c.id)).map(c=>c.id))}catch(e){setFailure((e as Error).message)}finally{setBusy(false)}}}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
+ async function refresh(){
+   if(!entity.id)return
+   const refreshed=await api<EntityRecord>('/api/customer-records/'+entity.id)
+   setEntity(previous=>({...previous,contacts:previous.contacts.map(contact=>{
+     const current=refreshed.contacts.find(item=>item.id===contact.id)
+     return current&&current.text===contact.text?current:contact
+   })}))
+   setNumbers(previous=>previous.map(number=>{
+     const current=refreshed.contacts.find(item=>item.id===number.id)
+     return current&&current.text===number.text?{...number,revision:current.revision}:number
+   }))
+ }
 
- {!!entity.contacts.length&&<EntityContacts contacts={entity.contacts} onRefresh={()=>void refresh().catch(e=>setFailure((e as Error).message))}/>}
+ return <div className="entity-editor" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><h3>Pessoa ou organização</h3><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label><p>Nome e telefone ficam no mesmo cadastro. Salvar não envia mensagens.</p>
+ <div aria-label="Números da Entidade">
+ <EntityContacts contacts={entity.contacts.filter(c=>numbers.some(n=>n.id===c.id))}
+   onRefresh={()=>void refresh().catch(e=>setFailure((e as Error).message))}
+   renderNumber={contact=>{
+     const index=numbers.findIndex(n=>n.id===contact.id)
+     const number=numbers[index]!
+     return <EntityPhoneField key={contact.id} number={number} index={index} disabled={busy}
+       readOnly={!!contact.conversationId}
+       onRemove={contact.conversationId?undefined:()=>{
+         if(!window.confirm('Retirar este telefone do cadastro ao salvar?'))return
+         setRetired(previous=>[...previous,{id:contact.id,revision:number.revision!}])
+         setNumbers(previous=>previous.filter(n=>n.id!==contact.id))
+       }} onChange={next=>setNumbers(previous=>previous.map((n,i)=>i===index?next:n))}/>
+   }}/>
+ {numbers.map((number,index)=>entity.contacts.some(c=>c.id===number.id)?null:
+   <EntityPhoneField key={number.id??'new-'+index} number={number} index={index} disabled={busy}
+     onChange={next=>setNumbers(previous=>previous.map((n,i)=>i===index?next:n))}
+     onRemove={()=>setNumbers(previous=>previous.filter((_,i)=>i!==index))}
+     onSelect={contact=>{
+       if(numbers.some(n=>n.id===contact.id)){setFailure('Este telefone já está na ficha.');return}
+       if(contact.entityId&&!window.confirm('Transferir '+contact.text+' de '+(contact.ownerName??'seu titular atual')+' para '+entity.text+' ao salvar?'))return
+       setFailure('')
+       setNumbers(previous=>previous.map((n,i)=>i===index?{id:contact.id,text:contact.text,revision:contact.revision,
+         ...(contact.entityId?{transferFrom:contact.entityId}:{})}:n))
+     }}/>)}
+ </div>
+ <button type="button" disabled={busy||!loaded||numbers.length>=50} onClick={()=>setNumbers([...numbers,{text:''}])}>Adicionar telefone</button>
+ {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||!entity.text.trim()} onClick={async()=>{setBusy(true);setFailure('');try{const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,contacts:numbers,...(retired.length?{retireContacts:retired}:{})})});setEntity(saved);setRetired([]);setNumbers(saved.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));onSaved(saved,saved.contacts.filter(c=>!entity.contacts.some(old=>old.id===c.id)).map(c=>c.id))}catch(e){setFailure((e as Error).message)}finally{setBusy(false)}}}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
+
  </div>
 }
-function ExistingContactPicker({disabled,onSelect}:{disabled:boolean;onSelect:(r:CustomerRecord)=>void}){
- const [q,setQ]=useState(''),[items,setItems]=useState<CustomerRecord[]>([])
- return <details><summary>Selecionar telefone já cadastrado</summary><label>Buscar telefone<input value={q} disabled={disabled} onChange={e=>setQ(e.target.value)}/></label><button type="button" disabled={disabled||q.trim().length<3} onClick={async()=>{const r=await api<{items:CustomerRecord[]}>('/api/customer-records?kind=contact&q='+encodeURIComponent(q));setItems(r.items)}}>Buscar cadastro telefônico</button>{items.map(c=><button key={c.id} type="button" disabled={!!c.entityId} onClick={()=>{onSelect(c);setItems([]);setQ('')}}>{c.text}{c.entityId?' · já pertence a uma pessoa':' · selecionar'}</button>)}</details>
+function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSelect}:{
+ number:EntityContactInput;index:number;disabled:boolean;readOnly?:boolean;
+ onChange:(value:EntityContactInput)=>void;onRemove?:()=>void;onSelect?:(c:CustomerRecord & {ownerName?:string})=>void
+}){
+ const [focused,setFocused]=useState(false)
+ const items=useCustomerSuggestions('contact',number.text,focused&&!disabled&&!number.id&&!!onSelect)
+ return <div className="entity-phone-field" onFocus={()=>setFocused(true)} onBlur={event=>{
+   if(!event.currentTarget.contains(event.relatedTarget))setFocused(false)
+ }}>
+   <div className="entity-number">
+     <label>Telefone {index+1}
+       <input aria-label={'Telefone da Entidade '+(index+1)} inputMode="tel" placeholder="+55…" value={number.text}
+         disabled={disabled} readOnly={readOnly||!!onSelect&&!!number.id} onChange={e=>onChange({...number,text:e.target.value})}/>
+     </label>
+     {onRemove&&<button type="button" disabled={disabled} aria-label={'Remover telefone '+(index+1)} onClick={onRemove}>×</button>}
+   </div>
+   {number.transferFrom&&<small>Transferência pendente até salvar.</small>}
+   {items.length>0&&<div className="smart-suggestions">{items.map(c=>
+     <button key={c.id} type="button" disabled={!!c.conversationId} onClick={()=>onSelect?.(c)}>
+       {c.text}{c.ownerName?' · '+c.ownerName:''}{c.entityId&&!c.conversationId?' · Transferir':''}
+     </button>)}</div>}
+ </div>
 }
 export function EntityDirectory(){
  const [open,setOpen]=useState(false),[editing,setEditing]=useState<CustomerRecord|null>(null),[q,setQ]=useState(''),[items,setItems]=useState<CustomerRecord[]>([]),[failure,setFailure]=useState('')

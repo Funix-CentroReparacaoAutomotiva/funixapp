@@ -47,6 +47,7 @@ export class ContactChannels {
   private technical(phone:string) {return this.identities.identityJids(phone.slice(1)+'@s.whatsapp.net')}
   status(id:string):ContactAvailability {
     const c=this.contact(id),phone=normalizePhone(c.text)
+    if(this.customers.contactNeedsTransferReview(id))return {state:'conflict',checkedAt:null,conversationId:null}
     const review=c.conversationId?reviewedNumber(this.db,c.conversationId):null
     if(review)return review.active===1?{state:'history_only',checkedAt:null,conversationId:c.conversationId??null}:
       {state:'conflict',checkedAt:null,conversationId:null}
@@ -67,6 +68,7 @@ export class ContactChannels {
   }
   async verify(id:string) {
     const c=this.contact(id),phone=normalizePhone(c.text)
+    if(this.customers.contactNeedsTransferReview(id))return this.status(id)
     if(c.conversationId&&reviewedNumber(this.db,c.conversationId))return this.status(id)
     if(!phone||!this.unique(id,phone)||!this.technical(phone))return this.status(id)
     const lease=randomUUID(),time=this.now()
@@ -85,8 +87,9 @@ export class ContactChannels {
     let state:'pending'|'available'|'unavailable'|'conflict'='pending'
     try{state=await this.provider.checkNumber(phone)}catch{/* Failure is pending, never a negative response. */}
     transaction(this.db,()=>{
-      const current=this.contact(id),check=this.db.prepare('SELECT lease FROM contact_channel_checks WHERE contact_id=?').get(id)
+      const check=this.db.prepare('SELECT lease FROM contact_channel_checks WHERE contact_id=?').get(id)
       if(check?.lease!==lease)return
+      const current=this.contact(id)
       if(current.revision!==c.revision||normalizePhone(current.text)!==phone){this.db.prepare("UPDATE contact_channel_checks SET state='pending',next_check_at=0,lease=NULL WHERE contact_id=?").run(id);return}
       let conversationId:string|null=null
       const members=this.technical(phone)
@@ -147,6 +150,10 @@ export class ContactChannels {
   }
 
   allowsExistingSend(id:string,jid:string) {
+    const members=this.identities.identityJids(jid)
+    const pn=members?.find(member=>member.endsWith('@s.whatsapp.net'))
+    const phone=pn?normalizePhone('+'+pn.split('@')[0]):null
+    if(phone&&this.customers.phoneMatches(phone).some(c=>this.customers.contactNeedsTransferReview(c.id)))return false
     const plan=this.interaction(jid)
     return this.isOpen(id)&&!plan.blocked&&(!plan.at||plan.at===id)
   }
