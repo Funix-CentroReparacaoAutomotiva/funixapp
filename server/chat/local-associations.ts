@@ -172,10 +172,29 @@ export class LocalConversationAssociations extends ConversationIdentities implem
   ownershipHistoryCeiling(jid:string):number|undefined {
     const handles=this.handles(jid)
     if(!handles.length)return undefined
-    const row=this.db.prepare(`SELECT min(coalesce(json_extract(data,'$.ownershipHistoryCeiling'),0)) AS ceiling
+    const rows=this.db.prepare(`SELECT json_extract(data,'$.civilHistoryCeiling') AS regularized,
+        json_extract(data,'$.civilPhoneConfirmedAt') AS confirmed,
+        json_extract(data,'$.ownershipHistoryCeiling') AS ended
       FROM customer_records WHERE conversation_id IN (${handles.map(()=>'?').join(',')})
-      AND json_extract(data,'$.ownershipEndedAt') IS NOT NULL`).get(...handles)
-    return row?.ceiling==null?undefined:Number(row.ceiling)
+      AND (json_extract(data,'$.ownershipEndedAt') IS NOT NULL OR json_extract(data,'$.civilPhone') IS NOT NULL)
+      `).all(...handles)
+    if(!rows.length)return undefined
+    return Math.min(...rows.map(row=>{
+      if(typeof row.regularized==='number')return row.regularized
+      if(typeof row.confirmed==='string'){
+        // V37 already recorded the instant. Use local arrival time, never a
+        // provider-supplied timestamp, and exclude an equal-time arrival.
+        const members=this.members(jid)
+        if(!members?.length)return 0
+        const cut=this.db.prepare(`SELECT
+          coalesce(min(CASE WHEN m.received_at>=? THEN m.sequence END)-1,max(m.sequence),0) AS ceiling
+          FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+          WHERE c.instance=? AND c.remote_jid IN (${members.map(()=>'?').join(',')})`)
+          .get(row.confirmed,instance,...members)
+        return Math.min(Number(cut?.ceiling??0),typeof row.ended==='number'?row.ended:Infinity)
+      }
+      return typeof row.ended==='number'?row.ended:0
+    }))
   }
 
   linkedHistoryJid(atendimentoId:string,conversationId:string) {
@@ -552,6 +571,18 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       const contact=named(canonical)?canonical:contacts.find(c=>scope.ids.includes(String(c.conversation_id))&&named(c))??canonical,data=contact?JSON.parse(String(contact.data)):null
       const entity=scope.members&&contact?.entity_id?new CustomerRepository(this.db).record(String(contact.entity_id)):null
       const last=messages.find(m=>m.handle===scope.id)
+      const isolated=contacts.some(c=>{
+        if(!scope.ids.includes(String(c.conversation_id)))return false
+        const period=JSON.parse(String(c.data))
+        return !!(period.ownershipEndedAt||period.civilPhone)
+      })
+      if(isolated){
+        result.set(scope.jid,{phoneNumber:scope.members?.find(j=>j.endsWith('@s.whatsapp.net'))?.split('@')[0]??null,
+          names:[{name:'Canal em revisão',entityId:null}],atendimentoCount:new Set(related.map(l=>l.atendimento_id)).size,
+          preview:null,profilePhoto:null,unreadCount:Number(unread.find(u=>u.handle===scope.id)?.n??0),
+          lastMessageAt:last?String(last.occurred_at):null})
+        continue
+      }
       result.set(scope.jid,{phoneNumber:scope.members?.find(j=>j.endsWith('@s.whatsapp.net'))?.split('@')[0]??null,...(contact?{contactId:String(contact.id)}:{}),names:entity&&this.unifiedCustomers?[{name:entity.text,entityId:entity.id}]:conversationNames(data?.nickname??null,null,scope.members?people:[]),atendimentoCount:scope.members?new Set(related.map(l=>l.atendimento_id)).size:0,preview:last?(last.text?String(last.text):'Mídia ou mensagem indisponível'):null,profilePhoto:null,unreadCount:Number(unread.find(u=>u.handle===scope.id)?.n??0),lastMessageAt:last?String(last.occurred_at):null})
     }
     return result

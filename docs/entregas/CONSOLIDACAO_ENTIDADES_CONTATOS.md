@@ -76,3 +76,17 @@ Os relatórios offline contam titulares inválidos, telefones incompletos, colis
 - O reuso do mesmo PN no canal de um novo titular requer verificação independente, separação de períodos também na fonte técnica e um fluxo próprio de liberação. A condição de revisão pode ser mantida enquanto esse fluxo estiver indisponível; a titularidade civil, o Atendimento e a emissão comercial seguem operacionais. Telefones de ficha legada com múltiplos candidatos sem identidade confirmada continuam sujeitos à revisão cadastral.
 
 Nenhum merge, deploy, envio real ou migração de dados reais foi executado.
+
+## Fechamento do recorte histórico na V37
+
+A revisão desta branch conserva `ad07d05` e `59b793a` na sua ancestralidade. O recorte de leitura agora também vale para a regularização de um telefone observado e para a abertura somente leitura pelo cadastro do Contato. Assim que a regularização é confirmada, o limite local de sequência é persistido no próprio registro. Correções posteriores preservam o primeiro limite. Registros já regularizados na V37 são compatíveis com o fechamento por meio do horário de recebimento local e da sequência. Mensagens recebidas no instante registrado ficam fora do recorte reconstruído.
+
+A lista técnica mostra **Canal em revisão** quando houver encerramento de titularidade ou regularização civil. A projeção omite a prévia e o Contato desse canal. O histórico acessado pela ficha usa o número observado para identificar a conversa e exige uma fonte local capaz de aplicar o limite. A consulta ativa do Atendimento, a paginação e a mídia também respeitam o recorte. O histórico técnico continua disponível separadamente segundo as permissões do canal.
+
+As referências vinculadas ao Contato usam o titular e o estado de encerramento provenientes de `customer_records`. A gravação canônica elimina essas duas cópias do JSON da referência. Permanecem o vínculo comercial, os campos próprios da referência e a compatibilidade de leitura com dados anteriores. Uma ficha legada com várias pessoas e sem destinatário inequívoco exige regularização antes de nova emissão.
+
+A V37 continua sendo a versão de schema vigente. O novo limite é metadado opcional do registro. Os testes exercitam a leitura de registros anteriores que ainda não o têm e a reversão da V37 em uma cópia descartável. Nenhum dado real foi consultado ou migrado nesta rodada.
+
+Para autorizar WhatsApp no mesmo número após uma transferência, ainda é necessário comprovar o controle do número no novo período e operar com separação verificável dos períodos no canal. O bloqueio continua valendo para um retorno positivo da consulta de disponibilidade, pois esse retorno só confirma que o número existe no WhatsApp. A transferência, a retirada, a substituição e a emissão comercial funcionam enquanto essa autorização permanece em revisão.
+
+Validação desta revisão. `npm run check` aprovou 1.282 testes de servidor e 8 testes de custo de voz. Os roteiros de Entidades e emissão de PDF passaram a 320, 390 e 1440 px, com navegador Chromium, banco descartável e provedores sintéticos. A abertura do histórico regularizado exibiu o número observado e recusou a fonte sem recorte local. [Resultados Chromium](../evidencias/consolidacao-contatos-v37/chromium.json)

@@ -183,7 +183,9 @@ export class CustomerRepository {
     }))
     const options=[...candidates.values()]
     const chosen=options.find(recipient=>recipient.explicit)
-    if(!chosen&&(options.length>1||!options.length&&refs.contact.some(c=>c.ownershipEndedAt)))
+    const namedParticipants=new Set(refs.person.filter(p=>p.id||p.text.trim())
+      .map(p=>p.id??p.text.trim()))
+    if(!chosen&&(options.length>1||!options.length&&(namedParticipants.size>1||refs.contact.some(c=>c.ownershipEndedAt))))
       throw new ServiceError(422,'COMMERCIAL_RECIPIENT_REQUIRED','Selecione o destinatário do orçamento nos dados do Atendimento.')
     return chosen??options[0]??null
   }
@@ -356,6 +358,8 @@ export class CustomerRepository {
         throw new ServiceError(409,'CONTACT_ARCHIVED','Escolha um Contato ativo para um novo vínculo.')
       const data={...(r.email===undefined&&prior?.email?{...r,email:prior.email}:r)}
       delete data.replaceVehicle;delete data.replaceEntity
+      // With a linked Contact the owner and closed period come from its record.
+      if(kind==='contact'&&r.id){delete data.entityId;delete data.ownershipEndedAt}
       this.db.prepare('INSERT INTO atendimento_references VALUES(?,?,?,?,?)').run(at,kind,i,r.id,JSON.stringify(data))
       // Selecting a known channel Contact is explicit; a textual phone match never reaches here.
       const cid=kind==='contact'&&r.id?this.record(r.id).conversationId:null
@@ -535,11 +539,15 @@ export class CustomerRepository {
     if(contact.id!==id||contact.kind!=='contact'||contact.entityId!==entityId)invalid()
     if(contact.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Telefone alterado em outra edição.')
     if(this.contactOwnershipEnded(id))throw new ServiceError(409,'CONTACT_ARCHIVED','O período deste titular já foi encerrado.')
-    const ceiling=this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='chat_messages'").get()
-      ?Number(this.db.prepare('SELECT coalesce(max(sequence),0) AS n FROM chat_messages').get()?.n??0):0
+    const ceiling=this.messageHistoryCeiling()
     this.db.prepare(`UPDATE customer_records SET data=json_set(data,'$.ownershipEndedAt',?,'$.ownershipHistoryCeiling',?),
       revision=revision+1 WHERE id=?`).run(new Date().toISOString(),ceiling,id)
     this.freezeContactChannel(contact)
+  }
+
+  private messageHistoryCeiling() {
+    return this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='chat_messages'").get()
+      ?Number(this.db.prepare('SELECT coalesce(max(sequence),0) AS n FROM chat_messages').get()?.n??0):0
   }
 
   private hasContactReferences(id:string) {
@@ -582,8 +590,9 @@ export class CustomerRepository {
     if(this.phoneMatches(phone).some(c=>c.id!==contact.id))
       throw new ServiceError(409,'CONTACT_PHONE_CONFLICT','Este telefone já pertence a outro Contato ativo.')
     this.assertNoUnindexedDialingContact(phone,contact.id)
-    this.db.prepare(`UPDATE customer_records SET data=json_set(data,'$.civilPhone',?,'$.civilPhoneConfirmedAt',?),
-      revision=revision+1 WHERE id=?`).run(phone,new Date().toISOString(),contact.id)
+    this.db.prepare(`UPDATE customer_records SET data=json_insert(json_set(data,'$.civilPhone',?,'$.civilPhoneConfirmedAt',?),
+      '$.civilHistoryCeiling',?),revision=revision+1 WHERE id=?`)
+      .run(phone,new Date().toISOString(),this.messageHistoryCeiling(),contact.id)
     this.freezeContactChannel(contact)
     for(const row of this.db.prepare('SELECT DISTINCT atendimento_id FROM atendimento_references WHERE record_id=?').all(contact.id)){
       this.updateSearch(String(row.atendimento_id))

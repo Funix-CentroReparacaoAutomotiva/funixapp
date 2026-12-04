@@ -159,8 +159,14 @@ try{
    assert.equal(f.at.get(observedCase.id,true).phone,'+5531999990707')
    assert.equal(f.customers.contacts(observed.person.id)[0].id,observed.contact.id)
    assert.equal(f.customers.record(observed.contact.id).conversationId,observedHandle)
+   await page.getByRole('button',{name:'Abrir WhatsApp +5531999990707',exact:true}).click()
+   const scopedHistory=page.getByRole('dialog',{name:'WhatsApp do Contato'})
+   assert.equal(await scopedHistory.getByRole('combobox',{name:'Número da conversa'}).locator('option:checked').innerText(),'+553188888888')
+   await scopedHistory.getByText(/recorte histórico deste Contato exige o histórico local/).waitFor()
+   assert.equal(await scopedHistory.getByRole('button',{name:'Enviar mensagem',exact:true}).count(),0)
+
    assert.deepEqual(errors,[]);assert.deepEqual(external,[])
-   results.push({width,realBackend:true,realFrontend:true,provider:'synthetic-only',phones:3,verified:2,noWhatsapp:1,independentHistories:true,draftsPreserved:true,cancelledSendCalls:0,confirmedSyntheticTextCalls:1,confirmedSyntheticMediaCalls:1,realSends:0,multipleResponsibles:true,inlineLookup:true,retirement:true,historicalTransfer:true,commercialRecipient:true,observedNumberRegularized:true,implicitLinks:0,explicitReferenceLinks:3,confirmedInteractionLinks:1,nonCommercialClosure:true,overflow:false,consoleErrors:0})
+   results.push({width,realBackend:true,realFrontend:true,provider:'synthetic-only',phones:3,verified:2,noWhatsapp:1,independentHistories:true,draftsPreserved:true,cancelledSendCalls:0,confirmedSyntheticTextCalls:1,confirmedSyntheticMediaCalls:1,realSends:0,multipleResponsibles:true,inlineLookup:true,retirement:true,historicalTransfer:true,commercialRecipient:true,observedNumberRegularized:true,isolatedContactHistory:true,implicitLinks:0,explicitReferenceLinks:3,confirmedInteractionLinks:1,nonCommercialClosure:true,overflow:false,consoleErrors:0})
   }finally{await ctx.close();await new Promise(r=>app.close(r));f.db.close()}
  }
  writeFileSync(out+'/results.json',JSON.stringify(results,null,2));console.log(JSON.stringify(results))

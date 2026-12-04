@@ -38,6 +38,7 @@ export type ContactAvailability = {
   checkedAt: string | null
   conversationId: string | null
   observedPhone?: string
+  historyIsolated?: boolean
 }
 export type EntityContact = CustomerRecord & {whatsapp: ContactAvailability}
 export type EntityRecord = CustomerRecord & {contacts: EntityContact[]}

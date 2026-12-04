@@ -180,3 +180,15 @@ test('new budgets capture the selected telephone of the first participant and pr
   assert.deepEqual(repo.pdf(f.at.id,issued.id),bytes)
  }finally{db.close()}
 })
+
+test('new budget asks for a recipient instead of taking the first name in ambiguous legacy references',()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const f=commercialFixture(db),repo=new BudgetRepository(db)
+  f.atendimentos.update(f.at.id,{revision:f.at.revision,references:{
+   person:[{id:null,text:'Cliente A'},{id:null,text:'Cliente B'}],
+   contact:[],vehicle:[],payer:[],
+  }},true,true)
+  assert.throws(()=>repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode:'none'}}),/Selecione o destinatário/)
+ }finally{db.close()}
+})

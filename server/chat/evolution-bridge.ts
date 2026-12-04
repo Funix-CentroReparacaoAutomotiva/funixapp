@@ -159,27 +159,28 @@ export function createEvolutionChatBridge(
               const projection = projections?.get(row.remoteJid)
               const conversationId = register(members?.[0] ?? row.remoteJid)
               const contactName=contacts?.presentation(conversationId)
+              const isolated=contactName?.historyIsolated===true
               const linkedCount=contacts&&!projection?new Set(contacts.identities.links(row.remoteJid).map(link=>link.atendimento_id)).size:0
               const linkedRecords=linkedJids&&!codaSync&&associations?associations.listActive(conversationId).items:undefined
               const linkedPresentation=linkedRecords?{
                 names:[...new Set(linkedRecords.map(item=>item.name).filter(Boolean))].map(name=>({name,entityId:null})),
                 atendimentoCount:new Set(linkedRecords.map(item=>item.atendimentoId)).size,preview:null,profilePhoto:null,
               }:undefined
-              const commercial=contactName?{names:contactName.names,contactId:contactName.contactId,atendimentoCount:projection?.atendimentoCount??linkedCount,preview:projection?.preview??null,profilePhoto:projection?.profilePhoto??null}:projection??linkedPresentation??(linkedCount?{names:[],atendimentoCount:linkedCount,preview:null,profilePhoto:null}:undefined)
+              const commercial=contactName?{names:contactName.names,contactId:contactName.contactId,atendimentoCount:projection?.atendimentoCount??linkedCount,preview:isolated?null:projection?.preview??null,profilePhoto:isolated?null:projection?.profilePhoto??null}:projection??linkedPresentation??(linkedCount?{names:[],atendimentoCount:linkedCount,preview:null,profilePhoto:null}:undefined)
               const activeAt=canonicalFor(row.remoteJid)
               const displayPhones=associations?.phoneProjection(row.remoteJid,activeAt,codaSync?members:undefined)
               const phoneNumber=displayPhones?displayPhones.phoneNumber:codaSync&&members===null?null:row.phoneNumber??confirmedPn
-              const atendimentoPhone=displayPhones?displayPhones.atendimentoPhone:codaSync?.linkedAtendimentoPhone?.(row.remoteJid)??null
+              const atendimentoPhone=isolated?null:displayPhones?displayPhones.atendimentoPhone:codaSync?.linkedAtendimentoPhone?.(row.remoteJid)??null
               return [
                 conversationId,
                 {
                   conversationId,
-                  displayName: row.displayName,
+                  displayName: isolated?null:row.displayName,
                   phoneNumber,
                   updatedAt: row.updatedAt,
                   unreadCount: row.unreadCount,
                   ...(commercial ? {
-                    commercial: {...commercial,profilePhoto:profilePhoto&&sendTarget(row.remoteJid)?'/api/chat/conversations/'+conversationId+'/profile-photo':null},
+                    commercial: {...commercial,profilePhoto:!isolated&&profilePhoto&&sendTarget(row.remoteJid)?'/api/chat/conversations/'+conversationId+'/profile-photo':null},
                     unreadCount: projection?.unreadCount??row.unreadCount,
                     updatedAt: projection?.lastMessageAt ?? row.updatedAt,
                   } : {}),
@@ -352,7 +353,12 @@ export function createEvolutionChatBridge(
         associations?.resolveRemoteJid(conversationId, 'funix_comercial') ??
         entry?.jid
       if (!jid) return null
-      const authorized=()=>allowsLinkedRead?allowsLinkedRead(jid):canonicalFor(jid)===atendimentoId
+      const authorized=()=> {
+        if(allowsLinkedRead)return allowsLinkedRead(jid)
+        if(canonicalFor(jid)!==atendimentoId)return false
+        const ceiling=contacts?.identities.ownershipHistoryCeiling(jid)
+        return ceiling===undefined||!!local?.read&&local.store.hasMessageThrough(jid,messageId,ceiling)
+      }
       if(!authorized())return null
       const localMediaState = () => {
         if (!local?.read) return 'legacy'
@@ -397,7 +403,9 @@ export function createEvolutionChatBridge(
         codaSync.providerJid(conversationId) ??
         associations?.resolveRemoteJid(conversationId, 'funix_comercial')
       if (!jid) return null
-      const items = local.store.states(jid, messages)
+      const ceiling=contacts?.identities.ownershipHistoryCeiling(jid)
+      const permitted=ceiling===undefined?messages:messages.filter(message=>local.store.hasMessageThrough(jid,message.messageId,ceiling))
+      const items = local.store.states(jid, permitted)
       if (canonicalFor(jid) !== atendimentoId) return null
       return {
         conversationId,
@@ -423,6 +431,7 @@ export function createEvolutionChatBridge(
         codaSync.providerJid(conversationId) ??
         associations?.resolveRemoteJid(conversationId, 'funix_comercial')
       if (!jid) return null
+      if(contacts?.identities.ownershipHistoryCeiling(jid)!==undefined)return null
       const before = codaSync.contextToken(jid)
       const members = codaSync.identityJids(jid)
       if (!members) return null
@@ -465,11 +474,11 @@ export function createEvolutionChatBridge(
           return associations.listActive(conversationId, scope).activeAtendimentoId === atendimentoId
         }
         if (!selected()) return null
-        const result = await this.messages(conversationId, page)
+        const result = await this.messages(conversationId, page, undefined, undefined, true)
         return result && selected() ? {...result,sendTextAvailable:false,mediaSendAvailable:false,mediaReadAvailable:false} : null
       }
       if (canonicalFor(jid) !== atendimentoId) return null
-      const result = await this.messages(conversationId, page, cursor)
+      const result = await this.messages(conversationId, page, cursor, undefined, true)
       // The canonical active Atendimento may change while Evolution responds.
       // Never return a stale conversation under a different Atendimento.
       return canonicalFor(jid) === atendimentoId && result

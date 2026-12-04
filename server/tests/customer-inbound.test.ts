@@ -14,6 +14,7 @@ import {CustomerRepository} from '../customers.ts'
 import {conversationNames} from '../../shared/customer.ts'
 import {funnelProjection} from '../funnel.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
+import {ContactChannels} from '../chat/contact-channels.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 const PN='5531999990101@s.whatsapp.net',LID='synthetic-origin@lid'
 const env={FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'}
@@ -553,7 +554,10 @@ test('transferring a PN with an existing commercial link keeps old history and b
   assert.equal(f.runtime.store.page(PN,1,undefined,ceiling).items.length,1)
   assert.equal(f.runtime.store.hasMessageThrough(PN,'first',ceiling),true)
   assert.equal(f.runtime.store.hasMessageThrough(PN,'after-transfer',ceiling),false)
-  assert.notEqual(authority.projection(PN).contactId,current!.id)
+  const projection=authority.projection(PN)
+  assert.equal(projection.contactId,undefined)
+  assert.deepEqual(projection.names,[{name:'Canal em revisão',entityId:null}])
+  assert.equal(projection.preview,null)
  }finally{f.db.close()}
 })
 
@@ -576,6 +580,28 @@ test('an observed WhatsApp number is regularized on the same Contact and reaches
   assert.equal(at.get(ficha.id,true).phone,phone)
   assert.equal(runtime.authority!.canonicalChannelSendAllowed(short),false)
   assert.equal(runtime.authority!.linkedHistoryJid(ficha.id,contact.conversationId!),short)
+  runtime.store.ingest(JSON.stringify(event('short-after-regularization',short,null,'Titular sintético')))
+  const ceiling=runtime.authority!.ownershipHistoryCeiling(short)!
+  assert.ok(ceiling>0)
+  assert.equal(runtime.store.page(short,1).items.length,2)
+  assert.deepEqual(runtime.store.page(short,1,undefined,ceiling).items.map(message=>message.messageId),['short-to-pdf'])
+  assert.equal(runtime.store.hasMessageThrough(short,'short-after-regularization',ceiling),false)
+  // Simulate a V37 regularization written before the sequence was persisted.
+  db.prepare("UPDATE customer_records SET data=json_remove(data,'$.civilHistoryCeiling') WHERE id=?").run(id)
+  db.prepare("UPDATE chat_messages SET received_at=CASE WHEN message_id=? THEN ? ELSE ? END")
+   .run('short-to-pdf','2020-01-01T00:00:00.000Z','2099-01-01T00:00:00.000Z')
+  assert.equal(runtime.authority!.ownershipHistoryCeiling(short),ceiling)
+  const provider={checkNumber:async()=>{throw Error('Provedor não deve ser consultado')},
+    findMessages:async()=>{throw Error('Histórico técnico do provedor não tem recorte')}}
+  const channels=new ContactChannels(db,provider,'funix_comercial',undefined,Date.now,undefined,runtime)
+  assert.equal(channels.status(id).observedPhone,'+553188888888')
+  const history=await channels.messages(id,contact.conversationId!,1)
+  assert.equal(history.sendTextAvailable,false)
+  assert.deepEqual(history.items.map(message=>message.messageId),['short-to-pdf'])
+  const providerOnly=new ContactChannels(db,provider,'funix_comercial')
+  await assert.rejects(providerOnly.messages(id,contact.conversationId!,1),/exige o histórico local/)
+
+
   const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
   const preview=repo.preview(ficha.id,input)
   assert.equal(preview.snapshot.atendimento.phone,phone)
