@@ -43,11 +43,11 @@ async function fixture(t,mode='success'){
   const row=ledger.reserve('req1',p,options,prepareReservation(p,options).digest);
   const key='0'.repeat(50), xml='<fixture>NOT A REAL NFSE</fixture>', packed=gzipSync(xml).toString('base64');
   let posts=0,gets=0,received=null;
-  const response={tipoAmbiente:2,idDps:row.dps_id,chaveAcesso:key,nfseXmlGZipB64:packed};
+  const response={tipoAmbiente:2,idDps:row.dps_id.slice(3),chaveAcesso:key,nfseXmlGZipB64:packed};
   const send=(res,status,obj)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(obj))};
   const server=createServer({key:serverKey,cert:serverCert,ca:clientCert,requestCert:true,rejectUnauthorized:true,minVersion:'TLSv1.2'},async(req,res)=>{
     if(!req.socket.authorized){res.destroy();return}
-    const prefix='/API/SefinNacional/';
+    const prefix='/SefinNacional/';
     if(req.method==='POST'&&req.url===prefix+'nfse'){
       posts++;
       try{
@@ -63,7 +63,7 @@ async function fixture(t,mode='success'){
       send(res,201,response);return;
     }
     gets++;
-    if(req.method==='GET'&&req.url===prefix+'dps/'+row.dps_id&&posts===1){send(res,200,{tipoAmbiente:2,idDps:row.dps_id,chaveAcesso:key});return}
+    if(req.method==='GET'&&req.url===prefix+'dps/'+row.dps_id.slice(3)&&posts===1){send(res,200,{tipoAmbiente:2,idDps:row.dps_id,chaveAcesso:key});return}
     if(req.method==='GET'&&req.url===prefix+'nfse/'+key&&posts===1){send(res,200,{tipoAmbiente:2,chaveAcesso:key,nfseXmlGZipB64:packed});return}
     send(res,404,{});
   });
