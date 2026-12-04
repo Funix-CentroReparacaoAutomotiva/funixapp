@@ -48,3 +48,12 @@ test('a subtotal that closes with undisclosed time is only partial evidence; a c
   (v:typeof good)=>{v.unresolved.push({page:1,line:1,scope:null,area:null,rawLines:['QA'],issues:['QA']})}
  ]){const v=structuredClone(good);mutate(v);assert.notEqual(reconcileCiliaPdfLabor(v).state,'verified')}
 })
+
+test('legacy inline revision cannot certify labor even when the subtotal reconciles', {skip:!poppler},async()=>{
+ const p=await read(pdfReconciledLaborLines().map(line=>line.startsWith('P 0,80')?line.replace(/CAPÔ {5}/,'NOVA CAPÔ'):line))
+ assert.equal(p.rows.length,1)
+ assert.equal(p.rows[0]!.revisionMarker,'NOVA')
+ assert.equal(p.pdfLabor?.difference,'0')
+ assert.equal(p.pdfLabor?.state,'review')
+ assert.ok(p.pdfLabor?.issues.includes('REVISION_REVIEW'))
+})

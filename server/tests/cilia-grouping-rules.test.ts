@@ -90,3 +90,27 @@ test('grouping selection prioritizes reviewed dictionary and never auto-approves
  const changed=structuredClone(preview);for(const o of changed.rows[0]!.operations){o.hours=null;o.rate='999';o.amount=null}
  assert.deepEqual(initialCiliaHourlyPieces(changed),initial)
 })
+
+test('expanded exact scope destinations preserve component identity and require a human link review',async()=>{
+ const template=await base()
+ const cases=[
+  ['CALOTA DA RODA TRAS ESQ ARO 14','roda_traseira__motorista'],
+  ['FAIXA DA COLUNA DA PORTA TRAS ESQ','porta_traseira__motorista'],
+  ['FORRO DA PORTA TRASEIRA ESQ (COM VIDRO ELETRICO)','interno_porta_traseira__motorista'],
+  ['LATERAL EXTERNA ESQ - CORTE PARCIAL COLUNA C (COM FURO)','lateral_traseira__motorista'],
+  ['VIDRO FIXO LATERAL TRAS DIR','lateral_traseira__passageiro'],
+ ] as const
+ for(const [title,code] of cases){
+  const native=item('native',code),r=row(template,'expanded',title)
+  const suggested=suggestCiliaGrouping([r],[native],'left')[0]!
+  assert.equal(suggested.grouping?.pieceId,'native')
+  assert.equal(suggested.grouping?.code,code)
+  assert.deepEqual(suggested.piece,r.piece)
+  assert.deepEqual(suggested.operations,r.operations)
+  assert.equal(ciliaGroupPieceRequiresReview({rows:[suggested]} as CiliaReviewPreview,r.id,'native'),true)
+  assert.equal(suggestCiliaGrouping([r],[native],'unknown')[0]!.grouping,undefined)
+  assert.equal(suggestCiliaGrouping([{...r,revisionMarker:'NOVA'}],[native],'left')[0]!.grouping,undefined)
+ }
+ const pieces=cases.map(([,code],i)=>item('piece-'+i,code))
+ for(const title of ['PARABARRO LD','PORTINHOLA DO TANQUE','ALINHAR DIRECAO','ESTRIBO DIR','PINTURA RODAS LD DIANT E TRAS'])assert.equal(suggestCiliaGrouping([row(template,'pending',title)],pieces,'left')[0]!.grouping,undefined)
+})

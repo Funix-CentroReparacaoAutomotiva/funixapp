@@ -45,6 +45,16 @@ test('preserves multi-line title, NOVA marker, optional source type and normaliz
  const r=parseOne([section,h(true),field([[64,'NOVA'],[76,'COMPONENTE']]),field([[0,'R 0,75'],[30,'1'],[40,'ZZTEST3'],[52,'PO'],[110,'Oﬁcina'],[130,'-'],[150,'-'],[170,'-']]),field([[76,'DE TESTE']]),total].join('\n'))
  assert.equal(r.name,'COMPONENTE DE TESTE');assert.equal(r.revisionMarker,'NOVA');assert.equal(r.sourceType,'PO');assert.equal(r.typeKind,'unknown');assert.equal(r.supplyKind,'workshop')
 })
+test('legacy revision prefix in the same title cell retains the source title and requires revision review',()=>{
+ for(const marker of ['NOVA','EDITADA']){
+  const title=marker+' LANTERNA TRASEIRA DIR'
+  const actual=row('R&I 0,40','1','ZZTEST4',title,'Oficina','-','-','-')
+  const r=parseOne(doc(actual))
+  assert.equal(r.name,title);assert.equal(r.revisionMarker,marker)
+  assert.ok(r.issues.includes('REVISION_MARKER_REVIEW'));assert.deepEqual(r.rawLines,[actual])
+ }
+ assert.equal(parseOne(doc(row('R 0,40','1','ZZTEST4','PEÇA NOVA DE TESTE'))).revisionMarker,null)
+})
 test('recognizes separately wrapped financial tail and small column drift',()=>{
  const r=parseOne(doc(field([[0,'R&I 0,40'],[28,'1'],[40,'ZZTEST4'],[64,'ITEM DEMO']]),field([[110,'Oficina'],[130,'-'],[150,'-'],[170,'-']])))
  assert.equal(r.name,'ITEM DEMO');assert.equal(r.code,'ZZTEST4');assert.equal(r.operations[0]?.kind,'RI')

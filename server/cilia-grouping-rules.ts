@@ -3,7 +3,7 @@
 // scope of the three native services. Exact normalized names only.
 import type {CiliaPreviewRow,CiliaSteering,CiliaGroupingSuggestion} from '../shared/cilia-preview.ts'
 import {normalizeCiliaPieceTitle} from './cilia-piece-rules.ts'
-export const CILIA_GROUPING_RULE_VERSION='cilia-scope-grouping-v1'
+export const CILIA_GROUPING_RULE_VERSION='cilia-scope-grouping-v2'
 type CatalogPiece={id:string;kind:string;code:string|null;name:string;active:boolean}
 type Rule=readonly [title:string,code:string,reason:string]
 const bumper='O conjunto do para-choque é a peça de avaliação; confira a divisão e os acessórios no documento.'
@@ -37,6 +37,13 @@ export const ciliaGroupingAliases:readonly Rule[]=[
  ['TRAVESSA INF DO RADIADOR','travessa_do_radiador','Usar a travessa do radiador existente como referência; conferir posição e extensão.'],
  ['COBERTURA DO PAINEL TRAS','painel_traseiro','Cobertura do painel traseiro: agrupar na peça referenciada, sem inferir dano estrutural.'],
  ['LATERAL EXTERNA DIR CAÇAMBA (COM FURO PARA SANTO ANTÔNIO)','lateral_traseira__passageiro','Representação regional da lateral de caçamba no catálogo FUNIX, não equivalência física integral.'],
+ // Explicit location in older documents; these are scope destinations,
+ // not claims of identical material or part number.
+ ['CALOTA DA RODA TRAS ESQ ARO 14','roda_traseira__motorista','Calota da roda traseira esquerda: revisar o serviço no conjunto da roda, sem presumir reparo da roda.'],
+ ['FAIXA DA COLUNA DA PORTA TRAS ESQ','porta_traseira__motorista',door],
+ ['FORRO DA PORTA TRASEIRA ESQ (COM VIDRO ELETRICO)','interno_porta_traseira__motorista','Forro explicitamente ligado à parte interna da porta traseira esquerda; conferir extensão.'],
+ ['LATERAL EXTERNA ESQ - CORTE PARCIAL COLUNA C (COM FURO)','lateral_traseira__motorista','Lateral externa com corte parcial explicitado; conferir extensão e método, não presumir troca integral.'],
+ ['VIDRO FIXO LATERAL TRAS DIR','lateral_traseira__passageiro','Vidro fixo da lateral traseira direita: destino regional de avaliação, não vidro de porta nem reparo de chapa presumido.'],
  // Lateral para-lama attachments and explicitly identified door elements.
  ['LANTERNA DO PARALAMA DIANT DIR','para_lama_dianteiro__passageiro',fender],
  ['LANTERNA DO PARALAMA DIANT ESQ','para_lama_dianteiro__motorista',fender],

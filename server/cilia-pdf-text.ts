@@ -87,12 +87,17 @@ function parseBlock(e:Evidence,h:Header):CiliaPdfRow|CiliaPdfUnresolved{
    const first=candidates[0]!,second=candidates[1]!
    if(p>=h.supply-2||p<h.code-4||Math.abs(p-first.pos)===Math.abs(p-second.pos))return fail('AMBIGUOUS_CELL_POSITION')
    if(first.key==='title'){
-    if(norm(t.value)==='NOVA')markers.push(t.value);else titleParts.push(t.value)
+    if(/^(NOVA|EDITADA)$/.test(norm(t.value)))markers.push(norm(t.value));else titleParts.push(t.value)
    }else if(i!==a.i)return fail('NON_TITLE_CONTINUATION')
    else if(first.key==='code')codeParts.push(t.value)
    else typeParts.push(t.value)
   }
  }
+ // Legacy layouts may print the revision prefix and title in one cell.
+ // Keep the literal title (including its qualifier) for review and prevent
+ // a numerically reconciled revision from being certified as ordinary scope.
+ const inlineRevision=/^(NOVA|EDITADA)\s+\S/.exec(norm(titleParts[0]??''))
+ if(inlineRevision)markers.push(inlineRevision[1]!)
  if(!titleParts.length||codeParts.length>1||typeParts.length>1||markers.length>1)return fail('AMBIGUOUS_OR_MISSING_ITEM_FIELDS')
  if(markers.length)issues.push('REVISION_MARKER_REVIEW')
  if(/^0+(?:\.0+)?$/.test(decimal(a.t.value)!))issues.push('ZERO_QUANTITY_REVIEW')
