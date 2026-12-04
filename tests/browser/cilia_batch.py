@@ -17,8 +17,9 @@ import {ciliaBatchFixture} from './server/tests/fixtures/cilia-batch.ts'
 import {pdf,pdfBatchLines} from './server/tests/fixtures/cilia-preview.ts'
 import {writeFileSync} from 'node:fs'
 const db=openDatabase(process.argv[1]),f=ciliaBatchFixture(db)
+const unavailable=f.commercial.saveCatalog({kind:'dimensao',name:'Sem etapas QA',serviceId:f.batchService,status:'validado'})
 writeFileSync(process.argv[2],pdf(pdfBatchLines()))
-console.log(JSON.stringify({at:f.at.id,service:f.batchService,dimension:f.batchDimension,original:f.scenario.id,originalLine:f.item.services[0].id}))
+console.log(JSON.stringify({at:f.at.id,service:f.batchService,dimension:f.batchDimension,original:f.scenario.id,originalLine:f.item.services[0].id,unavailable:unavailable.id}))
 db.close()
 """
         pdf_file = h.folder / "qa-cilia-batch.pdf"
@@ -57,7 +58,9 @@ db.close()
         await expect(batch.get_by_text("2 de 2 operações selecionadas.")).to_be_visible()
         apply = batch.get_by_role("button", name="Preencher 2 operações no rascunho")
         await expect(apply).to_be_disabled()
-        await batch.get_by_label("Dimensão comum do lote").select_option(data["dimension"])
+        dimensions = batch.get_by_label("Dimensão comum do lote")
+        await expect(dimensions.locator('option[value="%s"]' % data["unavailable"])).to_have_count(0)
+        await dimensions.select_option(data["dimension"])
         await batch.get_by_label("Quantidade por operação do lote").fill("2")
         await batch.get_by_label("Justificativa comum do lote").fill("Revisão sintética de cada operação")
         confirm = batch.get_by_label("Confirmei a peça, serviço", exact=False)

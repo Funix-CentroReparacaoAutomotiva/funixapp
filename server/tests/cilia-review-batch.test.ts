@@ -130,3 +130,22 @@ test('catalog-compatible but unconfigured dimension is rejected by native calcul
   assert.deepEqual(f.scenarios.list(f.at.id),before)
  }finally{db.close()}
 })
+
+test('configured preview keeps unconfigured dimension visible but excludes it from batch selection', {skip},async()=>{
+ const db=openDatabase(':memory:');try{
+  const {f,preview:p}=await fixture(db)
+  const unavailable=f.commercial.saveCatalog({kind:'dimensao',name:'Sem etapas QA',serviceId:f.batchService,status:'validado'})
+  const catalog=f.commercial.catalogs().items,configuration=f.pricing.get()
+  p.reviewCatalog=ciliaReviewCatalog(catalog,configuration.config)
+  for(const row of p.rows)row.operations[0]!.candidates[0]!.dimensions.push({dimensionId:unavailable.id,name:unavailable.name})
+  const {pieces,operations,batch,selection}=batchInput(p)
+  assert.equal(p.reviewCatalog.services.find(s=>s.id===f.batchService)!.dimensions.find(d=>d.id===unavailable.id)!.configurationIssue,'MISSING_STAGES')
+  assert.ok(!batch.services.flatMap(s=>s.dimensions).some(d=>d.id===unavailable.id))
+  assert.equal(applyCiliaReviewBatch(p,pieces,operations,{...selection,dimensionId:unavailable.id}),null)
+  assert.equal(applyCiliaReviewBatch(p,pieces,operations,selection)!.count,2)
+  const blocked=structuredClone(configuration.config)
+  blocked.services.find(s=>s.serviceId===f.batchService)!.dimensions[0]!.stages=[]
+  p.reviewCatalog=ciliaReviewCatalog(catalog,blocked)
+  assert.equal(ciliaReviewBatches(p,pieces,operations).length,0)
+ }finally{db.close()}
+})

@@ -175,3 +175,18 @@ test('PDF summary arithmetic never enables full financial comparison or optimiza
  // Even a synthetic malformed internal preview cannot elevate PDF evidence.
  assert.equal(calculate({...p,financialIntegrity:'verified',plateComparison:'match',reportedTotals:{global:'1000',workshopNet:'800',labor:'700',workshopParts:'100',deduction:'0',deductible:'0'}},r).financial.state,'unverified')
 })
+
+test('review catalog marks only unavoidable technical configuration blockers, without changing source candidates or dictionary identities',()=>{
+ const cat=[...catalog,entry('missing-dim','dimensao','Sem etapas',null,assembly),entry('empty-dim','dimensao','Vazia',null,assembly),entry('energy-dim','dimensao','Energia ausente',null,assembly)]
+ const config=structuredClone(pricing.config),base=config.services[0]!.dimensions[0]!
+ config.services[0]!.dimensions.push({...base,dimensionId:'empty-dim',stages:[]},{...base,dimensionId:'energy-dim',stages:[{...base.stages[0]!,baseEnergy:null}]})
+ const before=JSON.stringify(config),dims=ciliaReviewCatalog(cat,config).services.find(s=>s.id===assembly)!.dimensions
+ assert.equal(dims.find(d=>d.id==='assembly-dim')!.configurationIssue,undefined)
+ assert.equal(dims.find(d=>d.id==='missing-dim')!.configurationIssue,'MISSING_STAGES')
+ assert.equal(dims.find(d=>d.id==='empty-dim')!.configurationIssue,'MISSING_STAGES')
+ assert.equal(dims.find(d=>d.id==='energy-dim')!.configurationIssue,'MISSING_STAGE_ENERGY')
+ assert.equal(JSON.stringify(config),before)
+ assert.ok(ciliaReviewCatalog(cat).services.find(s=>s.id===assembly)!.dimensions.every(d=>!d.configurationIssue))
+ config.services[0]!.dimensions.at(-1)!.stages[0]!.baseEnergy='0'
+ assert.equal(ciliaReviewCatalog(cat,config).services.find(s=>s.id===assembly)!.dimensions.find(d=>d.id==='energy-dim')!.configurationIssue,undefined)
+})

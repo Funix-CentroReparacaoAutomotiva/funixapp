@@ -1171,7 +1171,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             if(comparison.calculation.errors.length)return fail(422,'CILIA_DICTIONARY_INVALID','Corrija a configuração técnica antes de memorizar equivalências.')
             return send(200,ciliaDictionary.remember(result,readCiliaPreviewUpload(remember.upload).steering,remember.review,remember.operationIds,remember.dictionaryRevision,catalog))
           }
-          return send(200,optimization?optimizeCiliaScope(result,optimization.review,optimization.alternatives,catalog,configuration,state):request?compareCiliaScope(result,request.review,catalog,configuration,state):{...result,reviewContext:context,reviewCatalog:ciliaReviewCatalog(catalog),dictionary:ciliaDictionary.preview(result,readCiliaPreviewUpload(body).steering,catalog)})
+          return send(200,optimization?optimizeCiliaScope(result,optimization.review,optimization.alternatives,catalog,configuration,state):request?compareCiliaScope(result,request.review,catalog,configuration,state):{...result,reviewContext:context,reviewCatalog:ciliaReviewCatalog(catalog,configuration.config),dictionary:ciliaDictionary.preview(result,readCiliaPreviewUpload(body).steering,catalog)})
         }finally{ciliaPreviewBusy=false}
       }
       const budgetRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos(?:\/([^/]{1,100}))?(\/pdf)?$/.exec(url.pathname)

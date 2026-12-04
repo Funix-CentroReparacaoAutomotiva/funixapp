@@ -20,9 +20,10 @@ import {xml,pdf,pdfLines,pdfSummaryLines} from './server/tests/fixtures/cilia-pr
 import {writeFileSync} from 'node:fs'
 const db=openDatabase(process.argv[1]),f=commercialFixture(db)
 f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'ZZZ0Z00'})
+const unavailable=f.commercial.saveCatalog({kind:'dimensao',name:'Sem etapas QA',serviceId:f.service.id,status:'validado'})
 writeFileSync(process.argv[2],xml())
 writeFileSync(process.argv[3],pdf([...pdfLines().map(l=>l.startsWith('P 0,80')?'T 0,50 P 0,80'.padEnd(30)+l.slice(30):l),...pdfSummaryLines()]))
-console.log(JSON.stringify({at:f.at.id,service:f.service.id,dimension:f.dimension.id,original:f.scenario.id,originalLine:f.item.services[0].id}))
+console.log(JSON.stringify({at:f.at.id,service:f.service.id,dimension:f.dimension.id,original:f.scenario.id,originalLine:f.item.services[0].id,unavailable:unavailable.id}))
 db.close()
 """
         xml_file, pdf_file = h.folder / "qa-cilia.xml", h.folder / "qa-cilia-partial.pdf"
@@ -70,7 +71,10 @@ db.close()
             await editor.get_by_label("Conferi o veículo e o arquivo para esta simulação").check()
             await editor.get_by_label("Simular esta operação").first.check()
             await editor.get_by_label("Serviço FUNIX", exact=False).select_option(data["service"])
-            await editor.get_by_label("Dimensão FUNIX", exact=False).select_option(data["dimension"])
+            dimensions = editor.get_by_label("Dimensão FUNIX", exact=False)
+            await expect(dimensions.locator('option[value="%s"]' % data["unavailable"])).to_be_disabled()
+            await expect(dimensions.locator('option[value="%s"]' % data["unavailable"])).to_have_text("Sem etapas QA · Sem etapas configuradas")
+            await dimensions.select_option(data["dimension"])
             await editor.get_by_label("Quantidade nativa").fill("1")
             await editor.get_by_label("Justificativa técnica", exact=False).fill("Revisão exclusivamente sintética")
             await editor.get_by_role("button", name="Simular composição FUNIX").click()

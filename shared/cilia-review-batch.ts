@@ -78,7 +78,7 @@ export function ciliaReviewBatches(preview:CiliaReviewPreview,pieces:Pieces,oper
     const service=services.get(id)
     if(!service)continue
     const linked=new Set(op.candidates.filter(c=>c.serviceId===id).flatMap(c=>c.dimensions.map(d=>d.dimensionId)))
-    const dimensions=service.dimensions.filter(d=>remembered||linked.has(d.id)).toSorted((a,b)=>a.id.localeCompare(b.id))
+    const dimensions=service.dimensions.filter(d=>!d.configurationIssue&&(remembered||linked.has(d.id))).toSorted((a,b)=>a.id.localeCompare(b.id))
     if(dimensions.length)serviceOptions.push({serviceId:id,name:service.name,dimensions})
    }
    if(!serviceOptions.length)continue

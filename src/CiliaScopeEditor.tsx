@@ -3,6 +3,7 @@ import {api} from './api'
 import type {RequestFailure} from './api'
 import {money} from './money'
 import {CiliaApplyPanel} from './CiliaApplyPanel'
+import {ciliaDimensionIssueLabel} from '../shared/cilia-comparison'
 import type {CiliaAlternative,CiliaAlternativeGroup,CiliaOptimization,CiliaComparison,CiliaReviewPreview,CiliaScopeReview} from '../shared/cilia-comparison'
 import type {CiliaSteering} from '../shared/cilia-preview'
 import {CILIA_SPECIALTY_TITLE_REVIEW} from '../shared/cilia-preview'
@@ -13,6 +14,9 @@ import type {CiliaPieceDraft as PieceDraft,CiliaOpDraft as OpDraft,CiliaBatchSel
 type ComponentDraft={enabled:boolean;quantity:string;manualCost:string;reason:string}
 const amount=(v:string|null|undefined)=>v==null?'Indisponível':money(v)
 const decimal=(v:string)=>v.trim().replace(',','.')
+const serviceLabel=(s:CiliaReviewPreview['reviewCatalog']['services'][number])=>s.name+(s.dimensions.length===0?' · Sem dimensões no catálogo':s.dimensions.every(d=>d.configurationIssue)?' · Configuração técnica pendente':'')
+const dimensionLabel=(d:CiliaReviewPreview['reviewCatalog']['services'][number]['dimensions'][number])=>d.name+(d.configurationIssue?' · '+ciliaDimensionIssueLabel(d.configurationIssue):'')
+const selectableDimension=(p:CiliaReviewPreview,serviceId:string,dimensionId:string)=>p.reviewCatalog.services.some(s=>s.id===serviceId&&s.dimensions.some(d=>d.id===dimensionId&&!d.configurationIssue))
 function ComparisonResult({value,preview}:{value:CiliaComparison;preview:CiliaReviewPreview}){
  const c=value.calculation,f=value.financial,p=value.pending
  return <section className="cilia-simulation" aria-label="Simulação financeira FUNIX">
@@ -58,7 +62,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
    const d=operations[o.sourceId]!
    if(!d.enabled)return true
    if(d.joinTo){const target=byOp.get(d.joinTo),anchor=operations[d.joinTo];return !target||!anchor?.enabled||!!anchor.joinTo||target.sourceId===o.sourceId||o.kind==='manual'||target.kind==='manual'||kindClass(o.kind)!==kindClass(target.kind)||pieces[target.rowId]?.pieceId!==p.pieceId}
-   const validService=preview.reviewCatalog.services.some(x=>x.id===d.serviceId&&x.dimensions.some(x=>x.id===d.dimensionId))
+   const validService=selectableDimension(preview,d.serviceId,d.dimensionId)
    return !validService||!validQuantity(d.quantity)||((o.issues.length>0||anchorTargets.has(o.sourceId)||!o.candidates.some(c=>c.serviceId===d.serviceId&&c.dimensions.some(x=>x.dimensionId===d.dimensionId)))&&!d.reason.trim())
   })||r.replacement&&r.supplyKind!=='partner'&&(!part?.enabled||!validQuantity(part.quantity)||! /^(?:0|[1-9]\d{0,8})(?:\.\d{1,6})?$/.test(decimal(part.manualCost))||!part.reason.trim())||!r.operations.length&&!r.replacement
  }
@@ -93,6 +97,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
    assignments:[...rowIds].map(rowId=>({rowId,...pieces[rowId]!})),
    groups:anchors.map(op=>{const d=operations[op.sourceId]!;return {operationIds:groupIds.get(op.sourceId)!,serviceId:d.serviceId,dimensionId:d.dimensionId,quantity:decimal(d.quantity),reason:d.reason}}),components}
   if(review.assignments.some(a=>!a.pieceId)||review.groups.some(g=>!g.serviceId||!g.dimensionId||!g.quantity)||review.components.some(c=>!c.quantity||!c.manualCost||!c.reason)){setError('Complete peça, serviço, dimensão e quantidade; para componentes, informe também o custo e sua origem.');return}
+  if(review.groups.some(g=>!selectableDimension(preview,g.serviceId,g.dimensionId))){setError('Selecione uma dimensão com configuração técnica disponível ou mantenha a operação pendente.');return}
   const ctrl=new AbortController();pending.current?.abort();pending.current=ctrl;setBusy(true)
   try{
    const bytes=new Uint8Array(await file.arrayBuffer());let binary=''
@@ -132,9 +137,10 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
          {(possible.length>0||d.joinTo)&&<label>Agrupar com outra operação selecionada<select value={d.joinTo} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{joinTo:e.target.value})}><option value="">Serviço independente</option>{d.joinTo&&!possible.some(o=>o.sourceId===d.joinTo)&&<option value={d.joinTo}>Agrupamento indisponível — escolha novamente</option>}{possible.map(o=><option key={o.sourceId} value={o.sourceId}>{o.rowName} · {labels[o.kind]} ({o.sourceId})</option>)}</select></label>}
          {d.joinTo?<small>Dimensionamento e justificativa são definidos na operação que recebe o grupo.</small>:<>
           {op.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW)&&<small className="cilia-warning">O PDF não informa a especialidade. {suggested.length?'Confira as sugestões por nomenclatura ou escolha outro serviço.':'Não há sugestão com dimensão disponível no catálogo de revisão.'} Justifique a escolha técnica.</small>}
-          <label>Serviço FUNIX<select value={d.serviceId} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{serviceId:e.target.value,dimensionId:''})}><option value="">Selecionar serviço</option>{suggested.length>0&&<optgroup label="Sugestões a conferir">{suggested.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>}{others.length>0&&<optgroup label={suggested.length?'Outros serviços FUNIX':'Serviços FUNIX'}>{others.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>}</select></label>
-          <div className="cilia-review-grid"><label>Dimensão FUNIX<select value={d.dimensionId} disabled={busy||disabled||!d.serviceId} onChange={e=>editOp(op.sourceId,{dimensionId:e.target.value})}><option value="">Selecionar dimensão</option>{service?.dimensions.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+          <label>Serviço FUNIX<select value={d.serviceId} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{serviceId:e.target.value,dimensionId:''})}><option value="">Selecionar serviço</option>{suggested.length>0&&<optgroup label="Sugestões a conferir">{suggested.map(s=><option key={s.id} value={s.id}>{serviceLabel(s)}</option>)}</optgroup>}{others.length>0&&<optgroup label={suggested.length?'Outros serviços FUNIX':'Serviços FUNIX'}>{others.map(s=><option key={s.id} value={s.id}>{serviceLabel(s)}</option>)}</optgroup>}</select></label>
+          <div className="cilia-review-grid"><label>Dimensão FUNIX<select value={d.dimensionId} disabled={busy||disabled||!d.serviceId} onChange={e=>editOp(op.sourceId,{dimensionId:e.target.value})}><option value="">Selecionar dimensão</option>{service?.dimensions.map(x=><option key={x.id} value={x.id} disabled={!!x.configurationIssue}>{dimensionLabel(x)}</option>)}</select></label>
            <label>Quantidade nativa<input inputMode="decimal" placeholder="Ex.: 1" value={d.quantity} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{quantity:e.target.value})}/></label></div>
+          {service&&!service.dimensions.some(x=>!x.configurationIssue)&&<small className="cilia-warning">Este serviço não tem dimensão com etapas e energia disponíveis. Revise a configuração comercial ou mantenha a operação pendente.</small>}
           <label>Justificativa técnica (obrigatória em agrupamentos ou pendências)<input maxLength={300} value={d.reason} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{reason:e.target.value})}/></label>
          </>}
         </>}
@@ -180,7 +186,7 @@ function CiliaOptimizer({baseline,review,preview,file,steering,url,disabled,onAu
  async function optimize(){
   if(disabled||busy||!approved||!drafts.length)return
   setError('');setOut(null)
-  if(drafts.some(d=>!d.serviceId||!d.dimensionId||!d.quantity.trim()||!d.reason.trim())){setError('Complete e justifique cada alternativa técnica.');return}
+  if(drafts.some(d=>!selectableDimension(preview,d.serviceId,d.dimensionId)||!d.quantity.trim()||!d.reason.trim())){setError('Complete e justifique cada alternativa técnica.');return}
   const byGroup=new Map<number,CiliaAlternative[]>()
   for(const d of drafts){const options=byGroup.get(d.groupIndex)??[];options.push({serviceId:d.serviceId,dimensionId:d.dimensionId,quantity:decimal(d.quantity),reason:d.reason});byGroup.set(d.groupIndex,options)}
   const alternatives:CiliaAlternativeGroup[]=[...byGroup].map(([groupIndex,options])=>({groupIndex,options}))
@@ -202,8 +208,8 @@ function CiliaOptimizer({baseline,review,preview,file,steering,url,disabled,onAu
    <button type="button" className="primary-btn" disabled={disabled||busy||!canAdd} onClick={()=>{clear();const key=++seq.current;setDrafts(old=>[...old,{key,groupIndex:Number(group),serviceId:'',dimensionId:'',quantity:'',reason:''}])}}>Adicionar alternativa revisada</button>
    {drafts.map(d=><fieldset className="cilia-review-operation" key={d.key}>
     <legend>{label(d.groupIndex)}</legend>
-    <label>Serviço alternativo<select disabled={busy||disabled} value={d.serviceId} onChange={e=>edit(d.key,{serviceId:e.target.value,dimensionId:''})}><option value="">Selecionar serviço</option>{preview.reviewCatalog.services.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-    <div className="cilia-review-grid"><label>Dimensão alternativa<select disabled={busy||disabled||!d.serviceId} value={d.dimensionId} onChange={e=>edit(d.key,{dimensionId:e.target.value})}><option value="">Selecionar dimensão</option>{preview.reviewCatalog.services.find(s=>s.id===d.serviceId)?.dimensions.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Quantidade alternativa<input disabled={busy||disabled} inputMode="decimal" value={d.quantity} onChange={e=>edit(d.key,{quantity:e.target.value})}/></label></div>
+    <label>Serviço alternativo<select disabled={busy||disabled} value={d.serviceId} onChange={e=>edit(d.key,{serviceId:e.target.value,dimensionId:''})}><option value="">Selecionar serviço</option>{preview.reviewCatalog.services.map(s=><option key={s.id} value={s.id}>{serviceLabel(s)}</option>)}</select></label>
+    <div className="cilia-review-grid"><label>Dimensão alternativa<select disabled={busy||disabled||!d.serviceId} value={d.dimensionId} onChange={e=>edit(d.key,{dimensionId:e.target.value})}><option value="">Selecionar dimensão</option>{preview.reviewCatalog.services.find(s=>s.id===d.serviceId)?.dimensions.map(s=><option key={s.id} value={s.id} disabled={!!s.configurationIssue}>{dimensionLabel(s)}</option>)}</select></label><label>Quantidade alternativa<input disabled={busy||disabled} inputMode="decimal" value={d.quantity} onChange={e=>edit(d.key,{quantity:e.target.value})}/></label></div>
     <label>Justificativa da equivalência técnica<input maxLength={300} disabled={busy||disabled} value={d.reason} onChange={e=>edit(d.key,{reason:e.target.value})}/></label>
     <button type="button" disabled={busy||disabled} onClick={()=>{clear();setDrafts(old=>old.filter(x=>x.key!==d.key))}}>Remover alternativa</button>
    </fieldset>)}

@@ -2,9 +2,9 @@ import {createHash} from 'node:crypto'
 import type {CatalogItem,DiagnosisItem,Scenario} from '../shared/commercial.ts'
 import {catalogItemUsable} from '../shared/commercial.ts'
 import {newServiceSelectionIssue,serviceDisplayName,servicePolicy,TECHNICAL_ACTIVITY} from '../shared/commercial-curation.ts'
-import type {ComponentItem,PricedLine,PricingConfiguration,PricingSettings} from '../shared/pricing.ts'
+import type {ComponentItem,PricedLine,PricingConfig,PricingConfiguration,PricingSettings} from '../shared/pricing.ts'
 import type {CiliaPreview} from '../shared/cilia-preview.ts'
-import type {CiliaAlternative,CiliaAlternativeGroup,CiliaOptimization,CiliaComparison,CiliaReviewCatalog,CiliaReviewContext,CiliaScopeReview} from '../shared/cilia-comparison.ts'
+import type {CiliaAlternative,CiliaAlternativeGroup,CiliaOptimization,CiliaComparison,CiliaDimensionConfigurationIssue,CiliaReviewCatalog,CiliaReviewContext,CiliaScopeReview} from '../shared/cilia-comparison.ts'
 import {readCiliaPreviewUpload} from './cilia-preview.ts'
 import {calculate} from './pricing-engine.ts'
 import {ServiceError} from './errors.ts'
@@ -55,10 +55,17 @@ function usableCatalog(catalog:readonly CatalogItem[]){
  for(const c of catalog){ids.set(c.id,(ids.get(c.id)??0)+1);if(c.kind==='peca'&&c.code)codes.set(c.code,(codes.get(c.code)??0)+1)}
  return catalog.filter(c=>catalogItemUsable(c)&&c.id.trim()&&ids.get(c.id)===1&&(c.kind!=='peca'||codes.get(c.code!)===1)&&(c.kind!=='servico'||!newServiceSelectionIssue(c.id)))
 }
-export function ciliaReviewCatalog(catalog:readonly CatalogItem[]):CiliaReviewCatalog{
+function dimensionConfigurationIssue(config:PricingConfig|undefined,serviceId:string,dimensionId:string):CiliaDimensionConfigurationIssue|undefined{
+ if(!config)return undefined // identity-only dictionary callers
+ const dim=config.services.find(s=>s.serviceId===serviceId)?.dimensions.find(d=>d.dimensionId===dimensionId)
+ if(!dim?.stages.length)return 'MISSING_STAGES'
+ if(dim.stages.some(stage=>!stage.baseEnergy||!stage.dimensionEnergy))return 'MISSING_STAGE_ENERGY'
+ return undefined
+}
+export function ciliaReviewCatalog(catalog:readonly CatalogItem[],config?:PricingConfig):CiliaReviewCatalog{
  const usable=usableCatalog(catalog)
  return {pieces:usable.filter(c=>c.kind==='peca').map(c=>({id:c.id,name:c.name,code:c.code!})),
-  services:usable.filter(c=>c.kind==='servico').map(c=>({id:c.id,name:serviceDisplayName(c.id,c.name),dimensions:usable.filter(d=>d.kind==='dimensao'&&d.serviceId===c.id).map(d=>({id:d.id,name:d.name}))}))}
+  services:usable.filter(c=>c.kind==='servico').map(c=>({id:c.id,name:serviceDisplayName(c.id,c.name),dimensions:usable.filter(d=>d.kind==='dimensao'&&d.serviceId===c.id).map(d=>{const issue=dimensionConfigurationIssue(config,c.id,d.id);return {id:d.id,name:d.name,...(issue?{configurationIssue:issue}:{})}})}))}
 }
 const operationClass=(kind:string)=>kind==='T'||kind==='RI'?'assembly':kind
 const covered=(scope:string|null)=>scope?.normalize('NFD').replace(/\p{M}/gu,'').trim().toUpperCase()==='IMPACTO'

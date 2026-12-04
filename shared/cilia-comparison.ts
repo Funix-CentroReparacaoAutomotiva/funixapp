@@ -5,9 +5,14 @@ import type {Calculation} from './pricing.ts'
 // Review inputs are choices of native catalog identities and explicit work
 // quantities/costs. Source hours and sale prices are never native inputs.
 export type CiliaReviewContext={catalogDigest:string;configurationRevision:number;settingsRevision:number}
+// Only configuration conditions that invariably prevent a valid native
+// scenario. The pricing engine still checks the complete selection.
+export type CiliaDimensionConfigurationIssue='MISSING_STAGES'|'MISSING_STAGE_ENERGY'
+export type CiliaReviewDimension={id:string;name:string;configurationIssue?:CiliaDimensionConfigurationIssue}
+export const ciliaDimensionIssueLabel=(issue:CiliaDimensionConfigurationIssue)=>issue==='MISSING_STAGES'?'Sem etapas configuradas':'Energia técnica incompleta'
 export type CiliaReviewCatalog={
  pieces:{id:string;name:string;code:string}[];
- services:{id:string;name:string;dimensions:{id:string;name:string}[]}[]
+ services:{id:string;name:string;dimensions:CiliaReviewDimension[]}[]
 }
 export type CiliaReviewPreview=CiliaPreview&{reviewContext:CiliaReviewContext;reviewCatalog:CiliaReviewCatalog;dictionary:CiliaDictionaryPreview}
 export type CiliaScopeReview={
