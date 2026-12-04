@@ -1,6 +1,11 @@
 export const registryReads = ['cadastro.buscar','cadastro.consultar'] as const
 export const registryWrites = ['cadastro.salvar','cadastro.atendimento.completar'] as const
 
+// Explicit production gates; new operations remain denied by default and are batch-only.
+export const productionCommercialBatchWrites = ['peca.substituir','cenario.criar','cenario.editar','cenario.consolidar_orcamentos','componente.editar','recomendacoes.aplicar'] as const
+export const productionReceiptBatchWrites = ['financeiro.recebimento.registrar','financeiro.recebimento.pendencia'] as const
+export const productionReceiptProtectedReads = ['titulo.consultar','financeiro.experiencia.consultar','financeiro.titulos.listar'] as const
+
 export const protectedCommercialReads: Record<string,string[]> = {
   'atendimento.buscar':['q'],
   'atendimento.consultar':['id'],

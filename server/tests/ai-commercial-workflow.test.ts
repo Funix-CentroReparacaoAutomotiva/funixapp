@@ -14,6 +14,7 @@ import {commercialFixture} from './fixtures/commercial.ts'
 import {syntheticRenderer} from './fixtures/budget-renderer.ts'
 import {encryptedTestClient} from './ai-encrypted-client.ts'
 import {canBatchWrite,operationAllowed} from '../ai-tools.ts'
+import {productionCommercialBatchWrites,productionReceiptBatchWrites} from '../../shared/ai-commercial-contract.ts'
 const {operatorWorkflow}=createRequire(import.meta.url)('../../scripts/operador-n8n/gerar.mjs')
 
 test('ativação cadastral PROD exige escopos existentes e preserva as restrições financeiras',()=>{
@@ -26,30 +27,48 @@ test('ativação cadastral PROD exige escopos existentes e preserva as restriç�
   assert.equal(operationAllowed({...registry,scopes:['read']},'cadastro.consultar'),false)
   assert.equal(canBatchWrite({...registry,scopes:['read','operate-read']},'cadastro.salvar'),false)
   assert.equal(canBatchWrite(registry,'financeiro.recebimento.registrar'),false)
+  const commercial={...registry,productionCommercialEnabled:true}
+  const receipts={...registry,productionReceiptsEnabled:true}
+  for(const op of productionCommercialBatchWrites){
+    assert.equal(canBatchWrite(registry,op),false)
+    assert.equal(canBatchWrite(commercial,op),true)
+    assert.equal(canBatchWrite(receipts,op),false)
+    assert.equal(operationAllowed(commercial,op),false)
+    assert.equal(canBatchWrite({...commercial,productionWriteEnabled:false},op),false)
+    assert.equal(canBatchWrite({...commercial,scopes:['read','operate-read']},op),false)
+  }
+  for(const op of productionReceiptBatchWrites){
+    assert.equal(canBatchWrite(commercial,op),false)
+    assert.equal(canBatchWrite(receipts,op),true)
+    assert.equal(operationAllowed(receipts,op),false)
+    assert.equal(canBatchWrite({...receipts,productionWriteEnabled:false},op),false)
+    assert.equal(canBatchWrite({...receipts,scopes:['read','operate-read']},op),false)
+  }
 })
 
-test('contrato n8n em HTTP: cadastro existente, histórico, alvo de 4500, PDF, baixa de 2000 e saldo de 2500',async()=>{
+for(const environment of ['HML','PROD'] as const) test('contrato n8n em HTTP '+environment+': cadastro existente, histórico, alvo de 4500, PDF, baixa de 2000 e saldo de 2500',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-ia-comercial-')),filename=join(dir,'funix.sqlite')
   const db=openDatabase(filename),f=commercialFixture(db)
   const at=f.at.id,secret=randomBytes(32).toString('base64url'),now=()=>Date.parse('2026-12-03T11:00:00.000Z')
   f.atendimentos.update(at,{revision:f.at.revision,name:'Cliente QA Comercial'})
-  const actor={actor:'qa-comercial',sha256:createHash('sha256').update(secret).digest('hex'),scopes:['read','operate-read','operate-write']}
-  writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([actor]),{mode:0o600})
+  const prodMode=environment==='PROD',origin=prodMode?'https://app.funix.com.br':aiToolsHmlOrigin
+  const actor={actor:'qa-comercial',sha256:createHash('sha256').update(secret).digest('hex'),scopes:['read','operate-read','operate-write'],...(prodMode?{environment:'production'}:{})}
+  writeFileSync(join(dir,prodMode?'ai-tools.production.credentials.json':'ai-tools.credentials.json'),JSON.stringify([actor]),{mode:0o600})
   const config=f.pricing.get()
   config.config.services[0]!.base='4772'
   f.pricing.save({revision:config.revision,config:config.config})
   const p=f.commercial.list(at,f.scenario.id)[0]!
   f.commercial.updateDiagnosis(at,p.id,{revision:p.revision,services:[{id:p.services[0]!.id,serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'1'}]})
   new ComponentRepository(db).save(at,{pieceId:p.id,name:'Insumo sintético',quantity:'1',manualPrice:'400',notes:''})
-  const app=createApp({atendimentos:f.atendimentos,origin:aiToolsHmlOrigin,password:'senha-somente-QA',now,budgetRenderer:syntheticRenderer,
-    aiToolCredentials:initAiTools(db,aiToolsHmlOrigin,filename,{mode:'hml'})})
+  const app=createApp({atendimentos:f.atendimentos,origin,password:'senha-somente-QA',now,budgetRenderer:syntheticRenderer,
+    aiToolCredentials:initAiTools(db,origin,filename,prodMode?{mode:'production-supervised',productionOrigin:origin,productionRegistryEnabled:true,productionCommercialEnabled:true,productionReceiptsEnabled:true}:{mode:'hml'})})
   app.listen(0,'127.0.0.1')
   await once(app,'listening')
   const addr=app.address()
   assert(addr&&typeof addr==='object')
   const base='http://127.0.0.1:'+addr.port,headers={'Content-Type':'application/json','X-Funix-AI-Token':secret}
   const cfg={credentialId:'fixture',credentialName:'Fixture',receiptTableId:'receipt',protectedResultTableId:'ciphertext'}
-  const flow=operatorWorkflow('HML',cfg)
+  const flow=operatorWorkflow(environment,{...cfg,...(prodMode?{productionCommercialEnabled:true,productionReceiptsEnabled:true}:{})})
   const prod=operatorWorkflow('PROD',cfg)
   const validate=new Function('$input','$execution',flow.nodes[1].parameters.jsCode)
   const validateProd=new Function('$input','$execution',prod.nodes[1].parameters.jsCode)
@@ -120,6 +139,12 @@ test('contrato n8n em HTTP: cadastro existente, histórico, alvo de 4500, PDF, b
     const registryPayload={formMode:'mcp',operation:'lote.preparar',arguments_json:JSON.stringify({id:randomUUID(),
       actions:[action('cadastro.salvar',{kind:'entity',fields:{text:'QA'}})]})}
     assert.equal(validateProd(item(registryPayload),{mode:'manual'})[0].json.payload.arguments.actions[0].operation,'cadastro.salvar')
+    for(const op of [...productionCommercialBatchWrites,...productionReceiptBatchWrites]){
+      const payload={formMode:'mcp',operation:'lote.preparar',arguments_json:JSON.stringify({id:randomUUID(),actions:[action(op,{})]})}
+      assert.throws(()=>validateProd(item(payload),{mode:'manual'}))
+    }
+    assert.throws(()=>operatorWorkflow('PROD',{...cfg,protectedResultTableId:undefined,productionCommercialEnabled:true}))
+    assert.throws(()=>operatorWorkflow('PROD',{...cfg,protectedResultTableId:undefined,productionReceiptsEnabled:true}))
     const unbound=operatorWorkflow('PROD',{...cfg,protectedResultTableId:undefined})
     assert.throws(()=>new Function('$input','$execution',unbound.nodes[1].parameters.jsCode)(item(registryPayload),{mode:'manual'}))
     const extra=await batch([action('cadastro.salvar',{kind:'entity',fields:{text:'Pagador adicional sintético'}})])
@@ -141,6 +166,15 @@ test('contrato n8n em HTTP: cadastro existente, histórico, alvo de 4500, PDF, b
     const composition=(await run('composicao.consultar',{atendimentoId:at},{encrypted:true})).data
     assert.ok(composition.items.some((row:{id:string})=>row.id===p.id))
     assert.ok(composition.components.some((row:{name:string})=>row.name==='Insumo sintético'))
+    const filtered=(await run('catalogo.consultar',{q:'QA',limit:10},{encrypted:true})).data
+    assert.ok(Array.isArray(filtered.items))
+    const created=await batch([action('cenario.criar',{atendimentoId:at,compositionRevision:composition.pricing.revision,name:'Cenário adicional QA'})])
+    const newScene=created.actions[0].recordId
+    const current=(await run('composicao.consultar',{atendimentoId:at,scenarioId:newScene},{encrypted:true})).data
+    const scene=current.scenarios.find((v:{id:string})=>v.id===newScene)
+    assert.ok(scene)
+    await batch([action('cenario.editar',{atendimentoId:at,id:newScene,revision:scene.revision,fields:{name:'Cenário adicional revisado QA'}})])
+    assert.ok((await run('composicao.consultar',{atendimentoId:at},{encrypted:true})).data.scenarios.some((v:{id:string,name:string})=>v.id===newScene&&v.name==='Cenário adicional revisado QA'))
     for(const negotiation of [{mode:'discount',value:'10'},{mode:'discount_percent',value:'2.5'}]){
       assert.notEqual((await preview(f.scenario.id,negotiation)).data.snapshot.calculation.discount,'0')
     }
