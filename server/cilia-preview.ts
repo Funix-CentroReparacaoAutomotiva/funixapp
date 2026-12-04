@@ -58,7 +58,7 @@ export async function consultCiliaPreview(raw:unknown,catalog:readonly CatalogIt
  if(format==='xml'){
   const s=readCiliaBudgetXml(bytes)
   const {number,revision,plate,issuerName,status}=s.identity
-  const rows=s.items.map(i=>({id:i.id,name:i.name,code:i.code,quantity:i.quantity,scope:i.scope,area:null,sourceType:i.type,typeKind:i.typeKind,replacement:i.typeKind==='part'&&i.rawFlags.troca,supply:i.supply,supplyKind:i.supplyKind,
+  const rows=s.items.map(i=>({id:i.id,name:i.name,code:i.code,quantity:i.quantity,scope:i.scope,area:null,sourceType:i.type,typeKind:i.typeKind,removalKind:i.removalKind,replacement:i.typeKind==='part'&&i.rawFlags.troca,supply:i.supply,supplyKind:i.supplyKind,
    grossPrice:i.grossPrice,netPrice:i.netPrice,discount:{raw:i.discountPercent,value:i.discountPercent,unit:'percent' as const},
    revisionMarker:null,page:null,line:null,issues:s.issues.filter(issue=>issue.endsWith(':'+i.id)),...decorate(suggestCiliaServices(i,ruleCatalog,steering))}))
   return {...common,identity:{number,revision,plate,issuerName,status},plateComparison:comparePlate(attendance.plate,plate),
@@ -66,7 +66,7 @@ export async function consultCiliaPreview(raw:unknown,catalog:readonly CatalogIt
  }
  const s=readCiliaPdfLayout(await extractCiliaPdfLayout(bytes))
  if(s.rows.length+s.unresolved.length>1000)throw new ServiceError(422,'CILIA_PDF_ITEM_LIMIT','O PDF excede o limite de 1.000 itens/blocos nesta prévia.')
- const rows=s.rows.map(i=>({id:i.id,name:i.name,code:i.code,quantity:i.quantity,scope:i.scope,area:i.area,sourceType:i.sourceType,typeKind:i.typeKind,replacement:i.rawFlags.troca,supply:i.supply,supplyKind:i.supplyKind,
+ const rows=s.rows.map(i=>({id:i.id,name:i.name,code:i.code,quantity:i.quantity,scope:i.scope,area:i.area,sourceType:i.sourceType,typeKind:i.typeKind,removalKind:i.removalKind,replacement:i.rawFlags.troca,supply:i.supply,supplyKind:i.supplyKind,
   grossPrice:i.grossPrice,netPrice:i.netPrice,discount:i.discount,revisionMarker:i.revisionMarker,page:i.page,line:i.line,issues:i.issues,...decorate(suggestCiliaPdfRow(i,ruleCatalog,steering))}))
  return {...common,identity:null,plateComparison:'unknown',financialIntegrity:'not-verified',reportedTotals:null,rows,unresolved:s.unresolved,issues:s.issues}
 }

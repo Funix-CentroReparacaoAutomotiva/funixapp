@@ -1,4 +1,5 @@
 import type {CiliaPreview} from './cilia-preview.ts'
+import type {CiliaDictionaryPreview} from './cilia-dictionary.ts'
 import type {Calculation} from './pricing.ts'
 
 // Review inputs are choices of native catalog identities and explicit work
@@ -8,7 +9,7 @@ export type CiliaReviewCatalog={
  pieces:{id:string;name:string;code:string}[];
  services:{id:string;name:string;dimensions:{id:string;name:string}[]}[]
 }
-export type CiliaReviewPreview=CiliaPreview&{reviewContext:CiliaReviewContext;reviewCatalog:CiliaReviewCatalog}
+export type CiliaReviewPreview=CiliaPreview&{reviewContext:CiliaReviewContext;reviewCatalog:CiliaReviewCatalog;dictionary:CiliaDictionaryPreview}
 export type CiliaScopeReview={
  evidenceSha256:string;attendanceRevision:number;context:CiliaReviewContext;vehicleReviewed:true
  assignments:{rowId:string;pieceId:string;reason:string}[]

@@ -1,4 +1,4 @@
-"""Synthetic Cilia XML/PDF preview QA, no persistent writes or external calls."""
+"""Synthetic Cilia XML/PDF QA, only explicit dictionary writes; no budget writes or external calls."""
 import asyncio
 import json
 import os
@@ -94,12 +94,38 @@ db.close()
                             await optimizer.get_by_label("Quantidade alternativa").fill("0,9")
                             await expect(optimizer.get_by_text("Melhor combinação revisada", exact=False)).to_have_count(0)
                             await expect(optimizer.get_by_role("button", name="Buscar melhor combinação")).to_be_disabled()
+                            remember = editor.get_by_role("region", name="Memorizar equivalências")
+                            await remember.get_by_role("checkbox").first.check()
+                            await expect(remember.get_by_role("button", name="Memorizar equivalências selecionadas")).to_be_disabled()
+                            await remember.get_by_label("Confirmo que as equivalências selecionadas", exact=False).check()
+                            await remember.get_by_role("button", name="Memorizar equivalências selecionadas").click()
+                            await expect(remember.get_by_text("1 equivalência(s) memorizada(s)", exact=False)).to_be_visible()
                         else:
                             await expect(simulation.get_by_text("Comparação financeira integral indisponível", exact=False)).to_be_visible()
                             await expect(editor.get_by_text("Otimização financeira indisponível", exact=False)).to_be_visible()
                         await editor.get_by_label("Quantidade nativa").fill("3")
                         await expect(simulation).to_have_count(0)
                     await simulate("R$ 100,05", "1", comparable=True)
+                    second_xml = h.folder / "qa-cilia-next.xml"
+                    second_xml.write_text(xml_file.read_text().replace("QA-CILIA", "QA-CILIA-NEXT"))
+                    await panel.get_by_label("Arquivo Cilia").set_input_files(str(second_xml))
+                    await panel.get_by_role("button", name="Conferir prévia").click()
+                    await expect(result.get_by_text("Dicionário revisado:", exact=False)).to_be_visible()
+                    await panel.get_by_role("button", name="Revisar composição FUNIX").click()
+                    editor = panel.get_by_role("region", name="Revisão técnica Cilia")
+                    await expect(editor.get_by_text("Equivalência memorizada:", exact=False)).to_be_visible()
+                    await expect(editor.get_by_label("Simular esta operação")).not_to_be_checked()
+                    await editor.get_by_label("Simular esta operação").check()
+                    await expect(editor.get_by_label("Serviço FUNIX", exact=False)).to_have_value(data["service"])
+                    await expect(editor.get_by_label("Dimensão FUNIX", exact=False)).to_have_value("")
+                    await expect(editor.get_by_label("Quantidade nativa")).to_have_value("")
+                    manager = panel.get_by_role("region", name="Dicionário de equivalências")
+                    await manager.get_by_role("button", name="Consultar dicionário de equivalências").click()
+                    await expect(manager.get_by_text("1 equivalência(s) memorizada(s)", exact=False)).to_be_visible()
+                    await manager.get_by_role("button", name="Revogar equivalência").click()
+                    await manager.get_by_role("button", name="Confirmar revogação").click()
+                    await expect(manager.get_by_text("0 equivalência(s) memorizada(s)", exact=False)).to_be_visible()
+                    await expect(result).to_have_count(0)
                     await panel.get_by_label("Arquivo Cilia").set_input_files(str(pdf_file))
                     await expect(result).to_have_count(0)
                     await panel.get_by_role("button", name="Conferir prévia").click()
@@ -114,7 +140,7 @@ db.close()
                     await expect(result).to_have_count(0)
                     assert await (await ctx.request.get(api + "/cenarios")).json() == before
                     assert await (await ctx.request.get(api + "/orcamentos")).json() == originals
-                    h.mark(f"{width}px: XML e PDF, comparação e otimização revisada, invalidação e composição intacta")
+                    h.mark(f"{width}px: XML e PDF, dicionário persistente, reutilização sem dimensionamento, revogação e composição intacta")
                 finally:
                     await ctx.close()
             await browser.close()

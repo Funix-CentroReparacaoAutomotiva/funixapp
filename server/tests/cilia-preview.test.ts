@@ -144,3 +144,48 @@ test('authenticated comparison re-reads original bytes and current pricing, neve
   assert.equal((await h.request(path+'/otimizar','POST',headers,optimization)).status,409)
  }finally{h.db.close()}
 })
+
+test('dictionary memorize explicitly persists only verified mapping; next document reuses it, and revocation removes the suggestion',async()=>{
+ const h=harness(true)
+ try{
+  const {commercialFixture}=await import('./fixtures/commercial.ts')
+  const f=commercialFixture(h.db);f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'ZZZ0Z00'})
+  const path='/api/atendimentos/'+f.at.id+'/importar-cilia'
+  const Cookie=await h.login(),headers={Cookie,Origin:origin,'Content-Type':'application/json'}
+  const file=upload('xml',xml()),p=(await h.request(path,'POST',headers,file)).body
+  const op=p.rows[0].operations[0].sourceId
+  assert.deepEqual(p.dictionary,{revision:0,learnableOperationIds:[op],matches:[]})
+  const review={evidenceSha256:p.evidenceSha256,attendanceRevision:p.attendance.revision,context:p.reviewContext,vehicleReviewed:true,
+   assignments:[{rowId:p.rows[0].id,pieceId:p.rows[0].piece.candidates[0].pieceId,reason:'Simulação sintética'}],
+   groups:[{operationIds:[op],serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'1',reason:'Justificativa privada sintética'}],components:[]}
+  const req={...file,review,rememberReviewed:true,dictionaryRevision:0,operationIds:[op]}
+  const tables=['atendimentos','diagnosis_items','diagnosis_services','scenarios','budget_versions','pricing_configuration']
+  const snapshot=()=>tables.map(t=>h.db.prepare('SELECT * FROM '+t+' ORDER BY rowid').all())
+  const before=snapshot()
+  for(const [invalidReq,status] of [[{...req,rememberReviewed:false},422],[{...req,operationIds:['absent']},422],[{...req,dictionaryRevision:3},409],[{...req,review:{...review,evidenceSha256:'0'.repeat(64)}},409],[{...req,price:'80'},422]] as const)
+   assert.equal((await h.request(path+'/memorizar','POST',headers,invalidReq)).status,status)
+  assert.equal((await h.request(path+'/memorizar','POST',{},req)).status,401)
+  assert.equal((await h.request(path+'/memorizar','POST',{...headers,Origin:'http://example.invalid'},req)).status,403)
+  const saved=await h.request(path+'/memorizar','POST',headers,req)
+  assert.equal(saved.status,200,JSON.stringify(saved.body));assert.deepEqual(saved.body,{saved:1,unchanged:0,revision:1,canWriteBudget:false})
+  const event=h.db.prepare('SELECT * FROM cilia_dictionary_events').get()!
+  assert.equal(event.piece_id,review.assignments[0]!.pieceId);assert.equal(event.service_id,f.service.id)
+  for(const secret of ['QA-CILIA','ZZZ0Z00','CAPÔ','QA-1','Justificativa privada sintética',f.dimension.id])assert.ok(!JSON.stringify(event).includes(secret))
+  assert.equal((await h.request(path+'/memorizar','POST',headers,req)).status,409)
+  assert.deepEqual((await h.request(path+'/memorizar','POST',headers,{...req,dictionaryRevision:1})).body,{saved:0,unchanged:1,revision:1,canWriteBudget:false})
+  const file2=upload('xml',Buffer.from(xml().toString().replace('QA-CILIA','QA-NEW-CILIA')))
+  const reused=(await h.request(path,'POST',headers,file2)).body
+  assert.notEqual(reused.evidenceSha256,p.evidenceSha256);assert.equal(reused.dictionary.matches[0].entry.serviceId,f.service.id)
+  assert.equal(reused.dictionary.matches[0].entry.state,'active');assert.equal(reused.rows[0].operations[0].candidates.length,p.rows[0].operations[0].candidates.length)
+  assert.equal((await h.request(path,'POST',headers,{...file2,steering:'right'})).body.dictionary.matches.length,0)
+  assert.equal((await h.request(path,'POST',headers,{...file2,steering:'unknown'})).body.dictionary.learnableOperationIds.length,0)
+  const list=(await h.request(path+'/dicionario','GET',{Cookie})).body
+  assert.equal(list.revision,1);assert.equal(list.entries.length,1)
+  assert.equal((await h.request(path+'/revogar','POST',headers,{id:1,revision:1,confirmed:false})).status,422)
+  assert.equal((await h.request(path+'/revogar','POST',headers,{id:1,revision:0,confirmed:true})).status,409)
+  assert.equal((await h.request(path+'/revogar','POST',headers,{id:1,revision:1,confirmed:true})).status,200)
+  assert.equal((await h.request(path,'POST',headers,file2)).body.dictionary.matches.length,0)
+  assert.equal(h.db.prepare('SELECT COUNT(*) n FROM cilia_dictionary_events').get()!.n,2)
+  assert.deepEqual(snapshot(),before)
+ }finally{h.db.close()}
+})

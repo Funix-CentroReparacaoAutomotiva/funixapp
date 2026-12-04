@@ -8,6 +8,16 @@ import type {CiliaSteering} from '../shared/cilia-preview'
 type PieceDraft={pieceId:string;reason:string}
 type OpDraft={enabled:boolean;serviceId:string;dimensionId:string;quantity:string;reason:string;joinTo:string}
 type ComponentDraft={enabled:boolean;quantity:string;manualCost:string;reason:string}
+const remembered=(preview:CiliaReviewPreview,operationId:string)=>preview.dictionary.matches.find(m=>m.operationId===operationId)?.entry
+function rememberedPiece(preview:CiliaReviewPreview,row:typeof preview.rows[number]){
+ const hits=row.operations.flatMap(op=>{const e=remembered(preview,op.sourceId);return e?.state==='active'?[e.pieceId]:[]})
+ const pieces=new Set(hits)
+ return pieces.size===1?[...pieces][0]!:null
+}
+function rememberedService(preview:CiliaReviewPreview,row:typeof preview.rows[number],operationId:string){
+ const e=remembered(preview,operationId)
+ return e?.state==='active'&&rememberedPiece(preview,row)===e.pieceId?e.serviceId:null
+}
 const labels={T:'Troca',RI:'Remoção e instalação',R:'Reparação',P:'Pintura',manual:'Serviço manual'} as const
 const kindClass=(kind:string)=>kind==='T'||kind==='RI'?'assembly':kind
 const amount=(v:string|null|undefined)=>v==null?'Indisponível':money(v)
@@ -36,8 +46,8 @@ function ComparisonResult({value}:{value:CiliaComparison}){
 export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequired}:{preview:CiliaReviewPreview;file:File;steering:CiliaSteering;url:string;disabled:boolean;onAuthRequired:()=>void}){
  const [open,setOpen]=useState(false),[vehicleReviewed,setVehicleReviewed]=useState(false)
  const [expanded,setExpanded]=useState<Record<string,boolean>>(()=>preview.rows.length===1?{[preview.rows[0]!.id]:true}:{})
- const [pieces,setPieces]=useState<Record<string,PieceDraft>>(()=>Object.fromEntries(preview.rows.map(r=>[r.id,{pieceId:r.piece.candidates.length===1&&r.piece.state==='candidate'?r.piece.candidates[0]!.pieceId:'',reason:''}])))
- const [operations,setOperations]=useState<Record<string,OpDraft>>(()=>Object.fromEntries(preview.rows.flatMap(r=>r.operations.map(o=>[o.sourceId,{enabled:false,serviceId:o.candidates.length===1&&preview.reviewCatalog.services.some(s=>s.id===o.candidates[0]!.serviceId)?o.candidates[0]!.serviceId:'',dimensionId:'',quantity:'',reason:'',joinTo:''}]))))
+ const [pieces,setPieces]=useState<Record<string,PieceDraft>>(()=>Object.fromEntries(preview.rows.map(r=>[r.id,{pieceId:rememberedPiece(preview,r)??(r.piece.candidates.length===1&&r.piece.state==='candidate'?r.piece.candidates[0]!.pieceId:''),reason:''}])))
+ const [operations,setOperations]=useState<Record<string,OpDraft>>(()=>Object.fromEntries(preview.rows.flatMap(r=>r.operations.map(o=>[o.sourceId,{enabled:false,serviceId:rememberedService(preview,r,o.sourceId)??(o.candidates.length===1&&preview.reviewCatalog.services.some(s=>s.id===o.candidates[0]!.serviceId)?o.candidates[0]!.serviceId:''),dimensionId:'',quantity:'',reason:'',joinTo:''}]))))
  const [parts,setParts]=useState<Record<string,ComponentDraft>>(()=>Object.fromEntries(preview.rows.filter(r=>r.replacement&&r.supplyKind==='workshop').map(r=>[r.id,{enabled:false,quantity:'',manualCost:'',reason:''}])))
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<CiliaComparison|null>(null)
  const [lastReview,setLastReview]=useState<CiliaScopeReview|null>(null)
@@ -90,13 +100,15 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
     return <details className="cilia-review-row" key={r.id} open={!!expanded[r.id]} onToggle={e=>{const isOpen=e.currentTarget.open;setExpanded(prev=>!!prev[r.id]===isOpen?prev:{...prev,[r.id]:isOpen})}}>
      <summary>{r.name} · {r.operations.filter(o=>operations[o.sourceId]?.enabled).length}/{r.operations.length} operações selecionadas</summary>
      {expanded[r.id]&&<div className="cilia-review-body">
+      {new Set(r.operations.flatMap(o=>{const e=remembered(preview,o.sourceId);return e?.state==='active'?[e.pieceId]:[]})).size>1&&<p className="cilia-warning">Equivalências memorizadas apontam para peças diferentes. Escolha a peça e o serviço manualmente.</p>}
       <label>Peça FUNIX — {r.name}<select value={piece.pieceId} disabled={busy||disabled} onChange={e=>editPiece(r.id,{pieceId:e.target.value})}><option value="">Selecionar peça</option>{preview.reviewCatalog.pieces.map(p=><option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select></label>
       <label>Justificativa da peça/cobertura (se pendente ou diferente)<input value={piece.reason} maxLength={300} disabled={busy||disabled} onChange={e=>editPiece(r.id,{reason:e.target.value})}/></label>
       {r.operations.map(op=>{
-       const d=operations[op.sourceId]!,service=preview.reviewCatalog.services.find(s=>s.id===d.serviceId)
+       const d=operations[op.sourceId]!,service=preview.reviewCatalog.services.find(s=>s.id===d.serviceId),memory=remembered(preview,op.sourceId)
        const possible=selected.filter(o=>piece.pieceId&&o.sourceId!==op.sourceId&&o.kind!=='manual'&&op.kind!=='manual'&&kindClass(o.kind)===kindClass(op.kind)&&pieces[o.rowId]?.pieceId===piece.pieceId&&!operations[o.sourceId]?.joinTo)
        return <fieldset className="cilia-review-operation" key={op.sourceId}>
         <legend>{labels[op.kind]} · {op.hours===null?'Tempo não informado':op.hours.replace('.',',')+' h Cilia'}</legend>
+        {memory&&<small className={memory.state==='active'?'cilia-notice':'cilia-warning'}>{memory.state==='active'?'Equivalência memorizada: '+memory.pieceName+' · '+memory.serviceName+'. Confira para este reparo.':'Equivalência memorizada desatualizada. Revogue e revise o catálogo.'}</small>}
         <label className="cilia-checkbox"><input type="checkbox" checked={d.enabled} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{enabled:e.target.checked})}/> Simular esta operação</label>
         {d.enabled&&<>
          {(possible.length>0||d.joinTo)&&<label>Agrupar com outra operação selecionada<select value={d.joinTo} disabled={busy||disabled} onChange={e=>editOp(op.sourceId,{joinTo:e.target.value})}><option value="">Serviço independente</option>{d.joinTo&&!possible.some(o=>o.sourceId===d.joinTo)&&<option value={d.joinTo}>Agrupamento indisponível — escolha novamente</option>}{possible.map(o=><option key={o.sourceId} value={o.sourceId}>{o.rowName} · {labels[o.kind]} ({o.sourceId})</option>)}</select></label>}
@@ -121,6 +133,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
    <button type="button" className="primary-btn" disabled={disabled||busy||!vehicleReviewed||(!selected.length&&!partCount)} onClick={()=>void simulate()}>{busy?'Calculando…':'Simular composição FUNIX'}</button>
    {error&&<p role="alert" className="form-error">{error}</p>}
    {result&&<ComparisonResult value={result}/>}
+   {result&&lastReview&&!result.calculation.errors.length&&<CiliaRemember review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/>}
    {result&&lastReview&&<CiliaOptimizer baseline={result} review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/>}
   </>}
  </section>
@@ -187,5 +200,42 @@ function CiliaOptimizer({baseline,review,preview,file,steering,url,disabled,onAu
     {out.comparison&&<ComparisonResult value={out.comparison}/>}
    </>}
   </div>}
+ </section>
+}
+
+function CiliaRemember({review,preview,file,steering,url,disabled,onAuthRequired}:{review:CiliaScopeReview;preview:CiliaReviewPreview;file:File;steering:CiliaSteering;url:string;disabled:boolean;onAuthRequired:()=>void}){
+ const [selected,setSelected]=useState<string[]>([]),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[saved,setSaved]=useState(false)
+ const pending=useRef<AbortController|null>(null)
+ useEffect(()=>()=>pending.current?.abort(),[])
+ const options=review.groups.filter(g=>g.operationIds.length===1&&preview.dictionary.learnableOperationIds.includes(g.operationIds[0]!)).map(g=>{
+  const id=g.operationIds[0]!,row=preview.rows.find(r=>r.operations.some(o=>o.sourceId===id))!,op=row.operations.find(o=>o.sourceId===id)!
+  const piece=preview.reviewCatalog.pieces.find(p=>p.id===review.assignments.find(a=>a.rowId===row.id)?.pieceId)
+  const service=preview.reviewCatalog.services.find(s=>s.id===g.serviceId)
+  return {id,label:row.name+' · '+labels[op.kind]+' → '+piece?.name+' · '+service?.name}
+ })
+ if(!options.length)return <p className="cilia-muted">Sem equivalências individuais com contexto suficiente para memorizar. Agrupamentos, serviços manuais, código ausente e volante não confirmado exigem revisão a cada orçamento.</p>
+ async function save(){
+  if(disabled||busy||saved||!selected.length||!confirmed)return
+  setBusy(true);setError('');setMessage('')
+  const ctrl=new AbortController();pending.current?.abort();pending.current=ctrl
+  try{
+   const bytes=new Uint8Array(await file.arrayBuffer());let binary=''
+   for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+   if(ctrl.signal.aborted)return
+   const r=await api<{saved:number;unchanged:number;revision:number}>(url+'/memorizar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:preview.format,fileBase64:btoa(binary),steering,review,rememberReviewed:true,dictionaryRevision:preview.dictionary.revision,operationIds:selected}),signal:ctrl.signal})
+   if(!ctrl.signal.aborted){setSaved(true);setMessage(r.saved+' equivalência(s) memorizada(s), '+r.unchanged+' já existente(s). Consulte nova prévia para reutilizar o dicionário atualizado.')}
+  }catch(e){if(!ctrl.signal.aborted){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}}
+  finally{if(!ctrl.signal.aborted)setBusy(false)}
+ }
+ return <section className="cilia-simulation" aria-label="Memorizar equivalências">
+  <h3>Memorizar equivalências</h3>
+  <p>Selecione apenas correspondências de peça e serviço reutilizáveis em outro reparo. Dimensão, quantidade, agrupamento, custos, valores e descontos não serão guardados.</p>
+  <div className="cilia-review-body">
+   {options.map(o=><label className="cilia-checkbox" key={o.id}><input type="checkbox" checked={selected.includes(o.id)} disabled={busy||disabled||saved||(!selected.includes(o.id)&&selected.length>=100)} onChange={e=>{setConfirmed(false);setError('');setSelected(old=>e.target.checked?[...old,o.id]:old.filter(id=>id!==o.id))}}/> {o.label}</label>)}
+   <label className="cilia-checkbox"><input type="checkbox" checked={confirmed} disabled={busy||disabled||saved||!selected.length} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo que as equivalências selecionadas podem ser sugeridas em outros orçamentos, após revisão do novo reparo</label>
+   <button type="button" className="primary-btn" disabled={busy||disabled||saved||!selected.length||!confirmed} onClick={()=>void save()}>{busy?'Memorizando…':'Memorizar equivalências selecionadas'}</button>
+  </div>
+  {message&&<p role="status" className="cilia-notice">{message}</p>}
+  {error&&<p role="alert" className="form-error">{error}</p>}
  </section>
 }

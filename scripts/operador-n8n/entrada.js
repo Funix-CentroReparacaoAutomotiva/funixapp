@@ -51,6 +51,31 @@ function checkValue(value,depth=0){
  throw Error('Valor inválido.');
 }
 const byteLength=s=>encodeURIComponent(s).replace(/%[0-9A-F]{2}/g,'_').length;
+const commercial=FUNIX_OPERATOR_CONFIG.commercial;
+function checkNegotiation(n){
+ if(!exact(n,['mode','value','acknowledgeResidual','valueIncludesComponents']))throw Error('Negociação inválida.');
+ if(n.mode==='none'&&Object.keys(n).length===1)return;
+ if(!['discount','discount_percent','adjust'].includes(n.mode)||typeof n.value!=='string'||!/^[0-9]{1,12}(?:\.[0-9]{1,6})?$/.test(n.value)||
+    n.acknowledgeResidual!==undefined&&typeof n.acknowledgeResidual!=='boolean'||
+    n.valueIncludesComponents!==undefined&&(n.mode!=='adjust'||n.valueIncludesComponents!==true))throw Error('Negociação inválida.');
+}
+if(input.response_encryption_json||typeof op==='string'&&op.startsWith('cadastro.')&&Object.hasOwn(commercial.reads,op)){
+ if(!FUNIX_OPERATOR_CONFIG.protectedResults||!Object.hasOwn(commercial.reads,op)||input.idempotency_key||input.authorization||
+    FUNIX_OPERATOR_CONFIG.environment==='PROD'&&!commercial.productionProtectedReads.includes(op)||
+    typeof input.arguments_json!=='string'||input.arguments_json.length>4000||typeof input.response_encryption_json!=='string'||input.response_encryption_json.length>800)
+   throw Error('Consulta protegida exige envelope público e argumentos permitidos.');
+ let args,responseEncryption;
+ try{args=JSON.parse(input.arguments_json);responseEncryption=JSON.parse(input.response_encryption_json)}catch{throw Error('JSON inválido.');}
+ if(!exact(args,commercial.reads[op]))throw Error('Campos não permitidos.');
+ checkValue(args);
+ if(op==='orcamento.previa'&&args.negotiation!==undefined)checkNegotiation(args.negotiation);
+ const k=responseEncryption?.publicKey;
+ if(!exact(responseEncryption,['version','nonce','publicKey'])||responseEncryption.version!=='funix-ai-response-v1'||
+    typeof responseEncryption.nonce!=='string'||!/^[A-Za-z0-9_-]{21}[AQgw]$/.test(responseEncryption.nonce)||
+    !exact(k,['kty','n','e'])||k.kty!=='RSA'||k.e!=='AQAB'||typeof k.n!=='string'||!/^[g-z0-9_-][A-Za-z0-9_-]{340}[AQgw]$/.test(k.n))
+   throw Error('Envelope público inválido.');
+ return [{json:{endpoint:base,payload:{operation:op,arguments:args,responseEncryption}}}];
+}
 if(op==='documentos.entrega'){
  if(input.idempotency_key||input.authorization||typeof input.arguments_json!=='string'||input.arguments_json.length>1500)
   throw Error('Entrega documental requer somente os filtros e o formato.');
@@ -64,6 +89,7 @@ if(op==='documentos.entrega'){
 const allowed=['oficina.conciliar_patio','lote.preparar','lote.confirmar','lote.consultar'];
 if(!allowed.includes(op)){
  const [{json:payload}]=validateProd($input.all(),reads,writes,fields);
+ if(FUNIX_OPERATOR_CONFIG.environment==='HML')delete payload.confirmation;
  return [{json:{endpoint:base,payload}}];
 }
 if(input.idempotency_key)throw Error('Use o UUID do plano, sem chave de escrita avulsa.');
@@ -84,10 +110,13 @@ if(op==='lote.preparar'){
  for(const a of args.actions){
   if(!exact(a,['id','group','operation','arguments','recordFrom'])||!shortId(a.id)||!shortId(a.group)||seen.has(a.id)||typeof a.operation!=='string')throw Error('Ação inválida.');
   const old=has(writes,a.operation);
-  if(!old&&!has(batchWrites,a.operation))throw Error('Escrita fora do catálogo supervisionado.');
-  if(!exact(a.arguments,old?writes[a.operation]:batchWrites[a.operation])||byteLength(JSON.stringify(a.arguments))>16384)throw Error('Argumentos de ação inválidos.');
+  const extended=has(commercial.batch,a.operation)&&(FUNIX_OPERATOR_CONFIG.environment==='HML'||
+    FUNIX_OPERATOR_CONFIG.protectedResults&&commercial.registryWrites.includes(a.operation));
+  if(!old&&!has(batchWrites,a.operation)&&!extended)throw Error('Escrita fora do catálogo supervisionado.');
+  if(!exact(a.arguments,old?writes[a.operation]:extended?commercial.batch[a.operation]:batchWrites[a.operation])||byteLength(JSON.stringify(a.arguments))>16384)throw Error('Argumentos de ação inválidos.');
   checkValue(a.arguments);
   if(old)validateProd([{json:{operation:a.operation,arguments_json:JSON.stringify(a.arguments),authorization:'user-confirmed',idempotency_key:args.id}}],reads,writes,fields);
+  if(a.operation==='orcamento.emitir'&&a.arguments.negotiation!==undefined)checkNegotiation(a.arguments.negotiation);
   if(a.recordFrom!==undefined){
    if(!exact(a.recordFrom,['id','atendimentoId','experienceId','budgetVersionId','budgetIds']))throw Error('Referência inválida.');
    for(const [k,v] of Object.entries(a.recordFrom))

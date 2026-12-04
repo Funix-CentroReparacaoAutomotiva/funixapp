@@ -1,0 +1,67 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {openDatabase} from '../database.ts'
+import {migrate} from '../migrations.ts'
+import {CiliaDictionaryRepository,ciliaDictionarySignature} from '../cilia-dictionary.ts'
+import {consultCiliaPreview} from '../cilia-preview.ts'
+import {ciliaReviewContext,compareCiliaScope} from '../cilia-comparison.ts'
+import {commercialFixture} from './fixtures/commercial.ts'
+import {xml,pdf,upload} from './fixtures/cilia-preview.ts'
+import type {CiliaScopeReview} from '../../shared/cilia-comparison.ts'
+
+test('V37 is additive, persisted across restart, immutable history and stale catalog choices ignored',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'qa-cilia-dict-')),path=join(dir,'qa.sqlite')
+ let db=openDatabase(path)
+ try{
+  const f=commercialFixture(db)
+  db.exec('DROP TABLE cilia_dictionary_events; DELETE FROM schema_migrations WHERE version=37')
+  const before=db.prepare('SELECT * FROM atendimentos').all()
+  migrate(db);migrate(db)
+  assert.deepEqual(db.prepare('SELECT * FROM atendimentos').all(),before)
+  assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,37)
+  const catalog=f.commercial.catalogs().items,config=f.pricing.get(),state=f.pricing.settings(f.at.id)
+  const preview=await consultCiliaPreview(upload('xml',xml()),catalog,{id:f.at.id,plate:'ZZZ0Z00',revision:f.at.revision})
+  const row=preview.rows[0]!,op=row.operations[0]!
+  const review:CiliaScopeReview={evidenceSha256:preview.evidenceSha256,attendanceRevision:f.at.revision,context:ciliaReviewContext(catalog,config.revision,state.revision),vehicleReviewed:true,
+   assignments:[{rowId:row.id,pieceId:row.piece.candidates[0]!.pieceId,reason:'QA'}],
+   groups:[{operationIds:[op.sourceId],serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'1',reason:'QA'}],components:[]}
+  const dict=new CiliaDictionaryRepository(db)
+  assert.equal(compareCiliaScope(preview,review,catalog,config,state).calculation.errors.length,0)
+  assert.equal(dict.remember(preview,'left',review,[op.sourceId],0,catalog).saved,1)
+  assert.throws(()=>db.prepare('UPDATE cilia_dictionary_events SET action=\'revoke\'').run(),/immutable/)
+  assert.throws(()=>db.prepare('DELETE FROM cilia_dictionary_events').run(),/immutable/)
+  db.close();db=openDatabase(path)
+  const reopened=new CiliaDictionaryRepository(db)
+  assert.equal(reopened.preview(preview,'left',catalog).matches[0]!.entry.state,'active')
+  const changed=catalog.map(c=>c.id===f.service.id?{...c,revision:c.revision+1}:c)
+  assert.equal(reopened.preview(preview,'left',changed).matches[0]!.entry.state,'stale')
+  assert.throws(()=>reopened.remember(preview,'left',review,[op.sourceId],1,changed),{code:'CILIA_DICTIONARY_CONFLICT'})
+  const grouped=structuredClone(review);grouped.groups[0]!.operationIds.push('another')
+  assert.throws(()=>reopened.remember(preview,'left',grouped,[op.sourceId],1,catalog),{code:'CILIA_DICTIONARY_INVALID'})
+  reopened.revoke(1,1)
+  assert.equal(reopened.snapshot(catalog).entries.length,0)
+  assert.equal(reopened.remember(preview,'left',review,[op.sourceId],2,changed).saved,1)
+  assert.equal(reopened.preview(preview,'left',changed).matches[0]!.entry.state,'active')
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+ }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+})
+test('signature keeps code/title, format, steering, specialty, coverage and operation distinct; ignores price, quantity and hours',async()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const f=commercialFixture(db),catalog=f.commercial.catalogs().items,at={id:f.at.id,plate:'ZZZ0Z00',revision:f.at.revision}
+  const p=await consultCiliaPreview(upload('xml',xml()),catalog,at),row=p.rows[0]!,op=row.operations[0]!
+  const sign=(row2= row,op2=op,steering:'left'|'right'|'unknown'='left')=>ciliaDictionarySignature(p,row2,op2,steering)?.signature??null
+  const key=sign();assert.ok(key)
+  assert.equal(sign({...row,quantity:'9',netPrice:'999'},{...op,hours:'12',amount:'999'}),key)
+  for(const change of [{code:'QA-2'},{name:'CAPÔ INTERNO'},{removalKind:'Mecânica'},{supplyKind:'workshop'},{replacement:false}])assert.notEqual(sign({...row,...change}),key)
+  assert.equal(sign({...row,code:null}),null);assert.equal(sign({...row,scope:'Sem cobertura'}),null)
+  assert.equal(sign(row,op,'unknown'),null);assert.notEqual(sign(row,op,'right'),key)
+  assert.notEqual(ciliaDictionarySignature({...p,format:'pdf'},row,op,'left')?.signature,key)
+  assert.equal(ciliaDictionarySignature({...p,plateComparison:'mismatch'},row,op,'left'),null)
+  const pdfPreview=await consultCiliaPreview(upload('pdf',pdf()),catalog,at)
+  assert.ok(ciliaDictionarySignature(pdfPreview,pdfPreview.rows[0]!,pdfPreview.rows[0]!.operations[0]!,'left'))
+ }finally{db.close()}
+})

@@ -2,9 +2,10 @@ import {useEffect,useEffectEvent,useRef,useState} from 'react'
 import {api} from './api'
 import type {RequestFailure} from './api'
 import {money} from './money'
-import type {CiliaPreview,CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering} from '../shared/cilia-preview'
+import type {CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering} from '../shared/cilia-preview'
 import './cilia-preview.css'
 import {CiliaScopeEditor} from './CiliaScopeEditor'
+import type {CiliaDictionary} from '../shared/cilia-dictionary'
 import type {CiliaReviewPreview} from '../shared/cilia-comparison'
 
 const labels={T:'Troca',RI:'Remoção e instalação',R:'Reparação',P:'Pintura',manual:'Serviço manual'} as const
@@ -34,7 +35,7 @@ function issueLabel(code:string){
 }
 function Issues({issues}:{issues:string[]}){return issues.length>0?<details className="cilia-issues"><summary>Pendências ({new Set(issues).size})</summary><ul>{[...new Set(issues)].map(i=><li key={i}>{issueLabel(i)}</li>)}</ul></details>:null}
 const value=(v:string|null)=>v===null?'Não informado':money(v)
-function Row({row}:{row:CiliaPreviewRow}){
+function Row({row,matches}:{row:CiliaPreviewRow;matches:CiliaReviewPreview['dictionary']['matches']}){
  return <article className="cilia-row" aria-label={row.name}>
   <div className="cilia-source"><span className="cilia-kicker">CILIA · ORIGEM</span><strong>{row.name}</strong>
    <span className="cilia-muted">{[row.code?'Código '+row.code:'Sem código', 'Qtd. '+row.quantity,row.scope,row.area?'Área '+row.area:null,row.sourceType,row.revisionMarker,row.page?'Pág. '+row.page:null].filter(Boolean).join(' · ')}</span>
@@ -47,11 +48,12 @@ function Row({row}:{row:CiliaPreviewRow}){
    {row.piece.candidates.length?<><strong>{row.piece.candidates.map(p=>p.name).join(' / ')}</strong><small>{row.piece.state==='candidate'?'Equivalência candidata':'Equivalência a revisar'} · Não aprovada</small></>:<strong className="cilia-warning">Peça sem equivalência confirmada</strong>}
    {row.operations.map(op=><div key={op.sourceId} className="cilia-service"><b>{labels[op.kind]}</b>{op.candidates.length?op.candidates.map(c=><div key={c.serviceId}><span>{c.name}</span>{c.dimensions.length?<details><summary>Dimensões possíveis ({c.dimensions.length})</summary><ul>{c.dimensions.map(d=><li key={d.dimensionId}>{d.name}</li>)}</ul></details>:<small>Sem dimensão disponível</small>}</div>):<small>Serviço a definir</small>}<Issues issues={op.issues}/></div>)}
    <Issues issues={[...row.issues,...row.piece.issues]}/>
+   {matches.filter(m=>row.operations.some(op=>op.sourceId===m.operationId)).map(m=><p key={m.operationId} className={m.entry.state==='active'?'cilia-notice':'cilia-warning'}>{m.entry.state==='active'?'Dicionário revisado: '+m.entry.pieceName+' · '+m.entry.serviceName+' (sugestão)':'Dicionário desatualizado — não reutilizado'}</p>)}
    <span className="cilia-muted">Preço FUNIX: aguardando revisão técnica</span>
   </div>
  </article>
 }
-function Results({r}:{r:CiliaPreview}){
+function Results({r}:{r:CiliaReviewPreview}){
  const [onlyPending,setOnlyPending]=useState(false)
  const pending=(row:CiliaPreviewRow)=>row.issues.length>0||row.piece.state!=='candidate'||row.operations.some(op=>op.issues.length>0||!op.candidates.length||op.candidates.every(c=>!c.dimensions.length))
  const rows=onlyPending?r.rows.filter(pending):r.rows
@@ -68,7 +70,7 @@ function Results({r}:{r:CiliaPreview}){
   {r.unresolved.length>0&&<details className="cilia-unresolved"><summary>Linhas não interpretadas ({r.unresolved.length})</summary>{r.unresolved.map(b=><div key={b.page+':'+b.line}><strong>Página {b.page} · linha {b.line}</strong><Issues issues={b.issues}/><pre>{b.rawLines.join('\n')}</pre></div>)}</details>}
   <label className="cilia-filter"><input type="checkbox" checked={onlyPending} onChange={e=>setOnlyPending(e.target.checked)}/> Só itens com pendências</label>
   {!rows.length&&<p>Nenhum item para exibir neste filtro.</p>}
-  {rows.map(row=><Row key={row.id} row={row}/>)}
+  {rows.map(row=><Row key={row.id} row={row} matches={r.dictionary.matches}/>)}
  </section>
 }
 export function CiliaPreviewPanel({at,disabled,onAuthRequired}:{at:string;disabled:boolean;onAuthRequired:()=>void}){
@@ -102,13 +104,47 @@ export function CiliaPreviewPanel({at,disabled,onAuthRequired}:{at:string;disabl
  }
  if(!capability?.enabled)return null
  return <section className="cilia-panel" aria-label="Importação Cilia">
-  <div className="cilia-heading"><button type="button" className="primary-btn" disabled={disabled&&!open} aria-expanded={open} onClick={()=>open?close():setOpen(true)}>{open?'Fechar prévia':'Importar orçamento Cilia'}</button><span className="cilia-tag">Somente leitura</span></div>
-  {open&&<><p className="cilia-muted">Selecione o XML ou PDF original (até 512 KiB). Nenhuma alteração é gravada.</p>
+  <div className="cilia-heading"><button type="button" className="primary-btn" disabled={disabled&&!open} aria-expanded={open} onClick={()=>open?close():setOpen(true)}>{open?'Fechar prévia':'Importar orçamento Cilia'}</button><span className="cilia-tag">Sem gravar orçamento</span></div>
+  {open&&<><CiliaDictionaryManager url={url} disabled={disabled||busy} onChange={()=>setResult(null)} onAuthRequired={onAuthRequired}/><p className="cilia-muted">Selecione o XML ou PDF original (até 512 KiB). O orçamento não é gravado. Somente equivalências explicitamente memorizadas são persistidas.</p>
    <div className="cilia-fields"><label>Arquivo Cilia<input type="file" accept=".xml,.pdf,application/xml,text/xml,application/pdf" disabled={busy||disabled} onChange={e=>{setFile(e.target.files?.[0]??null);setResult(null);setError('')}}/></label>
     <label>Posição do volante<select value={steering} disabled={busy||disabled} onChange={e=>{setSteering(e.target.value as CiliaSteering);setResult(null)}}><option value="unknown">Não confirmado</option><option value="left">Esquerdo</option><option value="right">Direito</option></select></label></div>
    <button type="button" className="primary-btn" disabled={!file||busy||disabled} onClick={()=>void consult()}>{busy?'Analisando arquivo…':'Conferir prévia'}</button>
    {error&&<p className="form-error" role="alert">{error}</p>}
    {result&&file&&<><Results key={result.evidenceSha256} r={result}/><CiliaScopeEditor key={result.evidenceSha256} preview={result} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/></>}
   </>}
+ </section>
+}
+
+function CiliaDictionaryManager({url,disabled,onChange,onAuthRequired}:{url:string;disabled:boolean;onChange:()=>void;onAuthRequired:()=>void}){
+ const [data,setData]=useState<CiliaDictionary|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[confirm,setConfirm]=useState<number|null>(null)
+ const pending=useRef<AbortController|null>(null)
+ useEffect(()=>()=>pending.current?.abort(),[])
+ async function load(revoke?:number){
+  if(disabled||busy)return
+  setBusy(true);setError('')
+  const ctrl=new AbortController();pending.current?.abort();pending.current=ctrl
+  try{
+   if(revoke!==undefined&&data){
+    await api(url+'/revogar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:revoke,revision:data.revision,confirmed:true}),signal:ctrl.signal})
+    if(ctrl.signal.aborted)return
+    onChange();setData(null);setConfirm(null)
+   }
+   const next=await api<CiliaDictionary>(url+'/dicionario',{signal:ctrl.signal})
+   if(!ctrl.signal.aborted){setData(next);setConfirm(null)}
+  }catch(e){if(!ctrl.signal.aborted){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}}
+  finally{if(!ctrl.signal.aborted)setBusy(false)}
+ }
+ return <section className="cilia-simulation" aria-label="Dicionário de equivalências">
+  <button type="button" disabled={disabled||busy} onClick={()=>void load()}>{busy?'Consultando…':data?'Atualizar dicionário':'Consultar dicionário de equivalências'}</button>
+  {data&&<>
+   <p>{data.entries.length} equivalência(s) memorizada(s). Identificadores de origem não contêm texto do orçamento. Revogue uma regra incorreta ou desatualizada.</p>
+   {data.entries.map(e=><article className="cilia-priced" key={e.id}>
+    <strong>{e.pieceName} · {e.serviceName}</strong>
+    <small>{e.format.toUpperCase()} · {labels[e.kind]} · volante {e.steering==='left'?'esquerdo':'direito'} · {e.fingerprint} · {e.state==='active'?'Reutilizável como sugestão':'Desatualizada'}</small>
+    {confirm===e.id?<div className="cilia-review-body"><p>Revogar esta equivalência para novos orçamentos? O histórico permanece.</p><button type="button" disabled={busy||disabled} onClick={()=>void load(e.id)}>Confirmar revogação</button><button type="button" disabled={busy} onClick={()=>setConfirm(null)}>Cancelar</button></div>:<button type="button" disabled={busy||disabled} onClick={()=>setConfirm(e.id)}>Revogar equivalência</button>}
+   </article>)}
+   <button type="button" disabled={busy} onClick={()=>{setData(null);setConfirm(null)}}>Fechar dicionário</button>
+  </>}
+  {error&&<p role="alert" className="form-error">{error}</p>}
  </section>
 }
