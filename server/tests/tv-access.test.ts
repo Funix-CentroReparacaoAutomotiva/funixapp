@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {openDatabase,backupDatabase} from '../database.ts'
 import {TvAccess,tvSessionSeconds} from '../tv-access.ts'
+import {projectTv01} from '../erp/tv01.ts'
 
 test('TV01: SQLite V36, credencial persistente, backup e revogação sem migração global',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-tv-'))
@@ -47,4 +48,18 @@ test('TV01: SQLite V36, credencial persistente, backup e revogação sem migraç
     assert.equal(schema(),36)
     assert.equal(db.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok')
   }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('TV01: projection contains only screen fields and excludes unrelated vehicles and plans',()=>{
+  const today='2026-12-03'
+  const vehicle={experienceId:'internal-id',model:'Veículo QA',plate:'QAA1A01',deliveryDate:'2026-12-04',present:true,departedAt:null,phase:'bodywork',phaseProjected:false,awaitingStart:false,blocked:false,customer:'PRIVATE',atendimentoId:'PRIVATE'}
+  const yard=[vehicle,{...vehicle,experienceId:'departed',present:false,departedAt:'2026-12-03T14:00:00Z'},{...vehicle,experienceId:'scheduled',present:false}]
+  const plan={today,days:[{day:today,weekend:false,holiday:false},{day:'2026-12-04',weekend:false,holiday:false},{day:'2026-12-05',weekend:true,holiday:false}],plans:[
+    {sourceId:'private-source',experienceId:'internal-id',phase:'paint',start:today,end:'2026-12-05',priority:1,sourceChanged:false,actualEnd:null,resourceId:'PRIVATE'},
+    {sourceId:'old',experienceId:'internal-id',phase:'bodywork',start:today,end:today,priority:2,sourceChanged:true,actualEnd:null},
+    {sourceId:'done',experienceId:'internal-id',phase:'preparation',start:today,end:today,priority:2,sourceChanged:false,actualEnd:today}
+  ]}
+  const result=projectTv01(today,yard as unknown as Parameters<typeof projectTv01>[1],plan)
+  assert.deepEqual(result,{today,deliveredToday:1,vehicles:[{name:'Veículo QA',plate:'QAA1A01',due:1,paused:false,released:false,inspection:false,tasks:[{k:'pin',d:0,e:0,s:'p'},{k:'pin',d:1,e:1,s:'p'}],group:'fun'}]})
+  assert.doesNotMatch(JSON.stringify(result),/PRIVATE|internal-id|private-source/)
 })
