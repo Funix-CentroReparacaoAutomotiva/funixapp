@@ -1,7 +1,7 @@
 // Candidate seed from the approved research scope and generic homologation, NOT an
 // approved technical mapping or automatic merge. Only generic part names
 // and public catalog codes are included; no customer or quote data.
-export const CILIA_PIECE_RULE_VERSION='cilia-piece-candidates-v2'
+export const CILIA_PIECE_RULE_VERSION='cilia-piece-candidates-v3'
 type RuleClass='D'|'G'|'R'
 type Steering='left'|'right'|'unknown'
 type PieceCatalogEntry={id:string;kind:string;code:string|null;name:string;active:boolean}
@@ -101,7 +101,51 @@ REM/INST COMPONENTES DO ASSOALHO TRAS|G|assoalho_porta_malas
 REM/INST COMPONENTES DO PAINEL TRASEIRO|G|painel_traseiro
 DEFLETOR INF DO PARACHOQUE DIANT|R|defletor_inferior_dianteiro,para_choque_dianteiro
 FAROL DE MILHA DIR (LED)|D|farol_milha__passageiro
-FAROL DE MILHA ESQ (LED)|D|farol_milha__motorista`
+FAROL DE MILHA ESQ (LED)|D|farol_milha__motorista
+PARALAMA DIREITO|R|para_lama_dianteiro__passageiro
+PARALAMA ESQUERDO|R|para_lama_dianteiro__motorista
+PARACHOQUE TRASEIRO (PRIMER | INFERIOR PRETO)|R|para_choque_traseiro,spoiler_traseiro
+PARACHOQUE TRASEIRO (COM OU SEM SENSOR DE ESTACIONAMENTO)|R|para_choque_traseiro
+LANTERNA DA PLACA TRAS|D|luz_placa
+CAIXA DE AR DIR|D|caixa_de_ar__passageiro
+CAIXA DE AR ESQ|D|caixa_de_ar__motorista
+RECUPERAÇÃO E PINTURA DA CAIXA DE AR ESQUERDA|R|caixa_de_ar__motorista
+LANTERNA TRASEIRA ESQ (LANTERNA TRASEIRA ESQ)|R|lanterna_traseira__motorista
+LANTERNA TRASEIRA ESQ|D|lanterna_traseira__motorista
+TRAVESSA INF DO RADIADOR|R|travessa_do_radiador,painel_dianteiro
+FAROL AUXILIAR DIR (LED)|R|farol_milha__passageiro,farol__passageiro
+FAROL AUXILIAR ESQ (LED)|R|farol_milha__motorista,farol__motorista
+GRADE INT DO RADIADOR|R|grade_dianteira
+FRISO DO PARALAMA DIANT ESQ|G|para_lama_dianteiro__motorista
+FRISO DO PARALAMA DIANT DIR|G|para_lama_dianteiro__passageiro
+VIDRO DA PORTA DIANT ESQ (VERDE)|R|vidro_porta_dianteira__motorista
+VIDRO DA PORTA DIANT DIR (VERDE)|R|vidro_porta_dianteira__passageiro
+VIDRO DA PORTA TRAS ESQ (VERDE)|R|vidro_porta_traseira__motorista
+VIDRO DA PORTA TRAS DIR (VERDE)|R|vidro_porta_traseira__passageiro
+VIDRO FIXO DA PORTA TRAS ESQ (VERDE)|G|vidro_porta_traseira__motorista
+VIDRO FIXO DA PORTA TRAS DIR (VERDE)|G|vidro_porta_traseira__passageiro
+ESPELHO RETROVISOR DIR|D|retrovisor__passageiro
+MOLDURA DA PORTA DIANT DIR|D|moldura_porta_dianteira__passageiro
+MOLDURA DA PORTA DIANT DIR (PRETO)|R|moldura_porta_dianteira__passageiro
+MOLDURA DA PORTA TRAS DIR (PRETO)|R|moldura_porta_traseira__passageiro
+MOLDURA DA SOLEIRA DIR (PRETO)|R|soleira__passageiro
+MOLDURA DO VÃO DE RODA TRAS DIR (PRETO)|G|lateral_traseira__passageiro
+FRISO PORTA DIANT ESQ|D|friso_porta_dianteira__motorista
+FRISO PORTA TRAS ESQ|D|friso_porta_traseira__motorista
+CAIXA SOLEIRA ESQ|R|soleira__motorista,caixa_de_ar__motorista
+DOBRADIÇAS PORTA TRAS ESQ|G|porta_traseira__motorista
+CABO DA FECHADURA DO CAPÔ|G|capo
+FECHADURA DIR DO CAPÔ|G|capo
+FECHADURA ESQ DO CAPÔ (COM SENSOR)|G|capo
+ABSORVEDOR DO PARACHOQUE DIANT|R|alma_para_choque_dianteiro,para_choque_dianteiro
+ABERTURA DE TINTA NO PARA-CHOQUE DIANTEIRO|R|para_choque_dianteiro
+RECUPERAÇÃO DA COLUNA A ESQUERDA|R|coluna_a__motorista
+RECUPERAÇÃO DA COLUNA B ESQUERDA|R|coluna_b__motorista
+TAMPA TRAS FIBRA|R|tampa_porta_malas,porta_carga_traseira
+PCHOQUE TRAS FIBRA|R|para_choque_traseiro
+COLUNA DO MOTORISTA ESQ|R|coluna_generica__motorista
+COPONENTES DO ASSOALHO TRAS|G|assoalho_porta_malas
+COMPONENTES DO ASSOALHO TRAS|G|assoalho_porta_malas`
 
 // Exact token normalization only. No fuzzy matching, substring matching,
 // stripping of qualifiers, or inference from the external OEM code.
@@ -115,7 +159,7 @@ export function normalizeCiliaPieceTitle(value:string){
 }
 const rules=new Map<string,{id:string;classification:RuleClass;codes:readonly string[]}>()
 for(const [index,line] of rawRules.split('\n').entries()){
- const [title,classification,codeList]=line.split('|')
+ const fields=line.split('|'),codeList=fields.pop(),classification=fields.pop(),title=fields.join('|')
  if(!title||(classification!=='D'&&classification!=='G'&&classification!=='R')||codeList===undefined)throw new Error('CILIA_RULE_INVALID')
  const key=normalizeCiliaPieceTitle(title),codes=codeList?codeList.split(','):[]
  if(rules.has(key)||codes.some(c=>! /^[a-z0-9_]+$/.test(c))||new Set(codes).size!==codes.length||(classification!=='R'&&codes.length!==1))throw new Error('CILIA_RULE_CONFLICT')
