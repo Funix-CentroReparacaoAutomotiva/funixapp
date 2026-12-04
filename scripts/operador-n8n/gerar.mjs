@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
-import {commercialBatchArguments,protectedCommercialReads,registryReads,registryWrites} from '../../shared/ai-commercial-contract.ts'
+import {commercialBatchArguments,protectedCommercialReads,registryReads,registryWrites,productionCommercialBatchWrites,productionReceiptBatchWrites,productionReceiptProtectedReads} from '../../shared/ai-commercial-contract.ts'
 
 const asset=name=>readFileSync(new URL(name,import.meta.url),'utf8')
 const entrada=asset('entrada.js')
@@ -12,18 +12,22 @@ const environments={
   PROD:{base:'https://app.funix.com.br/api/integrations/ai-tools/v1',credentialType:'httpHeaderAuth'},
 }
 const productionProtectedReads=['atendimento.buscar','atendimento.consultar',...registryReads]
-const commercial={batch:commercialBatchArguments,reads:protectedCommercialReads,registryWrites,productionProtectedReads}
+const commercial={batch:commercialBatchArguments,reads:protectedCommercialReads,registryWrites,productionProtectedReads,
+  productionCommercialBatchWrites,productionReceiptBatchWrites,productionReceiptProtectedReads}
 export const contractHash=createHash('sha256').update(entrada).update(recibo).update(JSON.stringify({params,commercial})).digest('hex')
 
-export function operatorWorkflow(environment,{credentialId,credentialName,receiptTableId,protectedResultTableId}) {
+export function operatorWorkflow(environment,{credentialId,credentialName,receiptTableId,protectedResultTableId,productionCommercialEnabled=false,productionReceiptsEnabled=false}) {
   if(!Object.hasOwn(environments,environment)) throw Error('Use HML ou PROD.')
   if(![credentialId,receiptTableId].every(id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(id))||
      typeof credentialName!=='string'||!credentialName.trim()||credentialName.length>150)
     throw Error('Informe referências de credencial e tabela existentes. Nenhum segredo faz parte do artefato.')
   if(protectedResultTableId!==undefined&&(typeof protectedResultTableId!=='string'||!(/^[a-zA-Z0-9_-]{1,128}$/).test(protectedResultTableId)||protectedResultTableId===receiptTableId))
     throw Error('Use a tabela cifrada temporária com expiração, separada dos recibos.')
+  if(typeof productionCommercialEnabled!=='boolean'||typeof productionReceiptsEnabled!=='boolean'||
+     (productionCommercialEnabled||productionReceiptsEnabled)&&(environment!=='PROD'||!protectedResultTableId))
+    throw Error('A habilitação comercial/financeira de PROD exige tabela cifrada dedicada.')
   const config=environments[environment]
-  const boundCode=code=>'const FUNIX_OPERATOR_CONFIG='+JSON.stringify({environment,base:config.base,protectedResults:Boolean(protectedResultTableId),commercial})+';\n'+code
+  const boundCode=code=>'const FUNIX_OPERATOR_CONFIG='+JSON.stringify({environment,base:config.base,protectedResults:Boolean(protectedResultTableId),productionCommercialEnabled,productionReceiptsEnabled,commercial})+';\n'+code
   const form=structuredClone(params.form)
   if(!protectedResultTableId)form.formFields.values[0].fieldOptions.values=form.formFields.values[0].fieldOptions.values.filter(option=>!option.option.startsWith('cadastro.'))
   const nodes=[

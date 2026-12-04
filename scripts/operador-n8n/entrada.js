@@ -61,7 +61,8 @@ function checkNegotiation(n){
 }
 if(input.response_encryption_json||typeof op==='string'&&op.startsWith('cadastro.')&&Object.hasOwn(commercial.reads,op)){
  if(!FUNIX_OPERATOR_CONFIG.protectedResults||!Object.hasOwn(commercial.reads,op)||input.idempotency_key||input.authorization||
-    FUNIX_OPERATOR_CONFIG.environment==='PROD'&&!commercial.productionProtectedReads.includes(op)||
+    FUNIX_OPERATOR_CONFIG.environment==='PROD'&&!commercial.productionProtectedReads.includes(op)&&
+      !FUNIX_OPERATOR_CONFIG.productionCommercialEnabled&&!(FUNIX_OPERATOR_CONFIG.productionReceiptsEnabled&&commercial.productionReceiptProtectedReads.includes(op))||
     typeof input.arguments_json!=='string'||input.arguments_json.length>4000||typeof input.response_encryption_json!=='string'||input.response_encryption_json.length>800)
    throw Error('Consulta protegida exige envelope público e argumentos permitidos.');
  let args,responseEncryption;
@@ -111,7 +112,9 @@ if(op==='lote.preparar'){
   if(!exact(a,['id','group','operation','arguments','recordFrom'])||!shortId(a.id)||!shortId(a.group)||seen.has(a.id)||typeof a.operation!=='string')throw Error('Ação inválida.');
   const old=has(writes,a.operation);
   const extended=has(commercial.batch,a.operation)&&(FUNIX_OPERATOR_CONFIG.environment==='HML'||
-    FUNIX_OPERATOR_CONFIG.protectedResults&&commercial.registryWrites.includes(a.operation));
+    FUNIX_OPERATOR_CONFIG.protectedResults&&(commercial.registryWrites.includes(a.operation)||
+      FUNIX_OPERATOR_CONFIG.productionCommercialEnabled&&commercial.productionCommercialBatchWrites.includes(a.operation)||
+      FUNIX_OPERATOR_CONFIG.productionReceiptsEnabled&&commercial.productionReceiptBatchWrites.includes(a.operation)));
   if(!old&&!has(batchWrites,a.operation)&&!extended)throw Error('Escrita fora do catálogo supervisionado.');
   if(!exact(a.arguments,old?writes[a.operation]:extended?commercial.batch[a.operation]:batchWrites[a.operation])||byteLength(JSON.stringify(a.arguments))>16384)throw Error('Argumentos de ação inválidos.');
   checkValue(a.arguments);
