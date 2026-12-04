@@ -64,6 +64,14 @@ export function openTrialDispatch(filename){
       xml=decodeXml(note.nfseXmlGZipB64);if(!xml.trim())return blocked;
     }catch{return blocked}
     const digest=hash(xml);
+    // A prior matching POST success is evidence too. Never silently replace it.
+    if(sent.status===201){
+      let original;try{original=JSON.parse(sent.response_json)}catch{}
+      if(original?.tipoAmbiente===2&&matchesDpsResponse(original.idDps,row.dps_id)&&typeof original.chaveAcesso==='string'&&original.chaveAcesso.length===50&&/^[0-9]{50}$/.test(original.chaveAcesso)){
+        let previousXml;try{previousXml=decodeXml(original.nfseXmlGZipB64)}catch{}
+        if(previousXml?.trim()&&(original.chaveAcesso!==lookup.chaveAcesso||hash(previousXml)!==digest))fail('CONFLICTING_RECOVERY');
+      }
+    }
     const existing=db.prepare('SELECT * FROM fiscal_local_recovery WHERE request_id=?').get(key);
     if(existing){
       if(existing.chave_acesso!==lookup.chaveAcesso||existing.xml_hash!==digest)fail('CONFLICTING_RECOVERY');
