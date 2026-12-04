@@ -4,6 +4,7 @@ import {canBatchWrite, canonical, resolveAiCredential, type Credential} from './
 import {yardBudgetEmission} from './ai-yard.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject, transaction} from './scenarios.ts'
+import {businessReview} from './ai-batch-business-review.ts'
 
 type Action = {
   id: string
@@ -132,7 +133,8 @@ export class AiBatches {
     if(args.action==='consultar'){
       const offset=args.offset??0
       if(args.digest!==undefined||!Number.isSafeInteger(offset)||Number(offset)<0||Number(offset)>1000)return invalid('Página inválida.')
-      return {...this.view(credential,id,Number(offset)),actor:credential.actor}
+      const plan=this.view(credential,id,Number(offset))
+      return {...plan,actor:credential.actor,actions:plan.actions.map(action=>({...action,review:businessReview(this.db,{...action,operation:String(action.operation)})}))}
     }
     if(args.action!=='aprovar'||args.offset!==undefined||! /^[a-f0-9]{64}$/.test(sessionDigest))return invalid('Ação de aprovação inválida.')
     return this.approve(credential,id,args.digest,{sessionDigest,requestId})
