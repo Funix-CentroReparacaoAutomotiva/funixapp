@@ -252,9 +252,6 @@ const writeArguments: Record<string, string[]> = {
 }
 const additionalArguments:Record<string,string[]> = {
   'catalogo.consultar':['kind','q','offset','limit'],
-  'atendimento.criar':['phone','name','vehicle','brand','model','plate','reason','notes','rejectionReason','fabricationYear','modelYear','stage','purpose','explicitRefusal','references','closed','deliveryDate','deliveryDateReason','channel','duplicateConfirmation','acquisitionSource'],
-  'agendamento.alterar':['atendimentoId','scheduledEntry','expectedAtendimentoRevision','expectedExperienceRevision'],
-  'titulo.criar':['kind','counterparty','description','amountCents','dueDate','experienceId'],
   'servico.editar':['atendimentoId','scenarioId','scenarioRevision','id','revision','fields'],
   'patio.atendimento.criar':['plate','name','vehicle','brand','model','fabricationYear','modelYear','reason','references'],
   'orcamento.emitir':['atendimentoId','scenarioId','negotiation','previewToken','expectedAtendimentoRevision'],
@@ -343,14 +340,13 @@ type Parameter = {type?:string; enum?:string[]; minimum?:number; maximum?:number
 const stage:Parameter={type:'string',enum:ATENDIMENTO_STAGES.map(s=>s.id)}
 // Only requirements established by the actual handlers are declared here.
 const requiredArguments:Record<string,string[]> = {
-  'atendimento.criar':[], 'catalogo.consultar':[], 'titulo.consultar':['id'],
+  'catalogo.consultar':[], 'titulo.consultar':['id'],
   'composicao.consultar':['atendimentoId'],'orcamento.listar':['atendimentoId'],
   'orcamento.consultar':['atendimentoId','id'],'recomendacoes.consultar':['diagnosisId','intensity'],
   'experiencia.detalhar':['id'],'diario.consultar':['atendimentoId'],
   'oficina.veiculo':['experienceId'],'oficina.historico':['experienceId'],
   'financeiro.experiencia.consultar':['atendimentoId'],'compras.historico':['experienceId','budgetVersionId','lineId'],
   'tarefas.consultar':['id'],'cadastro.buscar':['kind','q'],'cadastro.consultar':['id'],
-  'agendamento.alterar':['atendimentoId','scheduledEntry','expectedAtendimentoRevision','expectedExperienceRevision'],
   'experiencia.reagendar':['atendimentoId','scheduledEntry','expectedAtendimentoRevision','expectedExperienceRevision'],
   'peca.adicionar':['atendimentoId','scenarioId','scenarioRevision','pieceCodes'],
   'peca.substituir':['atendimentoId','id','revision','pieceId','compositionRevision','scenarios'],
@@ -369,7 +365,6 @@ const requiredArguments:Record<string,string[]> = {
   'oficina.solicitar_comercial':['experienceId','revision','description'],
   'oficina.previsao.alterar':['experienceId','revision','deliveryDate','expectedDate'],
   'oficina.planejamento.programar':['sourceId'],
-  'titulo.criar':['kind','counterparty','description','amountCents','dueDate'],
   'financeiro.titulo.criar':['kind','counterparty','description','amountCents','dueDate'],
   'compras.solicitar':['experienceId','budgetVersionId','lineId','revision','origin'],
   'compras.previsao.alterar':['experienceId','budgetVersionId','lineId','revision','arrivalDate'],

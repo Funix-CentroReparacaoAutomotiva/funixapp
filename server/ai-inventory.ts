@@ -25,9 +25,6 @@ export function describeAiInventory(
       schemaStatus:pilotCapability(name)?'typed':argumentsKnown?'fields':'unavailable',
       access:{
         environment,direct:direct.has(name),batch:batch.has(name),
-        // A batch retains the existing plan/approval flow, never a direct call.
-        requiresConfirmation:mode==='write'&&((environment==='production'&&!delegated)||!direct.has(name)),
-        directRequiresConfirmation:direct.has(name)&&mode==='write'&&environment==='production'&&!delegated,
         delegated:delegated&&direct.has(name),
         batchRequiresConfirmation:batch.has(name),
         protectedResponse:protectedReply(name,environment),

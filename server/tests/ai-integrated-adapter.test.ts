@@ -12,11 +12,11 @@ const item=(json:unknown)=>({first:()=>({json})})
 const cap=(name:string,protectedResponse=false,batch=false)=>({
   name,mode:batch?'write':'read',arguments:name==='cadastro.consultar'?{id:{type:'string'}}:{},
   schemaStatus:'fields',requiresIdempotencyKey:false,
-  access:{environment:'production',direct:!batch,batch,directRequiresConfirmation:false,protectedResponse},
+  access:{environment:'production',direct:!batch,batch,protectedResponse},
 })
 const discovery={ok:true,operation:'operacoes.listar',data:{
   operations:['operacoes.listar','cadastro.consultar'],
-  batch:{path:'/api/integrations/ai-tools/v1/lotes',operations:['lote.preparar','lote.confirmar','lote.consultar'],writes:['orcamento.emitir']},
+  batch:{path:'/api/integrations/ai-tools/v1/lotes',operations:['lote.preparar','lote.consultar'],writes:['orcamento.emitir']},
   inventory:{version:1,environment:'production',delegated:false,
     capabilities:[cap('operacoes.listar'),cap('cadastro.consultar',true),cap('orcamento.emitir',false,true)],
     documents:{path:'/api/integrations/ai-tools/v1/documentos',operations:['documentos.buscar','documentos.baixar','documentos.zip','documentos.entrega']}},

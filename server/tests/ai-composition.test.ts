@@ -5,11 +5,13 @@ import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
-import {aiToolsHmlOrigin, aiToolsPath, aiToolsTokenHeader, initAiTools} from '../ai-tools.ts'
+import {aiToolsHmlOrigin, aiToolsPath, aiToolsTokenHeader, initAiTools,authenticateAiTool,executeAiTool} from '../ai-tools.ts'
+import {FinanceRepository} from '../finance.ts'
+import {ProductionRepository} from '../production.ts'
 import {createApp} from '../app.ts'
 import {openDatabase} from '../database.ts'
 import {CommercialRepository} from '../commercial.ts'
-import {ScenarioRepository} from '../scenarios.ts'
+import {ScenarioRepository,transaction} from '../scenarios.ts'
 import {ComponentRepository} from '../components.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
@@ -20,8 +22,9 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
   const token = randomBytes(32).toString('base64url'), legacy = randomBytes(32).toString('base64url')
   const hash = (value: string) => createHash('sha256').update(value).digest('hex')
   writeFileSync(join(dir, 'ai-tools.credentials.json'), JSON.stringify([
-    {actor: 'qa-compose', sha256: hash(token), scopes: ['read','operate']},
-    {actor: 'qa-legacy', sha256: hash(legacy), scopes: ['read','write']},
+    {actor: 'qa-compose', sha256: hash(token), scopes: ['read','operate-read','operate-write','delegate'],
+      delegation:{id:'qa-composition',operations:['componente.adicionar', 'diagnostico.editar', 'operacoes.listar', 'orcamento.previa', 'peca.adicionar', 'recomendacoes.consultar', 'servico.adicionar']}},
+    {actor: 'qa-compose-supervisor', sha256: hash(legacy), scopes: ['read','operate-read','operate-write','supervise']},
   ]), {mode: 0o600})
   const db = openDatabase(database)
   const f = commercialFixture(db), at = f.at.id
@@ -44,7 +47,12 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
       'http://127.0.0.1:' + address.port + aiToolsPath,
       {method: 'POST', headers: {'Content-Type': 'application/json', [aiToolsTokenHeader]: credential},
         body: JSON.stringify({operation, arguments: args, idempotencyKey: key})})
+    // Exercise the approved worker branch for composition operations outside the routine grant.
+    const workerOperations = ['servico.editar','componente.editar','cenario.criar','cenario.editar','recomendacoes.aplicar','peca.substituir']
+    const services={atendimentos:f.atendimentos,production:new ProductionRepository(db),finance:new FinanceRepository(db)}
+    const supervisor=authenticateAiTool(legacy,credentials!)
     const success = async (operation: string, args: unknown, key?: string) => {
+      if(workerOperations.includes(operation))return transaction(db,()=>executeAiTool(services,supervisor,{operation,arguments:args,idempotencyKey:key},randomUUID(),Date.now,true))
       const res = await call(operation, args, key)
       assert.equal(res.status, 200, operation + ': ' + (res.status !== 200 ? await res.text() : ''))
       return res.json()
@@ -152,13 +160,13 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
     // If inserting the audit receipt fails after mutation, the underlying repository writes must roll back.
     db.exec("CREATE TRIGGER synthetic_audit_failure BEFORE INSERT ON ai_tool_mutations BEGIN SELECT RAISE(ABORT, 'synthetic'); END")
     const beforeFailure = snapshot(), receiptsBeforeFailure = receipts().length
-    assert.equal((await call('componente.editar', {...scope(), id: savedComponent.id, revision: savedComponent.revision,
-      fields: {quantity: '3'}}, randomUUID())).status, 500)
+    await assert.rejects(success('componente.editar', {...scope(), id: savedComponent.id, revision: savedComponent.revision,
+      fields: {quantity: '3'}}, randomUUID()))
     assert.deepEqual(snapshot(), beforeFailure)
     assert.equal(receipts().length, receiptsBeforeFailure)
     db.exec('DROP TRIGGER synthetic_audit_failure')
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
-    assert.ok(receipts().every(row => row.actor === 'qa-compose'))
+    assert.ok(receipts().every(row => row.actor === (workerOperations.includes(String(row.operation)) ? 'qa-compose-supervisor' : 'qa-compose')))
     const entry = receipts().find(row => row.operation === 'servico.editar')!
     const audit = JSON.parse(String(entry.change_json))
     assert.ok(audit.items.some((item: {id: string}) => item.id === piece.id))
@@ -167,7 +175,7 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
     const party = JSON.stringify({id: null, text: 'Sintético'})
     db.prepare(`INSERT INTO production_experiences (id, atendimento_id, customer_json, vehicle_json, payer_json, scheduled_entry, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)`).run(randomUUID(),at,party,party,party,'2027-01-06','2027-01-01','2027-01-01')
     const protectedState = snapshot(), protectedReceipts = receipts().length
-    assert.equal((await call('componente.editar', {...scope(), id: savedComponent.id, revision: savedComponent.revision, fields: {quantity: '4'}}, randomUUID())).status, 409)
+    await assert.rejects(success('componente.editar', {...scope(), id: savedComponent.id, revision: savedComponent.revision, fields: {quantity: '4'}}, randomUUID()),{status:409})
     assert.deepEqual(snapshot(), protectedState)
     assert.equal(receipts().length, protectedReceipts)
   } finally {

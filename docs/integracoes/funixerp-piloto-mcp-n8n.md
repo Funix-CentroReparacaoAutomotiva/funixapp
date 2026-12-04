@@ -1,5 +1,7 @@
 # Piloto ChatGPT Plus → MCP OAuth do n8n → Operador IA
 
+> Histórico. A referência operacional vigente é [Integração ChatGPT com o FUNIX ERP](funixerp-mcp.md). Os artefatos retirados estão na revisão `6136b60`.
+
 A base é a revisão `b7622f1` da PR #417. O piloto usa duas definições n8n. O workflow pai usa MCP Server Trigger v2.1 com OAuth nativo e permissão de execução obrigatória. O filho usa a credencial de cabeçalho do Operador IA e devolve o resultado ao mesmo pedido. Não há tabela de resultados, credenciais no JSON, retry automático ou redirecionamento HTTP.
 
 Há cinco ferramentas de negócio e `funix_descobrir`. A descoberta chama `operacoes.listar` com a credencial efetiva e só devolve a fatia canônica de HML. A interface da escrita expõe `id`, `revision`, `appendNote` e `idempotencyKey`. O filho recusa qualquer tentativa de passar `fields` ou trocar de operação para fora do catálogo. O ERP decide permissões, valida domínio e revisão, persiste e devolve o recibo. O OAuth do n8n protege a entrada. No ERP o ator é a credencial de serviço exclusiva do piloto, sem atribuição nominal ao usuário OAuth. Por isso a primeira janela fica restrita a uma pessoa autorizada a executar o workflow pai.

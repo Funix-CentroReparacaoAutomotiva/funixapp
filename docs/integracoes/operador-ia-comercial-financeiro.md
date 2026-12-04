@@ -1,5 +1,7 @@
 # Operador IA comercial e financeiro
 
+> Histórico. A referência operacional vigente é [Integração ChatGPT com o FUNIX ERP](funixerp-mcp.md). Os artefatos retirados estão na revisão `6136b60`.
+
 A interface manual compartilha o gerador da PR #406. As novas escritas cadastrais, de consolidação e de recebimento só passam por lotes aprovados em HML. O catálogo produtivo de escrita mantém as permissões existentes.
 
 | Fluxo | Interface humana e backend | Contrato de homologação |

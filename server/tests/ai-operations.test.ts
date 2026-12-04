@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {execFileSync} from 'node:child_process'
+import {createRequire} from 'node:module'
 import {once} from 'node:events'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
@@ -15,15 +15,18 @@ import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
 
+const {integratedWorkflows,operatorInventory}=createRequire(import.meta.url)('../../scripts/operador-n8n/catalogo-integrado.mjs')
+
 test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem simular eventos físicos',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-ai-operations-')),database=join(dir,'synthetic.sqlite')
   const token=randomBytes(32).toString('base64url'),legacy=randomBytes(32).toString('base64url')
   const readOnly=randomBytes(32).toString('base64url')
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
   writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([
-    {actor:'qa-workshop',sha256:hash(token),scopes:['read','operate']},
-    {actor:'qa-read-only',sha256:hash(readOnly),scopes:['read','operate-read']},
-    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','write']},
+    {actor:'qa-workshop',sha256:hash(token),scopes:['read','operate-read','operate-write','delegate'],
+      delegation:{id:'qa-workshop',operations:['atendimento.buscar','atendimento.consultar','atendimento.editar','experiencia.consultar','catalogo.consultar','cadastro.consultar','tarefas.criar','diario.adicionar', 'diario.consultar', 'experiencia.detalhar', 'experiencia.listar', 'experiencia.reagendar', 'oficina.historico', 'oficina.impedir', 'oficina.patio', 'oficina.planejamento', 'oficina.planejamento.historico', 'oficina.planejamento.programar', 'oficina.previsao.alterar', 'oficina.qualidade.registrar', 'oficina.solicitar_comercial', 'oficina.veiculo', 'operacoes.listar']}},
+    {actor:'qa-read-only',sha256:hash(readOnly),scopes:['read','operate-read','delegate'],delegation:{id:'qa-read-only',operations:['operacoes.listar','atendimento.buscar','atendimento.consultar','experiencia.consultar','oficina.patio']}},
+    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','operate-read','operate-write','supervise']},
   ]),{mode:0o600})
   const db=openDatabase(database),now=()=>Date.parse('2026-11-27T12:00:00Z')
   const f=commercialFixture(db),at=f.at.id,production=new ProductionRepository(db,now)
@@ -52,19 +55,16 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     const count=(table:'ai_tool_mutations'|'erp_workshop_events'|'erp_experience_diary'|'erp_tasks'|'erp_workshop_plan')=>Number(db.prepare('SELECT COUNT(*) AS n FROM '+table).get()!.n)
     const discovery=await success('operacoes.listar',{})
     const ops=discovery.data.operations
-    const artifact=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo.mjs'],{
-      input:JSON.stringify(discovery),encoding:'utf8',
-    }))
+    const contracts=discovery.data.contracts.filter((contract:{contractVersion?:number})=>contract.contractVersion===1)
     const pilotNames=['atendimento.buscar','atendimento.consultar','experiencia.consultar','oficina.patio','atendimento.editar']
-    assert.deepEqual(artifact.contracts.map((contract:{name:string})=>contract.name),pilotNames)
-    for(const contract of artifact.contracts){
+    assert.deepEqual(contracts.map((contract:{name:string})=>contract.name),pilotNames)
+    for(const contract of contracts){
       assert.equal(contract.contractVersion,1)
       assert.ok(contract.purpose && contract.result)
       assert.equal(contract.mode,contract.effect==='update'?'write':'read')
       assert.equal(contract.requiresIdempotencyKey,contract.mode==='write')
       assert.equal(contract.access.direct,true)
-      assert.equal(contract.access.batch,contract.mode==='write')
-      assert.equal(contract.access.requiresConfirmation,false)
+      assert.equal(contract.access.batch,false)
       const response=await call(contract.name,{outsideContract:true},contract.requiresIdempotencyKey?randomUUID():undefined)
       assert.equal(response.status,400)
     }
@@ -77,33 +77,27 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
       const original=discovery.data.contracts.find((x:{name:string})=>x.name===c.name)??discovery.data.batch.contracts.find((x:{name:string})=>x.name===c.name)
       assert.deepEqual(c.arguments,original?.arguments,c.name)
     }
-    const serviceEdit=inventory.capabilities.find((c:{name:string})=>c.name==='servico.editar')
+    const supervised=await (await call('operacoes.listar',{},undefined,legacy)).json()
+    const serviceEdit=supervised.data.inventory.capabilities.find((c:{name:string})=>c.name==='servico.editar')
     assert.ok(serviceEdit.arguments.fields.allowedFields.includes('id'))
     assert.equal(inventory.environment,'hml')
     assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{direct:boolean}})=>c.access.direct).map((c:{name:string})=>c.name)),new Set(ops))
-    assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{batch:boolean}})=>c.access.batch).map((c:{name:string})=>c.name)),new Set(discovery.data.batch.writes))
-    const inventoryPlan=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo-integrado.mjs','plan'],{
-      input:JSON.stringify(discovery),encoding:'utf8',
-    }))
+    assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{batch:boolean}})=>c.access.batch).map((c:{name:string})=>c.name)),new Set())
+    const inventoryPlan=operatorInventory(discovery)
     assert.ok(inventoryPlan.directTools.length>5)
     assert.ok(inventoryPlan.directTools.some((t:{contract:{name:string}})=>t.contract.name==='tarefas.criar'))
-    assert.ok(inventoryPlan.special.some((t:{name:string,reason:string})=>t.name==='os.autorizar_tecnicamente'&&t.reason==='lote-supervisionado'))
+    assert.ok(operatorInventory(supervised).special.some((t:{name:string,reason:string})=>t.name==='os.autorizar_tecnicamente'&&t.reason==='lote-supervisionado'))
     assert.ok(inventoryPlan.special.some((t:{name:string,reason:string})=>t.name==='cadastro.consultar'&&t.reason==='retorno-protegido'))
     assert.equal(inventory.capabilities.find((c:{name:string})=>c.name==='catalogo.consultar').arguments.limit!==undefined,true)
-    const generated=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo-integrado.mjs','child'],{
-      input:JSON.stringify(discovery),encoding:'utf8',
-    }))
+    const {child:generated}=integratedWorkflows(discovery)
     assert.equal(generated.active,false)
     assert.equal(generated.settings.availableInMCP,false)
     assert.equal(generated.settings.saveDataSuccessExecution,'none')
     assert.throws(()=>new Function('$input',generated.nodes[1].parameters.jsCode)({first:()=>({json:{operation:'oficina.patio',arguments_json:'{}'}})}),/ADAPTADOR_NAO_LIBERADO/)
     // Bound generated adapter is tested with synthetic input; no installed n8n or real ERP.
-    const integratedConfig=join(dir,'integrated.json')
-    writeFileSync(integratedConfig,JSON.stringify({parentId:'qa-parent',childId:'qa-child',credentialId:'qa-credential',credentialName:'QA',activationAuthorized:true}))
-    const integrated=(kind:string,discoveryBody:unknown)=>JSON.parse(execFileSync(process.execPath,[
-      'scripts/operador-n8n/catalogo-integrado.mjs',kind,integratedConfig,
-    ],{input:JSON.stringify(discoveryBody),encoding:'utf8'}))
-    const integratedParent=integrated('parent',discovery),integratedChild=integrated('child',discovery)
+    const {parent:integratedParent,child:integratedChild}=integratedWorkflows(discovery,{
+      parentId:'qa-parent',childId:'qa-child',credentialId:'qa-credential',credentialName:'QA',activationAuthorized:true,
+    })
     assert.equal(integratedParent.active,false)
     assert.equal(integratedParent.nodes[0].parameters.authentication,'n8nOAuth2')
     assert.equal(integratedParent.nodes.length,inventoryPlan.directTools.length+1)
@@ -119,12 +113,12 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
       {operation:'tarefas.criar',arguments_json:'{"fields":{}}'},
       {operation:'oficina.patio',arguments_json:'{}',idempotencyKey:integratedKey},
     ])assert.throws(()=>makeIntegrated(integratedInput(invalidInput)))
-    const [search,consult,experience,yard,edit]=artifact.contracts
+    const [search,consult,experience,yard,edit]=contracts
     const limited=await (await call('operacoes.listar',{},undefined,readOnly)).json()
     assert.deepEqual(limited.data.contracts.filter((contract:{contractVersion?:number})=>contract.contractVersion===1)
       .map((contract:{name:string})=>contract.name),pilotNames.slice(0,-1))
     assert.ok(!limited.data.batch)
-    const limitedPlan=integrated('plan',limited)
+    const limitedPlan=operatorInventory(limited)
     assert.ok(limitedPlan.directTools.every((t:{contract:{mode:string}})=>t.contract.mode==='read'))
     assert.equal((await call(search.name,{q:'x'.repeat(search.arguments.q.maxLength+1)})).status,400)
     assert.equal((await call(search.name,{q:' '})).status,400)
@@ -136,63 +130,23 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     const vehicleFromDiscovery=(await success(yard.name,{})).data.vehicles
       .find((item:{experienceId:string})=>item.experienceId===link.experience.id)
     assert.equal(vehicleFromDiscovery.atendimentoId,found.id)
-    // Execute the generated n8n Code nodes with the actual locally served v1 HTTP API.
-    const generate=(kind:string,configPath?:string)=>JSON.parse(execFileSync(process.execPath,[
-      'scripts/operador-n8n/piloto-mcp.mjs',kind,...(configPath?[configPath]:[]),
-    ],{encoding:'utf8'}))
-    const code=(workflow:{nodes:{name:string,parameters:{jsCode:string}}[]},name:string)=>
-      new Function('$input','$',workflow.nodes.find(node=>node.name===name)!.parameters.jsCode)
-    const item=(json:unknown)=>({first:()=>({json})})
-    const blocked=generate('child')
-    assert.throws(()=>code(blocked,'Montar chamada')(item({operation:'operacoes.listar'})),/PROVENIENCIA/)
-    assert.equal(blocked.active,false)
-    assert.equal(blocked.settings.saveManualExecutions,false)
-    const configPath=join(dir,'pilot.json')
-    writeFileSync(configPath,JSON.stringify({
-      target:'https://isolated.example.test/api/integrations/ai-tools/v1',
-      credentialId:'fixture-only',credentialName:'synthetic',parentId:'pilot-parent',childId:'pilot-child',
-      provenanceVerified:true,
-    }))
-    const parent=generate('parent',configPath),child=generate('child',configPath)
-    assert.equal(parent.active,false)
-    assert.equal(parent.nodes[0].parameters.authentication,'n8nOAuth2')
-    assert.equal(parent.nodes[0].parameters.requireExecuteAccess,true)
-    const noteTool=parent.nodes.find((node:{name:string})=>node.name==='funix_incluir_nota')
-    assert.deepEqual(Object.keys(noteTool.parameters.workflowInputs.value),['operation','id','revision','appendNote','idempotencyKey'])
-    assert.equal(child.nodes[2].parameters.options.redirect.redirect.followRedirects,false)
-    assert.equal(child.nodes[2].retryOnFail,false)
-    const prepare=code(child,'Montar chamada'),project=code(child,'Retorno direto')
-    const decode=(body:unknown,statusCode:number,operation:string)=>project(item({body,statusCode}),
-      ()=>item({payload:{operation}}))[0].json
-    const throughPilot=async (input:Record<string,unknown>,credential=token)=>{
-      const {payload}=prepare(item(input))[0].json
-      const res=await call(payload.operation,payload.arguments,payload.idempotencyKey,credential)
-      return decode(await res.json(),res.status,payload.operation)
+    // Exercise the integrated adapter against the isolated HTTP API.
+    const project=new Function('$input','$',integratedChild.nodes[3].parameters.jsCode)
+    const throughAdapter=async(operation:string,args:unknown,key?:string,credential=token)=>{
+      const prepared=makeIntegrated(integratedInput({operation,arguments_json:JSON.stringify(args),idempotencyKey:key}))[0].json
+      const res=await call(prepared.payload.operation,prepared.payload.arguments,prepared.payload.idempotencyKey,credential)
+      return project(integratedInput({body:await res.json(),statusCode:res.status}),()=>integratedInput(prepared))[0].json
     }
-    const discoveryResult=await throughPilot({operation:'operacoes.listar'})
-    assert.throws(()=>decode(limited,200,'operacoes.listar'),/CONTRATO_HML_INCOMPATIVEL/)
-    const contracts=discoveryResult.contracts
-    const write=contracts.find((contract:{mode:string})=>contract.mode==='write')
-    assert.deepEqual(Object.keys(write.arguments),['id','revision','appendNote'])
-    assert.equal(write.tool,'funix_incluir_nota')
-    const pilotSearch=await throughPilot({operation:search.name,q:f.at.name})
-    const pilotAt=await throughPilot({operation:consult.name,id:pilotSearch.data.items[0].id})
-    const pilotExperience=await throughPilot({operation:experience.name,atendimentoId:pilotAt.data.id})
-    const pilotYard=await throughPilot({operation:yard.name})
-    assert.ok(pilotYard.data.vehicles.some((v:{experienceId:string})=>v.experienceId===pilotExperience.data.experience.id))
-    assert.throws(()=>prepare(item({operation:edit.name,id:found.id,fields:{stage:'novo-lead'}})),/ARGUMENTOS_FORA_DO_PILOTO/)
-    assert.throws(()=>prepare(item({operation:'titulo.criar'})),/OPERACAO_FORA_DO_PILOTO/)
     const note={id:found.id,revision:found.revision,appendNote:'Revisar pendência sintética antes da entrada.'}
     const noteKey=randomUUID()
     assert.equal((await call(edit.name,note,noteKey,readOnly)).status,403)
     assert.equal((await call(edit.name,note)).status,400)
     assert.equal((await call(edit.name,{...note,appendNote:'x'.repeat(edit.arguments.appendNote.maxLength+1)},noteKey)).status,400)
-    assert.equal((await call(edit.name,{...note,fields:{outsideContract:true}},noteKey)).status,400)
-    const pilotNote={operation:edit.name,...note,idempotencyKey:noteKey}
-    assert.equal((await throughPilot(pilotNote,readOnly)).code,'AI_SCOPE_REQUIRED')
-    const written=await throughPilot(pilotNote)
+    assert.equal((await call(edit.name,{...note,fields:{outsideContract:true}},noteKey)).status,403)
+    assert.equal((await throughAdapter(edit.name,note,noteKey,readOnly)).code,'AI_SCOPE_REQUIRED')
+    const written=await throughAdapter(edit.name,note,noteKey)
     assert.equal(written.persisted,true)
-    const replay=await throughPilot(pilotNote)
+    const replay=await throughAdapter(edit.name,note,noteKey)
     assert.equal(replay.replayed,true)
     assert.equal(replay.data,null)
     assert.equal(replay.mutationRequestId,written.mutationRequestId)
@@ -202,7 +156,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     const changed=await call(edit.name,{...note,appendNote:'Outro texto'},noteKey)
     assert.equal(changed.status,409)
     assert.equal((await changed.json()).error.code,'AI_IDEMPOTENCY_CONFLICT')
-    const reread=(await throughPilot({operation:consult.name,id:found.id})).data
+    const reread=(await throughAdapter(consult.name,{id:found.id})).data
     assert.equal(reread.revision,found.revision+1)
     assert.equal(reread.notes,[found.notes,note.appendNote].filter(Boolean).join('\n'))
     assert.equal(count('ai_tool_mutations'),1)
@@ -211,7 +165,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
       assert.ok(!ops.includes(name))
       assert.equal((await call(name,{},randomUUID())).status,404)
     }
-    assert.equal((await call('oficina.patio',{},undefined,legacy)).status,403)
+    assert.equal((await call('oficina.patio',{},undefined,legacy)).status,200)
     assert.equal((await success('experiencia.listar',{status:'scheduled'})).data.items[0].id,xp)
     assert.equal((await success('experiencia.detalhar',{id:xp})).data.atendimentoId,at)
     assert.equal((await success('oficina.veiculo',{experienceId:xp})).data.vehicle.present,false)

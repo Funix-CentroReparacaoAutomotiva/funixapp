@@ -21,7 +21,7 @@ const origin='https://app.funix.com.br'
 const instant=Date.parse('2026-12-03T11:00:00Z')
 const token=randomBytes(32).toString('base64url')
 const actor={actor:'operador-sintetico',sha256:createHash('sha256').update(token).digest('hex'),
-  scopes:['read','operate-read','operate-write'],environment:'production'} as const
+  scopes:['read','operate-read','operate-write','supervise'],environment:'production'} as const
 
 test('lote de 320 ações retoma após reabertura e separa conflito de veículo independente',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-batch-')),file=join(dir,'funix.sqlite')
@@ -38,10 +38,11 @@ test('lote de 320 ações retoma após reabertura e separa conflito de veículo 
       return applied
     },()=>instant,async()=>{throw Error('sem renderer neste teste')})
     return {send:(operation:string,args:unknown,confirmation?:string)=>
-      batches.request(credential,{operation,arguments:args,confirmation}),batches}
+      batches.request(credential,{operation,arguments:args,...(confirmation===undefined?{}:{confirmation})}),
+      approve:(id:string,digest:string)=>batches.humanRequest({action:'aprovar',id,digest},'0'.repeat(64),randomUUID()),batches}
   }
   try{
-    const {send,batches}=reopen(), id=randomUUID()
+    const {send,approve,batches}=reopen(), id=randomUUID()
     const actions=Array.from({length:320},(_,i)=>({id:'t'+i,group:'v'+i,operation:'tarefas.criar',arguments:{fields:{title:'QA '+i}}}))
     actions[170]!.group='grupo-conflito'
     actions[170]!.operation='tarefas.editar'
@@ -67,10 +68,10 @@ test('lote de 320 ações retoma após reabertura e separa conflito de veículo 
     assert.equal(plan.nextOffset,25)
     assert.equal(send('lote.consultar',{id,offset:300}).actions.length,20)
     assert.equal(await batches.tick(),false)
-    assert.throws(()=>send('lote.confirmar',{id,digest:plan.digest}),{code:'AI_CONFIRMATION_REQUIRED'})
-    assert.throws(()=>send('lote.confirmar',{id,digest:'diferente'},'user-confirmed'),{code:'AI_BATCH_CONFLICT'})
+    assert.throws(()=>send('lote.confirmar',{id,digest:plan.digest}),{code:'AI_BATCH_INVALID'})
+    assert.throws(()=>approve(id,'diferente'),{code:'AI_BATCH_CONFLICT'})
     assert.throws(()=>send('lote.preparar',{id,actions:actions.slice(1)}),{code:'AI_BATCH_CONFLICT'})
-    assert.equal(send('lote.confirmar',{id,digest:plan.digest},'user-confirmed').state,'queued')
+    assert.equal(approve(id,plan.digest).state,'queued')
     for(let i=0;i<160;i++)assert.equal(await batches.tick(),true)
     crash=true
     await assert.rejects(batches.tick(),/interrupção sintética/)
@@ -88,7 +89,7 @@ test('lote de 320 ações retoma após reabertura e separa conflito de veículo 
     assert.equal(end.actions[21]?.state,'skipped')
     assert.equal(db.prepare('SELECT count(*) AS n FROM erp_tasks').get()?.n,318)
     assert.equal(db.prepare('SELECT count(*) AS n FROM ai_tool_mutations').get()?.n,318)
-    assert.equal(resumed.send('lote.confirmar',{id,digest:plan.digest},'user-confirmed').state,'complete')
+    assert.equal(resumed.approve(id,plan.digest).state,'complete')
     assert.equal(await resumed.batches.tick(),false)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close();rmSync(dir,{recursive:true,force:true})}
@@ -139,7 +140,12 @@ test('pátio pela API usa conciliação sem escrita e lote confirmado emite orç
           operator:'Supervisor sintético',technicalConfirmed:true}}
     ]})
     assert.equal(db.prepare('SELECT count(*) AS n FROM work_orders').get()?.n,0)
-    await call(aiBatchPath,'lote.confirmar',{id,digest:plan.digest},'user-confirmed')
+    const base='http://127.0.0.1:'+address.port
+    const login=await fetch(base+'/api/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({password:'qa-password-operador'})})
+    assert.equal(login.status,200)
+    const cookie=login.headers.get('set-cookie')!.split(';')[0]!
+    const approval=await fetch(base+'/api/ia/lotes/aprovacao',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify({action:'aprovar',id,digest:plan.digest})})
+    assert.equal(approval.status,200)
     let end
     for(let i=0;i<80;i++){
       end=await call(aiBatchPath,'lote.consultar',{id})
@@ -188,13 +194,13 @@ test('lote supervisionado exige sessão ERP, digest exato e evidência persistid
     assert.ok(!catalog.operations.includes('tarefas.criar'))
     assert.ok(catalog.batch.writes.includes('tarefas.criar'))
     assert.deepEqual(catalog.batch.operations,['lote.preparar','lote.consultar'])
-    assert.equal((await call('tarefas.criar',{fields:{title:'Sem autorização'}},'user-confirmed',aiToolsPath,randomUUID())).status,403)
+    assert.equal((await call('tarefas.criar',{fields:{title:'Sem autorização'}},'user-confirmed',aiToolsPath,randomUUID())).status,400)
     const planId=randomUUID(),actions=[{id:'t1',group:'g',operation:'tarefas.criar',arguments:{fields:{title:'Tarefa QA aprovada'}}}]
     const plan=await data(await call('lote.preparar',{id:planId,actions}))
     assert.equal(plan.state,'draft')
     assert.equal(plan.approvalPath,approvalPath+'#'+planId)
     assert.equal(plan.approvalRequired,true)
-    assert.equal((await call('lote.confirmar',{id:planId,digest:plan.digest},'user-confirmed')).status,403)
+    assert.equal((await call('lote.confirmar',{id:planId,digest:plan.digest},'user-confirmed')).status,400)
     assert.equal(await tick(),false)
     const page=await fetch(base+approvalPath)
     assert.equal(page.status,200)
@@ -228,10 +234,18 @@ test('lote supervisionado exige sessão ERP, digest exato e evidência persistid
     assert.equal(db.prepare('SELECT state FROM ai_batches WHERE id=?').get(revokedId)?.state,'blocked')
     assert.equal(db.prepare('SELECT count(*) n FROM erp_tasks').get()?.n,1)
     save([entry])
+    const historicalId=randomUUID()
+    await data(await call('lote.preparar',{id:historicalId,actions}))
+    // A queued pre-cutover plan with the same actor and hash still has no human evidence.
+    db.prepare('DELETE FROM ai_batch_human_approvals WHERE batch_id=?').run(historicalId)
+    db.prepare("UPDATE ai_batches SET state='queued' WHERE id=?").run(historicalId)
+    assert.equal(await tick(),true)
+    assert.equal(db.prepare('SELECT state FROM ai_batches WHERE id=?').get(historicalId)?.state,'blocked')
+    assert.equal(db.prepare('SELECT count(*) n FROM erp_tasks').get()?.n,1)
     const downgradeId=randomUUID(),downgrade=await data(await call('lote.preparar',{id:downgradeId,actions}))
     save([{...entry,scopes:['read','operate-read','operate-write']}])
-    assert.equal((await call('lote.confirmar',{id:downgradeId,digest:downgrade.digest},'user-confirmed')).status,403)
-    assert.equal((await human({action:'aprovar',id:downgradeId,digest:downgrade.digest},cookie)).status,403)
+    assert.equal((await call('lote.confirmar',{id:downgradeId,digest:downgrade.digest},'user-confirmed')).status,401)
+    assert.equal((await human({action:'aprovar',id:downgradeId,digest:downgrade.digest},cookie)).status,401)
     assert.equal(await tick(),false)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{if(server.listening){server.close();await once(server,'close')}db.close();rmSync(dir,{recursive:true,force:true})}

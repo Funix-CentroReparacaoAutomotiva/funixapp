@@ -1,7 +1,18 @@
 import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
 
-const request=JSON.parse(readFileSync(new URL('./parametros.json',import.meta.url),'utf8')).request
+const request={
+  method:'POST',
+  authentication:'genericCredentialType',
+  sendBody:true,
+  specifyBody:'json',
+  jsonBody:'={{ JSON.stringify($json.payload) }}',
+  options:{
+    timeout:15000,
+    redirect:{redirect:{followRedirects:false}},
+    response:{response:{fullResponse:true,neverError:true,responseFormat:'json'}},
+  },
+}
 const environments={
   hml:'https://hml.funix.com.br/api/integrations/ai-tools/v1',
   production:'https://app.funix.com.br/api/integrations/ai-tools/v1',
@@ -29,7 +40,7 @@ export function operatorInventory(discovery,{protectedTransportVerified=false}={
        c.access.direct!==direct.has(c.name)||c.access.batch!==batch.has(c.name)||
        (!c.access.direct&&!c.access.batch)||
        (c.access.batch&&c.mode!=='write')||
-       typeof c.access.directRequiresConfirmation!=='boolean'||typeof c.access.protectedResponse!=='boolean'||
+       typeof c.access.protectedResponse!=='boolean'||
        (c.mode==='write'&&c.access.direct&&c.requiresIdempotencyKey!==true)||
        Object.keys(c.arguments).some(k=>!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(k)||['constructor','prototype'].includes(k))||
        (c.requiredArguments!==undefined&&(!Array.isArray(c.requiredArguments)||
@@ -43,9 +54,7 @@ export function operatorInventory(discovery,{protectedTransportVerified=false}={
   for(const c of inv.capabilities){
     const reason=!c.access.direct?'lote-supervisionado':c.access.protectedResponse&&!protectedTransportVerified?'retorno-protegido':
       c.schemaStatus==='unavailable'?'contrato-pendente':
-      c.access.directRequiresConfirmation?'confirmacao-supervisionada':
-      // Never fabricate user-confirmed. Only a dedicated ERP delegation can expose direct production writes.
-      inv.environment==='production'&&c.mode==='write'&&(inv.delegated!==true||c.access.delegated!==true)?'delegacao-pendente':null
+      c.mode==='write'&&(inv.delegated!==true||c.access.delegated!==true)?'delegacao-pendente':null
     if(reason)special.push({name:c.name,reason,contract:c})
     else directTools.push({name:'funix_'+c.name.replaceAll('.','_'),contract:c})
   }
@@ -257,8 +266,8 @@ export function integratedBundle(discoveries,config={}){
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const [kind='plan',configPath]=process.argv.slice(2)
-  if(!['plan','parent','child','bundle'].includes(kind))throw Error('Use catalogo-integrado.mjs plan|parent|child|bundle [config.json].')
+  if(!['plan','bundle'].includes(kind))throw Error('Use catalogo-integrado.mjs plan|bundle [config.json].')
   const discovery=JSON.parse(readFileSync(0,'utf8'))
   const config=configPath?JSON.parse(readFileSync(configPath,'utf8')):{}
-  process.stdout.write(JSON.stringify(kind==='bundle'?integratedBundle(discovery,config):kind==='plan'?operatorInventory(discovery,config):integratedWorkflows(discovery,config)[kind],null,2)+'\n')
+  process.stdout.write(JSON.stringify(kind==='bundle'?integratedBundle(discovery,config):operatorInventory(discovery,config),null,2)+'\n')
 }

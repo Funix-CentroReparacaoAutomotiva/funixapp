@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import {createHash,randomBytes,randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
-import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
@@ -15,10 +14,9 @@ import {syntheticRenderer} from './fixtures/budget-renderer.ts'
 import {encryptedTestClient} from './ai-encrypted-client.ts'
 import {canBatchWrite,operationAllowed} from '../ai-tools.ts'
 import {productionCommercialBatchWrites,productionReceiptBatchWrites} from '../../shared/ai-commercial-contract.ts'
-const {operatorWorkflow}=createRequire(import.meta.url)('../../scripts/operador-n8n/gerar.mjs')
 
 test('ativação cadastral PROD exige escopos existentes e preserva as restrições financeiras',()=>{
-  const base={actor:'qa',sha256:'0'.repeat(64),environment:'production' as const,productionWriteEnabled:true,scopes:['read','operate-read','operate-write'] as ('read'|'operate-read'|'operate-write')[]}
+  const base={actor:'qa',sha256:'0'.repeat(64),environment:'production' as const,scopes:['read','operate-read','operate-write','supervise'] as ('read'|'operate-read'|'operate-write'|'supervise')[]}
   assert.equal(operationAllowed(base,'cadastro.buscar'),false)
   assert.equal(canBatchWrite(base,'cadastro.atendimento.completar'),false)
   const registry={...base,productionRegistryEnabled:true}
@@ -34,25 +32,23 @@ test('ativação cadastral PROD exige escopos existentes e preserva as restriç�
     assert.equal(canBatchWrite(commercial,op),true)
     assert.equal(canBatchWrite(receipts,op),false)
     assert.equal(operationAllowed(commercial,op),false)
-    assert.equal(canBatchWrite({...commercial,productionWriteEnabled:false},op),false)
     assert.equal(canBatchWrite({...commercial,scopes:['read','operate-read']},op),false)
   }
   for(const op of productionReceiptBatchWrites){
     assert.equal(canBatchWrite(commercial,op),false)
     assert.equal(canBatchWrite(receipts,op),true)
     assert.equal(operationAllowed(receipts,op),false)
-    assert.equal(canBatchWrite({...receipts,productionWriteEnabled:false},op),false)
     assert.equal(canBatchWrite({...receipts,scopes:['read','operate-read']},op),false)
   }
 })
 
-for(const environment of ['HML','PROD'] as const) test('contrato n8n em HTTP '+environment+': cadastro existente, histórico, alvo de 4500, PDF, baixa de 2000 e saldo de 2500',async()=>{
+for(const environment of ['HML','PROD'] as const) test('contrato da API em HTTP '+environment+': cadastro existente, histórico, alvo de 4500, PDF, baixa de 2000 e saldo de 2500',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-ia-comercial-')),filename=join(dir,'funix.sqlite')
   const db=openDatabase(filename),f=commercialFixture(db)
   const at=f.at.id,secret=randomBytes(32).toString('base64url'),now=()=>Date.parse('2026-12-03T11:00:00.000Z')
   f.atendimentos.update(at,{revision:f.at.revision,name:'Cliente QA Comercial'})
   const prodMode=environment==='PROD',origin=prodMode?'https://app.funix.com.br':aiToolsHmlOrigin
-  const actor={actor:'qa-comercial',sha256:createHash('sha256').update(secret).digest('hex'),scopes:['read','operate-read','operate-write'],...(prodMode?{environment:'production'}:{})}
+  const actor={actor:'qa-comercial',sha256:createHash('sha256').update(secret).digest('hex'),scopes:['read','operate-read','operate-write','supervise'],...(prodMode?{environment:'production'}:{})}
   writeFileSync(join(dir,prodMode?'ai-tools.production.credentials.json':'ai-tools.credentials.json'),JSON.stringify([actor]),{mode:0o600})
   const config=f.pricing.get()
   config.config.services[0]!.base='4772'
@@ -60,48 +56,45 @@ for(const environment of ['HML','PROD'] as const) test('contrato n8n em HTTP '+e
   const p=f.commercial.list(at,f.scenario.id)[0]!
   f.commercial.updateDiagnosis(at,p.id,{revision:p.revision,services:[{id:p.services[0]!.id,serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'1'}]})
   new ComponentRepository(db).save(at,{pieceId:p.id,name:'Insumo sintético',quantity:'1',manualPrice:'400',notes:''})
-  const app=createApp({atendimentos:f.atendimentos,origin,password:'senha-somente-QA',now,budgetRenderer:syntheticRenderer,
+  const password='senha-somente-QA'
+  const app=createApp({atendimentos:f.atendimentos,origin,password,now,budgetRenderer:syntheticRenderer,
     aiToolCredentials:initAiTools(db,origin,filename,prodMode?{mode:'production-supervised',productionOrigin:origin,productionRegistryEnabled:true,productionCommercialEnabled:true,productionReceiptsEnabled:true}:{mode:'hml'})})
   app.listen(0,'127.0.0.1')
   await once(app,'listening')
   const addr=app.address()
   assert(addr&&typeof addr==='object')
   const base='http://127.0.0.1:'+addr.port,headers={'Content-Type':'application/json','X-Funix-AI-Token':secret}
-  const cfg={credentialId:'fixture',credentialName:'Fixture',receiptTableId:'receipt',protectedResultTableId:'ciphertext'}
-  const flow=operatorWorkflow(environment,{...cfg,...(prodMode?{productionCommercialEnabled:true,productionReceiptsEnabled:true}:{})})
-  const prod=operatorWorkflow('PROD',cfg)
-  const validate=new Function('$input','$execution',flow.nodes[1].parameters.jsCode)
-  const validateProd=new Function('$input','$execution',prod.nodes[1].parameters.jsCode)
-  const project=new Function('$input','$','$execution',flow.nodes[3].parameters.jsCode)
-  const item=(json:unknown)=>({first:()=>({json}),all:()=>[{json}]})
   const client=encryptedTestClient()
-  let seq=0
-  const run=async(operation:string,args:unknown,{encrypted=false,authorization=undefined}:{encrypted?:boolean,authorization?:string}={})=>{
+  // Preserve commercial and financial coverage at the API boundary.
+  const run=async(operation:string,args:unknown,{encrypted=false}={})=>{
     const key=encrypted?client.request():undefined
-    const request=validate(item({formMode:'mcp',operation,arguments_json:JSON.stringify(args),authorization,
-      ...(key?{response_encryption_json:JSON.stringify(key)}:{})}),{mode:'manual'})[0].json
-    const response=await fetch(base+new URL(request.endpoint).pathname,{method:'POST',headers,body:JSON.stringify(request.payload)})
+    const response=await fetch(base+'/api/integrations/ai-tools/v1'+(operation.startsWith('lote.')?'/lotes':''),{method:'POST',headers,body:JSON.stringify({
+      operation,arguments:args,responseEncryption:key,
+    })})
     const body=await response.json()
-    const projected=project(item({statusCode:response.status,body}),()=>item(request),{id:String(++seq)})[0].json
-    const receipt=JSON.parse(projected.evidence)
-    assert.equal(receipt.httpStatus,response.status)
-    assert.doesNotMatch(projected.evidence,/Cliente QA Comercial|5511980006106|previewToken|"snapshot"/)
-    if(key){
-      assert.equal(receipt.encrypted,true)
-      const {httpStatus,...sealed}=JSON.parse(projected.payload)
-      return client.decrypt(sealed,httpStatus,key,operation)
-    }
-    assert.equal(projected.payload,undefined)
     assert.equal(response.status,200,JSON.stringify(body))
-    return receipt.batch??body.data
+    if(key){
+      assert.doesNotMatch(JSON.stringify(body),/Cliente QA Comercial|5511980006106|previewToken|"snapshot"/)
+      return client.decrypt(body,response.status,key,operation)
+    }
+    return body.data
   }
+  const approve=async(id:string,digest:string)=>{
+    const response=await fetch(base+'/api/ia/lotes/aprovacao',{
+      method:'POST',headers:{'Content-Type':'application/json',origin,cookie},
+      body:JSON.stringify({action:'aprovar',id,digest}),
+    })
+    assert.equal(response.status,200)
+    return (await response.json()).data
+  }
+  let cookie:string
   type Action={id:string,group:string,operation:string,arguments:object,recordFrom?:object}
   const action=(operation:string,args:object,id=operation.replaceAll('.','-'),recordFrom?:object):Action=>({id,group:'QA',operation,arguments:args,...(recordFrom?{recordFrom}:{})})
   const batch=async(actions:Action[],expected=actions.length)=>{
     const id=randomUUID()
     const draft=await run('lote.preparar',{id,actions})
     assert.equal(draft.state,'draft')
-    await run('lote.confirmar',{id,digest:draft.digest},{authorization:'user-confirmed'})
+    await approve(id,draft.digest)
     for(let i=0;i<100;i++){
       const state=await run('lote.consultar',{id})
       if(state.state==='complete'){
@@ -120,6 +113,11 @@ for(const environment of ['HML','PROD'] as const) test('contrato n8n em HTTP '+e
     return {atendimentoId:at,scenarioId,negotiation,previewToken:read.token,expectedAtendimentoRevision:read.snapshot.atendimento.revision}
   }
   try{
+    const login=await fetch(base+'/api/session',{
+      method:'POST',headers:{'Content-Type':'application/json',origin},body:JSON.stringify({password}),
+    })
+    assert.equal(login.status,200)
+    cookie=login.headers.get('set-cookie')!.split(';')[0]!
     const old=(await run('atendimento.consultar',{id:at},{encrypted:true})).data
     const customer=await batch([action('cadastro.salvar',{kind:'entity',fields:{text:'Cliente QA Comercial'}})])
     const entityId=customer.actions[0].recordId
@@ -136,23 +134,12 @@ for(const environment of ['HML','PROD'] as const) test('contrato n8n em HTTP '+e
     const found=(await run('cadastro.buscar',{kind:'vehicle',q:'QAZ-1B23'},{encrypted:true})).data.items
     assert.equal(found[0].id,vehicle.recordId)
     assert.equal(f.atendimentos.get(at).modelYear,'2026')
-    const registryPayload={formMode:'mcp',operation:'lote.preparar',arguments_json:JSON.stringify({id:randomUUID(),
-      actions:[action('cadastro.salvar',{kind:'entity',fields:{text:'QA'}})]})}
-    assert.equal(validateProd(item(registryPayload),{mode:'manual'})[0].json.payload.arguments.actions[0].operation,'cadastro.salvar')
-    for(const op of [...productionCommercialBatchWrites,...productionReceiptBatchWrites]){
-      const payload={formMode:'mcp',operation:'lote.preparar',arguments_json:JSON.stringify({id:randomUUID(),actions:[action(op,{})]})}
-      assert.throws(()=>validateProd(item(payload),{mode:'manual'}))
-    }
-    assert.throws(()=>operatorWorkflow('PROD',{...cfg,protectedResultTableId:undefined,productionCommercialEnabled:true}))
-    assert.throws(()=>operatorWorkflow('PROD',{...cfg,protectedResultTableId:undefined,productionReceiptsEnabled:true}))
-    const unbound=operatorWorkflow('PROD',{...cfg,protectedResultTableId:undefined})
-    assert.throws(()=>new Function('$input','$execution',unbound.nodes[1].parameters.jsCode)(item(registryPayload),{mode:'manual'}))
     const extra=await batch([action('cadastro.salvar',{kind:'entity',fields:{text:'Pagador adicional sintético'}})])
     const saved=(await run('atendimento.consultar',{id:at},{encrypted:true})).data
     const payer={id:extra.actions[0].recordId,payerType:'Terceiro'}
     const link={id:at,revision:saved.revision,references:{payer:[payer]}}
     const paymentLink=await batch([action('cadastro.atendimento.completar',link)])
-    assert.equal((await run('lote.confirmar',{id:paymentLink.id,digest:paymentLink.digest},{authorization:'user-confirmed'})).counts.applied,1)
+    assert.equal((await approve(paymentLink.id,paymentLink.digest)).counts.applied,1)
     const merged=(await run('atendimento.consultar',{id:at},{encrypted:true})).data
     for(const type of ['person','contact','vehicle'])assert.deepEqual(merged.references[type],saved.references[type])
     assert.deepEqual(merged.references.payer.map((r:{id:string})=>r.id),[entityId,payer.id])
@@ -215,7 +202,7 @@ for(const environment of ['HML','PROD'] as const) test('contrato n8n em HTTP '+e
     const receipt={titleId,expectedBalanceCents:450000,amountCents:200000,date:'2026-12-03',paymentMethod:'pix',account:'Conta QA',
       evidence:'Extrato sintético 001',receivedConfirmed:true}
     const settled=await batch([action('financeiro.recebimento.registrar',receipt)])
-    assert.equal((await run('lote.confirmar',{id:settled.id,digest:settled.digest},{authorization:'user-confirmed'})).counts.applied,1)
+    assert.equal((await approve(settled.id,settled.digest)).counts.applied,1)
     const duplicate=await batch([action('financeiro.recebimento.registrar',{...receipt,expectedBalanceCents:250000})],0)
     assert.equal(duplicate.actions[0].errorCode,'AI_COMMERCIAL_CONFLICT')
     const balance=(await run('titulo.consultar',{id:titleId},{encrypted:true})).data

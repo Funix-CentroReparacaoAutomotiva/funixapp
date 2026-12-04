@@ -1,5 +1,7 @@
 # Conciliação e lotes do Operador IA
 
+> Histórico. A referência operacional vigente é [Integração ChatGPT com o FUNIX ERP](funixerp-mcp.md). Os artefatos retirados estão na revisão `6136b60`.
+
 Use a credencial existente do Operador IA, em HTTPS, com o respectivo ambiente e escopo. A aplicação continua a usar os repositórios e as transições que atendem a interface Web. As escritas do pátio abaixo são exclusivas de planos aprovados. A disponibilidade é informada por `operacoes.listar` em `data.batch`. Esta entrega não publica o formulário manual de produção.
 
 ## Conciliar e revisar
