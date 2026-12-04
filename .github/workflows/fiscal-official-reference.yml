@@ -111,3 +111,42 @@ jobs:
           path: fiscal-reference/
           if-no-files-found: error
           retention-days: 7
+
+  windows-signature:
+    if: github.event_name == 'pull_request' && github.head_ref == 'poc/176-nfse-consulta-hml'
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Test Windows certificate-store signing with synthetic data
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $draft = Join-Path $env:RUNNER_TEMP 'funix-dps-fixture.xml'
+          $result = Join-Path $env:RUNNER_TEMP 'funix-signed-fixture.json'
+          node scripts/fiscal/nfse-windows-fixture.mjs $draft
+          if ($LASTEXITCODE -ne 0) { throw 'DPS fixture generation failed' }
+          & scripts/fiscal/nfse-windows-sign.test.ps1 -DraftPath $draft -ResultPath $result
+      - name: Verify Windows signature independently against pinned XSD
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'funix-xsd.zip'
+          $xsd = Join-Path $env:RUNNER_TEMP 'funix-xsd'
+          curl.exe --fail --silent --show-error --location --max-redirs 3 --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 25000000 --output $archive 'https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/esquemas-xsd-producao-restrita-20261124.zip'
+          if ($LASTEXITCODE -ne 0) { throw 'XSD download failed' }
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant() -cne '1ca83c1a7929f6d5684c9a17700fe3d3a375e4ea12b7ccb832bfc369768902c0') { throw 'XSD hash mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $xsd
+          python -m venv (Join-Path $env:RUNNER_TEMP 'funix-win-fiscal-venv')
+          if ($LASTEXITCODE -ne 0) { throw 'Python venv failed' }
+          $python = Join-Path $env:RUNNER_TEMP 'funix-win-fiscal-venv\Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check 'lxml==6.0.2' 'cryptography==46.0.4'
+          if ($LASTEXITCODE -ne 0) { throw 'Independent verifier installation failed' }
+          Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'funix-signed-fixture.json') | & $python scripts/fiscal/nfse-verify-reserved-fixture.py (Join-Path $xsd 'DPS_v1.01.xsd')
+          if ($LASTEXITCODE -ne 0) { throw 'Independent Windows signature verification failed' }
+          Write-Host 'Windows signed DPS: independent XSD and XMLDSig verification passed.'
