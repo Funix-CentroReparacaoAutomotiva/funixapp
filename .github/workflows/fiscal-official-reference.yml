@@ -61,6 +61,42 @@ jobs:
           "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" -m pip install --disable-pip-version-check 'lxml==6.0.2'
           node --test scripts/fiscal/*.test.mjs
           "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-xsd-check.py fiscal-reference/xsd/DPS_v1.01.xsd
+      - name: Evaluate XML signature candidate in isolated test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$(mktemp -d "${RUNNER_TEMP}/nfse-signature.XXXXXX")"
+          trap 'rm -rf "$prefix"' EXIT
+          printf '{"name":"nfse-offline-fixture","private":true}\n' > "$prefix/package.json"
+          npm install --prefix "$prefix" --ignore-scripts --save-exact --no-audit --no-fund xml-crypto@6.4.0
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" -m pip install --disable-pip-version-check 'cryptography==46.0.4'
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-signature-crosscheck.py fiscal-reference/xsd/DPS_v1.01.xsd "$prefix/package.json"
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-signature.test.py
+      - name: Discover public SEFIN restricted Swagger without credentials
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, subprocess, pathlib, hashlib
+          base = 'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/'
+          for path in ('docs/v1/swagger.json', 'swagger/v1/swagger.json', 'docs/swagger.json'):
+              r = subprocess.run(['curl', '--fail', '--silent', '--show-error', '--proto', '=https', '--max-time', '15', '--max-filesize', '5000000', base+path], capture_output=True)
+              if r.returncode:
+                  continue
+              try:
+                  spec = json.loads(r.stdout)
+                  paths = spec.get('paths', {})
+                  if not isinstance(paths, dict) or not any('/dps/' in p.lower() for p in paths) or not any('/nfse' in p.lower() for p in paths):
+                      continue
+                  assert 'swagger' in spec or 'openapi' in spec
+              except (ValueError, TypeError, AttributeError, AssertionError):
+                  continue
+              pathlib.Path('fiscal-reference/sefin-restricted-swagger.json').write_bytes(r.stdout)
+              pathlib.Path('fiscal-reference/sefin-restricted-swagger-source.txt').write_text(base+path+'\n'+hashlib.sha256(r.stdout).hexdigest()+'\n')
+              print('Public Swagger candidate obtained; review required')
+              break
+          else:
+              print('Swagger public JSON not obtained; no authenticated request attempted')
+          PY
       - name: Save public reference files
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
