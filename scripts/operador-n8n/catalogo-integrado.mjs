@@ -132,6 +132,11 @@ function project(response,prepared,base){
   }
   if(status!==200||b?.ok!==true||typeof b.requestId!=='string'||(!prepared.route&&b.operation!==operation))
     return fail(b?.error?.code??'ERP_RESULT_UNKNOWN')
+  if((operation==='lote.preparar'||operation==='lote.consultar')&&b.data?.approvalPath!==undefined){
+    const path=b.data.approvalPath
+    if(typeof path!=='string'||!/^\/api\/ia\/lotes\/aprovacao#[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(path)||path.split('#')[1]!==b.data.id)return fail('ERP_APPROVAL_LINK_INVALID')
+    return {ok:true,operation,requestId:b.requestId,data:{...b.data,approvalUrl:base.replace(/\/api\/integrations\/ai-tools\/v1$/,'')+path}}
+  }
   if(operation==='documentos.entrega'){
     const data=b.data
     if(typeof data?.path!=='string'||!/^\/api\/documentos\/entrega#[A-Za-z0-9_-]{43}$/.test(data.path))
