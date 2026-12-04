@@ -176,7 +176,9 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
     assert.ok(receipts().every(row => row.actor === (workerOperations.includes(String(row.operation)) ? 'qa-compose-supervisor' : 'qa-compose')))
     const entry = receipts().find(row => row.operation === 'servico.editar')!
-    const audit = JSON.parse(String(entry.change_json))
+    const receipt = JSON.parse(String(entry.change_json))
+    assert.equal(receipt.delegationId,'qa-composition')
+    const audit = receipt.change
     assert.ok(audit.items.some((item: {id: string}) => item.id === piece.id))
     assert.ok(audit.scenarios.length > 0)
 
