@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {CustomerRepository} from '../customers.ts'
+import {ciliaCommercialHistory,ciliaCommercialPartners} from '../cilia-commercial-history.ts'
+import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {openDatabase} from '../database.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {consultCiliaPreview} from '../cilia-preview.ts'
@@ -114,5 +117,47 @@ test('history requires distinct independent live reviews, unanimous exact signat
   assert.ok(line1)
   db.prepare('UPDATE catalog_items SET revision=revision+1 WHERE id=?').run(f.dim.id)
   assert.deepEqual(query(),[])
+ }finally{db.close()}
+})
+
+test('commercial history validates partner, preserves frozen independent reference, counts latest other attendance once and does not treat issued budget as paid',async()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const f=setup(db),customers=new CustomerRepository(db),org=customers.save({kind:'entity',text:'ASSOCIACAO TESTE'})
+  const other=customers.save({kind:'entity',text:'Outro parceiro QA'})
+  const bind=(at:ReturnType<typeof f.newAt>)=>{
+   const refs=customers.references(at.id)
+   customers.saveReferences(at.id,customers.validate({...refs,payer:[{id:org.id,text:org.text,payerType:'Associação'},{id:other.id,text:other.text,payerType:'Particular'},{id:null,text:'Sem cadastro',payerType:'Seguradora'}]}))
+   return at
+  }
+  const target=bind(f.newAt()),partners=ciliaCommercialPartners(customers.references(target.id))
+  assert.deepEqual(partners,[{id:org.id,name:org.text,type:'Associação'}])
+  const query=(table='table')=>ciliaCommercialHistory(db,target.id,partners,table)
+  assert.deepEqual(query(),[])
+  const a=bind(f.newAt()),p=await f.prepare(a,'commercial-1')
+  const request=(partner=org.id,independent=true)=>readCiliaApplyRequest({...p.raw,commercialPartnerId:partner,independentGroupAnchors:independent?[p.op.sourceId]:[]})
+  assert.throws(()=>f.imports.apply(p.preview,request(other.id)),{code:'CILIA_APPLY_INVALID'})
+  assert.throws(()=>f.imports.apply(p.preview,request('not-linked')),{code:'CILIA_APPLY_INVALID'})
+  assert.equal(f.imports.list(a.id).length,0)
+  const first=f.imports.apply(p.preview,request()),saved=first.receipt.commercialEvidence!
+  assert.equal(saved.version,'cilia-commercial-evidence-v1');assert.equal(saved.partner?.id,org.id);assert.equal(saved.independentlyReviewed,true);assert.equal(saved.laborPercent,'79.96')
+  assert.equal(saved.native.labor,'100.05');assert.equal(saved.source.labor,'80')
+  assert.deepEqual(f.imports.apply(p.preview,request()),{receipt:first.receipt,created:false})
+  assert.throws(()=>f.imports.apply(p.preview,request(other.id)),{code:'CILIA_APPLY_CONFLICT'})
+  const b=new BudgetRepository(db),negotiation={mode:'discount' as const,value:'10',acknowledgeResidual:false}
+  const projected=b.preview(a.id,{scenarioId:first.receipt.scenarioId,negotiation})
+  const issued=await b.emit(a.id,{scenarioId:first.receipt.scenarioId,negotiation,previewToken:projected.token,idempotencyKey:'qa-cilia-commercial-emission'})
+  const receipt=f.imports.list(a.id)[0]!
+  assert.deepEqual(receipt.commercialEvidence,saved);assert.equal(receipt.latestIssued?.id,issued.id);assert.equal(receipt.latestIssued?.total,'90.05')
+  const second=await f.prepare(bind(f.newAt()),'commercial-2',f.dim.id,'2')
+  f.imports.apply(second.preview,readCiliaApplyRequest({...second.raw,commercialPartnerId:org.id,independentGroupAnchors:[second.op.sourceId]}))
+  const h=query()[0]!
+  assert.equal(h.cases,2);assert.equal(h.comparableCases,2);assert.deepEqual(h.labor,{source:'160',native:'300.15',percent:'53.31'});assert.equal(h.categories[0]!.percent,'53.31')
+  assert.deepEqual(query('other-table'),[])
+  assert.equal(ciliaCommercialHistory(db,a.id,partners,'table')[0]!.cases,1)
+  const revised=await f.prepare(a,'commercial-revised')
+  f.imports.apply(revised.preview,readCiliaApplyRequest({...revised.raw,commercialPartnerId:org.id}))
+  const latest=query()[0]!;assert.equal(latest.cases,2);assert.equal(latest.comparableCases,1);assert.equal(latest.labor!.native,'200.1')
+  const n=db.prepare('SELECT total_changes() n').get()!.n;query();assert.equal(db.prepare('SELECT total_changes() n').get()!.n,n)
  }finally{db.close()}
 })

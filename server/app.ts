@@ -27,6 +27,7 @@ import{createVoiceEndpoint}from'./voice-endpoint.ts'
 import{openAIVoiceProvider}from'./voice-provider.ts'
 import type{VoiceProvider}from'./voice-provider.ts'
 import{applySuggestedServices}from'./apply-recommendations.ts'
+import {ciliaCommercialHistory,ciliaCommercialPartners} from './cilia-commercial-history.ts'
 import {ciliaDimensionHistory} from './cilia-technical-history.ts'
 import {ciliaDimensionReference} from './cilia-dimension-assistance.ts'
 import{recommendations}from'./diagnosis-recommendations.ts'
@@ -1176,7 +1177,8 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           if(request)return send(200,compareCiliaScope(result,request.review,catalog,configuration,state))
           const reviewCatalog=ciliaReviewCatalog(catalog,configuration.config),steering=readCiliaPreviewUpload(body).steering
           const reviewPreview={...result,reviewContext:context,reviewCatalog,dimensionReference:ciliaDimensionReference(options.atendimentos.db,catalog,reviewCatalog),dictionary:ciliaDictionary.preview(result,steering,catalog)}
-          return send(200,{...reviewPreview,dimensionHistory:ciliaDimensionHistory(options.atendimentos.db,reviewPreview,steering)})
+          const commercialPartners=ciliaCommercialPartners(current.references)
+          return send(200,{...reviewPreview,dimensionHistory:ciliaDimensionHistory(options.atendimentos.db,reviewPreview,steering),commercialPartners,commercialHistory:ciliaCommercialHistory(options.atendimentos.db,a.id,commercialPartners,state.settings.tableId)})
         }finally{ciliaPreviewBusy=false}
       }
       const budgetRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos(?:\/([^/]{1,100}))?(\/pdf)?$/.exec(url.pathname)

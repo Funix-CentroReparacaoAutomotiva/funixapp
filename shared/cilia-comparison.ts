@@ -2,6 +2,7 @@ import type {CiliaPreview} from './cilia-preview.ts'
 import type {CiliaDictionaryPreview} from './cilia-dictionary.ts'
 import type {Calculation} from './pricing.ts'
 import type {CiliaDimensionReference} from './cilia-dimension-assistance.ts'
+import type {CiliaCommercialComparison,CiliaCommercialPartner,CiliaCommercialHistory} from './cilia-commercial-history.ts'
 import type {CiliaDimensionHistory} from './cilia-technical-history.ts'
 
 // Review inputs are choices of native catalog identities and explicit work
@@ -16,7 +17,7 @@ export type CiliaReviewCatalog={
  pieces:{id:string;name:string;code:string}[];
  services:{id:string;name:string;dimensions:CiliaReviewDimension[]}[]
 }
-export type CiliaReviewPreview=CiliaPreview&{reviewContext:CiliaReviewContext;reviewCatalog:CiliaReviewCatalog;dictionary:CiliaDictionaryPreview;dimensionReference?:CiliaDimensionReference;dimensionHistory?:CiliaDimensionHistory[]}
+export type CiliaReviewPreview=CiliaPreview&{reviewContext:CiliaReviewContext;reviewCatalog:CiliaReviewCatalog;dictionary:CiliaDictionaryPreview;dimensionReference?:CiliaDimensionReference;dimensionHistory?:CiliaDimensionHistory[];commercialPartners?:CiliaCommercialPartner[];commercialHistory?:CiliaCommercialHistory[]}
 export type CiliaScopeReview={
  evidenceSha256:string;attendanceRevision:number;context:CiliaReviewContext;vehicleReviewed:true
  assignments:{rowId:string;pieceId:string;reason:string}[]
@@ -34,5 +35,6 @@ export type CiliaComparison={
  financial:{state:'comparable'|'unverified';sourceLabor:string|null;sourceWorkshopParts:string|null;sourceWorkshopNet:string|null;
   sourceLaborPercentOfFunix:string|null;laborDifference:string|null;componentsDifference:string|null;totalDifference:string|null;
   laborDiscount:{amount:string;serviceNet:string;total:string}|null}
+ commercial:CiliaCommercialComparison
  canWrite:false;requiresOperatorReview:true
 }

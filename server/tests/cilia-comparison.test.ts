@@ -7,7 +7,7 @@ import type {CiliaScopeReview} from '../../shared/cilia-comparison.ts'
 import type {CiliaPreview} from '../../shared/cilia-preview.ts'
 import {consultCiliaPreview} from '../cilia-preview.ts'
 import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,readCiliaComparisonRequest} from '../cilia-comparison.ts'
-import {xml,pdf,pdfLines,pdfSummaryLines,upload} from './fixtures/cilia-preview.ts'
+import {xml,pdf,pdfLines,pdfSummaryLines,pdfHourlyRateLines,upload} from './fixtures/cilia-preview.ts'
 
 const assembly='coda:2zsjI-nqWr:grid-lhdFxol6x-:i-vmJ3Org23i',painting='coda:2zsjI-nqWr:grid-lhdFxol6x-:i-XDTMBmueos'
 const entry=(id:string,kind:CatalogItem['kind'],name:string,code:string|null=null,serviceId:string|null=null,active=true):CatalogItem=>({id,kind,name,code,serviceId,active,status:'validado',source:'operador',suggestion:false,side:'',revision:1,createdAt:'QA',updatedAt:'QA'})
@@ -138,4 +138,22 @@ test('review catalog marks only unavoidable technical configuration blockers, wi
  assert.ok(ciliaReviewCatalog(cat).services.find(s=>s.id===assembly)!.dimensions.every(d=>!d.configurationIssue))
  config.services[0]!.dimensions.at(-1)!.stages[0]!.baseEnergy='0'
  assert.equal(ciliaReviewCatalog(cat,config).services.find(s=>s.id===assembly)!.dimensions.find(d=>d.id==='energy-dim')!.configurationIssue,undefined)
+})
+
+test('commercial comparison keeps exact source and independent native reference; wrong native service and unknown amount cannot certify adherence',async()=>{
+ const p=await read(),r=review(p),out=calculate(p,r),e=out.commercial
+ assert.equal(e.native.tableId,'table');assert.equal(e.source.labor,'80');assert.equal(e.native.labor,'100.05');assert.equal(e.laborPercent,'79.96')
+ assert.deepEqual(e.categories[0],{category:'assembly',operationCount:1,amountCount:1,sourceGross:'80',nativeLabor:'100.05',state:'comparable',percent:'79.96'})
+ assert.equal(e.categories[1]!.sourceGross,null);assert.equal(e.categories[1]!.nativeLabor,null)
+ const wrong=calculate(p,review(p,painting,'paint-dim')).commercial;assert.equal(wrong.laborPercent,null);assert.ok(wrong.categories.every(c=>c.percent===null))
+ const unknown=structuredClone(p);unknown.rows[0]!.operations[0]!.hours=null
+ const missing=calculate(unknown,r).commercial;assert.equal(missing.categories[0]!.sourceGross,null);assert.equal(missing.laborPercent,null)
+ const partial=structuredClone(p);partial.rows.push({...structuredClone(p.rows[0]!),id:'qa-other',operations:[{...p.rows[0]!.operations[0]!,sourceId:'qa-other-op'}]})
+ const incomplete=calculate(partial,r).commercial;assert.equal(incomplete.categories[0]!.sourceGross,'160');assert.equal(incomplete.categories[0]!.percent,null)
+})
+test('PDF preserves summary separately and gross hourly category without promoting it to certified adherence',{skip:!existsSync('/usr/bin/pdftotext')||!existsSync('/usr/bin/pdfinfo')},async()=>{
+ const p=await consultCiliaPreview(upload('pdf',pdf([...pdfHourlyRateLines(),...pdfLines(),...pdfSummaryLines()])),catalog,at)
+ const e=calculate(p,review(p,painting,'paint-dim')).commercial
+ assert.equal(e.source.state,'pdf-summary-verified');assert.equal(e.source.labor,'700.00');assert.equal(e.source.global,'1000.00');assert.equal(e.source.workshopNet,null);assert.equal(e.source.pdfNetTotal,'800.00')
+ assert.equal(e.categories[2]!.sourceGross,'40');assert.equal(e.categories[2]!.nativeLabor,'50');assert.equal(e.categories[2]!.state,'reference-only');assert.equal(e.laborPercent,null)
 })

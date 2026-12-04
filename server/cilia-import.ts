@@ -13,6 +13,7 @@ import {PricingConfigurationRepository} from './pricing-config.ts'
 import {calculate} from './pricing-engine.ts'
 import {ScenarioRepository,touchComposition,transaction} from './scenarios.ts'
 import {ServiceError} from './errors.ts'
+import {ciliaCommercialEvidence,ciliaCommercialPartners} from './cilia-commercial-history.ts'
 import {ciliaCalibratableService,ciliaTechnicalEvidence} from './cilia-technical-history.ts'
 
 const invalid=(message='Confirme o escopo e justifique cada pendência excluída.'):never=>{throw new ServiceError(422,'CILIA_APPLY_INVALID',message)}
@@ -38,7 +39,8 @@ export function createCiliaImportSchema(db:DatabaseSync){
 }
 export function readCiliaApplyRequest(raw:unknown){
  const keys=['format','fileBase64','steering','review','confirmed','externalServicesReviewed','exclusions']
- const r=strict(raw,raw&&typeof raw==='object'&&Object.hasOwn(raw,'independentGroupAnchors')?[...keys,'independentGroupAnchors']:keys)
+ const optional=['independentGroupAnchors','commercialPartnerId'].filter(k=>raw&&typeof raw==='object'&&Object.hasOwn(raw,k))
+ const r=strict(raw,[...keys,...optional])
  if(r.confirmed!==true||typeof r.externalServicesReviewed!=='boolean'||!Array.isArray(r.exclusions)||r.exclusions.length>2500)return invalid()
  const request=readCiliaComparisonRequest({format:r.format,fileBase64:r.fileBase64,steering:r.steering,review:r.review})
  const exclusions:CiliaExclusion[]=r.exclusions.map(v=>{
@@ -53,29 +55,37 @@ export function readCiliaApplyRequest(raw:unknown){
  const eligibleAnchors=new Set(request.review.groups.filter(g=>ciliaCalibratableService(g.serviceId)).map(g=>g.operationIds[0]!))
  if(!Array.isArray(independent)||independent.length>500||independent.some(id=>typeof id!=='string'||!eligibleAnchors.has(id))||new Set(independent).size!==independent.length)return invalid('Selecione somente grupos revisados dos três serviços para a avaliação independente.')
  const independentGroupAnchors=(independent as string[]).slice().sort()
- return {...request,externalServicesReviewed:r.externalServicesReviewed,exclusions,independentGroupAnchors}
+ const commercialPartnerId=r.commercialPartnerId===undefined?null:r.commercialPartnerId
+ if(commercialPartnerId!==null&&(typeof commercialPartnerId!=='string'||! /^[A-Za-z0-9_.:-]{1,180}$/.test(commercialPartnerId)))return invalid('Selecione um parceiro cadastrado neste Atendimento.')
+ return {...request,externalServicesReviewed:r.externalServicesReviewed,exclusions,independentGroupAnchors,commercialPartnerId}
 }
 type ApplyRequest=ReturnType<typeof readCiliaApplyRequest>
-type ReceiptRow={id:string;atendimento_id:string;scenario_id:string;scenario_name:string;format:'xml'|'pdf';evidence_sha:string;request_sha:string;scope:'complete'|'reviewed-partial';created_at:string;original_total:string;service_count:number;component_count:number;excluded_count:number}
+type ReceiptRow={id:string;atendimento_id:string;scenario_id:string;scenario_name:string;format:'xml'|'pdf';evidence_sha:string;request_sha:string;scope:'complete'|'reviewed-partial';created_at:string;original_total:string;service_count:number;component_count:number;excluded_count:number;audit_json:string}
 const xmlIdentity=(preview:CiliaPreview)=>preview.format==='xml'&&preview.identity&&[preview.identity.issuerName,preview.identity.number,preview.identity.revision].every(s=>typeof s==='string'&&s.trim())?digest(['cilia-xml-revision-v1',...([preview.identity.issuerName,preview.identity.number,preview.identity.revision].map(x=>x.normalize('NFC').trim().toUpperCase()))]):null
 const financialLine=(l:PricedLine)=>JSON.stringify([l.kind,l.quantity,l.unit,l.finalUnit,l.total,l.path,l.billing??null,l.execution??null,l.discountable??null,l.factors,l.stages,l.energy])
 export class CiliaImportRepository{
  private readonly db:DatabaseSync
  private readonly now:()=>number
  constructor(db:DatabaseSync,now:()=>number=Date.now){this.db=db;this.now=now}
- private receipt(r:ReceiptRow):CiliaImportReceipt{return {id:r.id,scenarioId:r.scenario_id,scenarioName:r.scenario_name,available:!!this.db.prepare('SELECT 1 FROM scenarios WHERE id=? AND atendimento_id=?').get(r.scenario_id,r.atendimento_id),format:r.format,evidenceSha256:r.evidence_sha,scope:r.scope,createdAt:r.created_at,originalTotal:r.original_total,serviceCount:r.service_count,componentCount:r.component_count,excludedCount:r.excluded_count}}
+ private receipt(r:ReceiptRow):CiliaImportReceipt{
+  const audit=JSON.parse(r.audit_json) as CiliaImportAudit
+  const issued=this.db.prepare("SELECT b.id,b.label,b.created_at,json_extract(b.snapshot,'$.calculation.total') total,c.cancelled_at FROM budget_versions b LEFT JOIN budget_cancellations c ON c.budget_version_id=b.id WHERE b.atendimento_id=? AND json_extract(b.snapshot,'$.scenarioId')=? ORDER BY b.sequence DESC LIMIT 1").get(r.atendimento_id,r.scenario_id)
+  const latestIssued=issued&&typeof issued.total==='string'?{id:String(issued.id),label:String(issued.label),createdAt:String(issued.created_at),total:issued.total,cancelled:issued.cancelled_at!=null}:undefined
+  return {id:r.id,scenarioId:r.scenario_id,scenarioName:r.scenario_name,available:!!this.db.prepare('SELECT 1 FROM scenarios WHERE id=? AND atendimento_id=?').get(r.scenario_id,r.atendimento_id),format:r.format,evidenceSha256:r.evidence_sha,scope:r.scope,createdAt:r.created_at,originalTotal:r.original_total,serviceCount:r.service_count,componentCount:r.component_count,excludedCount:r.excluded_count,...(audit.commercialEvidence?{commercialEvidence:audit.commercialEvidence}:{}),...(latestIssued?{latestIssued}:{})}}
  list(at:string){new AtendimentoRepository(this.db).get(at);return (this.db.prepare('SELECT * FROM cilia_import_receipts WHERE atendimento_id=? ORDER BY created_at DESC,rowid DESC').all(at) as unknown as ReceiptRow[]).map(r=>this.receipt(r))}
  apply(preview:CiliaPreview,request:ApplyRequest):CiliaApplyResult{
   const at=preview.attendance.id,{format,bytes,steering}=readCiliaPreviewUpload(request.upload)
   const evidence=createHash('sha256').update(bytes).digest('hex')
   if(format!==preview.format||evidence!==preview.evidenceSha256||evidence!==request.review.evidenceSha256)return invalid('Arquivo não corresponde à revisão.')
-  const requestSha=digest(['cilia-import-v1',at,format,evidence,steering,request.review,request.exclusions,request.externalServicesReviewed,...(request.independentGroupAnchors.length?[['independent-v1',request.independentGroupAnchors]]:[])]),identity=xmlIdentity(preview)
+  const requestSha=digest(['cilia-import-v1',at,format,evidence,steering,request.review,request.exclusions,request.externalServicesReviewed,...(request.independentGroupAnchors.length?[['independent-v1',request.independentGroupAnchors]]:[]),...(request.commercialPartnerId?[['commercial-partner-v1',request.commercialPartnerId]]:[])]),identity=xmlIdentity(preview)
   return transaction(this.db,()=>{
    const old=this.db.prepare('SELECT * FROM cilia_import_receipts WHERE evidence_sha=? OR (identity_sha IS NOT NULL AND identity_sha=?)').get(evidence,identity) as unknown as ReceiptRow|undefined
    if(old){if(old.atendimento_id!==at||old.evidence_sha!==evidence||old.request_sha!==requestSha)return conflict();const receipt=this.receipt(old);if(!receipt.available)return conflict('O cenário já importado foi removido; não será recriado automaticamente.');return {receipt,created:false}}
    const commercial=new CommercialRepository(this.db,true),components=new ComponentRepository(this.db,true),scenarios=new ScenarioRepository(this.db,true),pricing=new PricingConfigurationRepository(this.db)
    const current=new AtendimentoRepository(this.db).get(at,true)
    if(current.revision!==preview.attendance.revision||current.plate!==preview.attendance.plate)return conflict('Atendimento alterado durante a importação. Atualize a prévia.')
+   const partner=ciliaCommercialPartners(current.references).find(p=>p.id===request.commercialPartnerId)??null
+   if(request.commercialPartnerId&&!partner)return invalid('Parceiro não está cadastrado como seguradora ou associação neste Atendimento.')
    const catalog=commercial.catalogs().items,configuration=pricing.get(),state=pricing.settings(at)
    const comparison=compareCiliaScope(preview,request.review,catalog,configuration,state)
    if(comparison.pending.unresolvedBlocks)return invalid('Há blocos não interpretados. Corrija a leitura antes de criar o cenário.')
@@ -119,6 +129,7 @@ export class CiliaImportRepository{
    if(saved.errors.length||actualLines.size!==simToNative.size||(['total','serviceSubtotal','componentSubtotal','energy','days','discount'] as const).some(k=>saved[k]!==expected[k])||expected.lines.filter(l=>l.included).some(l=>{const other=actualLines.get(simToNative.get(l.id)!);return !other||financialLine(l)!==financialLine(other)}))return conflict('Composição persistida diverge da simulação. Importação revertida integralmente.')
    const usedRows=new Set([...groups.flatMap(({g})=>g.operationIds.map(id=>ops.get(id)!)),...parts.map(({c})=>c.rowId)])
    const audit:CiliaImportAudit={review:request.review,exclusions:request.exclusions,externalServicesReviewed:request.externalServicesReviewed,pieceLinks:request.review.assignments.flatMap(a=>usedRows.has(a.rowId)?[{rowId:a.rowId,nativePieceId:native.get(a.pieceId)!}]:[]),serviceLinks,componentLinks,thirdPartyRows:comparison.thirdParty.map(r=>r.rowId),technicalEvidence:ciliaTechnicalEvidence(preview,request.review,serviceLinks,catalog,steering,scope==='complete',request.independentGroupAnchors)}
+   audit.commercialEvidence=ciliaCommercialEvidence(comparison.commercial,partner,request.review,request.independentGroupAnchors)
    const id=randomUUID()
    this.db.prepare('INSERT INTO cilia_import_receipts(id,atendimento_id,scenario_id,scenario_name,format,evidence_sha,identity_sha,request_sha,scope,created_at,original_total,service_count,component_count,excluded_count,audit_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,at,scenario.id,scenario.name,format,evidence,identity,requestSha,scope,now,expected.total!,serviceLinks.length,componentLinks.length,pending.length,JSON.stringify(audit))
    return {receipt:this.receipt(this.db.prepare('SELECT * FROM cilia_import_receipts WHERE id=?').get(id) as unknown as ReceiptRow),created:true}

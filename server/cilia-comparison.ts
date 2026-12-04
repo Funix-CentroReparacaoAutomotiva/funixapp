@@ -9,6 +9,7 @@ import {readCiliaPreviewUpload} from './cilia-preview.ts'
 import {calculate} from './pricing-engine.ts'
 import {ServiceError} from './errors.ts'
 import {Q,sum} from './exact.ts'
+import {ciliaCommercialComparison} from './cilia-commercial-history.ts'
 
 const invalid=(message='Revise as peças, operações, dimensões, quantidades e justificativas da simulação.'):never=>{throw new ServiceError(422,'CILIA_SCOPE_INVALID',message)}
 const stale=():never=>{throw new ServiceError(409,'CILIA_REVIEW_STALE','Arquivo, Atendimento, catálogo ou parâmetros alterados. Consulte novamente a prévia.')}
@@ -143,5 +144,6 @@ export function compareCiliaScope(preview:CiliaPreview,review:CiliaScopeReview,c
    if(!discounted.errors.length&&discounted.serviceNet===totals!.labor&&discounted.total!==null)financial.laborDiscount={amount:gap.toString(),serviceNet:discounted.serviceNet,total:discounted.total}
   }
  }
- return {calculation,context,scope:complete?'recognized-complete':'partial',pending,groups,components:componentLinks,thirdParty,financial,canWrite:false,requiresOperatorReview:true}
+ const result:Omit<CiliaComparison,'commercial'>={calculation,context,scope:complete?'recognized-complete':'partial',pending,groups,components:componentLinks,thirdParty,financial,canWrite:false,requiresOperatorReview:true}
+ return {...result,commercial:ciliaCommercialComparison(preview,review,result,state.settings.tableId)}
 }
