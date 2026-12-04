@@ -39,6 +39,10 @@ test('MCP integrado: canais de documentos e rascunhos não geram confirmação o
   assert.throws(()=>prepare(item({operation:'lote.preparar',arguments_json:JSON.stringify({id,actions,confirmation:'user-confirmed'})}),requireModule))
   const batch=project(item({statusCode:200,body:{ok:true,requestId:id,data:{state:'draft'}}}),()=>item(prepared),requireModule)[0].json
   assert.equal(batch.data.state,'draft')
+  const approvalPath='/api/ia/lotes/aprovacao#'+id
+  const approval=project(item({statusCode:200,body:{ok:true,requestId:id,data:{id,state:'draft',approvalPath}}}),()=>item(prepared),requireModule)[0].json
+  assert.equal(approval.data.approvalUrl,'https://app.funix.com.br'+approvalPath)
+  assert.equal(project(item({statusCode:200,body:{ok:true,requestId:id,data:{id,state:'draft',approvalPath:'https://example.invalid'}}}),()=>item(prepared),requireModule)[0].json.ok,false)
   const doc=prepare(item({operation:'documentos.entrega',arguments_json:JSON.stringify({format:'arquivo',filters:{q:'QA'}})}),requireModule)[0].json
   const path='/api/documentos/entrega#'+'A'.repeat(43)
   const result=project(item({statusCode:200,body:{ok:true,requestId:id,data:{path,count:1}}}),()=>item(doc),requireModule)[0].json

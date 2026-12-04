@@ -154,3 +154,85 @@ test('pátio pela API usa conciliação sem escrita e lote confirmado emite orç
     assert.equal(db.prepare('SELECT count(*) AS n FROM work_orders').get()?.n,1)
   }finally{app.close();await once(app,'close');db.close();rmSync(dir,{recursive:true,force:true})}
 })
+
+test('lote supervisionado exige sessão ERP, digest exato e evidência persistida; token sozinho não aprova',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'funix-human-batch-')),file=join(dir,'synthetic.sqlite'),db=openDatabase(file)
+  const credentialsFile=join(dir,'ai-tools.production.credentials.json')
+  const secret=randomBytes(32).toString('base64url')
+  const entry={actor:'qa-supervise-session',sha256:createHash('sha256').update(secret).digest('hex'),
+    environment:'production',scopes:['read','operate-read','operate-write','supervise']}
+  const save=(entries:unknown[])=>writeFileSync(credentialsFile,JSON.stringify(entries),{mode:0o600})
+  save([entry])
+  const credentials=initAiTools(db,origin,file,{mode:'production-supervised',productionOrigin:origin})
+  assert.ok(credentials)
+  const password='senha-sintetica-gestor-qa',approvalPath='/api/ia/lotes/aprovacao'
+  let tick:()=>Promise<boolean>=async()=>{throw Error('Worker não configurado')}
+  const server=createServer(createRequestHandler({atendimentos:new AtendimentoRepository(db),origin,password,now:()=>instant,
+    aiToolCredentials:credentials},worker=>{tick=worker}))
+  try{
+    server.listen(0,'127.0.0.1');await once(server,'listening')
+    const addr=server.address();assert(addr&&typeof addr==='object')
+    const base='http://127.0.0.1:'+addr.port
+    const call=(operation:string,args:unknown,confirmation?:string,path=aiBatchPath,key?:string)=>fetch(base+path,{
+      method:'POST',headers:{'content-type':'application/json',[aiToolsTokenHeader]:secret},
+      body:JSON.stringify({operation,arguments:args,confirmation,idempotencyKey:key})})
+    const data=async(response:Response)=>{assert.equal(response.status,200);return (await response.json()).data}
+    const login=await fetch(base+'/api/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({password})})
+    assert.equal(login.status,200)
+    const cookie=login.headers.get('set-cookie')!.split(';')[0]!
+    const human=(body:unknown,session?:string,requestOrigin=origin)=>fetch(base+approvalPath,{
+      method:'POST',headers:{origin:requestOrigin,'content-type':'application/json',[aiToolsTokenHeader]:secret,...(session?{cookie:session}:{})},
+      body:JSON.stringify(body)})
+    const catalog=await data(await call('operacoes.listar',{},undefined,aiToolsPath))
+    assert.equal(catalog.batch.humanApprovalRequired,true)
+    assert.ok(!catalog.operations.includes('tarefas.criar'))
+    assert.ok(catalog.batch.writes.includes('tarefas.criar'))
+    assert.deepEqual(catalog.batch.operations,['lote.preparar','lote.consultar'])
+    assert.equal((await call('tarefas.criar',{fields:{title:'Sem autorização'}},'user-confirmed',aiToolsPath,randomUUID())).status,403)
+    const planId=randomUUID(),actions=[{id:'t1',group:'g',operation:'tarefas.criar',arguments:{fields:{title:'Tarefa QA aprovada'}}}]
+    const plan=await data(await call('lote.preparar',{id:planId,actions}))
+    assert.equal(plan.state,'draft')
+    assert.equal(plan.approvalPath,approvalPath+'#'+planId)
+    assert.equal(plan.approvalRequired,true)
+    assert.equal((await call('lote.confirmar',{id:planId,digest:plan.digest},'user-confirmed')).status,403)
+    assert.equal(await tick(),false)
+    const page=await fetch(base+approvalPath)
+    assert.equal(page.status,200)
+    assert.match(page.headers.get('content-security-policy')??'',/frame-ancestors 'none'/)
+    assert.match(await page.text(),/Aprovar lote/)
+    const approval={action:'aprovar',id:planId,digest:plan.digest}
+    assert.equal((await human(approval)).status,401)
+    assert.equal((await human(approval,cookie,'https://example.invalid')).status,403)
+    const review=await data(await human({action:'consultar',id:planId,offset:0},cookie))
+    assert.equal(review.actor,entry.actor);assert.equal(review.digest,plan.digest)
+    assert.deepEqual(review.actions[0].arguments,actions[0]!.arguments)
+    assert.equal((await human({...approval,digest:'wrong'},cookie)).status,409)
+    assert.equal(await tick(),false)
+    assert.equal((await data(await human(approval,cookie))).state,'queued')
+    const evidence=db.prepare('SELECT * FROM ai_batch_human_approvals WHERE batch_id=?').get(planId)
+    assert.ok(evidence)
+    assert.equal(evidence.plan_digest,plan.digest)
+    assert.equal(evidence.approved_at,instant)
+    assert.match(String(evidence.session_digest),/^[a-f0-9]{64}$/)
+    assert.notEqual(String(evidence.session_digest),cookie.split('=')[1])
+    assert.equal(await tick(),true);assert.equal(await tick(),true)
+    assert.equal((await data(await call('lote.consultar',{id:planId}))).state,'complete')
+    assert.equal((await data(await human(approval,cookie))).state,'complete')
+    assert.equal(await tick(),false)
+    assert.equal(db.prepare('SELECT count(*) n FROM erp_tasks').get()?.n,1)
+    assert.equal(db.prepare('SELECT count(*) n FROM ai_tool_mutations').get()?.n,1)
+    const revokedId=randomUUID(),revoked=await data(await call('lote.preparar',{id:revokedId,actions}))
+    await data(await human({action:'aprovar',id:revokedId,digest:revoked.digest},cookie))
+    save([])
+    assert.equal(await tick(),true)
+    assert.equal(db.prepare('SELECT state FROM ai_batches WHERE id=?').get(revokedId)?.state,'blocked')
+    assert.equal(db.prepare('SELECT count(*) n FROM erp_tasks').get()?.n,1)
+    save([entry])
+    const downgradeId=randomUUID(),downgrade=await data(await call('lote.preparar',{id:downgradeId,actions}))
+    save([{...entry,scopes:['read','operate-read','operate-write']}])
+    assert.equal((await call('lote.confirmar',{id:downgradeId,digest:downgrade.digest},'user-confirmed')).status,403)
+    assert.equal((await human({action:'aprovar',id:downgradeId,digest:downgrade.digest},cookie)).status,403)
+    assert.equal(await tick(),false)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{if(server.listening){server.close();await once(server,'close')}db.close();rmSync(dir,{recursive:true,force:true})}
+})
