@@ -8,14 +8,74 @@ import {FinanceRepository} from './finance.ts'
 import {normalizeCustomerInputPhone} from './phone.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
+import {registryReads,registryWrites} from '../shared/ai-commercial-contract.ts'
+import type {CustomerReference,ReferenceKind} from '../shared/customer.ts'
 
-export const commercialReads=['cadastro.buscar','cadastro.consultar'] as const
-export const commercialWrites=['cadastro.salvar','cadastro.atendimento.completar','financeiro.recebimento.registrar','financeiro.recebimento.pendencia','cenario.consolidar_orcamentos'] as const
+export const commercialReads=registryReads
+export const commercialWrites=[...registryWrites,'financeiro.recebimento.registrar','financeiro.recebimento.pendencia','cenario.consolidar_orcamentos'] as const
 const invalid=(message:string):never=>{throw new ServiceError(400,'AI_INPUT_INVALID',message)}
 const conflict=(message:string):never=>{throw new ServiceError(409,'AI_COMMERCIAL_CONFLICT',message)}
 const fields=['text','brand','model','plate','fabricationYear','modelYear','nickname','entityId','contacts']
-const kinds=['person','contact','vehicle','payer']
+const kinds=['person','contact','vehicle','payer'] as const
 const hasText=(v:unknown):v is string=>typeof v==='string'&&v.trim().length>0
+const nameKey=(value:string)=>value.trim().replace(/\s+/g,' ').normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('pt-BR')
+
+function mergeReferences(repo:CustomerRepository,id:string,raw:unknown){
+  const patch=inputObject(raw,[...kinds])
+  const refs=repo.references(id)
+  const changes:ReferenceKind[]=[]
+  if(!Object.keys(patch).length)return invalid('Informe ao menos um vínculo para completar.')
+  for(const kind of kinds){
+    if(!Object.hasOwn(patch,kind))continue
+    const entries=patch[kind]
+    if(!Array.isArray(entries)||!entries.length||entries.length>20)return invalid('Informe de 1 a 20 vínculos. A atualização preserva os existentes.')
+    const seen=new Set<string>()
+    for(const entry of entries){
+      const candidate=repo.validateReference({text:'',...inputObject(entry,['id','text','brand','model','plate','fabricationYear','modelYear',
+        'entityId','participantKey','payerType','email','vehicleRevision','editVehicle','replaceVehicle','replaceEntity'])},kind)
+      if(!candidate.id||candidate.editVehicle||candidate.replaceVehicle||candidate.replaceEntity||seen.has(candidate.id))
+        return invalid('Selecione cadastros existentes, uma vez por tipo e sem opções de substituição.')
+      seen.add(candidate.id)
+      const record=repo.record(candidate.id)
+      const existing=refs[kind].find(ref=>ref.id===record.id)
+      if(existing){
+        if(kind==='payer'&&candidate.payerType!==undefined&&candidate.payerType!==existing.payerType)
+          return conflict('O pagador já possui uma classificação nesta ficha.')
+        if(candidate.participantKey&&existing.participantKey&&candidate.participantKey!==existing.participantKey)
+          return conflict('O participante deste vínculo já foi definido.')
+        continue
+      }
+      const next:CustomerReference={id:record.id,text:record.text}
+      if(kind==='payer'&&candidate.payerType)next.payerType=candidate.payerType
+      if(kind==='person'&&candidate.participantKey)next.participantKey=candidate.participantKey
+      if(kind==='contact'){
+        const owners=refs.person.filter(person=>person.id&&person.id===record.entityId)
+        const owner=owners[0]
+        if(owners.length!==1||!owner||candidate.participantKey&&owner.participantKey&&candidate.participantKey!==owner.participantKey)
+          return conflict('Vincule o titular cadastrado antes de incluir este contato.')
+        if(owner.participantKey)next.participantKey=owner.participantKey
+      }
+      const matches=refs[kind].flatMap((prior,index)=>{
+        if(prior.id)return []
+        const empty=!prior.text.trim()&&!prior.email&&(!prior.plate||kind==='vehicle'&&!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(normalizedPlate(prior.plate)))
+        const same=kind==='vehicle'?!!prior.plate&&normalizedPlate(prior.plate)===normalizedPlate(record.plate??''):
+          kind==='contact'?!!normalizeCustomerInputPhone(prior.text)&&normalizeCustomerInputPhone(prior.text)===normalizeCustomerInputPhone(record.text):
+          kind==='person'&&nameKey(prior.text)===nameKey(record.text)
+        return same||empty?[index]:[]
+      })
+      if(matches.length>1||kind==='vehicle'&&!matches.length&&refs.vehicle.length)
+        return conflict('O vínculo anterior exige conferência antes de selecionar outro cadastro.')
+      if(matches.length){
+        const index=matches[0]!,prior=refs[kind][index]!
+        if(prior.participantKey&&next.participantKey&&prior.participantKey!==next.participantKey)
+          return conflict('O responsável do vínculo anterior é diferente.')
+        refs[kind][index]={...prior,...next}
+      }else refs[kind].push(next)
+      if(!changes.includes(kind))changes.push(kind)
+    }
+  }
+  return {refs,changes}
+}
 
 export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string){
   const repo=new CustomerRepository(db)
@@ -37,10 +97,19 @@ export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,ide
     const at=repo.get(identifier(a.id),true)
     if(at.closedAt||at.stage==='rejeitados')return conflict('Atendimento encerrado exige tratamento humano.')
     if(a.revision!==at.revision)return conflict('Confira a revisão atual do Atendimento.')
-    const patch=inputObject(a.references,kinds)
-    if(!Object.keys(patch).length)return invalid('Informe ao menos um vínculo para completar.')
-    const saved=repo.update(at.id,{revision:a.revision,references:{...new CustomerRepository(db).references(at.id),...patch}},true,true,true)
-    return {id:saved.id,data:saved,change:{beforeRevision:at.revision,afterRevision:saved.revision,kinds:Object.keys(patch)}}
+    const customers=new CustomerRepository(db)
+    const before=customers.references(at.id)
+    const {refs,changes}=mergeReferences(customers,at.id,a.references)
+    if(!changes.length)return {id:at.id,data:at,change:{beforeRevision:at.revision,afterRevision:at.revision,kinds:[]}}
+    const saved=repo.update(at.id,{revision:a.revision,references:refs},true,true,true)
+    const after=customers.references(at.id)
+    for(const kind of kinds)if(before[kind].some(ref=>ref.id&&!after[kind].some(link=>link.id===ref.id)))
+      return conflict('A alteração removeria um vínculo existente.')
+    if(!changes.includes('contact')&&at.phone&&saved.phone!==at.phone)
+      return conflict('A alteração mudaria o contato principal. Confira os vínculos do titular.')
+    if(changes.includes('vehicle')&&(['brand','model','fabricationYear','modelYear'] as const).some(key=>at[key]&&nameKey(String(at[key]))!==nameKey(String(saved[key]??''))))
+      return conflict('O veículo cadastrado diverge dos dados anteriores na ficha.')
+    return {id:saved.id,data:saved,change:{beforeRevision:at.revision,afterRevision:saved.revision,kinds:changes}}
   }
   if(operation==='cadastro.salvar'){
     const a=inputObject(raw,['id','kind','revision','fields'])
