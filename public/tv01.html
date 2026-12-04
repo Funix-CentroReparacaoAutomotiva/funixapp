@@ -104,6 +104,9 @@ let lastSuccess=null;let loading=false;
 const dedicated=location.pathname==='/tv/1';
 const activation=dedicated?location.hash.slice(1):'';
 if(dedicated&&location.hash)history.replaceState(null,'','/tv/1');
+// Pasting an activation link into an already open TV page changes only the
+// fragment: the browser does not rerun the script. Reload to redeem it once.
+if(dedicated)addEventListener('hashchange',()=>{if(location.hash)location.reload();});
 let activationError='';
 async function request(path){const r=await fetch('/api/erp/workshop'+path,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(12000)});if(r.status===401)throw Error('Sessão encerrada. Entre no FunixERP e recarregue.');if(!r.ok)throw Error('Consulta indisponível');return r.json();}
 async function tvRequest(path,options={}){
