@@ -362,7 +362,8 @@ export function createEvolutionChatBridge(
       if(!authorized())return null
       const localMediaState = () => {
         if (!local?.read) return 'legacy'
-        const message = local.store.states(jid, [{ messageId }])[0]
+        const ceiling=atendimentoId?contacts?.identities.ownershipHistoryCeiling(jid):undefined
+        const message = local.store.states(jid, [{ messageId }],ceiling)[0]
         return message && ['image', 'video', 'audio'].includes(message.kind)
           ? JSON.stringify([message.kind, message.fromMe, message.media])
           : null
@@ -404,8 +405,7 @@ export function createEvolutionChatBridge(
         associations?.resolveRemoteJid(conversationId, 'funix_comercial')
       if (!jid) return null
       const ceiling=contacts?.identities.ownershipHistoryCeiling(jid)
-      const permitted=ceiling===undefined?messages:messages.filter(message=>local.store.hasMessageThrough(jid,message.messageId,ceiling))
-      const items = local.store.states(jid, permitted)
+      const items = local.store.states(jid, messages, ceiling)
       if (canonicalFor(jid) !== atendimentoId) return null
       return {
         conversationId,

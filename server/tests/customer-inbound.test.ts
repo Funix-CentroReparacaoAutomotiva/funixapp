@@ -610,3 +610,22 @@ test('an observed WhatsApp number is regularized on the same Contact and reaches
   assert.ok(repo.pdf(ficha.id,emitted.id)?.length)
  }finally{db.close()}
 })
+
+test('a repeated message ID across ownership periods does not cross the state or media boundary',()=>{
+ const f=fixture()
+ try{
+  f.ingest()
+  const authority=f.runtime.authority!
+  const original=f.runtime.store.page(PN,1).items[0]!
+  const ceiling=Number(f.db.prepare('SELECT max(sequence) AS n FROM chat_messages').get()?.n)
+  authority.rememberProviderAliases([{remoteJid:PN,remoteJidAlt:LID}],false,'webhook')
+  f.db.prepare("INSERT OR IGNORE INTO chat_conversations(id,instance,remote_jid) VALUES(?,?,?)")
+   .run(randomUUID(),'funix_comercial',LID)
+  const row=f.db.prepare('SELECT id FROM chat_conversations WHERE remote_jid=?').get(LID)!
+  f.db.prepare(`INSERT INTO chat_messages(conversation_id,message_id,content_digest,occurred_at,received_at,from_me,origin,kind,text,media,link_id)
+    SELECT ?,message_id,'synthetic-second-period',occurred_at,received_at,from_me,origin,kind,'Conteúdo de outro período',media,NULL
+    FROM chat_messages WHERE message_id=?`).run(row.id!,original.messageId)
+  assert.deepEqual(f.runtime.store.states(PN,[{messageId:original.messageId}],ceiling).map(item=>item.text),[original.text])
+  assert.equal(f.runtime.store.hasMessageThrough(PN,original.messageId,ceiling),false)
+ }finally{f.db.close()}
+})
