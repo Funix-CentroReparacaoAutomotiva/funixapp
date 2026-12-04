@@ -142,7 +142,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const voice=createVoiceEndpoint(options.atendimentos.db,options.voiceProvider===undefined?openAIVoiceProvider():options.voiceProvider??undefined,options.voiceProcessingMs,voiceContextMode)
   const now = options.now ?? Date.now
   const tvAccess = new TvAccess(options.atendimentos.db,now)
-  const deliveries = documentDeliveries(options.atendimentos.db,osCache,now)
+  const deliveries = documentDeliveries(options.atendimentos.db,osCache,now,options.aiToolCredentials)
   const aiServices = {atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}
   const batches = options.aiToolCredentials && new AiBatches(options.atendimentos.db, options.aiToolCredentials,
     (credential, body, requestId) => executeAiTool(aiServices, credential, body, requestId, now, true), now,

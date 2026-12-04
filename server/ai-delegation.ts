@@ -4,6 +4,7 @@
 // Existing scopes and runtime gates
 // remain necessary. Unknown/new operations are denied by default.
 export type Delegation = {id:string; operations:string[]}
+export const delegatedDocumentOperations = ['documentos.buscar','documentos.entrega'] as const
 export const routineWrites: readonly string[] = [
   'atendimento.editar','peca.adicionar','diagnostico.editar','servico.adicionar','componente.adicionar',
   'diario.adicionar','experiencia.reagendar','oficina.impedir','oficina.qualidade.registrar',

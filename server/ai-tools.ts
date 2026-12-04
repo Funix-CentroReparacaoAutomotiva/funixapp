@@ -1,6 +1,6 @@
-import {aiDocumentCatalog,canReadAiDocuments} from './ai-documents.ts'
+import {discoverAiDocuments} from './ai-documents.ts'
 import {describeAiInventory} from './ai-inventory.ts'
-import {validDelegation, delegatedInputAllowed, routineWrites, type Delegation} from './ai-delegation.ts'
+import {validDelegation, delegatedInputAllowed, routineWrites, delegatedDocumentOperations, type Delegation} from './ai-delegation.ts'
 import {executeAiYardWrite, reconcileAiYard, yardBatchOperations, yardBudgetEmission} from './ai-yard.ts'
 import {createHash, randomUUID, timingSafeEqual} from 'node:crypto'
 import {closeSync, constants, fstatSync, openSync, readSync} from 'node:fs'
@@ -154,7 +154,7 @@ export function resolveAiCredential(sha256: string, credentials: () => unknown) 
       if (!entry.scopes.includes('delegate') || !validDelegation(entry.delegation) ||
           !['hml','production'].includes(entry.environment) ||
           !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read' || scope === 'operate-write' || scope === 'delegate') ||
-          entry.delegation.operations.some((op: string) => ![...readOps,...operatorReadOps,...routineWrites].includes(op)) ||
+          entry.delegation.operations.some((op: string) => ![...readOps,...operatorReadOps,...routineWrites,...delegatedDocumentOperations].includes(op)) ||
           entries.some(other=>other!==entry && other?.actor===entry.actor)) throw unauthorized()
     }
     if (timingSafeEqual(supplied, Buffer.from(entry.sha256, 'hex'))) accepted.push(entry)
@@ -242,7 +242,7 @@ export function executeAiTool(
             requiresConfirmation:credential.environment==='production' && write && credential.delegation===undefined,
           }} : {})}
       })
-      const documents=canReadAiDocuments(credential)?aiDocumentCatalog:undefined
+      const documents=discoverAiDocuments(credential)
       const batchAvailable=credential.delegation===undefined&&(credential.scopes.includes('operate-write')||credential.scopes.includes('operate'))
       const inventory=describeAiInventory(credential.environment??'hml',operations,
         batchAvailable?batchWrites:[],name=>writeOps.includes(name)||operatorWriteOps.includes(name),documents,credential.delegation!==undefined)
