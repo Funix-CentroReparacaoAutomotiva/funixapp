@@ -7,6 +7,7 @@ import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js'
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import {z} from 'zod'
 import {aiToolsHmlOrigin, authenticateAiTool, executeAiTool, initAiTools} from '../../ai-tools.ts'
+import type {proofOAuth} from './oauth.ts'
 import type {Credential} from '../../ai-tools.ts'
 import {AtendimentoRepository} from '../../atendimentos.ts'
 import {openDatabase} from '../../database.ts'
@@ -77,11 +78,12 @@ function registerTools(credential: Credential, fixtureId: string, services: Para
 }
 
 // Entry point for the synthetic test harness only. The application never imports it.
-export async function startMcpProof(options?: {enabled: boolean, environment: string}) {
+export async function startMcpProof(options?: {enabled: boolean, environment: string, oauth?: ReturnType<typeof proofOAuth>, port?: number}) {
   if (!options?.enabled || options.environment !== 'hml' || process.env.NODE_ENV === 'production') {
     throw new Error('A prova exige habilitação explícita, HML e execução fora de produção.')
   }
 
+  const {oauth} = options
   const directory = mkdtempSync(join(tmpdir(), 'funix-mcp-proof-'))
   const databasePath = join(directory, 'synthetic.sqlite')
   const credentialPath = join(directory, 'ai-tools.credentials.json')
@@ -100,7 +102,10 @@ export async function startMcpProof(options?: {enabled: boolean, environment: st
   const app = createServer()
   const close = async () => {
     try {
-      if (app.listening) await new Promise<void>((resolve, reject) => app.close(error => error ? reject(error) : resolve()))
+      if (app.listening) await new Promise<void>((resolve, reject) => {
+        app.close(error => error ? reject(error) : resolve())
+        app.closeAllConnections()
+      })
     } finally {
       db.close()
       rmSync(directory, {recursive: true, force: true})
@@ -116,8 +121,12 @@ export async function startMcpProof(options?: {enabled: boolean, environment: st
     app.on('request', async (req, res) => {
       res.setHeader('Cache-Control', 'no-store')
       const address = app.address()
-      if (!address || typeof address === 'string' || req.headers.host !== `127.0.0.1:${address.port}` || req.headers.origin !== undefined) {
+      if (!address || typeof address === 'string' || (req.headers.host !== `127.0.0.1:${address.port}` && (!oauth || req.headers.host !== oauth.host)) || req.headers.origin !== undefined) {
         res.writeHead(403).end()
+        return
+      }
+      if (oauth && req.method === 'GET' && req.url === oauth.metadataPath) {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify(oauth.metadata))
         return
       }
       if (req.url !== '/mcp') {
@@ -128,17 +137,21 @@ export async function startMcpProof(options?: {enabled: boolean, environment: st
         res.writeHead(405, {Allow: 'POST'}).end()
         return
       }
-      let credential: Credential
-      try { credential = authenticateAiTool(/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.headers.authorization ?? '')?.[1], credentials) }
-      catch {
-        res.writeHead(401, {'WWW-Authenticate': 'Bearer'}).end()
+      let actor: string | undefined
+      try {
+        const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(req.headers.authorization ?? '')?.[1]
+        if (token) actor = oauth ? await oauth.actor(token) : authenticateAiTool(token, credentials).actor
+        if (!actor || !grants.has(actor)) throw new Error('Credencial indisponível.')
+      } catch {
+        res.writeHead(401, {'WWW-Authenticate': oauth?.challenge ?? 'Bearer'}).end()
         return
       }
-      const grant = grants.get(credential.actor)
+      const grant = grants.get(actor)
       if (!grant) {
         res.writeHead(403).end()
         return
       }
+      const credential = grant.credential
       const mcp = registerTools(credential, grant.fixtureId, services, () => grants.has(credential.actor))
       const transport = new StreamableHTTPServerTransport({enableJsonResponse: true})
       res.once('close', () => { void mcp.close() })
@@ -152,7 +165,7 @@ export async function startMcpProof(options?: {enabled: boolean, environment: st
     })
     await new Promise<void>((resolve, reject) => {
       app.once('error', reject)
-      app.listen(0, '127.0.0.1', () => {
+      app.listen(options.port ?? 0, '127.0.0.1', () => {
         app.off('error', reject)
         resolve()
       })

@@ -113,3 +113,36 @@ test('MCP direto reutiliza revisão, recibo e idempotência e restaura o rascunh
   assert.equal(undo.isError, false)
   assert.deepEqual(await readState(), {id, revision: 3, state: 'initial'})
 })
+
+test('MCP OAuth anuncia o recurso e valida emissor, audiência, validade, escopo e sujeito', async t => {
+  const {generateKeyPair, SignJWT} = await import('jose')
+  const {proofOAuth} = await import('../experimental/mcp-proof/oauth.ts')
+  const {privateKey, publicKey} = await generateKeyPair('RS256')
+  const resource = 'https://mcp.example.test/mcp', issuer = 'https://auth.example.test/'
+  const oauth = proofOAuth({resource, issuer, jwks: issuer + 'jwks', readerSubject: 'reader', writerSubject: 'writer'}, publicKey)
+  const proof = await startMcpProof({...hml, oauth})
+  t.after(proof.close)
+  const request = (token?: string) => fetch(proof.url, {
+    method: 'POST', headers: token ? {Authorization: 'Bearer ' + token} : {},
+  })
+  const build = (sub: string, aud = resource, iss = issuer, exp = '5m', scope = 'funix.proof') =>
+    new SignJWT({scope}).setProtectedHeader({alg: 'RS256', typ: 'at+jwt'}).setSubject(sub)
+      .setIssuer(iss).setAudience(aud).setIssuedAt().setExpirationTime(exp).sign(privateKey)
+  const anonymous = await request()
+  assert.equal(anonymous.status, 401)
+  assert.equal(anonymous.headers.get('www-authenticate'), oauth.challenge)
+  assert.deepEqual(await (await fetch(new URL(oauth.metadataPath, proof.url))).json(), oauth.metadata)
+  for (const token of [
+    proof.writer.token, await build('stranger'), await build('writer', issuer),
+    await build('writer', resource, resource), await build('writer', resource, issuer, '-1m'),
+    await build('writer', resource, issuer, '5m', 'other'), await build('writer', resource, issuer, '20m'),
+  ]) assert.equal((await request(token)).status, 401)
+  const reader = await connect(proof.url, await build('reader'))
+  const writer = await connect(proof.url, await build('writer'))
+  t.after(async () => { await reader.close(); await writer.close() })
+  assert.equal((await reader.listTools()).tools.some(tool => tool.name === write), false)
+  assert.equal((await writer.listTools()).tools.some(tool => tool.name === write), true)
+  assert.equal((await reader.callTool({name: read, arguments: {id: proof.writer.fixtureId}})).isError, true)
+  proof.revoke('proof-writer')
+  await assert.rejects(writer.listTools(), error => error instanceof StreamableHTTPError && error.code === 401)
+})
