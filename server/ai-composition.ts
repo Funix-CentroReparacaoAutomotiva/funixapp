@@ -7,6 +7,7 @@ import {ScenarioRepository, inputObject, selectedScenario, conflict} from './sce
 import {PricingConfigurationRepository} from './pricing-config.ts'
 import {applySuggestedServices} from './apply-recommendations.ts'
 import {ServiceError} from './errors.ts'
+import {BudgetRepository} from './budgets.ts'
 import type {DiagnosisService} from '../shared/commercial.ts'
 
 export const compositionWriteOps = [
@@ -49,7 +50,7 @@ function snapshot(db: DatabaseSync, at: string) {
 export function executeCompositionWrite(db: DatabaseSync, operation: string, raw: unknown) {
   if (!db.isTransaction) throw new Error('A auditoria exige transação externa.')
   const fields = ['atendimentoId','scenarioId','scenarioRevision','id','revision','fields','pieceCodes','pieceId','compositionRevision','scenarios','name','duplicateFrom','sourceRevision','ruleIds']
-  const args = inputObject(raw, fields)
+  const args = inputObject(raw, [...fields,'budgetIds'])
   const at = identifier(args.atendimentoId)
   ensureDraft(db, at)
   const before = snapshot(db, at)
@@ -150,6 +151,50 @@ export function executeCompositionWrite(db: DatabaseSync, operation: string, raw
       id = saved.id
       data = saved
       break
+    }
+    case 'cenario.consolidar_orcamentos': {
+      exact('compositionRevision','name','budgetIds')
+      if(before.revision!==revision(args.compositionRevision))conflict()
+      if(!Array.isArray(args.budgetIds)||args.budgetIds.length<1||args.budgetIds.length>20||new Set(args.budgetIds).size!==args.budgetIds.length)
+        return invalid('Informe de uma a vinte versões distintas do mesmo Atendimento.')
+      const budgetIds=args.budgetIds.map(identifier)
+      const budgets=new BudgetRepository(db)
+      const choices=new Map<string,string>()
+      const pieceFlags:Record<string,boolean>={},serviceFlags:Record<string,boolean>={},componentFlags:Record<string,boolean>={}
+      const verify=(key:string,value:string)=>{
+        const prior=choices.get(key)
+        if(prior!==undefined&&prior!==value)throw new ServiceError(409,'AI_COMPOSITION_REVIEW_REQUIRED','Os históricos divergem. Confira dimensão, quantidade e detalhes antes de consolidar.')
+        choices.set(key,value)
+        return prior===undefined
+      }
+      const stale=():never=>{throw new ServiceError(409,'AI_COMPOSITION_REVIEW_REQUIRED','Há elementos históricos ausentes ou alterados na ficha. Reconstrua-os com origem identificada antes de consolidar.')}
+      for(const budgetId of budgetIds){
+        const {snapshot}=budgets.get(at,budgetId)
+        for(const line of snapshot.calculation.lines.filter(row=>row.included)){
+          if(line.kind==='component'){
+            const source=snapshot.composition.components.find(item=>item.id===line.id)
+            const current=before.components.find(item=>item.id===line.id)
+            const signature=(i:NonNullable<typeof source>)=>JSON.stringify([i.pieceId,i.name,i.quantity,i.manualPrice,i.notes])
+            if(!source||!current||signature(source)!==signature(current))return stale()
+            if(verify('component:'+source.pieceId+':'+source.name.trim().toLocaleLowerCase('pt-BR'),signature(source)))componentFlags[current.id]=true
+            continue
+          }
+          const source=snapshot.composition.items.find(item=>item.id===line.pieceId)
+          const current=before.items.find(item=>item.id===line.pieceId)
+          const older=source?.services.find(item=>item.id===line.id),latest=current?.services.find(item=>item.id===line.id)
+          if(!source||!current||!older||!latest||source.pieceId!==current.pieceId||source.diagnosisId!==current.diagnosisId||source.intensity!==current.intensity)return stale()
+          const signature=(s:DiagnosisService)=>JSON.stringify([s.serviceId,s.dimensionId,s.diagnosisId,s.quantity,s.notes??''])
+          if(signature(older)!==signature(latest))return stale()
+          if(verify(JSON.stringify(['service',source.pieceId,older.serviceId,older.diagnosisId]),signature(older))){
+            pieceFlags[current.id]=true
+            serviceFlags[latest.id]=true
+          }
+        }
+      }
+      if(!choices.size)return invalid('As versões selecionadas não contêm elementos incluídos.')
+      const created=scenarios.create(at,{name:args.name})
+      const saved=scenarios.update(at,created.id,{revision:created.revision,pieceFlags,serviceFlags,componentFlags})
+      return {id:saved.id,data:saved,change:{atendimentoId:at,sourceBudgetIds:budgetIds,scenarioId:saved.id}}
     }
     case 'cenario.editar': {
       exact('id','revision','fields')

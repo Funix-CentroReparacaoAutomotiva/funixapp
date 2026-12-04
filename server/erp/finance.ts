@@ -85,7 +85,7 @@ function accountName(value: unknown): string {
   return value.trim()
 }
 
-function postTransaction(db: DatabaseSync, now: number, input: unknown) {
+export function postTransaction(db: DatabaseSync, now: number, input: unknown, participate=false) {
   const data = inputObject(input, ['id','kind','date','allocations','paymentMethod','installments','amountCents','sourceAccount','targetAccount'])
   const id = transactionId(data.id)
   const { kind, date } = data
@@ -93,12 +93,12 @@ function postTransaction(db: DatabaseSync, now: number, input: unknown) {
   if (!validDeliveryDate(date) || date > today(now)) invalid('Informe uma data de caixa válida, até hoje.')
   const transfer = kind === 'transfer'
   const source = transfer ? accountName(data.sourceAccount) : null
-  const target = transfer ? accountName(data.targetAccount) : null
+  const target = transfer || kind==='receivable'&&data.targetAccount!==undefined&&data.targetAccount!==null ? accountName(data.targetAccount) : null
   const value = transfer ? amountCents(data.amountCents) : null
   if (source && target && source.localeCompare(target, 'pt-BR', {sensitivity: 'base'}) === 0) invalid('Escolha contas distintas.')
   if (transfer && (data.allocations != null || data.paymentMethod != null || data.installments != null)) invalid('Uma transferência interna não baixa títulos.')
   if (!transfer && typeof data.paymentMethod !== 'string') invalid('Selecione a forma de pagamento da transação.')
-  if (!transfer && (data.sourceAccount != null || data.targetAccount != null || data.amountCents != null)) invalid('Informe o valor em cada título.')
+  if (!transfer && (data.sourceAccount != null || kind!=='receivable'&&data.targetAccount != null || data.amountCents != null)) invalid('Informe o valor em cada título.')
   if (!transfer && (!Array.isArray(data.allocations) || !data.allocations.length || data.allocations.length > 100)) invalid('Selecione de 1 a 100 títulos.')
   const allocations = (Array.isArray(data.allocations) ? data.allocations : []).map(raw => {
     const line = inputObject(raw, ['titleId','amountCents'])
@@ -128,7 +128,7 @@ function postTransaction(db: DatabaseSync, now: number, input: unknown) {
       link.run(id, settlementId)
     }
     return {id}
-  })
+  },participate)
 }
 
 type CashItem = { id: string; date: string; label: string; kind: 'receivable' | 'payable' | 'transfer' | 'reversal'; cents: string; effectCents: string }
