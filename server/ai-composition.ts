@@ -47,7 +47,7 @@ function snapshot(db: DatabaseSync, at: string) {
     scenarios, items: new CommercialRepository(db).list(at), components: new ComponentRepository(db).list(at)}
 }
 
-export function executeCompositionWrite(db: DatabaseSync, operation: string, raw: unknown) {
+export function executeCompositionWrite(db: DatabaseSync, operation: string, raw: unknown, delegated = false) {
   if (!db.isTransaction) throw new Error('A auditoria exige transação externa.')
   const fields = ['atendimentoId','scenarioId','scenarioRevision','id','revision','fields','pieceCodes','pieceId','compositionRevision','scenarios','name','duplicateFrom','sourceRevision','ruleIds']
   const args = inputObject(raw, [...fields,'budgetIds'])
@@ -110,7 +110,18 @@ export function executeCompositionWrite(db: DatabaseSync, operation: string, raw
         const lineId = identifier(patch.id)
         const index = lines.findIndex(line => line.id === lineId)
         if (index < 0) throw new ServiceError(404, 'NOT_FOUND', 'Serviço não pertence a esta peça.')
-        lines[index] = {...lines[index], ...patch, id: lineId}
+        const current = lines[index]!
+        const next = {...current, ...patch, id: lineId}
+        // Master attributes are shared; only inclusion is scenario-local. A
+        // delegated edit must not silently change another enabled scenario.
+        const attributes = ['serviceId','dimensionId','quantity','notes','diagnosisId']
+        if (delegated && attributes.some(key => current[key] !== next[key])) {
+          if (before.scenarios.some(s => s.id !== scene.scenarioId && s.serviceFlags[lineId] === true))
+            throw new ServiceError(409, 'AI_COMPOSITION_REVIEW_REQUIRED', 'Serviço compartilhado com outro cenário. Inclua uma alternativa e desative a linha apenas no cenário de revisão.')
+          if (lines.some((line, i) => i !== index && line.serviceId === next.serviceId && line.dimensionId === next.dimensionId && line.diagnosisId === next.diagnosisId))
+            throw new ServiceError(409, 'AI_SERVICE_EXISTS', 'Serviço equivalente já existe. Ajuste a inclusão da linha existente.')
+        }
+        lines[index] = next
       } else {
         if (patch.id !== undefined) invalid('Criação não recebe ID de serviço existente.')
         const next: Record<string, unknown> = {dimensionId: null, diagnosisId: null, enabled: true, notes: '', quantity: '1', ...patch}
