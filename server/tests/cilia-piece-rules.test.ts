@@ -5,7 +5,7 @@ const entry=(code:string,active=true,id=code)=>({id,code,kind:'peca',name:code,a
 const catalog=['capo','para_lama_dianteiro__motorista','para_lama_dianteiro__passageiro','para_barro_dianteiro__passageiro','para_choque_dianteiro','spoiler_dianteiro','moldura_farol_milha__passageiro','farol__passageiro','longarina_dianteira__motorista','veiculo_completo'].map(c=>entry(c))
 
 test('Cilia piece rules: versioned seed and exact controlled normalization',()=>{
- assert.equal(CILIA_PIECE_RULE_COUNT,80)
+ assert.equal(CILIA_PIECE_RULE_COUNT,96)
  assert.equal(normalizeCiliaPieceTitle('  Para-lama DIANT. DIR '),'PARALAMA DIANTEIRO. DIREITO')
  const p=suggestCiliaPiece('para-lama dianteiro direita',catalog,'left')
  assert.equal(p.state,'candidate')
@@ -14,6 +14,17 @@ test('Cilia piece rules: versioned seed and exact controlled normalization',()=>
  assert.equal(p.requiresOperatorReview,true)
  assert.equal(suggestCiliaPiece('capo',catalog).state,'candidate')
  assert.equal(suggestCiliaPiece('parabarro diant dir',catalog,'left').candidates[0]!.code,'para_barro_dianteiro__passageiro')
+})
+test('homologation additions distinguish direct, group and ambiguous scope without fuzzy matching',()=>{
+ const extended=[...catalog,...['porta_traseira__motorista','para_barro_traseiro__motorista','caixa_roda_traseira__motorista','farol_milha__passageiro'].map(c=>entry(c))]
+ assert.equal(suggestCiliaPiece('Para-choque dianteiro',extended).candidates[0]?.code,'para_choque_dianteiro')
+ assert.equal(suggestCiliaPiece('GUIA ESQ DO PARACHOQUE DIANT',extended).classification,'G')
+ assert.equal(suggestCiliaPiece('GUIA ESQ DO PARACHOQUE DIANT',extended).state,'review')
+ assert.equal(suggestCiliaPiece('REM/INST COMPONENTES DA PORTA TRAS ESQ',extended,'left').classification,'G')
+ assert.equal(suggestCiliaPiece('REVESTIMENTO DA CAIXA DE RODA TRAS ESQ',extended,'left').candidates.length,2)
+ assert.equal(suggestCiliaPiece('REVESTIMENTO DA CAIXA DE RODA TRAS ESQ',extended,'unknown').candidates.length,0)
+ assert.equal(suggestCiliaPiece('FAROL DE MILHA DIR (LED)',extended,'left').candidates[0]?.code,'farol_milha__passageiro')
+ assert.equal(suggestCiliaPiece('FAROL DE MILHA DIR (MODELO DIFERENTE)',extended,'left').state,'unmapped')
 })
 test('Cilia piece rules: do not infer side or erase qualifiers',()=>{
  for(const steering of ['unknown','right'] as const){

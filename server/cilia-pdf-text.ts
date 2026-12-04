@@ -9,6 +9,10 @@ const MAX_TEXT=2_000_000
 const MAX_LINES=20_000
 const MAX_BLOCK=40
 const norm=(s:string)=>s.normalize('NFKD').replace(/\p{M}/gu,'').toUpperCase().trim()
+// Some older PDF fonts expose the fi ligature as a private-use glyph.
+// Interpret it only in the observed supplier label, never in arbitrary
+// item titles or OEM codes; retain the original raw cell in the evidence.
+const supplyNorm=(s:string)=>norm(s)==='O\uE053CINA'?'OFICINA':norm(s)
 const decimal=(s:string):string|null=>/^\d+(?:,\d+)?$/.test(s)?s.replace(',','.'):null
 const money=(s:string):string|null=>/^R\$\s+(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}$/.test(s)?s.replace(/^R\$\s+/,'').replace(/\./g,'').replace(',','.'):null
 type Operation={kind:'T'|'RI'|'R'|'P';hours:string|null;rate:null;amount:null}
@@ -24,6 +28,7 @@ export type CiliaPdfRow=Evidence&{
  revisionMarker:string|null;issues:string[];
 }
 export type CiliaPdfUnresolved=Evidence&{issues:string[]}
+const isPdfRow=(row:CiliaPdfRow|CiliaPdfUnresolved):row is CiliaPdfRow=>'id' in row
 type PdfResult={profile:typeof CILIA_PDF_PROFILE;rows:CiliaPdfRow[];unresolved:CiliaPdfUnresolved[];issues:string[];tables:number;canWrite:false;requiresOperatorReview:true;financialIntegrity:'not-verified'}
 function header(line:string):Header|null{
  const q=line.search(/QTD\./i),c=line.search(/C[ÓO]DIGO/i),t=line.search(/T[ÍI]TULO/i),f=line.search(/FORNECIMENTO/i)
@@ -34,7 +39,7 @@ function header(line:string):Header|null{
 function tokens(line:string):Token[]{
  return [...line.matchAll(/\S+(?: \S+)*/g)].map(m=>({value:m[0],pos:m.index!}))
 }
-const knownSupply=(s:string)=>['OFICINA','ASSOCIACAO','SEGURADORA'].includes(norm(s))
+const knownSupply=(s:string)=>['OFICINA','ASSOCIACAO','SEGURADORA'].includes(supplyNorm(s))
 const validPrice=(s:string)=>s==='-'||money(s)!==null
 const validDiscount=(s:string)=>s==='-'||decimal(s.replace(/\s*%$/,''))!==null
 function isFinancialTail(ts:Token[],h:Header):boolean{
@@ -97,12 +102,36 @@ function parseBlock(e:Evidence,h:Header):CiliaPdfRow|CiliaPdfUnresolved{
  const discountValue=decimal(d.value.replace(/\s*%$/,''))
  const discountUnit=d.value.endsWith('%')?'percent' as const:'unspecified' as const
  if(discountValue!==null&&discountUnit==='unspecified')issues.push('DISCOUNT_UNIT_UNCONFIRMED')
- const supplyKind=norm(s.value)==='OFICINA'?'workshop' as const:norm(s.value)==='ASSOCIACAO'?'partner' as const:'unknown' as const
+ const supplyKind=supplyNorm(s.value)==='OFICINA'?'workshop' as const:supplyNorm(s.value)==='ASSOCIACAO'?'partner' as const:'unknown' as const
  if(supplyKind==='unknown')issues.push('SUPPLY_REVIEW')
  return {...e,id:'pdf-'+e.page+'-'+e.line,name:titleParts.join(' '),quantity:decimal(a.t.value)!,
   code:codeParts[0]==='-'?null:codeParts[0]??null,sourceType:typeParts[0]??null,typeKind:'unknown',removalKind:null,
   supply:s.value,supplyKind,rawFlags:{troca:operations.some(o=>o.kind==='T')},operations,operationsRaw,
   grossPrice,netPrice,discount:{raw:d.value,value:discountValue,unit:discountUnit},revisionMarker:markers[0]??null,issues:[...new Set(issues)]}
+}
+
+// A carried table can be laid out at a different horizontal scale on the
+// next page. Only recover a single, initially unanchored row before any new
+// header, with explicit operations, one quantity, one title cell, and an
+// exact financial tail. No OEM code or type is inferred from rescaling.
+function recoverContinuation(e:Evidence,h:Header):CiliaPdfRow|null{
+ if(e.rawLines.length!==1||e.line>2||h.type!==null)return null
+ const ts=tokens(e.rawLines[0]!)
+ if(ts.length<7)return null
+ const [s,g,d,n]=ts.slice(-4) as [Token,Token,Token,Token]
+ if(!knownSupply(s.value)||!validPrice(g.value)||!validDiscount(d.value)||!validPrice(n.value))return null
+ const prefix=ts.slice(0,-4),a=prefix.at(-2),title=prefix.at(-1)
+ if(!a||!title||prefix.length<3||decimal(a.value)===null||! /\p{L}/u.test(title.value))return null
+ const scale=(s.pos-a.pos)/(h.supply-h.quantity)
+ if(scale<0.8||scale>1.25)return null
+ const shift=a.pos-h.quantity*scale
+ if(Math.abs(shift)>8||Math.abs(a.pos-h.quantity)<=4)return null
+ const project=(p:number)=>Math.round(p*scale+shift)
+ if(Math.abs(title.pos-project(h.title))>4)return null
+ const row=parseBlock(e,{quantity:a.pos,code:project(h.code),type:null,title:project(h.title),supply:s.pos})
+ if(!isPdfRow(row)||row.code!==null||row.sourceType!==null||!row.operations.length)return null
+ row.issues.push('CONTINUATION_LAYOUT_REVIEW')
+ return row
 }
 
 /** Only item-table candidates are read. Metadata, summary values and pages
@@ -117,19 +146,21 @@ export function readCiliaPdfLayout(text:string):PdfResult{
  for(const [pi,page] of pages.entries()){
   if(!page.trim())continue
   if(h)result.issues.push('TABLE_CONTINUATION_REVIEW_PAGE_'+(pi+1))
-  let block:string[]=[],start=0
+  let block:string[]=[],start=0,carried=!!h
   const flush=()=>{
    if(!block.length||!h)return
-   const row=parseBlock({page:pi+1,line:start,scope,area,rawLines:block},h)
-   if('id' in row)result.rows.push(row);else result.unresolved.push(row)
-   block=[]
+   const evidence={page:pi+1,line:start,scope,area,rawLines:block}
+   const original=parseBlock(evidence,h)
+   const row=carried&&!isPdfRow(original)&&original.issues.includes('MISSING_QUANTITY_ANCHOR')?recoverContinuation(evidence,h)??original:original
+   if(isPdfRow(row))result.rows.push(row);else result.unresolved.push(row)
+   block=[];carried=false
   }
   const lines=page.split('\n')
   for(const [i,line] of lines.entries()){
    const section=/^\s*ITENS DO TIPO\s+(.+?)\s+-\s+[ÁA]REA DE IMPACTO\s+(\d+)\s*$/i.exec(line)
-   if(section){flush();if(h)result.issues.push('TABLE_END_UNCONFIRMED_PAGE_'+(pi+1));h=null;scope=section[1]!.trim();area=section[2]!;continue}
+   if(section){flush();if(h)result.issues.push('TABLE_END_UNCONFIRMED_PAGE_'+(pi+1));h=null;carried=false;scope=section[1]!.trim();area=section[2]!;continue}
    const next=header(line)
-   if(next){flush();h=next;result.tables++;continue}
+   if(next){flush();h=next;carried=false;result.tables++;continue}
    if(/^\s*Troca\s*\/\s*R&I\b/i.test(line)&&/\bPintura\b/i.test(line)&&/\bRepara[çc][ãa]o\b/i.test(line)){flush();h=null;continue}
    if(/OPERA[ÇC][ÕO]ES/i.test(line)&&/QTD\./i.test(line)){flush();h=null;result.issues.push('UNSUPPORTED_TABLE_HEADER_PAGE_'+(pi+1));continue}
    if(!h)continue

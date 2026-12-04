@@ -22,7 +22,7 @@ const issueLabels:Record<string,string>={
  OPERATION_TIME_UNKNOWN:'Tempo não informado',DISCOUNT_UNIT_UNCONFIRMED:'Unidade do desconto não comprovada',
  REVISION_MARKER_REVIEW:'Marcador de revisão a conferir',NO_RECOGNIZED_ITEM_TABLE:'Nenhuma tabela Cilia reconhecida',
  NO_PARSED_ITEMS:'Nenhum item reconhecido',UNRESOLVED_SOURCE_BLOCKS:'Há linhas não interpretadas',
- TABLE_END_UNCONFIRMED:'Fim da tabela não confirmado',MANUAL_SERVICE_REVIEW:'Serviço manual a revisar',
+ TABLE_END_UNCONFIRMED:'Fim da tabela não confirmado',CONTINUATION_LAYOUT_REVIEW:'Conferir linha recuperada em página com largura diferente',MANUAL_SERVICE_REVIEW:'Serviço manual a revisar',
  FINANCIAL_COMPARISON_UNAVAILABLE:'Conciliação da origem indisponível'
 }
 function issueLabel(code:string){

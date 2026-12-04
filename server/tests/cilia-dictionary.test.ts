@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,rmSync} from 'node:fs'
+import {existsSync,mkdtempSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {openDatabase} from '../database.ts'
@@ -61,7 +61,13 @@ test('signature keeps code/title, format, steering, specialty, coverage and oper
   assert.equal(sign(row,op,'unknown'),null);assert.notEqual(sign(row,op,'right'),key)
   assert.notEqual(ciliaDictionarySignature({...p,format:'pdf'},row,op,'left')?.signature,key)
   assert.equal(ciliaDictionarySignature({...p,plateComparison:'mismatch'},row,op,'left'),null)
-  const pdfPreview=await consultCiliaPreview(upload('pdf',pdf()),catalog,at)
-  assert.ok(ciliaDictionarySignature(pdfPreview,pdfPreview.rows[0]!,pdfPreview.rows[0]!.operations[0]!,'left'))
+ }finally{db.close()}
+})
+test('dictionary signature works for actual PDF extraction when Poppler is installed',{skip:!existsSync('/usr/bin/pdfinfo')||!existsSync('/usr/bin/pdftotext')},async()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const f=commercialFixture(db),catalog=f.commercial.catalogs().items,at={id:f.at.id,plate:'ZZZ0Z00',revision:f.at.revision}
+  const preview=await consultCiliaPreview(upload('pdf',pdf()),catalog,at)
+  assert.ok(ciliaDictionarySignature(preview,preview.rows[0]!,preview.rows[0]!.operations[0]!,'left'))
  }finally{db.close()}
 })

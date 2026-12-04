@@ -49,6 +49,24 @@ test('recognizes separately wrapped financial tail and small column drift',()=>{
  const r=parseOne(doc(field([[0,'R&I 0,40'],[28,'1'],[40,'ZZTEST4'],[64,'ITEM DEMO']]),field([[110,'Oficina'],[130,'-'],[150,'-'],[170,'-']])))
  assert.equal(r.name,'ITEM DEMO');assert.equal(r.code,'ZZTEST4');assert.equal(r.operations[0]?.kind,'RI')
 })
+test('accepts the narrowly recognized private-use supplier ligature, preserves the source cell',()=>{
+ const supplier='O\uE053cina'
+ const r=parseOne(doc(row('R&I 0,25','1','','ITEM SINTÉTICO',supplier,'-','-','-')))
+ assert.equal(r.supply,supplier);assert.equal(r.supplyKind,'workshop')
+ assert.equal(readCiliaPdfLayout(doc(row('P 1,00','1','','ITEM','O\uE054cina','-','-','-'))).rows.length,0)
+})
+test('recovers a narrowly scoped rescaled continuation without inventing code or specialty',()=>{
+ const scaled=field([[0,'R 0,25 P 0,75'],[38,'1'],[77,'PEÇA SINTÉTICA'],[134,'Oficina'],[151,'-'],[170,'-'],[190,'-']])
+ const r=readCiliaPdfLayout([section,h(),row(),'\f',scaled,total].join('\n'))
+ assert.equal(r.rows.length,2);assert.equal(r.unresolved.length,0)
+ const recovered=r.rows[1]!
+ assert.equal(recovered.name,'PEÇA SINTÉTICA');assert.equal(recovered.code,null);assert.equal(recovered.removalKind,null)
+ assert.equal(recovered.page,2);assert.ok(recovered.issues.includes('CONTINUATION_LAYOUT_REVIEW'));assert.deepEqual(recovered.rawLines,[scaled])
+ // No rescaling in a regular table or with ambiguous extra column cells.
+ assert.equal(readCiliaPdfLayout(doc(scaled)).rows.length,0)
+ const ambiguous=field([[0,'R 0,25'],[38,'1'],[49,'CÓDIGO'],[77,'PEÇA SINTÉTICA'],[134,'Oficina'],[151,'-'],[170,'-'],[190,'-']])
+ assert.equal(readCiliaPdfLayout([section,h(),row(),'\f',ambiguous,total].join('\n')).unresolved.length,1)
+})
 test('retains document sections and carries table until summary across a page break',()=>{
  const r=readCiliaPdfLayout([section,h(),row(),'\f',row('P 0,50','1','ZZTEST5'),total,'ITENS DO TIPO SEM COBERTURA (DNC) - ÁREA DE IMPACTO 2',h(),row(),total].join('\n'))
  assert.equal(r.rows.length,3);assert.equal(r.tables,2);assert.equal(r.unresolved.length,0)

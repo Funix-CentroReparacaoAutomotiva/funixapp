@@ -1,7 +1,7 @@
-// Candidate seed from the approved research scope (matrix v0.3), NOT an
+// Candidate seed from the approved research scope and generic homologation, NOT an
 // approved technical mapping or automatic merge. Only generic part names
 // and public catalog codes are included; no customer or quote data.
-export const CILIA_PIECE_RULE_VERSION='cilia-piece-candidates-v1'
+export const CILIA_PIECE_RULE_VERSION='cilia-piece-candidates-v2'
 type RuleClass='D'|'G'|'R'
 type Steering='left'|'right'|'unknown'
 type PieceCatalogEntry={id:string;kind:string;code:string|null;name:string;active:boolean}
@@ -85,7 +85,23 @@ CHAPA DA COLUNA DIANTEIRA DIR|R|coluna_a__passageiro
 PAINEL DIANTEIRO|D|painel_dianteiro
 BIGODE DO PARACHOQUE DIANT|R|para_choque_dianteiro
 PINTURA E POLIMENTO NA RODA DIANT DIR|R|roda_dianteira__passageiro
-BORRACHARIA NA RODA DIANT DIR ]|R|roda_dianteira__passageiro`
+BORRACHARIA NA RODA DIANT DIR ]|R|roda_dianteira__passageiro
+PARACHOQUE DIANTEIRO|D|para_choque_dianteiro
+GUIA ESQ DO PARACHOQUE DIANT|G|para_choque_dianteiro
+GUIA DIR DO PARACHOQUE DIANT|G|para_choque_dianteiro
+REVESTIMENTO DA CAIXA DE RODA TRAS DIR|R|para_barro_traseiro__passageiro,caixa_roda_traseira__passageiro
+REVESTIMENTO DA CAIXA DE RODA TRAS ESQ|R|para_barro_traseiro__motorista,caixa_roda_traseira__motorista
+REM/INST COMPONENTES DA PORTA DIANT ESQ|G|porta_dianteira__motorista
+REM/INST COMPONENTES DA PORTA DIANT DIR|G|porta_dianteira__passageiro
+REM/INST COMPONENTES DA PORTA TRAS ESQ|G|porta_traseira__motorista
+REM/INST COMPONENTES DA PORTA TRAS DIR|G|porta_traseira__passageiro
+EMBLEMA DA GRADE|G|grade_dianteira
+FORRO DA TAMPA TRASEIRA|G|tampa_porta_malas
+REM/INST COMPONENTES DO ASSOALHO TRAS|G|assoalho_porta_malas
+REM/INST COMPONENTES DO PAINEL TRASEIRO|G|painel_traseiro
+DEFLETOR INF DO PARACHOQUE DIANT|R|defletor_inferior_dianteiro,para_choque_dianteiro
+FAROL DE MILHA DIR (LED)|D|farol_milha__passageiro
+FAROL DE MILHA ESQ (LED)|D|farol_milha__motorista`
 
 // Exact token normalization only. No fuzzy matching, substring matching,
 // stripping of qualifiers, or inference from the external OEM code.
