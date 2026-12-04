@@ -90,3 +90,47 @@ A V37 continua sendo a versão de schema vigente. O novo limite é metadado opci
 Para autorizar WhatsApp no mesmo número após uma transferência, ainda é necessário comprovar o controle do número no novo período e operar com separação verificável dos períodos no canal. O bloqueio continua valendo para um retorno positivo da consulta de disponibilidade, pois esse retorno só confirma que o número existe no WhatsApp. A transferência, a retirada, a substituição e a emissão comercial funcionam enquanto essa autorização permanece em revisão.
 
 Validação desta revisão. `npm run check` aprovou 1.282 testes de servidor e 8 testes de custo de voz. Os roteiros de Entidades e emissão de PDF passaram a 320, 390 e 1440 px, com navegador Chromium, banco descartável e provedores sintéticos. A abertura do histórico regularizado exibiu o número observado e recusou a fonte sem recorte local. [Resultados Chromium](../evidencias/consolidacao-contatos-v37/chromium.json)
+
+## Preparação da homologação
+
+### Revisão final
+
+| Área | Verificação e limite |
+| --- | --- |
+| Titularidade e concorrência | A V37 mantém o registro anterior e limita a unicidade à chave civil ativa. A edição compara a revisão e grava encerramento, sucessor, invalidação do cache e revisão do contexto na mesma transação. Homologar também a disputa entre dois operadores e a reversão total quando a nova chave já estiver em uso. |
+| Mensagens e autorizações | O histórico comercial respeita o limite local de sequência, a lista técnica neutraliza o canal e o sucessor não recebe a conversa anterior. A leitura pelo provedor sem recorte local permanece bloqueada. Uma transferência revoga novos envios e invalida o contexto anterior. Um despacho já entregue ao provedor pode concluir em trânsito. Reconciliar esse recibo antes de testar a troca, sem reenvio automático. |
+| Regularização | A confirmação civil mantém o ID e a evidência observada. Validar número completo, colisão, mudança de revisão, histórico do número observado e ausência de envio para o telefone civil ainda não verificado no canal. |
+| Atendimento e emissão | A opção única válida é escolhida automaticamente. Havendo ambiguidade, o Atendimento exige seleção explícita para nova prévia. A emissão congela IDs e valores. Reabrir PDFs anteriores e comparar hashes. |
+| Migração | A V37 atualiza o índice e a proteção de registros encerrados, mantendo colunas e referências. A restauração em outro arquivo devolve a V36 no ensaio sintético. A revisão real do arquivo de dados e a compatibilidade das variantes instaladas são condições de entrada no ensaio HML. |
+
+Não existe procedimento implementado para liberar o **mesmo número no WhatsApp para o novo titular**. Manter o canal em revisão e usar outro canal já verificado enquanto isso. A alternativa mais simples para uma etapa futura é um desafio de uso único, iniciado pelo operador e respondido pelo novo titular no WhatsApp após contato por meio independente já validado. Registrar quem verificou, a referência da evidência, o período e o resultado, com expiração e unicidade do desafio. Uma consulta positiva ao provedor comprova disponibilidade. Mesmo com o desafio, liberar comunicação somente em um contexto novo e limitado a mensagens recebidas após a transição no armazenamento local. Manter o histórico anterior no vínculo antigo. Com origem incapaz de isolar períodos, manter a revisão.
+
+### Revisões efetivamente observadas na HML
+
+A execução administrativa de consulta `72696`, em 4 de dezembro de 2026 às 20h06 em São Paulo, leu os rótulos OCI dos três contêineres em execução e confirmou estado saudável. Os endpoints protegidos `/release.json` e `/api/ready` responderam 401 à consulta sem sessão. [Execução somente leitura](https://n8n-eez8.srv2060217.hstgr.cloud/workflow/2ay7vrShi3PKN6Tr/executions/72696)
+
+| Serviço | Revisão OCI |
+| --- | --- |
+| API | `2cb4ca938ccbaabd37d0e8568de76babce413872` |
+| Web | `e62ae00b0c0e1269193fde5b8cbf90bdb21353f8` |
+| Gateway | `8e801e9b0a8fc1fe5feec40d533d9e639e8b013b` |
+
+A API instalada tinha quatro commits próprios e estava um commit atrás da `main` consultada (`1b034f4`). A Web estava 19 commits atrás. A API fonte declara migrações até V36. A versão efetiva do arquivo SQLite requer consulta própria em modo somente leitura. O ensaio separado de Cilia V38 é evidência de uma cópia, com escopo distinto. Antes de escolher uma revisão para publicação em HML, revisar a preservação das capacidades do Operador IA, dos vínculos cadastrais e das rotas já ativas nas variantes instaladas. Esta preparação preserva essas frentes e os commits da candidata.
+
+### Roteiro funcional para a futura janela autorizada
+
+Usar uma base descartável com dados sintéticos, instância WhatsApp simulada e renderer de PDF de teste. Registrar revisão de Web/API, digest, flags de canal e versão do SQLite. Executar em desktop e mobile.
+
+1. Reproduzir o caso relatado pela direção, da conversa com telefone incompleto até Entidade e Atendimento. Regularizar um número completo no mesmo Contato. Conferir ID, titular e número observado, testar duplicidade com pontuação e verificar que uma entrada incerta exige correção pelo operador. Fazer prévia e emitir PDF sintético. Comparar o telefone escolhido com o exibido no Atendimento.
+2. Preparar duas Entidades, um Contato com conversa vinculada, mensagem e mídia antes da troca, contexto ativo e um PDF emitido. Ensaiar retirada, substituição por outro número e transferência do mesmo número. Conferir unicidade ativa, vínculo antigo, invalidação do contexto e status de revisão para o sucessor. Inserir mensagem simulada depois da troca e verificar que ela fica fora da ficha antiga. Consultar a conversa em uma variante sem histórico local e confirmar o bloqueio do recorte comercial.
+3. Ensaiar duas edições simultâneas, uma verificação tardia do provedor e uma substituição que colide com outro titular. Aceitar uma única alteração válida em cada disputa e confirmar que a tentativa rejeitada deixa o banco e os vínculos intactos.
+4. Criar ficha com várias Entidades e dois Contatos comerciais válidos. Selecionar a segunda Entidade, gerar uma nova prévia e emitir um PDF. Validar os IDs congelados e os valores exibidos. Reabrir o PDF anterior, comparar SHA-256 e repetir com uma opção única. Testar também a ausência de escolha inequívoca.
+
+### Backup, migração e reversão
+
+1. Na janela autorizada, inventariar separadamente HML e a cópia de teste. Registrar a versão real, os digests das imagens, a configuração de serviço e o arquivo SQLite de origem. Planejar pausa de escritores para a captura de corte. Incompatibilidade de schema ou funcionalidade ativa omitida pela candidata impede avançar.
+2. Criar backup consistente pela API SQLite, incluindo o conteúdo comprometido no WAL. Registrar hash, permissões e caminho. Abrir o backup somente leitura, conferir `PRAGMA integrity_check`, `foreign_key_check`, versão, contagens, relatórios de Contatos e hashes dos PDFs de amostra.
+3. Restaurar o backup em caminho descartável e operar apenas nessa cópia no ensaio. Abrir com a candidata V37, executar as migrações, repetir a inicialização e conferir integridade, referências, mensagens, documentos e ausência de duplicidade ativa. Rodar `node server/inventory-customer-copy.ts CAMINHO_DA_COPIA`. Comparar os resultados com a linha de base, executar o roteiro e guardar evidências sem números reais.
+4. Em caso de erro na migração ou regressão, preservar a cópia para diagnóstico. Restaurar o backup verificado em outro arquivo, validar com as imagens anteriores por digest e comprovar integridade e documentos. Para uma reversão depois da abertura a novas escritas, inventariar e reconciliar o delta antes de qualquer troca de arquivo. Uma reversão que descartaria novos registros exige decisão operacional específica.
+
+A abertura da PR é destinada a revisão e CI. Esta etapa não envolve deploy, migração real ou envio de mensagens.
