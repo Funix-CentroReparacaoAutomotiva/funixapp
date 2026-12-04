@@ -114,3 +114,17 @@ test('MCP único usa dois adaptadores restritos e credenciais distintas',()=>{
   const off=integratedBundle(pair,{...settings,activationAuthorized:false})
   assert.throws(()=>new Function('$input','require',off.routineChild.nodes[1].parameters.jsCode)(item(input),requireModule),/ADAPTADOR_NAO_LIBERADO/)
 })
+
+
+test('MCP integrado: descrições fromAI não contêm delimitadores internos de expressão n8n',()=>{
+  const {parent}=integratedWorkflows(discovery,config)
+  for(const n of parent.nodes.slice(1)){
+    const expr=n.parameters.workflowInputs.value.arguments_json
+    if(expr==='{}')continue
+    assert.ok(expr.startsWith('={{ $fromAI('))
+    assert.ok(expr.endsWith(' }}'))
+    assert.equal(expr.slice(3,-3).includes('}}'),false,n.name)
+    assert.equal(expr.slice(3,-3).includes('{{'),false,n.name)
+    assert.ok(n.parameters.description.includes('Contrato dos argumentos:'),n.name)
+  }
+})

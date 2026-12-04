@@ -189,8 +189,13 @@ function buildWorkflows(plan,config={}){
     const write=c.mode==='write'
     const description=(c.purpose??c.name)+' | '+(c.effect??c.mode)+
       ' | '+(c.result??'Consulte o resultado oficial do ERP; não presuma sucesso.')+(c.notes?' | '+c.notes:'')
-    const argsDescription='Objeto JSON como texto. Campos: '+JSON.stringify(c.arguments)+
-      '. Obrigatórios conhecidos: '+JSON.stringify(c.requiredArguments??[])+'. Não invente valores; valide no ERP.'
+      +(Object.keys(c.arguments).length?' | Contrato dos argumentos: '+JSON.stringify(c.arguments):'')
+    // The n8n expression scanner may interpret nested closing braces in a
+    // JSON schema string as the end of the expression. Keep the dynamic
+    // parameter description free of embedded expression delimiters; the
+    // complete schema remains in the ERP discovery and tool description.
+    const argsDescription='Objeto JSON como texto. Campos: '+Object.keys(c.arguments).join(', ')+
+      '. Obrigatórios conhecidos: '+(c.requiredArguments??[]).join(', ')+'. Consulte o contrato em operacoes.listar ou lote.capacidades; valide no ERP.'
     const args=Object.keys(c.arguments).length?'={{ $fromAI("arguments_json", '+JSON.stringify(argsDescription)+', "string") }}':'{}'
     return node(name,name,'@n8n/n8n-nodes-langchain.toolWorkflow',2.2,[220*(i%6),240+180*Math.floor(i/6)],{
       source:'database',workflowId:{__rl:true,mode:'id',value:childId},description,
