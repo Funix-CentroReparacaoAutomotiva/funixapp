@@ -10,7 +10,7 @@ import type {CatalogItem} from '../../shared/commercial.ts'
 import {openDatabase} from '../database.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {createRequestHandler} from '../app.ts'
-import {pdf,pdfLines,xml,upload} from './fixtures/cilia-preview.ts'
+import {pdf,pdfLines,pdfSummaryLines,xml,upload} from './fixtures/cilia-preview.ts'
 
 const hasPoppler=existsSync('/usr/bin/pdfinfo')&&existsSync('/usr/bin/pdftotext')
 const attendance={id:'qa-atendimento',plate:'ZZZ-0Z00',revision:1}
@@ -48,12 +48,19 @@ test('inactive and duplicate identities are not promoted to native candidates',a
 test('native PDF extraction and preview preserve missing price, hours, and unverified identity; only linked dimensions', {skip:!hasPoppler},async()=>{
  const r=await consultCiliaPreview(upload('pdf',pdf()),catalog,attendance)
  assert.equal(r.format,'pdf');assert.equal(r.plateComparison,'unknown');assert.equal(r.identity,null);assert.equal(r.financialIntegrity,'not-verified')
- assert.equal(r.reportedTotals,null);assert.equal(r.rows.length,1);assert.equal(r.unresolved.length,0)
+ assert.equal(r.reportedTotals,null);assert.equal(r.pdfFinancial?.state,'unavailable');assert.equal(r.rows.length,1);assert.equal(r.unresolved.length,0)
  const row=r.rows[0]!
  assert.equal(row.name,'CAPÔ');assert.equal(row.netPrice,null);assert.equal(row.grossPrice,null)
  assert.equal(row.operations[0]!.hours,'0.80');assert.equal(row.operations[0]!.amount,null)
  assert.deepEqual(row.operations[0]!.candidates[0]?.dimensions,[{dimensionId:'qa-paint',name:'Dimensão pintura'}])
  assert.equal(r.canWrite,false);assert.equal(r.evidenceSha256.length,64)
+})
+test('native PDF summary is independently reconciled without certifying rows, plate, or amounts', {skip:!hasPoppler},async()=>{
+ const r=await consultCiliaPreview(upload('pdf',pdf([...pdfLines(),...pdfSummaryLines()])),catalog,attendance)
+ assert.equal(r.pdfFinancial?.state,'summary-verified',JSON.stringify(r.pdfFinancial?.issues))
+ assert.equal(r.pdfFinancial?.values.labor,'700.00');assert.equal(r.pdfFinancial?.values.netTotal,'800.00')
+ assert.equal(r.reportedTotals,null);assert.equal(r.financialIntegrity,'not-verified');assert.equal(r.identity,null);assert.equal(r.plateComparison,'unknown')
+ assert.equal(r.rows.length,1);assert.equal(r.rows[0]!.operations[0]!.amount,null);assert.equal(r.canWrite,false)
 })
 test('title hypotheses never preselect even a unique usable service in scope editor drafts',async()=>{
  const p=await consultCiliaPreview(upload('xml',xml()),catalog,attendance),op=p.rows[0]!.operations[0]!

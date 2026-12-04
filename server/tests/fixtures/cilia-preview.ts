@@ -33,3 +33,20 @@ export function pdf(lines=pdfLines(),pages=1):Buffer{
  return Buffer.from(out,'latin1')
 }
 export const upload=(format:'xml'|'pdf',bytes:Buffer,steering:'left'|'right'|'unknown'='left')=>({format,fileBase64:bytes.toString('base64'),steering})
+
+// Independent accounting example; entirely synthetic, unrelated to the input
+// operations and fixture XML. Deliberately reports a total including partner
+// parts, then deducts those parts in the footer.
+export const pdfSummaryLines=()=>[
+ 'RESUMO GERAL',
+ fieldsAt([[0,'MÃO DE OBRA (IMPACTO)'],[82,'PEÇAS (IMPACTO)'],[150,'TOTAL DO ORÇAMENTO']]),
+ fieldsAt([[82,'Bruto de Peças (Oficina)'],[114,'R$ 125,00'],[150,'Peças pela Oficina'],[185,'R$ 100,00']]),
+ fieldsAt([[82,'Descontos (Oficina)'],[114,'- R$ 25,00'],[150,'Peças pela Associação'],[185,'+ R$ 200,00']]),
+ fieldsAt([[82,'Líquido de Peças (Oficina)'],[114,'R$ 100,00'],[150,'Líquido de Mão de Obra'],[185,'+ R$ 700,00']]),
+ fieldsAt([[82,'Bruto de Peças (Associação)'],[114,'R$ 250,00'],[150,'Total Geral'],[185,'R$ 1.000,00']]),
+ fieldsAt([[82,'Descontos (Associação)'],[114,'- R$ 50,00']]),
+ fieldsAt([[82,'Líquido de Peças (Associação)'],[114,'R$ 200,00']]),
+ '',
+ fieldsAt([[25,'R$ 1.000,00'],[84,'R$ 200,00'],[164,'R$ 800,00']]),
+ fieldsAt([[25,'Total Geral'],[84,'Peças pela Associação'],[164,'Líquido Geral']])
+]

@@ -121,7 +121,7 @@ export function compareCiliaScope(preview:CiliaPreview,review:CiliaScopeReview,c
  // Compare only certified source accounting and like-for-like scope. PDF
  // amounts, excluded coverage, unresolved items and unpriced native lines
  // cannot be reported as financial reconciliation.
- const comparable=complete&&preview.financialIntegrity==='verified'&&preview.plateComparison==='match'&&preview.rows.every(r=>covered(r.scope))&&!!totals&&!calculation.errors.length&&calculation.serviceSubtotal!==null&&calculation.componentSubtotal!==null&&calculation.total!==null
+ const comparable=preview.format==='xml'&&complete&&preview.financialIntegrity==='verified'&&preview.plateComparison==='match'&&preview.rows.every(r=>covered(r.scope))&&!!totals&&!calculation.errors.length&&calculation.serviceSubtotal!==null&&calculation.componentSubtotal!==null&&calculation.total!==null
  const financial:CiliaComparison['financial']={state:comparable?'comparable':'unverified',sourceLabor:totals?.labor??null,sourceWorkshopParts:totals?.workshopParts??null,sourceWorkshopNet:totals?.workshopNet??null,
   laborDifference:comparable?difference(calculation.serviceSubtotal!,totals!.labor):null,componentsDifference:comparable?difference(calculation.componentSubtotal!,totals!.workshopParts):null,totalDifference:comparable?difference(calculation.total!,totals!.workshopNet):null,laborDiscount:null}
  if(comparable&&calculation.discountEligibleSubtotal!=null){

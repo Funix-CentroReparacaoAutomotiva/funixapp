@@ -16,12 +16,12 @@ async def device(browser, width):
         seed = """
 import {openDatabase} from './server/database.ts'
 import {commercialFixture} from './server/tests/fixtures/commercial.ts'
-import {xml,pdf,pdfLines} from './server/tests/fixtures/cilia-preview.ts'
+import {xml,pdf,pdfLines,pdfSummaryLines} from './server/tests/fixtures/cilia-preview.ts'
 import {writeFileSync} from 'node:fs'
 const db=openDatabase(process.argv[1]),f=commercialFixture(db)
 f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'ZZZ0Z00'})
 writeFileSync(process.argv[2],xml())
-writeFileSync(process.argv[3],pdf(pdfLines().map(l=>l.startsWith('P 0,80')?'T 0,50 P 0,80'.padEnd(30)+l.slice(30):l)))
+writeFileSync(process.argv[3],pdf([...pdfLines().map(l=>l.startsWith('P 0,80')?'T 0,50 P 0,80'.padEnd(30)+l.slice(30):l),...pdfSummaryLines()]))
 console.log(JSON.stringify({at:f.at.id,service:f.service.id,dimension:f.dimension.id,original:f.scenario.id,originalLine:f.item.services[0].id}))
 db.close()
 """
@@ -60,6 +60,11 @@ db.close()
             await panel.get_by_label("Arquivo Cilia").set_input_files(str(file))
             await panel.get_by_label("Posição do volante").select_option("left")
             await panel.get_by_role("button", name="Conferir prévia").click()
+            if partial:
+                summary = panel.get_by_role("region", name="Resumo financeiro do PDF")
+                await expect(summary.get_by_text("Aritmética do resumo conciliada.", exact=False)).to_be_visible()
+                await expect(summary.get_by_text("R$ 800,00", exact=True)).to_be_visible()
+                await expect(summary.get_by_text("R$ 700,00", exact=True)).to_be_visible()
             await panel.get_by_role("button", name="Revisar composição FUNIX").click()
             editor = panel.get_by_role("region", name="Revisão técnica Cilia")
             await editor.get_by_label("Conferi o veículo e o arquivo para esta simulação").check()
@@ -71,6 +76,10 @@ db.close()
             await editor.get_by_role("button", name="Simular composição FUNIX").click()
             simulation = editor.get_by_role("region", name="Simulação financeira FUNIX").first
             await expect(simulation.get_by_text("Total simulado", exact=True).locator("..").get_by_text("R$ 100,05", exact=True)).to_be_visible()
+            if partial:
+                await expect(simulation.get_by_text("Referência do PDF · resumo conciliado", exact=True)).to_be_visible()
+                await expect(simulation.get_by_text("Não foi calculada diferença nem desconto.", exact=False)).to_be_visible()
+                await expect(simulation.get_by_text("Diferenças · FUNIX menos Cilia", exact=True)).to_have_count(0)
             apply = editor.get_by_role("region", name="Criar cenário Cilia")
             create = apply.get_by_role("button", name="Criar cenário Cilia")
             confirm = apply.get_by_label("Confirmo a composição", exact=False)

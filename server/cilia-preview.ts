@@ -7,6 +7,7 @@ import {ServiceError} from './errors.ts'
 import {readCiliaBudgetXml} from './cilia-xml.ts'
 import {readCiliaPdfLayout,suggestCiliaPdfRow} from './cilia-pdf-text.ts'
 import {suggestCiliaServices} from './cilia-service-rules.ts'
+import {readCiliaPdfFinancial} from './cilia-pdf-financial.ts'
 import {extractCiliaPdfLayout} from './cilia-pdf-extract.ts'
 
 const invalid=():never=>{throw new ServiceError(422,'CILIA_UPLOAD_INVALID','Selecione um XML ou PDF Cilia válido de até 512 KiB.')}
@@ -64,9 +65,11 @@ export async function consultCiliaPreview(raw:unknown,catalog:readonly CatalogIt
   return {...common,identity:{number,revision,plate,issuerName,status},plateComparison:comparePlate(attendance.plate,plate),
    financialIntegrity:s.financialIntegrity?'verified':'review',reportedTotals:{global:s.totals.valor_total_geral,workshopNet:s.totals.valor_total_liquido_geral,labor:s.totals.valor_liquido_mao_de_obra,workshopParts:s.totals.valor_pecas_pela_oficina,deductible:s.totals.valor_franquia,deduction:s.totals.valor_deducao},rows,unresolved:[],issues:s.issues}
  }
- const s=readCiliaPdfLayout(await extractCiliaPdfLayout(bytes))
+ const layout=await extractCiliaPdfLayout(bytes)
+ const s=readCiliaPdfLayout(layout)
+ const pdfFinancial=readCiliaPdfFinancial(layout)
  if(s.rows.length+s.unresolved.length>1000)throw new ServiceError(422,'CILIA_PDF_ITEM_LIMIT','O PDF excede o limite de 1.000 itens/blocos nesta prévia.')
  const rows=s.rows.map(i=>({id:i.id,name:i.name,code:i.code,quantity:i.quantity,scope:i.scope,area:i.area,sourceType:i.sourceType,typeKind:i.typeKind,removalKind:i.removalKind,replacement:i.rawFlags.troca,supply:i.supply,supplyKind:i.supplyKind,
   grossPrice:i.grossPrice,netPrice:i.netPrice,discount:i.discount,revisionMarker:i.revisionMarker,page:i.page,line:i.line,issues:i.issues,...decorate(suggestCiliaPdfRow(i,ruleCatalog,steering))}))
- return {...common,identity:null,plateComparison:'unknown',financialIntegrity:'not-verified',reportedTotals:null,rows,unresolved:s.unresolved,issues:s.issues}
+ return {...common,identity:null,plateComparison:'unknown',financialIntegrity:'not-verified',pdfFinancial,reportedTotals:null,rows,unresolved:s.unresolved,issues:s.issues}
 }

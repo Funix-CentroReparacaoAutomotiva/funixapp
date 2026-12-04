@@ -2,7 +2,7 @@ import {useEffect,useEffectEvent,useRef,useState} from 'react'
 import {api} from './api'
 import type {RequestFailure} from './api'
 import {money} from './money'
-import type {CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering} from '../shared/cilia-preview'
+import type {CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering,CiliaPdfFinancial} from '../shared/cilia-preview'
 import './cilia-preview.css'
 import {CiliaScopeEditor} from './CiliaScopeEditor'
 import {CiliaImportHistory} from './CiliaApplyPanel'
@@ -18,7 +18,7 @@ const issueLabels:Record<string,string>={
  REMOVAL_METHOD_REVIEW:'Método de desmontagem/montagem a definir',REPAIR_METHOD_REVIEW:'Método de reparação a definir',
  PAINT_SCOPE_REVIEW:'Escopo de pintura a revisar',AMOUNT_UNKNOWN:'Valor da operação não informado',
  ZERO_TIME_SCOPE_REVIEW:'Tempo zero: confirmar escopo',PDF_SOURCE_REVIEW:'Origem PDF: confira com o documento',
- FINANCIAL_INTEGRITY_UNVERIFIED:'Totais do PDF não conciliados',MANUAL_OR_UNSPECIFIED_OPERATION_REVIEW:'Nenhuma operação explícita; conferir item',
+ FINANCIAL_INTEGRITY_UNVERIFIED:'Valores por operação não conciliados',MANUAL_OR_UNSPECIFIED_OPERATION_REVIEW:'Nenhuma operação explícita; conferir item',
  PRICE_NOT_DISCLOSED:'Preço omitido no documento',PART_CODE_NOT_DISCLOSED:'Código não informado',
  OPERATION_TIME_UNKNOWN:'Tempo não informado',DISCOUNT_UNIT_UNCONFIRMED:'Unidade do desconto não comprovada',
  REVISION_MARKER_REVIEW:'Marcador de revisão a conferir',NO_RECOGNIZED_ITEM_TABLE:'Nenhuma tabela Cilia reconhecida',
@@ -31,6 +31,13 @@ function issueLabel(code:string){
  if(key.startsWith('TABLE_CONTINUATION_REVIEW_PAGE_'))return 'Conferir continuação de tabela na página '+key.split('_').at(-1)
  if(key.startsWith('SERVICE_CATALOG_UNAVAILABLE'))return 'Serviço candidato indisponível no catálogo'
  if(key.startsWith('CATALOG_CODE_'))return 'Código candidato indisponível ou ambíguo no catálogo'
+ if(key.startsWith('PDF_SUMMARY_')){
+  const what=code.split(':')[1]
+  const names:Record<string,string>={labor:'mão de obra',workshopParts:'peças da oficina',partnerParts:'peças de terceiros',workshopGross:'bruto da oficina',workshopDiscount:'desconto da oficina',partnerGross:'bruto de terceiros',partnerDiscount:'desconto de terceiros',generalTotal:'total geral',partnerIncluded:'fornecimento de terceiros incluído',uncoveredIncluded:'sem cobertura',parts:'seção de peças',workshop_parts:'peças da oficina',partner_parts:'peças de terceiros',workshop_discount:'desconto da oficina',partner_discount:'desconto de terceiros',general:'total geral',repeated_total:'total geral repetido',net:'líquido geral',partner_adjustment:'dedução de peças de terceiros',uncovered_adjustment:'dedução sem cobertura'}
+  const suffix=what?': '+(names[what]??'campo financeiro'):''
+  const messages:Record<string,string>={PDF_SUMMARY_UNAVAILABLE:'Resumo financeiro fora do perfil reconhecido',PDF_SUMMARY_FOOTER_REVIEW:'Valores finais ausentes, sobrepostos ou ambíguos',PDF_SUMMARY_FIELD_MISSING:'Campo não localizado',PDF_SUMMARY_FIELD_REVIEW:'Valor não confirmado',PDF_SUMMARY_DUPLICATE:'Campo duplicado',PDF_SUMMARY_ADDITION_REVIEW:'Valor adicional não confirmado',PDF_SUMMARY_MISMATCH:'Divergência aritmética'}
+  return (messages[key]??'Resumo financeiro a conferir')+suffix
+ }
  if(key==='TOTAL_MISMATCH')return 'Diferença nos totais da origem: '+code.split(':').slice(1).join(':')
  return issueLabels[key]??'Conferir: '+code
 }
@@ -54,6 +61,26 @@ function Row({row,matches}:{row:CiliaPreviewRow;matches:CiliaReviewPreview['dict
   </div>
  </article>
 }
+function PdfFinancialSummary({summary}:{summary:CiliaPdfFinancial}){
+ const v=summary.values,verified=summary.state==='summary-verified'
+ const entries:[string,string|null][]=[
+  ['Mão de obra líquida',v.labor],['Peças da oficina (líquido)',v.workshopParts],
+  ['Peças de terceiros (líquido)',v.partnerParts],['Total geral informado',v.generalTotal],
+  ...(summary.adjustmentKind?[[summary.adjustmentKind==='participation'?'Participação':summary.adjustmentKind==='uncovered'?'Sem cobertura (DNC)':'Dedução de peças de terceiros',v.adjustment] as [string,string|null]]:[]),
+  ['Líquido geral informado',v.netTotal]
+ ]
+ return <section className="cilia-totals" aria-label="Resumo financeiro do PDF">
+  <h4>Resumo financeiro do PDF {summary.page?'· pág. '+summary.page:''}</h4>
+  <p className={verified?'cilia-notice':'cilia-warning'}>{verified?'Aritmética do resumo conciliada.':'Resumo financeiro a conferir.'} Valores ausentes não são zero. O líquido geral não representa necessariamente a receita da oficina.</p>
+  <dl>{entries.map(([label,val])=><div key={label}><dt>{label}</dt><dd>{value(val)}</dd></div>)}</dl>
+  <details><summary>Brutos, descontos e valores adicionais informados</summary><dl>{([
+   ['Bruto de peças da oficina',v.workshopGross],['Desconto de peças da oficina',v.workshopDiscount],
+   ['Bruto de peças de terceiros',v.partnerGross],['Desconto de peças de terceiros',v.partnerDiscount],
+   ['Peças de terceiros incluídas no total',v.partnerIncluded],['Sem cobertura incluída no total',v.uncoveredIncluded]
+  ] as [string,string|null][]).map(([label,val])=><div key={label}><dt>{label}</dt><dd>{value(val)}</dd></div>)}</dl></details>
+  <Issues issues={summary.issues}/>
+ </section>
+}
 function Results({r}:{r:CiliaReviewPreview}){
  const [onlyPending,setOnlyPending]=useState(false)
  const pending=(row:CiliaPreviewRow)=>row.issues.length>0||row.piece.state!=='candidate'||row.operations.some(op=>op.issues.length>0||!op.candidates.length||op.candidates.every(c=>!c.dimensions.length))
@@ -66,7 +93,8 @@ function Results({r}:{r:CiliaReviewPreview}){
   {r.reportedTotals&&<div className="cilia-totals"><h4>Valores informados pelo Cilia</h4><dl>{[
    ['Total geral',r.reportedTotals.global],['Total líquido informado',r.reportedTotals.workshopNet],['Mão de obra',r.reportedTotals.labor],['Peças da oficina',r.reportedTotals.workshopParts],['Franquia',r.reportedTotals.deductible],['Dedução',r.reportedTotals.deduction]
   ].map(([label,amount])=><div key={label}><dt>{label}</dt><dd>{money(amount)}</dd></div>)}</dl></div>}
-  <p className="cilia-notice">{r.financialIntegrity==='verified'?'A origem XML conciliou no perfil suportado. Isso não valida o orçamento FUNIX.':r.format==='pdf'?'A leitura PDF não comprova os totais financeiros. Valores ausentes não são zero.':'A conciliação da origem XML requer revisão.'} A prévia não altera o Atendimento, não cria cenário ou orçamento e não aprova nenhuma composição.</p>
+  {r.pdfFinancial&&<PdfFinancialSummary summary={r.pdfFinancial}/>}
+  <p className="cilia-notice">{r.financialIntegrity==='verified'?'A origem XML conciliou no perfil suportado. Isso não valida o orçamento FUNIX.':r.format==='pdf'?'O resumo do PDF não comprova valores individuais das operações nem a identidade do veículo. A comparação integral e o desconto automático permanecem indisponíveis.':'A conciliação da origem XML requer revisão.'} A prévia não altera o Atendimento, não cria cenário ou orçamento e não aprova nenhuma composição.</p>
   <Issues issues={r.issues}/>
   {r.unresolved.length>0&&<details className="cilia-unresolved"><summary>Linhas não interpretadas ({r.unresolved.length})</summary>{r.unresolved.map(b=><div key={b.page+':'+b.line}><strong>Página {b.page} · linha {b.line}</strong><Issues issues={b.issues}/><pre>{b.rawLines.join('\n')}</pre></div>)}</details>}
   <label className="cilia-filter"><input type="checkbox" checked={onlyPending} onChange={e=>setOnlyPending(e.target.checked)}/> Só itens com pendências</label>

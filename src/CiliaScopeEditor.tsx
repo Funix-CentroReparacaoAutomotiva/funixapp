@@ -24,7 +24,7 @@ const labels={T:'Troca',RI:'Remoção e instalação',R:'Reparação',P:'Pintura
 const kindClass=(kind:string)=>kind==='T'||kind==='RI'?'assembly':kind
 const amount=(v:string|null|undefined)=>v==null?'Indisponível':money(v)
 const decimal=(v:string)=>v.trim().replace(',','.')
-function ComparisonResult({value}:{value:CiliaComparison}){
+function ComparisonResult({value,preview}:{value:CiliaComparison;preview:CiliaReviewPreview}){
  const c=value.calculation,f=value.financial,p=value.pending
  return <section className="cilia-simulation" aria-label="Simulação financeira FUNIX">
   <h3>Simulação financeira FUNIX</h3>
@@ -38,6 +38,7 @@ function ComparisonResult({value}:{value:CiliaComparison}){
     {value.groups.find(g=>g.lineId===line.id)&&<small>Valor de origem do grupo: {amount(value.groups.find(g=>g.lineId===line.id)?.sourceAmount)}</small>}
   </article>)}
   {value.thirdParty.length>0&&<details><summary>Peças fornecidas por terceiros ({value.thirdParty.length}) · fora do faturamento FUNIX</summary><ul>{value.thirdParty.map(p=><li key={p.rowId}>{p.name} · Qtd. {p.quantity} · {p.supply} · {amount(p.sourceNetPrice)}</li>)}</ul></details>}
+  {preview.pdfFinancial?.state==='summary-verified'&&<div className="cilia-totals"><h4>Referência do PDF · resumo conciliado</h4><dl><div><dt>Mão de obra Cilia (documento inteiro)</dt><dd>{amount(preview.pdfFinancial.values.labor)}</dd></div><div><dt>Peças da oficina Cilia (documento inteiro)</dt><dd>{amount(preview.pdfFinancial.values.workshopParts)}</dd></div><div><dt>Total geral informado pelo Cilia</dt><dd>{amount(preview.pdfFinancial.values.generalTotal)}</dd></div></dl><p className="cilia-warning">Referência do documento inteiro; não corresponde necessariamente ao escopo simulado. Não foi calculada diferença nem desconto.</p></div>}
   {f.state==='comparable'?<div className="cilia-totals"><h4>Diferenças · FUNIX menos Cilia</h4><dl>{[
    ['Mão de obra',f.laborDifference],['Peças da oficina',f.componentsDifference],['Total líquido',f.totalDifference]
   ].map(([name,v])=><div key={name}><dt>{name}</dt><dd>{amount(v)}</dd></div>)}</dl>
@@ -136,7 +137,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
    <p>{selected.length} operações e {partCount} componentes selecionados para simulação.</p>
    <button type="button" className="primary-btn" disabled={disabled||busy||!vehicleReviewed||(!selected.length&&!partCount)} onClick={()=>void simulate()}>{busy?'Calculando…':'Simular composição FUNIX'}</button>
    {error&&<p role="alert" className="form-error">{error}</p>}
-   {result&&<ComparisonResult value={result}/>}
+   {result&&<ComparisonResult value={result} preview={preview}/>}
    {canApply&&result&&lastReview&&<CiliaApplyPanel comparison={result} review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired} onBusy={onBusy} onOpenScenario={onOpenScenario}/>}
    {result&&lastReview&&!result.calculation.errors.length&&<CiliaRemember review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/>}
    {result&&lastReview&&<CiliaOptimizer baseline={result} review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/>}
@@ -156,7 +157,7 @@ function CiliaOptimizer({baseline,review,preview,file,steering,url,disabled,onAu
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[out,setOut]=useState<CiliaOptimization|null>(null)
  const seq=useRef(0),pending=useRef<AbortController|null>(null)
  useEffect(()=>()=>pending.current?.abort(),[])
- if(baseline.financial.state!=='comparable')return <p className="cilia-warning">Otimização financeira indisponível: exige XML conciliado, veículo correspondente e escopo integral validado. O PDF continua disponível para simulação técnica.</p>
+ if(baseline.financial.state!=='comparable')return <p className="cilia-warning">Otimização financeira indisponível: exige XML conciliado, veículo correspondente e escopo integral validado. O PDF continua disponível para simulação técnica e consulta do resumo financeiro.</p>
  if(!review.groups.length)return null
  const label=(i:number)=>{const line=baseline.calculation.lines.find(l=>l.id===baseline.groups[i]?.lineId);return `${i+1}. ${line?.pieceName??''} · ${line?.name??''} · ${line?.dimension??''} · ${amount(baseline.groups[i]?.sourceAmount)} (origem)`}
  const clear=()=>{setOut(null);setError('');setApproved(false)}
@@ -202,7 +203,7 @@ function CiliaOptimizer({baseline,review,preview,file,steering,url,disabled,onAu
     <h4>Melhor combinação revisada · sugestão, não aplicada</h4>
     <p>Menor desvio absoluto dos grupos em relação à origem: {amount(out.groupDeviation)}. Desempate por menor desconto elegível. A mão de obra pode ser igualada; diferenças em componentes permanecem explícitas.</p>
     {out.selection.map(s=><article className="cilia-priced" key={s.groupIndex}><strong>{label(s.groupIndex)}</strong><span>{preview.reviewCatalog.services.find(v=>v.id===s.option.serviceId)?.name} · {preview.reviewCatalog.services.find(v=>v.id===s.option.serviceId)?.dimensions.find(v=>v.id===s.option.dimensionId)?.name} · Qtd. {s.option.quantity} · {amount(s.price)}</span><small>{s.option.reason||'Composição inicial mantida'}</small></article>)}
-    {out.comparison&&<ComparisonResult value={out.comparison}/>}
+    {out.comparison&&<ComparisonResult value={out.comparison} preview={preview}/>}
    </>}
   </div>}
  </section>

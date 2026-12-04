@@ -7,7 +7,7 @@ import type {CiliaScopeReview} from '../../shared/cilia-comparison.ts'
 import type {CiliaPreview} from '../../shared/cilia-preview.ts'
 import {consultCiliaPreview} from '../cilia-preview.ts'
 import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,optimizeCiliaScope,readCiliaComparisonRequest,readCiliaOptimizationRequest} from '../cilia-comparison.ts'
-import {xml,pdf,upload} from './fixtures/cilia-preview.ts'
+import {xml,pdf,pdfLines,pdfSummaryLines,upload} from './fixtures/cilia-preview.ts'
 
 const assembly='coda:2zsjI-nqWr:grid-lhdFxol6x-:i-vmJ3Org23i',painting='coda:2zsjI-nqWr:grid-lhdFxol6x-:i-XDTMBmueos'
 const entry=(id:string,kind:CatalogItem['kind'],name:string,code:string|null=null,serviceId:string|null=null,active=true):CatalogItem=>({id,kind,name,code,serviceId,active,status:'validado',source:'operador',suggestion:false,side:'',revision:1,createdAt:'QA',updatedAt:'QA'})
@@ -162,4 +162,16 @@ test('optimizer rejects alternative changes to execution or billing classificati
  const r=review(p);r.context=ciliaReviewContext(cat,config.revision,state.revision)
  for(const [serviceId,dimensionId] of [[external,'ext-dim'],[free,'free-dim']] as const)
   assert.throws(()=>optimizeCiliaScope(p,r,[{groupIndex:0,options:[{serviceId,dimensionId,quantity:'1',reason:'QA'}]}],cat,config,state),{code:'CILIA_SCOPE_INVALID'})
+})
+
+test('PDF summary arithmetic never enables full financial comparison or optimization, even with all recognized rows covered', {skip:!existsSync('/usr/bin/pdftotext')},async()=>{
+ const p=await consultCiliaPreview(upload('pdf',pdf([...pdfLines(),...pdfSummaryLines()])),catalog,at)
+ assert.equal(p.pdfFinancial?.state,'summary-verified')
+ const r=review(p,painting,'paint-dim')
+ const out=calculate(p,r)
+ assert.equal(out.scope,'recognized-complete');assert.equal(out.financial.state,'unverified')
+ assert.equal(out.financial.totalDifference,null);assert.equal(out.financial.laborDiscount,null);assert.equal(out.groups[0]!.sourceAmount,null)
+ assert.equal(optimizeCiliaScope(p,r,[],catalog,pricing,state).state,'unverified')
+ // Even a synthetic malformed internal preview cannot elevate PDF evidence.
+ assert.equal(calculate({...p,financialIntegrity:'verified',plateComparison:'match',reportedTotals:{global:'1000',workshopNet:'800',labor:'700',workshopParts:'100',deduction:'0',deductible:'0'}},r).financial.state,'unverified')
 })
