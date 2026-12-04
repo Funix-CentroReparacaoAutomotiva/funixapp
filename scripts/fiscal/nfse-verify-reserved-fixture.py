@@ -15,7 +15,12 @@ fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
 def main():
-    data = json.load(sys.stdin)
+    # Windows PowerShell may prepend a UTF-8 BOM to the JSON transport.
+    # Decode only the outer JSON envelope; do not normalize signed XML.
+    raw = sys.stdin.buffer.read(5 * 1024 * 1024 + 1)
+    if len(raw) > 5 * 1024 * 1024:
+        raise ValueError('Fixture envelope too large')
+    data = json.loads(raw.decode('utf-8-sig', errors='strict'))
     schema = ET.XMLSchema(ET.parse(sys.argv[1], ET.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)))
     draft = fixture.parse(data['draft'].encode())
     root = fixture.parse(data['signed'].encode())
