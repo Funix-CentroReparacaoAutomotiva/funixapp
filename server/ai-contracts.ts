@@ -382,7 +382,7 @@ const requiredArguments:Record<string,string[]> = {
   'financeiro.recebimento.pendencia':['atendimentoId','amountCents','missing','evidence'],
 }
 const operationNotes:Record<string,string> = {
-  'servico.editar':'fields.id é o ID da linha de serviço existente; id externo é a peça. Não substitui toda a lista de serviços.',
+  'servico.editar':'fields.id é o ID da linha de serviço existente; id externo é a peça. Não substitui toda a lista de serviços. Em delegação, alterações de atributos compartilhados com outro cenário habilitado são bloqueadas; use uma alternativa e flags do cenário.',
   'servico.adicionar':'id externo identifica a peça; fields.serviceId identifica o serviço do catálogo.',
   'componente.adicionar':'Somente composição em elaboração. Preço manual não constitui aprovação do orçamento.',
   'oficina.qualidade.registrar':'Registre somente fato de qualidade informado pelo responsável. Não autoriza liberação ou entrega.',
