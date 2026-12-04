@@ -116,3 +116,13 @@ test('recovery rejects foreign environment, other DPS/key and invalid compressio
  ])assert.equal(ledger.recordRecovery({...p,...patch}).kind,'reconciliation_required');
  assert.equal(ledger.recordRecovery(p).kind,'unverified_candidate');
 });
+
+test('recovery cannot replace a previously received POST candidate',t=>{
+ const {ledger,row,signedXml,draftHash}=setup(t);
+ ledger.claim({signedXml,draftHash},now);
+ const payload=recoveryPayload(row);
+ const original={...JSON.parse(payload.noteBody),idDps:row.dps_id};
+ ledger.record({status:201,body:JSON.stringify(original)});
+ assert.throws(()=>ledger.recordRecovery(recoveryPayload(row,'<NFSe>different</NFSe>')),/CONFLICTING_RECOVERY/);
+ assert.equal(ledger.recordRecovery(payload).kind,'unverified_candidate');
+});
