@@ -65,7 +65,7 @@ test('MCP integrado: criptografia existente, vinculação criptográfica da resp
   const result=decode(response.body)
   assert.equal(result.data.name,'Cliente sintético')
   assert.ok(!JSON.stringify(result).includes('PRIVATE KEY'))
-  assert.equal(decode({...response.body,requestId:randomUUID()}).ok,false)
+  assert.equal(decode({...response.body as Record<string,unknown>,requestId:randomUUID()}).ok,false)
   assert.equal(decode(response.body,200,prepare(item(args),requireModule)[0].json).ok,false)
   assert.equal(decode({ok:true,operation,requestId:id,data:{name:'plaintext'}}).ok,false)
   const denied=aiHttpResponse(prepared.payload,id,true,()=>{throw new ServiceError(403,'AI_SCOPE_REQUIRED','Negado')})
