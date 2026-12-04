@@ -43,7 +43,9 @@ export function businessReview(db:DatabaseSync,action:ReviewAction):Review{
       result.target=[record.displayNumber,record.vehicle||[record.brand,record.model].filter(Boolean).join(' '),record.plate].filter(Boolean).join(' · ')
     }
     if(action.operation==='orcamento.emitir'&&at&&!result.warning){
-      const preview=new BudgetRepository(db).preview(at,{scenarioId:args.scenarioId,negotiation:args.negotiation})
+      // When called during approval, reuse the outer transaction so the token
+      // check and approval marker are atomic. The ordinary review opens its own.
+      const preview=new BudgetRepository(db).preview(at,{scenarioId:args.scenarioId,negotiation:args.negotiation},db.isTransaction)
       const s=preview.snapshot,c=s.calculation
       if(preview.token!==args.previewToken||s.atendimento.revision!==args.expectedAtendimentoRevision||!preview.canEmit){
         result.warning='A prévia atual não corresponde à proposta ou contém pendências. Não considere o valor confirmado; solicite nova prévia.'
