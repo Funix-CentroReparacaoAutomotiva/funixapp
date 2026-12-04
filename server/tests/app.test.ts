@@ -655,10 +655,19 @@ test('TV01: authorization is independent, single-use, persistent, limited and re
   const admin='/api/erp/tv/devices',data='/api/tv/1/data',activate='/api/tv/1/activate'
   const activation=(token:string,origin='https://erp.example')=>app.write(activate,'POST',{token},'',origin)
   try{
+    const schema=()=>app.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v
+    const tvTable=()=>app.db.prepare("SELECT name FROM sqlite_schema WHERE name='tv_devices'").get()
+    assert.equal(schema(),36)
+    assert.equal(tvTable(),undefined)
     assert.equal((await app.request(data)).status,401)
     assert.equal((await app.request(admin)).status,401)
     const cookie=await authenticate(app)
+    assert.deepEqual(await (await app.request(admin,{headers:{Cookie:cookie}})).json(),{devices:[]})
+    assert.equal(tvTable(),undefined)
+    assert.equal((await activation('a'.repeat(64))).status,401)
+    assert.equal(tvTable(),undefined)
     const grant=await app.write(admin,'POST',{action:'issue',label:'Oficina'},cookie,'https://erp.example')
+    assert.equal(schema(),36)
     assert.equal(grant.status,200)
     const {id,token}=await grant.json()
     assert.match(token,/^[0-9a-f]{64}$/)
