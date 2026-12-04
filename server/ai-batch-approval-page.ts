@@ -28,13 +28,14 @@ async function review(){
   const id=location.hash.slice(1);
   try{
     if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))throw Error('Link de aprovação inválido.');
-    let offset=0,first=null,seen=0;
+    let offset=0,first=null,seen=0,unreviewableEmission=false;
     do{
       const p=await post({action:'consultar',id,offset});
       if(!first)first=p;
       if(p.id!==id||p.digest!==first.digest||p.state!==first.state||p.total!==first.total||!Array.isArray(p.actions))throw Error('O lote mudou. Atualize a revisão.');
       for(const a of p.actions){
         renderAction(a);seen++;
+        if(p.total===1&&a.operation==='orcamento.emitir'&&!a.review?.complete)unreviewableEmission=true;
       }
       if(p.nextOffset!==null&&(!Number.isInteger(p.nextOffset)||p.nextOffset<=offset||p.nextOffset>1000))throw Error('Paginação inválida.');
       offset=p.nextOffset;
@@ -43,7 +44,8 @@ async function review(){
     appendText(summary,'strong',first.total+' ação(ões) · '+(states[first.state]||first.state));
     const meta=document.createElement('details');appendText(meta,'summary','Identificação e integridade do lote');appendText(meta,'p','Lote '+id+' · '+first.actor+' · digest '+first.digest);summary.append(meta);
     status.textContent=first.state==='draft'?'Confira os efeitos propostos, valores e avisos. Não aprove se houver divergência.':'Confira o resultado das ações antes de repetir.';
-    if(first.state==='draft'){current={id,digest:first.digest};check.disabled=false;}
+    if(first.state==='draft'&&unreviewableEmission){status.textContent='A prévia não está válida. Solicite uma nova proposta antes de aprovar.';}
+    else if(first.state==='draft'){current={id,digest:first.digest};check.disabled=false;}
   }catch(e){reset();status.textContent=e.message;}finally{load.disabled=false;}
 }
 check.addEventListener('change',()=>{approve.disabled=!current||!check.checked;});
