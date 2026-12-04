@@ -1,0 +1,40 @@
+name: TV01 access Chromium
+on:
+  pull_request:
+    paths:
+      - 'public/tv01.html'
+      - 'server/tv-access.ts'
+      - 'server/erp/tv01.ts'
+      - 'server/app.ts'
+      - 'src/erp/VisualManagement.tsx'
+      - 'deploy/**'
+      - 'vite.config.ts'
+      - 'tests/browser/tv01_access.py'
+      - '.github/workflows/tv01-access.yml'
+permissions:
+  contents: read
+concurrency:
+  group: tv01-access-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  tv-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: python -m pip install playwright==1.56.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser/tv01_access.py
+      - name: Verify actual nginx routing using disposable web container
+        run: |
+          docker run --rm -d --name tv01-route-ci -p 127.0.0.1:18080:8080 -v "$PWD/dist:/usr/share/nginx/html:ro" -v "$PWD/deploy/nginx.conf:/etc/nginx/nginx.conf:ro" nginxinc/nginx-unprivileged:1.28-alpine
+          trap 'docker rm -f tv01-route-ci >/dev/null 2>&1 || true' EXIT
+          curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/tv/1 -o /tmp/tv01.html
+          cmp /tmp/tv01.html dist/tv01.html
+          curl --fail -sI http://127.0.0.1:18080/tv/1 | grep -i 'cache-control: no-store'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/tv/1/data)" = 404
