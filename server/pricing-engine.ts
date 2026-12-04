@@ -1,20 +1,29 @@
 import{resolveMR}from'../shared/mr.ts'
-import{serviceDisplayName,servicePolicy,TECHNICAL_ACTIVITY}from'../shared/commercial-curation.ts'
+import{serviceDisplayName,servicePolicy,TECHNICAL_ACTIVITY,newServiceSelectionIssue}from'../shared/commercial-curation.ts'
 import type { CatalogItem, DiagnosisItem, Scenario } from '../shared/commercial.ts'
 import { catalogItemUsable, scenarioLabel } from '../shared/commercial.ts'
-import type { Calculation, ComponentItem, Negotiation, PricedLine, PricingConfig, PricingSettings } from '../shared/pricing.ts'
+import type { Calculation, ComponentItem, Negotiation, PricedLine, PricingConfig, PricingSettings, ReferenceWeight } from '../shared/pricing.ts'
 import { Q,ZERO,sum } from './exact.ts'
 import { inputObject,invalid } from './scenarios.ts'
 import { decimal } from './pricing-config.ts'
 
 export function negotiation(input:unknown):Negotiation {
- const n=inputObject(input,['mode','value','acknowledgeResidual'])
- if(n.mode==='none') {if(n.value!==undefined || n.acknowledgeResidual!==undefined)invalid('Não combine modalidades de negociação.');return {mode:'none'}}
+ const n=inputObject(input,['mode','value','acknowledgeResidual','referenceWeights'])
+ if(n.mode==='none') {if(n.value!==undefined || n.acknowledgeResidual!==undefined || n.referenceWeights!==undefined)invalid('Não combine modalidades de negociação.');return {mode:'none'}}
  if(n.mode!=='discount' && n.mode!=='discount_percent' && n.mode!=='adjust')invalid('Modalidade de negociação inválida.')
  if(n.acknowledgeResidual!==undefined && typeof n.acknowledgeResidual!=='boolean')invalid('Ciência do resíduo inválida.')
  const value=decimal(n.value)
  if(n.mode==='discount_percent' && Q.from(value).cmp(Q.from('100'))>0)invalid('Informe um desconto entre 0% e 100%.')
- return {mode:n.mode,value,acknowledgeResidual:n.acknowledgeResidual===true}
+ const referenceWeights=n.referenceWeights===undefined?undefined:parseReferenceWeights(n.referenceWeights)
+ if(referenceWeights&&n.mode!=='adjust')invalid('Referências comerciais exigem ajuste por valor final.')
+ return {mode:n.mode,value,acknowledgeResidual:n.acknowledgeResidual===true,...(referenceWeights?{referenceWeights}:{})}
+}
+function parseReferenceWeights(raw:unknown):ReferenceWeight[]{
+ if(!Array.isArray(raw)||!raw.length||raw.length>100)return invalid('Informe de 1 a 100 referências comerciais.')
+ const id=(v:unknown):string=>typeof v==='string'&&/^[a-zA-Z0-9_:-]{1,100}$/.test(v)?v:invalid('Identificador de referência comercial inválido.')
+ const rows=raw.map(value=>{const row=inputObject(value,['lineId','serviceId','dimensionId']);return{lineId:id(row.lineId),serviceId:id(row.serviceId),dimensionId:id(row.dimensionId)}})
+ if(new Set(rows.map(row=>row.lineId)).size!==rows.length)return invalid('Referência comercial duplicada para a mesma linha.')
+ return rows.sort((a,b)=>a.lineId<b.lineId?-1:a.lineId>b.lineId?1:0)
 }
 function required(value:string|null|undefined,label:string):Q {if(value===null || value===undefined)throw new Error(label+' não configurado.');return Q.from(value)}
 
@@ -98,7 +107,58 @@ export function calculate(items:DiagnosisItem[],components:ComponentItem[],catal
  const serviceGross=totalRows(services),componentSubtotal=totalRows(parts)
  const discountEligibleSubtotal=totalRows(services.filter(l=>l.discountable===true))
  let discount=ZERO,residual=ZERO,target:Q|null=null
- if(deal.mode!=='none' && serviceGross){
+ if(deal.mode!=='none' && deal.referenceWeights!==undefined){
+  // Explicit commercial override. The normal technical calculation above remains authoritative
+  // for energy, stages, original unit, scope, eligibility and component prices.
+  if(deal.mode!=='adjust')errors.push('Referências comerciais exigem ajuste por valor final.')
+  else if(serviceGross!==null){
+   target=exact(deal.value)
+   try {
+    const references=parseReferenceWeights(deal.referenceWeights),mapped=new Map(references.map(ref=>[ref.lineId,ref]))
+    const selected=new Set(services.map(line=>line.id))
+    if(references.some(ref=>!selected.has(ref.lineId)))throw Error('Referência comercial fora das linhas faturáveis incluídas.')
+    if(!services.length||services.some(line=>line.quantity!=='1'))throw Error('Rateio por referência exige quantidade unitária em todas as linhas faturáveis.')
+    const grid=target.mul(new Q(20n))
+    if(grid.n<0n||grid.d!==1n)throw Error('Alvo do rateio fora da grade monetária de R$ 0,05.')
+    for(const ref of references){
+     const issue=newServiceSelectionIssue(ref.serviceId)
+     if(issue)throw Error(issue)
+     if(servicePolicy(ref.serviceId)?.billing==='not_billed')throw Error('Serviço de referência não faturável.')
+     eligible(ref.serviceId,'servico')
+     if(eligible(ref.dimensionId,'dimensao').serviceId!==ref.serviceId)throw Error('Dimensão de referência não pertence ao serviço.')
+    }
+    // Run the existing price rules on an in-memory reference-only copy. Do not persist it
+    // or copy its energy/stages into the actual priced lines.
+    const referenceItems=items.map(item=>({...item,services:item.services.map(line=>{
+     const ref=mapped.get(line.id)
+     return ref?{...line,serviceId:ref.serviceId,dimensionId:ref.dimensionId}:line
+    })}))
+    const referenceCalculation=calculate(referenceItems,components,catalog,scenario,config,settings,{mode:'none'})
+    const masters=new Map(referenceItems.flatMap(item=>item.services.map(line=>[line.id,line] as const)))
+    const rows=services.map((line,index)=>{
+     const ref=referenceCalculation.lines.find(row=>row.id===line.id&&row.kind==='service'&&row.included),master=masters.get(line.id)
+     if(!ref||!master?.dimensionId||ref.billing==='not_billed'||ref.unit===null||(ref.path!=='normal'&&ref.path!=='special'))throw Error('Preço de referência indisponível.')
+     const weight=exact(ref.unit)
+     if(weight.n<=0n)throw Error('Peso comercial de referência deve ser positivo.')
+     return{line,index,weight,basis:{serviceId:master.serviceId,dimensionId:master.dimensionId,unit:ref.unit,path:ref.path,factors:structuredClone(ref.factors)}}
+    })
+    const denominator=sum(rows.map(row=>row.weight))
+    const apportioned=rows.map(row=>{const share=row.weight.mul(grid).div(denominator),units=share.floor();return{...row,units,remainder:share.sub(new Q(units))}})
+    let missing=grid.n-apportioned.reduce((acc,row)=>acc+row.units,0n)
+    // Stable largest-remainder distribution in the existing five-cent unit grid.
+    for(const row of [...apportioned].sort((a,b)=>b.remainder.cmp(a.remainder)||a.index-b.index)){
+     if(missing<=0n)break
+     row.units++;missing--
+    }
+    if(missing!==0n)throw Error('Rateio comercial não reconciliado.')
+    for(const row of apportioned){
+     row.line.referenceWeight=row.basis
+     row.line.finalUnit=new Q(row.units,20n).toString()
+     row.line.total=row.line.finalUnit
+    }
+   }catch(cause){errors.push('Rateio por referência: '+(cause as Error).message)}
+  }
+ }else if(deal.mode!=='none' && serviceGross){
   const value=exact(deal.value)
   if(deal.mode==='discount'){
    if(discountEligibleSubtotal===null || value.cmp(discountEligibleSubtotal)>0)errors.push('Desconto supera o subtotal dos serviços descontáveis.');else discount=value

@@ -24,12 +24,16 @@ export interface ComponentItem {
  id: string; atendimentoId: string; pieceId: string; name: string; quantity: string
  manualPrice: string | null; notes: string; revision: number
 }
+/** Commercial-only reference; never changes the technical service or its stages. */
+export interface ReferenceWeight {lineId:string;serviceId:string;dimensionId:string}
+export interface ReferenceWeightBasis {serviceId:string;dimensionId:string;unit:string;path:'normal'|'special';factors:Record<string,string>}
 export interface PricedLine {
  id: string; pieceId: string; kind: 'service' | 'component'; name: string; pieceName: string
  dimension: string; diagnosis: string; notes: string; quantity: string; included: boolean
  unit: string | null; finalUnit: string | null; total: string | null
  path: 'normal' | 'special' | 'manual' | null
  discountable?: boolean
+ referenceWeight?:ReferenceWeightBasis
  billing?: 'billable'|'not_billed'; execution?: 'internal'|'external_confirmation'; executionConfirmed?:boolean
  factors: Record<string,string>; stages: TechnicalStage[]; energy: string | null
 }
@@ -43,9 +47,9 @@ export interface Calculation {
  discount: string; total: string | null; energy: string | null; days: string | null
  negotiation: Negotiation; residual: string; target: string | null
 }
-export type Negotiation = {mode:'none'} | {mode:'discount'|'discount_percent'|'adjust'; value:string; acknowledgeResidual:boolean}
+export type Negotiation = {mode:'none'} | {mode:'discount'|'discount_percent'|'adjust'; value:string; acknowledgeResidual:boolean;referenceWeights?:ReferenceWeight[]}
 // Optional input scope translates a requested whole-budget total into the existing service adjustment.
-export type NegotiationInput = Negotiation | {mode:'adjust'; value:string; acknowledgeResidual:boolean; valueIncludesComponents:true}
+export type NegotiationInput = Negotiation | {mode:'adjust'; value:string; acknowledgeResidual:boolean; valueIncludesComponents:true;referenceWeights?:ReferenceWeight[]}
 export interface BudgetSnapshot {
  /** Immutable provenance of a quote emitted after an Experience exists. */
  complementaryExperienceId?:string

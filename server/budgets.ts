@@ -55,10 +55,11 @@ export class BudgetRepository {
    const [w,f='']=base.componentSubtotal.split('.'),parts=new Q(BigInt(w+f),10n**BigInt(f.length))
    const target=Q.from(input.value).sub(parts)
    if(target.n<0n)invalid('Total negociado inferior ao subtotal dos componentes, que não pode ser ajustado.')
-   deal={mode:'adjust',value:target.toString(),acknowledgeResidual:input.acknowledgeResidual}
+   deal={mode:'adjust',value:target.toString(),acknowledgeResidual:input.acknowledgeResidual,...(input.referenceWeights?{referenceWeights:input.referenceWeights}:{})}
   }
   const calculation=calculate(items,components,catalog,scenario,configuration.config,state.settings,deal)
   const referenced=new Set(items.flatMap(item=>[item.pieceId,item.diagnosisId,...item.services.flatMap(l=>[l.serviceId,l.dimensionId,l.diagnosisId])]).filter((v):v is string=>typeof v==='string'))
+  if(deal.mode!=='none')for(const ref of deal.referenceWeights??[]){referenced.add(ref.serviceId);referenced.add(ref.dimensionId)}
   const snapshot:BudgetSnapshot={schema:1,...(scenario.serviceConfirmations?{serviceConfirmations:structuredClone(scenario.serviceConfirmations)}:{}),commercialCuration:{...CURATION_STAMP},...(requestedTotal!==undefined?{requestedTotal}:{}),atendimento,composition:{items,components,catalog:catalog.filter(item=>referenced.has(item.id))},scenarioId:scenario.id,scenarioName:scenarioLabel(scenario),compositionRevision:state.revision,scenarioRevision:scenario.revision,configuration,settings:state.settings,calculation,conditions:configuration.config.conditions}
   const experience=this.db.prepare('SELECT id FROM production_experiences WHERE atendimento_id=?').get(at)
   if(experience)snapshot.complementaryExperienceId=String(experience.id)
