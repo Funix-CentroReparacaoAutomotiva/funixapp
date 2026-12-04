@@ -36,13 +36,14 @@ export async function submitLoopbackCandidate({ledger,requestId,client,sign,veri
     if(typeof signed!=='string'||await verify(signed,row.draft_xml)!==true)return uncertain('signature_unverified');
     encodeDps(signed);
   }catch{return uncertain('signature_failure')}
-  try{ledger.claimDispatch(requestId)}catch(error){
+  let saved;
+  try{saved=ledger.claimSignedFixture(requestId,identity.draftHash,signed)}catch(error){
     if(error.message!=='DISPATCH_NOT_AVAILABLE')throw error;
     return uncertain('already_claimed');
   }
   // The reservation is now durable. Any failure leaves it blocked.
   try{
-    const result=await client.postDps(signed);
+    const result=await client.postDps(saved.signed_xml);
     if(result?.kind!=='http'||result.status!==201)return uncertain('post_unconfirmed');
     const body=result.body;
     if(!body||body.tipoAmbiente!==2||body.idDps!==identity.dpsId||
