@@ -7,7 +7,7 @@ import type {CiliaScopeReview} from '../../shared/cilia-comparison.ts'
 import type {CiliaPreview} from '../../shared/cilia-preview.ts'
 import {consultCiliaPreview} from '../cilia-preview.ts'
 import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,readCiliaComparisonRequest} from '../cilia-comparison.ts'
-import {xml,pdf,pdfLines,pdfSummaryLines,pdfHourlyRateLines,upload} from './fixtures/cilia-preview.ts'
+import {xml,pdf,pdfLines,pdfSummaryLines,pdfHourlyRateLines,pdfReconciledLaborLines,pdfVehicleLines,upload} from './fixtures/cilia-preview.ts'
 
 const assembly='coda:2zsjI-nqWr:grid-lhdFxol6x-:i-vmJ3Org23i',painting='coda:2zsjI-nqWr:grid-lhdFxol6x-:i-XDTMBmueos'
 const entry=(id:string,kind:CatalogItem['kind'],name:string,code:string|null=null,serviceId:string|null=null,active=true):CatalogItem=>({id,kind,name,code,serviceId,active,status:'validado',source:'operador',suggestion:false,side:'',revision:1,createdAt:'QA',updatedAt:'QA'})
@@ -156,4 +156,24 @@ test('PDF preserves summary separately and gross hourly category without promoti
  const e=calculate(p,review(p,painting,'paint-dim')).commercial
  assert.equal(e.source.state,'pdf-summary-verified');assert.equal(e.source.labor,'700.00');assert.equal(e.source.global,'1000.00');assert.equal(e.source.workshopNet,null);assert.equal(e.source.pdfNetTotal,'800.00')
  assert.equal(e.categories[2]!.sourceGross,'40');assert.equal(e.categories[2]!.nativeLabor,'50');assert.equal(e.categories[2]!.state,'reference-only');assert.equal(e.laborPercent,null)
+})
+
+test('matching PDF supports only reviewed labor comparison; unknown or mismatching vehicle and wrong service are blocked', {skip:!existsSync('/usr/bin/pdftotext')||!existsSync('/usr/bin/pdfinfo')},async()=>{
+ const p=await consultCiliaPreview(upload('pdf',pdf(pdfReconciledLaborLines())),catalog,at),r=review(p,painting,'paint-dim')
+ const out=calculate(p,r)
+ assert.equal(out.commercial.laborBasis,'pdf-labor-only');assert.equal(out.commercial.laborPercent,'80')
+ assert.equal(out.commercial.categories[2]!.percent,'80');assert.equal(out.commercial.source.workshopNet,null)
+ assert.equal(out.financial.state,'unverified');assert.equal(out.financial.totalDifference,null);assert.equal(out.financial.laborDiscount,null)
+ assert.equal(out.calculation.total,'50');assert.equal(out.calculation.discount,'0')
+ assert.equal(calculate(p,review(p)).commercial.laborPercent,null)
+ const noPlate=await consultCiliaPreview(upload('pdf',pdf(pdfReconciledLaborLines().slice(pdfVehicleLines().length))),catalog,at)
+ assert.equal(calculate(noPlate,review(noPlate,painting,'paint-dim')).commercial.laborPercent,null)
+ const mismatch=await consultCiliaPreview(upload('pdf',pdf(pdfReconciledLaborLines('ZZZ-0Z01'))),catalog,at)
+ assert.throws(()=>calculate(mismatch,review(mismatch,painting,'paint-dim')),{code:'CILIA_PLATE_REVIEW'})
+ const component=await consultCiliaPreview(upload('pdf',pdf(pdfReconciledLaborLines('ZZZ-0Z00','T 2','80'))),catalog,at)
+ const partial=calculate(component,review(component))
+ assert.equal(partial.scope,'partial');assert.equal(partial.pending.componentRowIds.length,1);assert.equal(partial.commercial.laborPercent,'79.96');assert.equal(partial.financial.totalDifference,null)
+ const missing=await consultCiliaPreview(upload('pdf',pdf(pdfReconciledLaborLines('ZZZ-0Z00','T - P 0,80'))),catalog,at)
+ const rr=review(missing,painting,'paint-dim');rr.groups[0]!.operationIds=[missing.rows[0]!.operations.find(o=>o.kind==='P')!.sourceId];rr.groups.push({operationIds:[missing.rows[0]!.operations.find(o=>o.kind==='T')!.sourceId],serviceId:assembly,dimensionId:'assembly-dim',quantity:'1',reason:'QA'})
+ assert.equal(calculate(missing,rr).commercial.laborPercent,null)
 })

@@ -11,6 +11,8 @@ import {suggestCiliaGrouping} from './cilia-grouping-rules.ts'
 import {readCiliaPdfHourlyRates} from './cilia-pdf-hourly.ts'
 import {ciliaHourlyCategory} from '../shared/cilia-hourly.ts'
 import {readCiliaPdfFinancial} from './cilia-pdf-financial.ts'
+import {readCiliaPdfVehicle} from './cilia-pdf-vehicle.ts'
+import {reconcileCiliaPdfLabor} from './cilia-pdf-labor.ts'
 import {extractCiliaPdfLayout} from './cilia-pdf-extract.ts'
 
 const invalid=():never=>{throw new ServiceError(422,'CILIA_UPLOAD_INVALID','Selecione um XML ou PDF Cilia válido de até 512 KiB.')}
@@ -80,5 +82,7 @@ export async function consultCiliaPreview(raw:unknown,catalog:readonly CatalogIt
   const category=ciliaHourlyCategory(op.kind)
   if(category)op.rate=pdfHourlyRates.rates[category]
  }
- return {...common,identity:null,plateComparison:'unknown',financialIntegrity:'not-verified',pdfFinancial,pdfHourlyRates,reportedTotals:null,rows:suggestCiliaGrouping(rows,ruleCatalog,steering),unresolved:s.unresolved,issues:s.issues}
+ const pdfVehicle=readCiliaPdfVehicle(layout)
+ const result:CiliaPreview={...common,identity:null,plateComparison:comparePlate(attendance.plate,pdfVehicle.plate),financialIntegrity:'not-verified',pdfFinancial,pdfHourlyRates,pdfVehicle,reportedTotals:null,rows:suggestCiliaGrouping(rows,ruleCatalog,steering),unresolved:s.unresolved,issues:s.issues}
+ return {...result,pdfLabor:reconcileCiliaPdfLabor(result)}
 }

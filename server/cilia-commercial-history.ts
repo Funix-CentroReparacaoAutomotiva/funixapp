@@ -6,6 +6,7 @@ import type {CiliaCommercialComparison,CiliaCommercialEvidence,CiliaCommercialHi
 import {CILIA_COMMERCIAL_EVIDENCE_VERSION} from '../shared/cilia-commercial-history.ts'
 import {ciliaHourlyCategories,CILIA_HOURLY_NATIVE_SERVICES,summarizeCiliaHourlyReference} from '../shared/cilia-hourly.ts'
 import {Q,sum} from './exact.ts'
+import {reconcileCiliaPdfLabor} from './cilia-pdf-labor.ts'
 
 const exact=(v:string)=>{const [w,f='']=v.split('.');return new Q(BigInt(w+f),10n**BigInt(f.length))}
 const total=(vs:string[])=>sum(vs.map(exact)).toString()
@@ -29,7 +30,14 @@ export function ciliaCommercialComparison(preview:CiliaPreview,review:CiliaScope
  const groups=review.groups.map((g,i)=>({g,line:calc.lines.find(l=>l.id===comparison.groups[i]?.lineId)}))
  const sourceAmounts=hourly.map(l=>l.eligible?(preview.format==='xml'?raw.get(l.operationId)?.amount??null:l.sourceAmount):null)
  const allMapped=groups.every(({g,line})=>line?.included&&line.kind==='service'&&line.billing!=='not_billed'&&line.total!==null&&g.operationIds.every(id=>{const c=byOp.get(id)?.category;return c&&CILIA_HOURLY_NATIVE_SERVICES[c]===g.serviceId}))
- const reconciled=!!(comparison.financial.state==='comparable'&&source.labor!==null&&native.labor!==null&&hourly.length&&sourceAmounts.every(v=>v!==null)&&total(sourceAmounts as string[])===source.labor&&allMapped&&total(groups.map(({line})=>line!.total!))===native.labor)
+ // PDF comparison is strictly labor-only. A missing component quotation
+ // does not invalidate reviewed labor; missing operations/identity do.
+ const pdfLabor=preview.format==='pdf'?reconcileCiliaPdfLabor(preview):undefined
+ const pdfComparable=pdfLabor?.state==='verified'&&preview.pdfVehicle?.state==='read'&&preview.plateComparison==='match'&&review.vehicleReviewed===true&&
+  !comparison.pending.operationIds.length&&!comparison.pending.unclassifiedRowIds.length&&!comparison.pending.unresolvedBlocks&&!calc.errors.length&&calc.negotiation.mode==='none'
+ const reconciled=!!((comparison.financial.state==='comparable'||pdfComparable)&&source.labor!==null&&native.labor!==null&&hourly.length&&sourceAmounts.every(v=>v!==null)&&exact(total(sourceAmounts as string[])).cmp(exact(source.labor))===0&&groups.length&&allMapped&&exact(total(groups.map(({line})=>line!.total!))).cmp(exact(native.labor))===0)
+ const laborPercent=reconciled?percent(source.labor!,native.labor!):null
+ const laborBasis=laborPercent===null?null:preview.format==='pdf'?'pdf-labor-only' as const:'xml-full' as const
  const categories=ciliaHourlyCategories.map(category=>{
   const entries=hourly.flatMap((l,i)=>l.category===category?[sourceAmounts[i]!]:[])
   const amountCount=entries.filter(v=>v!==null).length,sourceGross=entries.length&&amountCount===entries.length?total(entries as string[]):null
@@ -38,7 +46,7 @@ export function ciliaCommercialComparison(preview:CiliaPreview,review:CiliaScope
   const ratio=reconciled&&sourceGross!==null&&nativeLabor!==null?percent(sourceGross,nativeLabor):null
   return {category,operationCount:entries.length,amountCount,sourceGross,nativeLabor,state:ratio!==null?'comparable' as const:sourceGross!==null||nativeLabor!==null?'reference-only' as const:'unavailable' as const,percent:ratio}
  })
- return {source,native,categories,laborPercent:reconciled?percent(source.labor!,native.labor!):null}
+ return {source,native,categories,laborPercent,laborBasis,...(pdfLabor?{pdfLabor}:{})}
 }
 export function ciliaCommercialEvidence(comparison:CiliaCommercialComparison,partner:CiliaCommercialPartner|null,review:CiliaScopeReview,independentAnchors:readonly string[]):CiliaCommercialEvidence{
  return {...comparison,version:CILIA_COMMERCIAL_EVIDENCE_VERSION,partner,independentlyReviewed:review.groups.length>0&&review.groups.every(g=>independentAnchors.includes(g.operationIds[0]!))}
@@ -68,13 +76,13 @@ export function ciliaCommercialHistory(db:DatabaseSync,attendanceId:string,partn
  return partners.flatMap(partner=>{
   const cases=rows.filter(r=>r.partnerId===partner.id).map(r=>({scope:r.scope,e:JSON.parse(String(r.evidence)) as CiliaCommercialEvidence}))
   if(!cases.length)return []
-  const eligible=cases.filter(({scope,e})=>scope==='complete'&&e.independentlyReviewed&&e.laborPercent!==null&&e.source.labor!==null&&e.native.labor!==null)
+  const eligible=cases.filter(({scope,e})=>(e.source.format==='pdf'?e.laborBasis==='pdf-labor-only'&&e.pdfLabor?.state==='verified':scope==='complete')&&e.independentlyReviewed&&e.laborPercent!==null&&e.source.labor!==null&&e.native.labor!==null)
   const labor=aggregate(eligible.map(({e})=>({source:e.source.labor!,native:e.native.labor!})))
   const categories=ciliaHourlyCategories.flatMap(category=>{
    const matches=eligible.flatMap(({e})=>e.categories.filter(c=>c.category===category&&c.state==='comparable'&&c.sourceGross!==null&&c.nativeLabor!==null))
    const a=aggregate(matches.map(c=>({source:c.sourceGross!,native:c.nativeLabor!})))
    return a?[{category,cases:matches.length,...a}]:[]
   })
-  return [{partner,tableId,cases:cases.length,pdfCases:cases.filter(({e})=>e.source.format==='pdf').length,comparableCases:eligible.length,labor,categories}]
+  return [{partner,tableId,cases:cases.length,pdfCases:cases.filter(({e})=>e.source.format==='pdf').length,comparableCases:eligible.length,pdfComparableCases:eligible.filter(({e})=>e.source.format==='pdf'&&e.laborBasis==='pdf-labor-only').length,labor,categories}]
  })
 }

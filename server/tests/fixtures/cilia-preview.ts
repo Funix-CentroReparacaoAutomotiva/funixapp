@@ -62,3 +62,17 @@ export const pdfHourlyRateLines=()=>[
  fieldsAt([[0,'Tabela QA'],[65,'Mão de obra'],[96,'Reparação'],[130,'Pintura (Comum)']]),
  fieldsAt([[0,'Contrato sintético'],[65,'R$ 40,00/h'],[96,'R$ 35,00/h'],[130,'R$ 50,00/h']])
 ]
+
+// Synthetic aligned vehicle columns; no real identifiers beyond existing QA
+// fixtures. Values can be directly below or after right-hand metadata.
+export const pdfVehicleLines=(plate='ZZZ-0Z00')=>[
+ fieldsAt([[0,'Placa'],[20,'Cor'],[40,'Chassi'],[70,'Quilometragem'],[100,'Combustível']]),
+ '',fieldsAt([[120,'QA']]),
+ fieldsAt([[0,plate],[20,'BRANCA'],[40,'CHASSI QA'],[70,'0'],[100,'25%']])
+]
+export function pdfReconciledLaborLines(plate='ZZZ-0Z00',operation='P 0,80',labor='40'){
+ const money=(n:number)=>n.toFixed(2).replace('.',',')
+ const summary=pdfSummaryLines().map(line=>line.replace('700,00',money(Number(labor))).replaceAll('1.000,00',money(Number(labor)+300)).replace('800,00',money(Number(labor)+100)))
+ const rows=pdfLines().map(line=>line.startsWith('P 0,80')?operation.padEnd(30)+line.slice(30):line)
+ return [...pdfVehicleLines(plate),...pdfHourlyRateLines(),...rows,...summary]
+}

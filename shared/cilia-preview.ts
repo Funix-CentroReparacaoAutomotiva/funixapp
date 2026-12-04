@@ -32,12 +32,19 @@ export type CiliaPdfFinancial={
  values:{labor:string|null;workshopParts:string|null;partnerParts:string|null;workshopGross:string|null;workshopDiscount:string|null;partnerGross:string|null;partnerDiscount:string|null;generalTotal:string|null;netTotal:string|null;partnerIncluded:string|null;uncoveredIncluded:string|null;adjustment:string|null}
  adjustmentKind:'participation'|'uncovered'|'partner-parts'|null;issues:string[]
 }
+export type CiliaPdfVehicle={state:'read'|'review'|'unavailable';plate:string|null;page:number|null}
+export type CiliaPdfLaborReconciliation={
+ state:'verified'|'partial-match'|'review'|'unavailable';operationCount:number;pricedCount:number;
+ reportedLabor:string|null;knownLabor:string|null;difference:string|null;issues:string[]
+}
 export type CiliaPreview={
  format:CiliaFormat;evidenceSha256:string;attendance:{id:string;plate:string;revision:number};plateComparison:'match'|'mismatch'|'unknown'
  identity:{number:string;revision:string;plate:string|null;issuerName:string;status:string}|null
  financialIntegrity:'verified'|'review'|'not-verified'
  pdfFinancial?:CiliaPdfFinancial
  pdfHourlyRates?:CiliaPdfHourlyRates
+ pdfVehicle?:CiliaPdfVehicle
+ pdfLabor?:CiliaPdfLaborReconciliation
  reportedTotals:{global:string;workshopNet:string;labor:string;workshopParts:string;deductible:string;deduction:string}|null
  rows:CiliaPreviewRow[];unresolved:{page:number;line:number;scope:string|null;area:string|null;rawLines:string[];issues:string[]}[]
  issues:string[];requiresOperatorReview:true;canWrite:false

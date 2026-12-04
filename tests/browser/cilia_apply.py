@@ -16,7 +16,7 @@ async def device(browser, width):
         seed = """
 import {openDatabase} from './server/database.ts'
 import {commercialFixture} from './server/tests/fixtures/commercial.ts'
-import {xml,pdf,pdfLines,pdfSummaryLines,pdfHourlyRateLines} from './server/tests/fixtures/cilia-preview.ts'
+import {xml,pdf,pdfLines,pdfSummaryLines,pdfHourlyRateLines,pdfReconciledLaborLines} from './server/tests/fixtures/cilia-preview.ts'
 import {writeFileSync} from 'node:fs'
 import {CILIA_HOURLY_NATIVE_SERVICES,ciliaHourlyLabels} from './shared/cilia-hourly.ts'
 const db=openDatabase(process.argv[1]),f=commercialFixture(db)
@@ -39,13 +39,15 @@ const parent=lines.find(l=>l.startsWith('T 0,50'))
 const alias='R&I 0,25'.padEnd(30)+parent.slice(30,40)+'QA-ALIAS'.padEnd(24)+'DOBRADIÇA DIR DO CAPÔ'.padEnd(46)+parent.slice(110)
 lines.splice(lines.length-1,0,alias,'')
 writeFileSync(process.argv[3],pdf([...pdfHourlyRateLines(),...lines,...pdfSummaryLines()]))
-console.log(JSON.stringify({at:f.at.id,service:f.service.id,dimension:f.dimension.id,original:f.scenario.id,originalLine:f.item.services[0].id,unavailable:unavailable.id,groupDimensions,diagnosis:diag.id}))
+writeFileSync(process.argv[4],pdf(pdfReconciledLaborLines()))
+console.log(JSON.stringify({at:f.at.id,service:f.service.id,paintService:CILIA_HOURLY_NATIVE_SERVICES.paint,dimension:f.dimension.id,original:f.scenario.id,originalLine:f.item.services[0].id,unavailable:unavailable.id,groupDimensions,diagnosis:diag.id}))
 db.close()
 """
         xml_file, pdf_file = h.folder / "qa-cilia.xml", h.folder / "qa-cilia-partial.pdf"
+        verified_pdf_file = h.folder / "qa-cilia-reconciled.pdf"
         data = json.loads(subprocess.check_output([
             "node", "--input-type=module", "-e", seed,
-            str(h.folder / "atendimentos.sqlite"), str(xml_file), str(pdf_file)
+            str(h.folder / "atendimentos.sqlite"), str(xml_file), str(pdf_file), str(verified_pdf_file)
         ], cwd=ROOT, timeout=60))
         await h.start_api()
         vite = h.start(["node", "node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1",
@@ -82,6 +84,8 @@ db.close()
                 await expect(summary.get_by_text("Aritmética do resumo conciliada.", exact=False)).to_be_visible()
                 await expect(summary.get_by_text("R$ 800,00", exact=True)).to_be_visible()
                 await expect(summary.get_by_text("R$ 700,00", exact=True)).to_be_visible()
+                labor = panel.get_by_role("region", name="Conciliação de mão de obra do PDF")
+                await expect(labor.get_by_text("A mão de obra requer conferência.")).to_be_visible()
                 hourly = panel.get_by_role("region", name="Referência comercial Cilia")
                 await hourly.get_by_role("button", name="Conferir horas e agrupamentos Cilia").click()
                 await expect(hourly.get_by_text("Tarifas explícitas lidas", exact=False)).to_be_visible()
@@ -143,9 +147,10 @@ db.close()
             await expect(simulation.get_by_text("Total simulado", exact=True).locator("..").get_by_text("R$ 100,05", exact=True)).to_be_visible()
             if partial:
                 await expect(simulation.get_by_text("Referência do PDF · resumo conciliado", exact=True)).to_be_visible()
-                await expect(simulation.get_by_text("Não foi calculada diferença nem desconto.", exact=False)).to_be_visible()
+                await expect(simulation.get_by_text("Nenhuma diferença de peças/total nem desconto calculado.", exact=False)).to_be_visible()
                 await expect(simulation.get_by_text("Capô · Montagem", exact=True)).to_have_count(1)
                 await expect(simulation.get_by_text("Diferenças · FUNIX menos Cilia", exact=True)).to_have_count(0)
+                await expect(simulation.get_by_role("region", name="Aderência de mão de obra do PDF")).to_have_count(0)
             apply = editor.get_by_role("region", name="Criar cenário Cilia")
             create = apply.get_by_role("button", name="Criar cenário Cilia")
             confirm = apply.get_by_label("Confirmo a composição", exact=False)
@@ -197,6 +202,28 @@ db.close()
         await panel.get_by_text("Importações anteriores (2)", exact=True).click()
         await expect(panel.get_by_text("1 serviços · 0 componentes · 2 exclusões", exact=False)).to_be_visible()
         await expect(panel.get_by_role("button", name="Abrir cenário")).to_have_count(2)
+        # Fully reconciled PDF: prove plate + labor-only comparison without
+        # emitting or creating another scenario.
+        await panel.get_by_label("Arquivo Cilia").set_input_files(str(verified_pdf_file))
+        await panel.get_by_label("Posição do volante").select_option("left")
+        await panel.get_by_role("button", name="Conferir prévia").click()
+        await expect(panel.get_by_text("Placas coincidentes", exact=False)).to_be_visible()
+        labor = panel.get_by_role("region", name="Conciliação de mão de obra do PDF")
+        await expect(labor.get_by_text("Todas as operações conciliadas exatamente", exact=False)).to_be_visible()
+        await panel.get_by_role("button", name="Revisar composição FUNIX").click()
+        editor = panel.get_by_role("region", name="Revisão técnica Cilia")
+        await editor.get_by_label("Conferi o veículo e o arquivo para esta simulação").check()
+        await editor.get_by_label("Simular esta operação").first.check()
+        await editor.get_by_label("Serviço FUNIX", exact=False).select_option(data["paintService"])
+        await editor.get_by_label("Dimensão FUNIX", exact=False).select_option(data["groupDimensions"]["paint"])
+        await editor.get_by_label("Quantidade nativa").fill("1")
+        await editor.get_by_label("Justificativa técnica", exact=False).fill("Revisão sintética")
+        await editor.get_by_role("button", name="Simular composição FUNIX").click()
+        labor_comparison = editor.get_by_role("region", name="Aderência de mão de obra do PDF")
+        await expect(labor_comparison.get_by_text("39,98%", exact=True)).to_be_visible()
+        await expect(editor.get_by_text("Diferenças · FUNIX menos Cilia", exact=True)).to_have_count(0)
+        assert await read("/orcamentos") == originals
+        assert len(await read("/importar-cilia/recibos")) == 2
         assert len([r for r in h.api_requests if r["method"] == "POST" and r["path"].endswith("/importar-cilia/aplicar")]) == 2
         assert not h.external and not h.page_errors, (h.external, h.page_errors)
         h.mark(f"{width}px: XML completo, PDF parcial, confirmação/exclusões, seleção, recibos e cenários isolados")

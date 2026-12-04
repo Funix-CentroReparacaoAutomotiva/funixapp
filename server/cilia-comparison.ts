@@ -83,7 +83,7 @@ export function compareCiliaScope(preview:CiliaPreview,review:CiliaScopeReview,c
  const context=ciliaReviewContext(catalog,configuration.revision,state.revision)
  if(review.evidenceSha256!==preview.evidenceSha256||review.attendanceRevision!==preview.attendance.revision||!sameCiliaContext(review.context,context))return stale()
  if(review.vehicleReviewed!==true)return invalid()
- if(preview.plateComparison==='mismatch')throw new ServiceError(422,'CILIA_PLATE_REVIEW','Placa do XML diverge do Atendimento. Selecione o arquivo ou Atendimento correto.')
+ if(preview.plateComparison==='mismatch')throw new ServiceError(422,'CILIA_PLATE_REVIEW','Placa do arquivo diverge do Atendimento. Selecione o arquivo ou Atendimento correto.')
  const rows=new Map(preview.rows.map(r=>[r.id,r])),ops=new Map(preview.rows.flatMap(r=>r.operations.map(o=>[o.sourceId,{...o,row:r}] as const)))
  const natives=new Map(usableCatalog(catalog).map(c=>[c.id,c]))
  const assignments=new Map<string,string>(),itemsByPiece=new Map<string,DiagnosisItem>(),components:ComponentItem[]=[]

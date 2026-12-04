@@ -3,7 +3,7 @@ import type {ReactNode} from 'react'
 import {api} from './api'
 import type {RequestFailure} from './api'
 import {money} from './money'
-import type {CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering,CiliaPdfFinancial} from '../shared/cilia-preview'
+import type {CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering,CiliaPdfFinancial,CiliaPdfLaborReconciliation} from '../shared/cilia-preview'
 import './cilia-preview.css'
 import {CiliaScopeEditor} from './CiliaScopeEditor'
 import {CiliaImportHistory} from './CiliaApplyPanel'
@@ -83,6 +83,16 @@ function PdfFinancialSummary({summary}:{summary:CiliaPdfFinancial}){
   <Issues issues={summary.issues}/>
  </section>
 }
+const laborIssues:Record<string,string>={SUMMARY_NOT_VERIFIED:'Resumo financeiro não conciliado',RATES_NOT_VERIFIED:'Tarifas não comprovadas',NO_OPERATIONS:'Nenhuma operação explícita',TABLE_REVIEW:'Tabela de itens a conferir',COVERAGE_REVIEW:'Cobertura diferente de impacto ou dedução DNC',REVISION_REVIEW:'Marcadores de revisão de itens',UNCLASSIFIED_OR_MANUAL:'Item sem operação explícita ou serviço manual',OPERATION_REVIEW:'Quantidade, tempo ou tarifa a conferir',LABOR_SUM_MISMATCH:'Soma conhecida difere da mão de obra declarada',TIME_NOT_DISCLOSED:'Tempo individual não declarado'}
+function PdfLaborSummary({labor}:{labor:CiliaPdfLaborReconciliation}){
+ return <section className="cilia-totals" aria-label="Conciliação de mão de obra do PDF">
+  <h4>Conciliação de mão de obra do PDF</h4>
+  <p className={labor.state==='verified'?'cilia-notice':'cilia-warning'}>{labor.state==='verified'?'Todas as operações conciliadas exatamente com a mão de obra declarada. A comparação exige placa coincidente e revisão nativa.':labor.state==='partial-match'?'A soma dos valores conhecidos fecha com o resumo, mas há tempos não declarados. Não foram presumidos como zero.':labor.state==='unavailable'?'Evidência insuficiente para conciliar a mão de obra.':'A mão de obra requer conferência.'}</p>
+  <dl><div><dt>Operações com valor horário conhecido</dt><dd>{labor.pricedCount}/{labor.operationCount}</dd></div><div><dt>Soma conhecida (horas × tarifa)</dt><dd>{value(labor.knownLabor)}</dd></div><div><dt>Mão de obra declarada</dt><dd>{value(labor.reportedLabor)}</dd></div><div><dt>Diferença (declarada menos conhecida)</dt><dd>{value(labor.difference)}</dd></div></dl>
+  {labor.issues.length>0&&<details><summary>Motivos da pendência</summary><ul>{labor.issues.map(issue=><li key={issue}>{laborIssues[issue]??issue}</li>)}</ul></details>}
+  <small>Somente mão de obra. Não certifica peças, líquido geral, execução ou autorização de reparo.</small>
+ </section>
+}
 function Results({r,children}:{r:CiliaReviewPreview;children:ReactNode}){
  const [onlyPending,setOnlyPending]=useState(false)
  const pending=(row:CiliaPreviewRow)=>row.issues.length>0||row.piece.state!=='candidate'||row.operations.some(op=>op.issues.length>0||!op.candidates.length||op.candidates.every(c=>!c.dimensions.length))
@@ -90,13 +100,14 @@ function Results({r,children}:{r:CiliaReviewPreview;children:ReactNode}){
  return <section className="cilia-results" aria-label="Prévia do orçamento Cilia">
   <h3>Prévia · {r.format.toUpperCase()}</h3>
   {r.identity&&<p>{r.identity.issuerName} · Orçamento {r.identity.number} · Revisão {r.identity.revision} · {r.identity.status}</p>}
-  <p role="status" className={'cilia-status'+(r.plateComparison==='match'?'':' cilia-warning')}>{r.plateComparison==='match'?'Placas coincidentes (confirme a identidade).':r.plateComparison==='mismatch'?'Atenção: placa do arquivo diverge do Atendimento.':'Placa da origem não comprovada. Confira o veículo.'} {r.identity?.plate&&'Arquivo: '+r.identity.plate+'. '}{r.attendance.plate&&'Atendimento: '+r.attendance.plate+'.'}</p>
+  <p role="status" className={'cilia-status'+(r.plateComparison==='match'?'':' cilia-warning')}>{r.plateComparison==='match'?'Placas coincidentes (confirme a identidade).':r.plateComparison==='mismatch'?'Atenção: placa do arquivo diverge do Atendimento.':'Placa da origem não comprovada. Confira o veículo.'} {(r.identity?.plate??r.pdfVehicle?.plate)&&'Arquivo: '+(r.identity?.plate??r.pdfVehicle?.plate)+'. '}{r.attendance.plate&&'Atendimento: '+r.attendance.plate+'.'}</p>
   <div className="cilia-summary"><div><strong>{r.rows.length}</strong><small>Itens lidos</small></div><div><strong>{r.rows.reduce((n,row)=>n+row.operations.length,0)}</strong><small>Operações</small></div><div><strong>{r.unresolved.length}</strong><small>Blocos a conferir</small></div><div><strong>{r.rows.filter(row=>row.piece.candidates.length===1).length}</strong><small>Peças candidatas</small></div></div>
   {r.reportedTotals&&<div className="cilia-totals"><h4>Valores informados pelo Cilia</h4><dl>{[
    ['Total geral',r.reportedTotals.global],['Total líquido informado',r.reportedTotals.workshopNet],['Mão de obra',r.reportedTotals.labor],['Peças da oficina',r.reportedTotals.workshopParts],['Franquia',r.reportedTotals.deductible],['Dedução',r.reportedTotals.deduction]
   ].map(([label,amount])=><div key={label}><dt>{label}</dt><dd>{money(amount)}</dd></div>)}</dl></div>}
   {r.pdfFinancial&&<PdfFinancialSummary summary={r.pdfFinancial}/>}
-  <p className="cilia-notice">{r.financialIntegrity==='verified'?'A origem XML conciliou no perfil suportado. Isso não valida o orçamento FUNIX.':r.format==='pdf'?'O resumo do PDF não comprova valores líquidos individuais nem a identidade do veículo. A comparação integral e o desconto automático permanecem indisponíveis.':'A conciliação da origem XML requer revisão.'} A prévia não altera o Atendimento, não cria cenário ou orçamento e não aprova nenhuma composição.</p>
+  {r.pdfLabor&&<PdfLaborSummary labor={r.pdfLabor}/>}
+  <p className="cilia-notice">{r.financialIntegrity==='verified'?'A origem XML conciliou no perfil suportado. Isso não valida o orçamento FUNIX.':r.format==='pdf'?'O resumo do PDF não comprova valores líquidos individuais. A placa, quando lida, exige confirmação do veículo. É possível comparar somente mão de obra integralmente conciliada; a comparação do total e o desconto permanecem indisponíveis.':'A conciliação da origem XML requer revisão.'} A prévia não altera o Atendimento, não cria cenário ou orçamento e não aprova nenhuma composição.</p>
   {children}
   <Issues issues={r.issues}/>
   {r.unresolved.length>0&&<details className="cilia-unresolved"><summary>Linhas não interpretadas ({r.unresolved.length})</summary>{r.unresolved.map(b=><div key={b.page+':'+b.line}><strong>Página {b.page} · linha {b.line}</strong><Issues issues={b.issues}/><pre>{b.rawLines.join('\n')}</pre></div>)}</details>}

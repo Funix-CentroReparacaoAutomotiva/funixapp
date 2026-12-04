@@ -13,7 +13,8 @@ import {CILIA_HOURLY_NATIVE_SERVICES} from '../../shared/cilia-hourly.ts'
 import {ciliaHistoryForGroup} from '../../shared/cilia-technical-history.ts'
 import type {CiliaTechnicalEvidence} from '../../shared/cilia-technical-history.ts'
 import type {CiliaReviewPreview,CiliaScopeReview} from '../../shared/cilia-comparison.ts'
-import {xml,upload} from './fixtures/cilia-preview.ts'
+import {existsSync} from 'node:fs'
+import {xml,pdf,pdfReconciledLaborLines,upload} from './fixtures/cilia-preview.ts'
 
 const serviceId=CILIA_HOURLY_NATIVE_SERVICES.assembly
 function setup(db:ReturnType<typeof openDatabase>){
@@ -159,5 +160,29 @@ test('commercial history validates partner, preserves frozen independent referen
   f.imports.apply(revised.preview,readCiliaApplyRequest({...revised.raw,commercialPartnerId:org.id}))
   const latest=query()[0]!;assert.equal(latest.cases,2);assert.equal(latest.comparableCases,1);assert.equal(latest.labor!.native,'200.1')
   const n=db.prepare('SELECT total_changes() n').get()!.n;query();assert.equal(db.prepare('SELECT total_changes() n').get()!.n,n)
+ }finally{db.close()}
+})
+
+test('PDF labor-only receipt can enter independent partner history when only component acquisition is pending; no total comparison', {skip:!existsSync('/usr/bin/pdftotext')||!existsSync('/usr/bin/pdfinfo')},async()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const f=setup(db),customers=new CustomerRepository(db),org=customers.save({kind:'entity',text:'Seguradora QA'})
+  const bind=(at:ReturnType<typeof f.newAt>)=>{
+   const refs=customers.references(at.id)
+   customers.saveReferences(at.id,customers.validate({...refs,payer:[{id:org.id,text:org.text,payerType:'Seguradora'}]}))
+   return f.atendimentos.get(at.id)
+  }
+  const a=bind(f.newAt()),b=bind(f.newAt()),partners=ciliaCommercialPartners(customers.references(b.id))
+  const file=upload('pdf',pdf(pdfReconciledLaborLines(a.plate,'T 2','80')))
+  const catalog=f.commercial.catalogs().items,configuration=f.pricing.get(),state=f.pricing.settings(a.id)
+  const p=await consultCiliaPreview(file,catalog,{id:a.id,plate:a.plate,revision:a.revision}),row=p.rows[0]!,op=row.operations[0]!
+  const review:CiliaScopeReview={evidenceSha256:p.evidenceSha256,attendanceRevision:a.revision,context:ciliaReviewContext(catalog,configuration.revision,state.revision),vehicleReviewed:true,assignments:[{rowId:row.id,pieceId:row.piece.candidates[0]!.pieceId,reason:'QA'}],groups:[{operationIds:[op.sourceId],serviceId,dimensionId:f.dim.id,quantity:'1',reason:'QA'}],components:[]}
+  const request=readCiliaApplyRequest({...file,review,confirmed:true,externalServicesReviewed:false,commercialPartnerId:org.id,independentGroupAnchors:[op.sourceId],exclusions:[{kind:'component',id:row.id,reason:'Cotação pendente'}]})
+  const r=f.imports.apply(p,request),e=r.receipt.commercialEvidence!
+  assert.equal(r.receipt.scope,'reviewed-partial');assert.equal(e.laborBasis,'pdf-labor-only');assert.equal(e.pdfLabor?.state,'verified');assert.equal(e.laborPercent,'79.96');assert.equal(e.source.workshopNet,null)
+  assert.deepEqual(f.imports.apply(p,request),{receipt:r.receipt,created:false})
+  const h=ciliaCommercialHistory(db,b.id,partners,'table')[0]!
+  assert.equal(h.cases,1);assert.equal(h.comparableCases,1);assert.equal(h.pdfCases,1);assert.equal(h.pdfComparableCases,1);assert.equal(h.labor?.percent,'79.96')
+  assert.equal(h.categories[0]!.source,'80')
  }finally{db.close()}
 })
