@@ -68,6 +68,27 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
       const response=await call(contract.name,{outsideContract:true},contract.requiresIdempotencyKey?randomUUID():undefined)
       assert.equal(response.status,400)
     }
+    // Full inventory is additive: existing pilot and supervised interfaces remain unchanged.
+    const inventory=discovery.data.inventory
+    assert.equal(inventory.version,1)
+    assert.equal(inventory.environment,'hml')
+    assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{direct:boolean}})=>c.access.direct).map((c:{name:string})=>c.name)),new Set(ops))
+    assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{batch:boolean}})=>c.access.batch).map((c:{name:string})=>c.name)),new Set(discovery.data.batch.writes))
+    const plan=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo-integrado.mjs','plan'],{
+      input:JSON.stringify(discovery),encoding:'utf8',
+    }))
+    assert.ok(plan.directTools.length>5)
+    assert.ok(plan.directTools.some((t:{contract:{name:string}})=>t.contract.name==='tarefas.criar'))
+    assert.ok(plan.special.some((t:{name:string,reason:string})=>t.name==='os.autorizar_tecnicamente'&&t.reason==='lote-supervisionado'))
+    assert.ok(plan.special.some((t:{name:string,reason:string})=>t.name==='cadastro.consultar'&&t.reason==='retorno-protegido'))
+    assert.equal(inventory.capabilities.find((c:{name:string})=>c.name==='catalogo.consultar').arguments.limit!==undefined,true)
+    const generated=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo-integrado.mjs','child'],{
+      input:JSON.stringify(discovery),encoding:'utf8',
+    }))
+    assert.equal(generated.active,false)
+    assert.equal(generated.settings.availableInMCP,false)
+    assert.equal(generated.settings.saveDataSuccessExecution,'none')
+    assert.throws(()=>new Function('$input',generated.nodes[1].parameters.jsCode)({first:()=>({json:{operation:'oficina.patio',arguments_json:'{}'}})}),/ADAPTADOR_NAO_LIBERADO/)
     const [search,consult,experience,yard,edit]=artifact.contracts
     const limited=await (await call('operacoes.listar',{},undefined,readOnly)).json()
     assert.deepEqual(limited.data.contracts.filter((contract:{contractVersion?:number})=>contract.contractVersion===1)

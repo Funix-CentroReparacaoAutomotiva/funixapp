@@ -1,4 +1,5 @@
 import {aiDocumentCatalog,canReadAiDocuments} from './ai-documents.ts'
+import {describeAiInventory} from './ai-inventory.ts'
 import {executeAiYardWrite, reconcileAiYard, yardBatchOperations, yardBudgetEmission} from './ai-yard.ts'
 import {createHash, randomUUID, timingSafeEqual} from 'node:crypto'
 import {closeSync, constants, fstatSync, openSync, readSync} from 'node:fs'
@@ -222,7 +223,10 @@ export function executeAiTool(
             requiresConfirmation:credential.environment==='production' && write,
           }} : {})}
       })
-      return response({operations, documents:canReadAiDocuments(credential)?aiDocumentCatalog:undefined, batch: credential.scopes.includes('operate-write') || credential.scopes.includes('operate') ? {path:aiBatchPath, operations:['lote.preparar','lote.confirmar','lote.consultar'], writes:batchWrites,contracts:batchWrites.flatMap(name=>{const info=describeAiOperation(name);return Object.keys(info).length?[{name,...info}]:[]})} : undefined, contracts})
+      const documents=canReadAiDocuments(credential)?aiDocumentCatalog:undefined
+      const inventory=describeAiInventory(credential.environment??'hml',operations,batchWrites,
+        name=>writeOps.includes(name)||operatorWriteOps.includes(name),documents)
+      return response({operations, documents, inventory, batch: credential.scopes.includes('operate-write') || credential.scopes.includes('operate') ? {path:aiBatchPath, operations:['lote.preparar','lote.confirmar','lote.consultar'], writes:batchWrites,contracts:batchWrites.flatMap(name=>{const info=describeAiOperation(name);return Object.keys(info).length?[{name,...info}]:[]})} : undefined, contracts})
     }
     case 'oficina.conciliar_patio':
       return response(reconcileAiYard(atendimentos.db,production,raw,now()))
