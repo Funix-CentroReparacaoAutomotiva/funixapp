@@ -1,0 +1,112 @@
+import {useEffect,useEffectEvent,useRef,useState} from 'react'
+import {api} from './api'
+import type {RequestFailure} from './api'
+import {money} from './money'
+import type {CiliaPreview,CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering} from '../shared/cilia-preview'
+import './cilia-preview.css'
+
+const labels={T:'Troca',RI:'Remoção e instalação',R:'Reparação',P:'Pintura',manual:'Serviço manual'} as const
+const issueLabels:Record<string,string>={
+ UNKNOWN_TITLE:'Nome ainda sem equivalência no catálogo',STEERING_REVIEW:'Confirme a posição do volante para definir o lado',
+ GROUP_SCOPE_REVIEW:'Revisar agrupamento da peça',IDENTITY_REVIEW:'Identidade da peça a conferir',SCOPE_REVIEW:'Conferir cobertura',
+ ITEM_TYPE_REVIEW:'Tipo de item não confirmado',SUPPLY_REVIEW:'Fornecimento a conferir',STRUCTURAL_METHOD_REVIEW:'Método estrutural a conferir',
+ SPECIALTY_METHOD_REVIEW:'Especialidade a conferir',MANUAL_OPERATION_REVIEW:'Operação ou tipo de item a conferir',
+ REMOVAL_METHOD_REVIEW:'Método de desmontagem/montagem a definir',REPAIR_METHOD_REVIEW:'Método de reparação a definir',
+ PAINT_SCOPE_REVIEW:'Escopo de pintura a revisar',AMOUNT_UNKNOWN:'Valor da operação não informado',
+ ZERO_TIME_SCOPE_REVIEW:'Tempo zero: confirmar escopo',PDF_SOURCE_REVIEW:'Origem PDF: confira com o documento',
+ FINANCIAL_INTEGRITY_UNVERIFIED:'Totais do PDF não conciliados',MANUAL_OR_UNSPECIFIED_OPERATION_REVIEW:'Nenhuma operação explícita; conferir item',
+ PRICE_NOT_DISCLOSED:'Preço omitido no documento',PART_CODE_NOT_DISCLOSED:'Código não informado',
+ OPERATION_TIME_UNKNOWN:'Tempo não informado',DISCOUNT_UNIT_UNCONFIRMED:'Unidade do desconto não comprovada',
+ REVISION_MARKER_REVIEW:'Marcador de revisão a conferir',NO_RECOGNIZED_ITEM_TABLE:'Nenhuma tabela Cilia reconhecida',
+ NO_PARSED_ITEMS:'Nenhum item reconhecido',UNRESOLVED_SOURCE_BLOCKS:'Há linhas não interpretadas',
+ TABLE_END_UNCONFIRMED:'Fim da tabela não confirmado',MANUAL_SERVICE_REVIEW:'Serviço manual a revisar',
+ FINANCIAL_COMPARISON_UNAVAILABLE:'Conciliação da origem indisponível'
+}
+function issueLabel(code:string){
+ const key=code.split(':')[0]!
+ if(key.startsWith('TABLE_CONTINUATION_REVIEW_PAGE_'))return 'Conferir continuação de tabela na página '+key.split('_').at(-1)
+ if(key.startsWith('SERVICE_CATALOG_UNAVAILABLE'))return 'Serviço candidato indisponível no catálogo'
+ if(key.startsWith('CATALOG_CODE_'))return 'Código candidato indisponível ou ambíguo no catálogo'
+ if(key==='TOTAL_MISMATCH')return 'Diferença nos totais da origem: '+code.split(':').slice(1).join(':')
+ return issueLabels[key]??'Conferir: '+code
+}
+function Issues({issues}:{issues:string[]}){return issues.length>0?<details className="cilia-issues"><summary>Pendências ({new Set(issues).size})</summary><ul>{[...new Set(issues)].map(i=><li key={i}>{issueLabel(i)}</li>)}</ul></details>:null}
+const value=(v:string|null)=>v===null?'Não informado':money(v)
+function Row({row}:{row:CiliaPreviewRow}){
+ return <article className="cilia-row" aria-label={row.name}>
+  <div className="cilia-source"><span className="cilia-kicker">CILIA · ORIGEM</span><strong>{row.name}</strong>
+   <span className="cilia-muted">{[row.code?'Código '+row.code:'Sem código', 'Qtd. '+row.quantity,row.scope,row.area?'Área '+row.area:null,row.sourceType,row.revisionMarker,row.page?'Pág. '+row.page:null].filter(Boolean).join(' · ')}</span>
+   <span>Fornecimento: <b>{row.supply}</b>{row.supplyKind==='partner'?' (terceiro)':row.supplyKind==='unknown'?' (a conferir)':''}</span>
+   <span>Preço líquido informado: <b>{value(row.netPrice)}</b></span>
+   <details><summary>Dados de preço</summary><div>Preço bruto: {value(row.grossPrice)}</div><div>Desconto: {row.discount.value===null?'Não informado':row.discount.raw+(row.discount.unit==='percent'&&!row.discount.raw.endsWith('%')?'%':row.discount.unit==='unspecified'?' (unidade a conferir)':'')}</div></details>
+   {row.operations.length?<ul className="cilia-ops">{row.operations.map(op=><li key={op.sourceId}><b>{labels[op.kind]}</b> · {op.hours===null?'Tempo não informado':op.hours.replace('.',',')+' h'}{op.amount!==null?' · '+money(op.amount):''}</li>)}</ul>:<span className="cilia-muted">Nenhuma operação explícita.</span>}
+  </div>
+  <div className="cilia-native"><span className="cilia-kicker">FUNIX · SUGESTÕES</span>
+   {row.piece.candidates.length?<><strong>{row.piece.candidates.map(p=>p.name).join(' / ')}</strong><small>{row.piece.state==='candidate'?'Equivalência candidata':'Equivalência a revisar'} · Não aprovada</small></>:<strong className="cilia-warning">Peça sem equivalência confirmada</strong>}
+   {row.operations.map(op=><div key={op.sourceId} className="cilia-service"><b>{labels[op.kind]}</b>{op.candidates.length?op.candidates.map(c=><div key={c.serviceId}><span>{c.name}</span>{c.dimensions.length?<details><summary>Dimensões possíveis ({c.dimensions.length})</summary><ul>{c.dimensions.map(d=><li key={d.dimensionId}>{d.name}</li>)}</ul></details>:<small>Sem dimensão disponível</small>}</div>):<small>Serviço a definir</small>}<Issues issues={op.issues}/></div>)}
+   <Issues issues={[...row.issues,...row.piece.issues]}/>
+   <span className="cilia-muted">Preço FUNIX: aguardando revisão técnica</span>
+  </div>
+ </article>
+}
+function Results({r}:{r:CiliaPreview}){
+ const [onlyPending,setOnlyPending]=useState(false)
+ const pending=(row:CiliaPreviewRow)=>row.issues.length>0||row.piece.state!=='candidate'||row.operations.some(op=>op.issues.length>0||!op.candidates.length||op.candidates.every(c=>!c.dimensions.length))
+ const rows=onlyPending?r.rows.filter(pending):r.rows
+ return <section className="cilia-results" aria-label="Prévia do orçamento Cilia">
+  <h3>Prévia · {r.format.toUpperCase()}</h3>
+  {r.identity&&<p>{r.identity.issuerName} · Orçamento {r.identity.number} · Revisão {r.identity.revision} · {r.identity.status}</p>}
+  <p role="status" className={'cilia-status'+(r.plateComparison==='match'?'':' cilia-warning')}>{r.plateComparison==='match'?'Placas coincidentes (confirme a identidade).':r.plateComparison==='mismatch'?'Atenção: placa do arquivo diverge do Atendimento.':'Placa da origem não comprovada. Confira o veículo.'} {r.identity?.plate&&'Arquivo: '+r.identity.plate+'. '}{r.attendance.plate&&'Atendimento: '+r.attendance.plate+'.'}</p>
+  <div className="cilia-summary"><div><strong>{r.rows.length}</strong><small>Itens lidos</small></div><div><strong>{r.rows.reduce((n,row)=>n+row.operations.length,0)}</strong><small>Operações</small></div><div><strong>{r.unresolved.length}</strong><small>Blocos a conferir</small></div><div><strong>{r.rows.filter(row=>row.piece.candidates.length===1).length}</strong><small>Peças candidatas</small></div></div>
+  {r.reportedTotals&&<div className="cilia-totals"><h4>Valores informados pelo Cilia</h4><dl>{[
+   ['Total geral',r.reportedTotals.global],['Total líquido informado',r.reportedTotals.workshopNet],['Mão de obra',r.reportedTotals.labor],['Peças da oficina',r.reportedTotals.workshopParts],['Franquia',r.reportedTotals.deductible],['Dedução',r.reportedTotals.deduction]
+  ].map(([label,amount])=><div key={label}><dt>{label}</dt><dd>{money(amount)}</dd></div>)}</dl></div>}
+  <p className="cilia-notice">{r.financialIntegrity==='verified'?'A origem XML conciliou no perfil suportado. Isso não valida o orçamento FUNIX.':r.format==='pdf'?'A leitura PDF não comprova os totais financeiros. Valores ausentes não são zero.':'A conciliação da origem XML requer revisão.'} A prévia não altera o Atendimento, não cria cenário ou orçamento e não aprova nenhuma composição.</p>
+  <Issues issues={r.issues}/>
+  {r.unresolved.length>0&&<details className="cilia-unresolved"><summary>Linhas não interpretadas ({r.unresolved.length})</summary>{r.unresolved.map(b=><div key={b.page+':'+b.line}><strong>Página {b.page} · linha {b.line}</strong><Issues issues={b.issues}/><pre>{b.rawLines.join('\n')}</pre></div>)}</details>}
+  <label className="cilia-filter"><input type="checkbox" checked={onlyPending} onChange={e=>setOnlyPending(e.target.checked)}/> Só itens com pendências</label>
+  {!rows.length&&<p>Nenhum item para exibir neste filtro.</p>}
+  {rows.map(row=><Row key={row.id} row={row}/>)}
+ </section>
+}
+export function CiliaPreviewPanel({at,disabled,onAuthRequired}:{at:string;disabled:boolean;onAuthRequired:()=>void}){
+ const [capability,setCapability]=useState<CiliaPreviewCapabilities|null>(null),[open,setOpen]=useState(false)
+ const [file,setFile]=useState<File|null>(null),[steering,setSteering]=useState<CiliaSteering>('unknown')
+ const [busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<CiliaPreview|null>(null)
+ const pending=useRef<AbortController|null>(null)
+ const auth=useEffectEvent(onAuthRequired)
+ const url='/api/atendimentos/'+encodeURIComponent(at)+'/importar-cilia'
+ useEffect(()=>{
+  const controller=new AbortController()
+  api<CiliaPreviewCapabilities>(url,{signal:controller.signal}).then(c=>{if(!controller.signal.aborted)setCapability(c)})
+   .catch((e:RequestFailure)=>{if(!controller.signal.aborted&&e.status===401)auth()})
+  return()=>{controller.abort();pending.current?.abort()}
+ },[url])
+ function close(){pending.current?.abort();pending.current=null;setOpen(false);setFile(null);setResult(null);setError('');setBusy(false);setSteering('unknown')}
+ async function consult(){
+  if(disabled||busy||!file||!capability)return
+  const format=file.name.toLowerCase().endsWith('.xml')?'xml':file.name.toLowerCase().endsWith('.pdf')?'pdf':null
+  if(!format||!file.size||file.size>capability.maxBytes){setError('Selecione um arquivo XML ou PDF de até 512 KiB.');return}
+  const controller=new AbortController();pending.current?.abort();pending.current=controller
+  setBusy(true);setError('');setResult(null)
+  try{
+   const bytes=new Uint8Array(await file.arrayBuffer())
+   let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+   if(controller.signal.aborted)return
+   const r=await api<CiliaPreview>(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format,fileBase64:btoa(binary),steering}),signal:controller.signal})
+   if(!controller.signal.aborted)setResult(r)
+  }catch(e){if(!controller.signal.aborted){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}}
+  finally{if(!controller.signal.aborted)setBusy(false)}
+ }
+ if(!capability?.enabled)return null
+ return <section className="cilia-panel" aria-label="Importação Cilia">
+  <div className="cilia-heading"><button type="button" className="primary-btn" disabled={disabled&&!open} aria-expanded={open} onClick={()=>open?close():setOpen(true)}>{open?'Fechar prévia':'Importar orçamento Cilia'}</button><span className="cilia-tag">Somente leitura</span></div>
+  {open&&<><p className="cilia-muted">Selecione o XML ou PDF original (até 512 KiB). Nenhuma alteração é gravada.</p>
+   <div className="cilia-fields"><label>Arquivo Cilia<input type="file" accept=".xml,.pdf,application/xml,text/xml,application/pdf" disabled={busy||disabled} onChange={e=>{setFile(e.target.files?.[0]??null);setResult(null);setError('')}}/></label>
+    <label>Posição do volante<select value={steering} disabled={busy||disabled} onChange={e=>{setSteering(e.target.value as CiliaSteering);setResult(null)}}><option value="unknown">Não confirmado</option><option value="left">Esquerdo</option><option value="right">Direito</option></select></label></div>
+   <button type="button" className="primary-btn" disabled={!file||busy||disabled} onClick={()=>void consult()}>{busy?'Analisando arquivo…':'Conferir prévia'}</button>
+   {error&&<p className="form-error" role="alert">{error}</p>}
+   {result&&<Results key={result.evidenceSha256} r={result}/>}
+  </>}
+ </section>
+}

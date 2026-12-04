@@ -1,3 +1,5 @@
+import {consultCiliaPreview} from './cilia-preview.ts'
+import {CILIA_UPLOAD_MAX_BYTES} from '../shared/cilia-preview.ts'
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
 import {documentPage,documentPagePolicy} from './document-delivery-page.ts'
 import {prepareAiBudgetEmission} from './ai-yard.ts'
@@ -73,6 +75,7 @@ import{readQuoteContext}from'./component-quote-context.ts'
 import{readSavedComponentQuoteContext}from'./component-quote-saved-context.ts'
 
 export interface AppOptions {
+  ciliaPreviewEnabled?:boolean // explicit read-only gate; no import authorization
   aiToolCredentials?: () => unknown
   gmailAnalysis?: GmailAnalysisService
   conversationRuntime?: ConversationRuntime
@@ -102,6 +105,8 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const contactChannels=options.evolutionChat?.contacts??new ContactChannels(options.atendimentos.db,{checkNumber:async()=>{throw Error('disabled')},findMessages:async()=>{throw Error('disabled')}},'disabled')
   const customerView=(id:string)=>{const r=contactChannels.customers.record(id);return r.kind==='entity'?contactChannels.entity(id):r.kind==='contact'?{...r,whatsapp:contactChannels.status(r.id)}:r}
   const commercial = new CommercialRepository(options.atendimentos.db)
+  const ciliaPreviewEnabled=options.ciliaPreviewEnabled??process.env.FUNIX_CILIA_PREVIEW_ENABLED==='true'
+  let ciliaPreviewBusy=false
   const chat = new ChatRepository(options.atendimentos.db)
   const updates = new UpdatePackageRepository(options.atendimentos.db)
   const gmailIntake = new GmailIntakeRepository(options.atendimentos.db)
@@ -1050,6 +1055,31 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const body=await readJson(req,1024)
         if ((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a confirmação.')
         return send(201,workOrders.reissue(at,versionId,body))
+      }
+      // Authenticated operator consultation only; no new scenario or write path.
+      const ciliaPreviewRoute=/^\/api\/atendimentos\/([^/]{1,100})\/importar-cilia$/.exec(url.pathname)
+      if(ciliaPreviewRoute){
+        if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
+        if(req.method==='GET'){
+          options.atendimentos.get(ciliaPreviewRoute[1]!)
+          return send(200,{enabled:ciliaPreviewEnabled,maxBytes:CILIA_UPLOAD_MAX_BYTES,canWrite:false})
+        }
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use GET ou POST para consultar a prévia.')
+        if(!ciliaPreviewEnabled)return fail(403,'CILIA_PREVIEW_DISABLED','A prévia Cilia não está habilitada.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
+        const body=await readJson(req,4*Math.ceil(CILIA_UPLOAD_MAX_BYTES/3)+1024)
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
+        if(ciliaPreviewBusy)return fail(429,'CILIA_PREVIEW_BUSY','Outra prévia Cilia está em andamento. Tente novamente.')
+        ciliaPreviewBusy=true
+        try{
+          const a=options.atendimentos.get(ciliaPreviewRoute[1]!,true)
+          const result=await consultCiliaPreview(body,commercial.catalogs().items,{id:a.id,plate:a.plate,revision:a.revision})
+          if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
+          const current=options.atendimentos.get(a.id,true)
+          if(current.revision!==a.revision||current.plate!==a.plate)return fail(409,'CILIA_ATTENDANCE_CHANGED','O Atendimento mudou durante a consulta. Atualize a prévia.')
+          return send(200,result)
+        }finally{ciliaPreviewBusy=false}
       }
       const budgetRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos(?:\/([^/]{1,100}))?(\/pdf)?$/.exec(url.pathname)
       if (budgetRoute) {

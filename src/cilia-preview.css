@@ -1,0 +1,30 @@
+.cilia-panel{margin:0 0 16px;border:1px solid #dbe4ef;background:#fff;border-radius:12px;padding:12px;color:#16315a;min-width:0}
+.cilia-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.cilia-tag{font-size:11px;font-weight:600;color:#5a6e88;background:#edf3fa;border-radius:999px;padding:4px 9px}
+.cilia-muted,.cilia-panel small{color:#5a6e88;font-size:12px;overflow-wrap:anywhere}
+.cilia-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:8px;margin:10px 0}
+.cilia-fields label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;min-width:0}
+.cilia-fields input,.cilia-fields select{font:inherit;width:100%;min-width:0;border:1px solid #cbd8e8;border-radius:6px;background:#fff;padding:6px;color:#16315a;box-sizing:border-box}
+.cilia-results{margin-top:16px;min-width:0}
+.cilia-results h3,.cilia-totals h4{margin:0 0 6px;font-size:15px;color:#16315a}
+.cilia-results p{font-size:13px;overflow-wrap:anywhere}
+.cilia-status,.cilia-notice{padding:8px 10px;border-radius:6px;background:#eef4fa}
+.cilia-warning{color:#8a4a00}
+.cilia-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0}
+.cilia-summary>div{padding:8px;background:#f5f8fc;border-radius:8px;display:flex;flex-direction:column;gap:2px}
+.cilia-summary strong{font-size:21px;font-variant-numeric:tabular-nums}
+.cilia-totals{margin:10px 0;padding:10px;background:#f5f8fc;border-radius:8px}
+.cilia-totals dl{margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;font-size:12px}
+.cilia-totals dd{margin:3px 0 0;font-weight:650;overflow-wrap:anywhere}
+.cilia-filter{display:flex;align-items:center;gap:6px;font-size:13px;margin:10px 0}
+.cilia-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;border:1px solid #dbe4ef;border-radius:8px;margin:8px 0;overflow:hidden;overflow-wrap:anywhere}
+.cilia-source,.cilia-native{padding:10px;display:flex;flex-direction:column;gap:6px;font-size:13px;min-width:0}
+.cilia-native{background:#f5f8fc;border-left:1px solid #dbe4ef}
+.cilia-kicker{font-size:10px;font-weight:700;letter-spacing:.025em;color:#5a6e88}
+.cilia-ops,.cilia-issues ul,.cilia-service ul{padding-left:18px;margin:4px 0;font-size:12px}
+.cilia-service{border-top:1px solid #dbe4ef;padding-top:6px;display:flex;flex-direction:column;gap:3px}
+.cilia-panel summary{cursor:pointer;font-size:12px}
+.cilia-issues{color:#8a4a00}
+.cilia-unresolved{border:1px solid #e2cba5;background:#fffcf5;border-radius:6px;padding:8px;min-width:0}
+.cilia-unresolved pre{font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
+@media(max-width:600px){.cilia-fields,.cilia-row{grid-template-columns:minmax(0,1fr)}.cilia-native{border-left:0;border-top:1px solid #dbe4ef}.cilia-summary,.cilia-totals dl{grid-template-columns:repeat(2,minmax(0,1fr))}}

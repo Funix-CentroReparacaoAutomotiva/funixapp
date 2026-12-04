@@ -14,6 +14,7 @@ import{budgetHistory}from'../shared/budget-history'
 import './budget-experience.css'
 import './os-delivery-dialog.css'
 import {DocumentButton} from './BudgetDocumentActions'
+import {CiliaPreviewPanel} from './CiliaPreviewPanel'
 type VersionMeta=Omit<BudgetVersion,'snapshot'>&{total:string;scenarioName?:string;scenarioId?:string;serial?:number;workOrderNumber?:string|null;commercialWorkOrderNumber?:string;workOrderRevision?:number;workOrderNeedsReissue?:boolean;workOrderDeliveryDate?:string|null;deliveryDate?:string|null;cancelledAt?:string|null;cancelReason?:string|null}
 export async function downloadIssuedPdf(at:string,version:Pick<BudgetVersion,'id'|'label'|'filename'>){
  const response=await fetch(`/api/atendimentos/${encodeURIComponent(at)}/orcamentos/${encodeURIComponent(version.id)}/pdf`,{credentials:'same-origin'})
@@ -177,6 +178,7 @@ export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,ex
     {orderHistory.length>1&&<details><summary>Histórico de emissões da OS</summary>{orderHistory.map((item,index)=><p key={item.revision??1}><a href={orderUrl(selected.id,item.revision??1)} target="_blank" rel="noopener noreferrer">R{String(item.revision??1).padStart(2,'0')} · {deliveryDateLabel(item.scope.deliveryDate)}</a> · {item.cancellation?'Cancelada':index===0?selectedMeta?.workOrderNeedsReissue?'Desatualizada':'Vigente':'Substituída'}</p>)}</details>}
   </>}
  </div>:versionId?<p className="at-form-hint">{error?'Versão indisponível. Use Voltar para retornar.':'Carregando documento…'}</p>:<>
+ <CiliaPreviewPanel key={at} at={at} disabled={busy} onAuthRequired={onAuthRequired}/>
  {budgetHistory(versions).map(group=><section key={group.id} className="budget-history-group" aria-label={group.name}>
  <h2>{group.name}</h2>
  {group.versions.map(v=><div className={`budget-history-row${v.cancelledAt?' is-cancelled':''}`} key={v.id}>
