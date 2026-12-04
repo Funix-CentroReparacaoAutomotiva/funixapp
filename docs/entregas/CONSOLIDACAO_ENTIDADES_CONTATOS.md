@@ -1,6 +1,6 @@
-# Entidades e Contatos — correções e pendências para consolidação
+# Entidades e Contatos — consolidação do domínio
 
-## Base e diagnóstico
+## Entrega anterior — base e diagnóstico
 
 Branch local `fix/consolidacao-entidades-contatos`, a partir de `6136b60f56e1d3fbedaab0c3f5dd571524889ed5`. A comparação com `4d6c087af0cc242651d151a04192b870dd5b1903` mostra que, nos caminhos investigados, as diferenças de `customers.ts` eram a exposição da consulta por placa e participação da gravação numa transação existente. O `HEAD` remoto consultado, `1b034f42c9ef8cb2c623333f56fc6690dc0b7331`, não alterou os caminhos investigados na branch. A revisão instalada permanece sem confirmação.
 
@@ -35,8 +35,44 @@ O comando `node server/inventory-customer-copy.ts CAMINHO` abre somente leitura.
 3. Propor vínculos somente quando IDs de Contato e Entidade concordarem e apontarem para um único participante. Colisões, telefones ambíguos, conflitos de titular e associações PN/LID contraditórias exigem revisão individual. Persistir propostas com IDs, revisões de origem e resultados em transação, com chave idempotente. Preservar binários emitidos e impedir reescrita das mensagens e snapshots.
 4. Para reversão em desenvolvimento, restaurar o backup para outro arquivo ou reaplicar os valores anteriores com guarda de revisão. Depois de novas escritas, reconciliar atividades posteriores antes da reversão. A proposta futura precisa passar por execução repetida, falha intermediária provocada, restauração e comparação de hashes dos documentos.
 
-## Pendências
+## Pendências registradas em ad07d05
 
 A transferência, a retirada e a substituição no cadastro atual de telefones com vínculos ou histórico continuam pendentes. A transferência de telefone sem vínculos ou histórico conhecido está implementada, com o canal do novo titular suspenso até revisão. Uma mensagem que chega durante a revisão fica preservada no histórico técnico. O teste cobre a ausência de associação e de novo Atendimento nesse estado. A próxima alteração precisa representar os períodos de titularidade do telefone e vincular as autorizações de envio ao período ativo. A associação antiga deve reter seu titular e acesso legítimo ao histórico anterior. Quando o provedor entregar uma conversa única por número, será preciso impor o limite de leitura para o período atual também na paginação, em mídias e nos caminhos legados. A transição deve registrar autor, motivo, revisões e recibo idempotente, revogar contextos anteriores e exigir revalidação antes de autorizar a nova interação.
 
 Os campos planos de compatibilidade ainda possuem caminhos de escrita legados. A retirada integral desses caminhos depende do inventário autorizado dos consumidores e da substituição dos fluxos que ainda enviam telefone e nome livres. Vale medir o custo da projeção por referências em listas com volume representativo. A interface foi validada por tamanhos de viewport em Chromium, com homologação em aparelho físico pendente.
+
+## Continuidade sobre ad07d05 — V37
+
+A V37 mantém o cadastro em `customer_records`. Encerrar a titularidade preserva ID, Entidade, telefone e handle anterior, grava horário e limite de sequência do histórico comercial e retira o registro do índice de números ativos. A retirada, a substituição e a transferência são transacionais e verificam a revisão do Contato. Substituição e transferência registram o ID sucessor. O índice continua impondo unicidade do número normalizado entre cadastros ativos. Registros encerrados continuam resolvíveis pelas fichas históricas e ficam indisponíveis para novas referências comerciais.
+
+A troca de titularidade registra a nova titularidade civil e conserva o vínculo histórico com o titular anterior. Autorizações associadas ao canal anterior perdem a validade e sua revisão de contexto é incrementada. A verificação pendente perde o lease. A ficha antiga consulta localmente apenas mensagens projetadas até a sequência registrada no encerramento, incluindo a validação de mídia desse recorte. Novas mensagens permanecem no histórico técnico sem compor um novo vínculo comercial. Para o mesmo PN reaproveitado, o canal do novo titular fica em revisão. A leitura comercial do histórico anterior via provedor fica indisponível quando a única fonte entrega a conversa inteira sem um recorte local verificável. O acesso técnico usa a identidade do canal. A troca para outro número pode verificar o novo canal por seus próprios meios.
+
+Um Contato com telefone apenas observado aceita, na própria linha, um telefone civil completo fornecido pelo operador. A regularização conserva o ID, o titular e a evidência original do WhatsApp. O campo `civilPhone` integra a chave civil ativa e a projeção comercial. A confirmação civil deixa a conversa antiga disponível como histórico e suspende sua autorização de envio. O teste usa um número curto observado e outro número informado integralmente pelo operador, sem inferência de dígitos.
+
+O destinatário passa a ser escolhido pelas referências da ficha. Com uma opção canônica, a prévia usa essa opção. Com várias, exige a escolha explícita da Entidade e de seu Contato em **Destinatário do orçamento**. O orçamento congela os IDs, nome e telefone selecionados. A posição nas linhas continua servindo à apresentação geral do Atendimento e à compatibilidade histórica. A seleção comercial não muda o titular do telefone nem a identidade que autoriza envio.
+
+### Inventário, leituras e escritas
+
+| Estrutura | Uso após V37 |
+| --- | --- |
+| `customer_records.entity_id`, `ownershipEndedAt`, `transferredToContactId`, `replacedByContactId` | Titularidade civil atual e anterior, com encadeamento da mudança. |
+| `customer_records.data.text`, `civilPhone` | Telefone civil de cadastro comum ou valor regularizado em Contato observado. O valor regularizado tem precedência na busca e na projeção civil. |
+| `customer_records.phone_normalized`, `conversation_id`, PN/LID e observação | Chaves técnicas legadas e evidências do canal. O índice ativo usa o telefone regularizado quando presente. |
+| `atendimento_references` | Seleção comercial histórica e destinatário explícito. O Contato referenciado resolve seu registro original, inclusive após encerramento. |
+| `atendimentos.name/phone/phone_normalized/search_text` | Projeção e compatibilidade escalar para fichas sem referência e clientes antigos. As buscas de ficha também consideram o telefone civil das referências. A rota escalar continua sujeita às proteções de edição de cadastro compartilhado. |
+| `v20_associations` e `v20_active_context` | Vínculo histórico comercial e seleção operacional de envio, respectivamente. A revogação atua sobre o contexto. |
+| `budget_versions` e cache de PDF | Snapshot e bytes de emissão. As mudanças de cadastro afetam novas prévias e emissões. |
+
+Os relatórios offline contam titulares inválidos, telefones incompletos, colisões, divergências de posição, Contatos encerrados, regularizações e transferências com canal em revisão. A V37 altera o índice e a proteção de registros encerrados. Mantém os registros existentes e lê também as retiradas da entrega parcial. O teste usa cópia V36 descartável, verifica migração repetida, `integrity_check`, chaves estrangeiras, paridade de registros e referências, e restaura o backup em outro arquivo. Após novas gravações V37, uma reversão do aplicativo exige restauração consistente em outro arquivo e reconciliação das operações posteriores.
+
+### Evidências e limites
+
+- `npm run check` passou com 1.281 testes de servidor e 8 de custo de voz.
+
+- A sequência sintética WhatsApp → Atendimento → Entidade → regularização no mesmo Contato → prévia → PDF está em `server/tests/customer-inbound.test.ts`. Testes adicionais verificam transferência e substituição com vínculo anterior, mensagem tardia, limite de leitura e revogação do contexto.
+- O roteiro `node scripts/entity-contacts-browser.mjs` passou em Chromium a 320, 390 e 1440 px, incluindo seleção do destinatário, retirada, regularização de telefone observado e transferência com vínculo histórico. As capturas ficam em `/workspace/work/funix-v37-evidencias/com-regularizacao/entities`. [Resultados Chromium](../evidencias/consolidacao-contatos-v37/chromium.json)
+- O roteiro de emissão documental com jsreport sintético passou em Chromium a 320, 390 e 1440 px, incluindo reinício, idempotência, integridade e preservação dos PDFs. A rodada focada de domínio, migração e emissão passou com 70 testes.
+- A base de trabalho é `ad07d05`. A consulta HTTPS ao endpoint de saúde da HML foi bloqueada pelo proxy com HTTP 403. O endpoint de saúde conhecido expõe estado e capacidades, sem SHA. A revisão instalada permanece sem confirmação independente.
+- O reuso do mesmo PN no canal de um novo titular requer verificação independente, separação de períodos também na fonte técnica e um fluxo próprio de liberação. A condição de revisão pode ser mantida enquanto esse fluxo estiver indisponível; a titularidade civil, o Atendimento e a emissão comercial seguem operacionais. Telefones de ficha legada com múltiplos candidatos sem identidade confirmada continuam sujeitos à revisão cadastral.
+
+Nenhum merge, deploy, envio real ou migração de dados reais foi executado.

@@ -5,9 +5,9 @@ import {ScenarioRepository} from '../../scenarios.ts'
 import {PricingConfigurationRepository} from '../../pricing-config.ts'
 
 // Explicit synthetic test data only. Never loaded by application startup.
-export function commercialFixture(db:DatabaseSync,withMR=true){
+export function commercialFixture(db:DatabaseSync,withMR=true,atendimentoId?:string){
  const atendimentos=new AtendimentoRepository(db),commercial=new CommercialRepository(db),scenarios=new ScenarioRepository(db),pricing=new PricingConfigurationRepository(db)
- const at=atendimentos.create({phone:'123',name:'QA João — ação, çãé — SINTÉTICO',plate:'QA-000',notes:'Somente teste'})
+ const at=atendimentoId?atendimentos.get(atendimentoId):atendimentos.create({phone:'123',name:'QA João — ação, çãé — SINTÉTICO',plate:'QA-000',notes:'Somente teste'})
  const piece=commercial.catalogs().items.find(p=>p.code==='capo')!;commercial.saveCatalog({revision:1,status:'validado'},piece.id)
  const service=commercial.saveCatalog({kind:'servico',name:'Serviço sintético',status:'validado'}),dimension=commercial.saveCatalog({kind:'dimensao',name:'Dimensão sintética',serviceId:service.id,status:'validado'})
  const p=commercial.add(at.id,{pieceCodes:['capo']})[0]!

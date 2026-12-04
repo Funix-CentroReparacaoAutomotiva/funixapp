@@ -143,7 +143,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     if(!members)throw conflict()
     const ids=this.handles(jid),scope=ids.map(()=>'?').join(',')
     const holds=this.db.prepare(`SELECT reason FROM chat_local_context_holds
-      WHERE conversation_id IN (${scope}) AND reason NOT IN ('legacy_cutover_context_review','confirmed_local_context_conflict','ambiguous_atendimento_candidates')`).all(...ids)
+      WHERE conversation_id IN (${scope}) AND reason NOT IN ('legacy_cutover_context_review','confirmed_local_context_conflict','ambiguous_atendimento_candidates','contact_ownership_ended')`).all(...ids)
     const linkedContact=this.db.prepare(`SELECT 1 FROM customer_records c
       JOIN atendimento_references r ON r.record_id=c.id AND r.kind='contact'
       JOIN v20_associations a ON a.atendimento_id=r.atendimento_id AND a.unlinked_at IS NULL
@@ -159,15 +159,25 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const phone=pn?normalizeCustomerPhone('+'+pn.split('@')[0]):null
     const registered=phone?new CustomerRepository(this.db).phoneMatches(phone):[]
     const contact=contacts[0]
+    const ended=!!contact&&new CustomerRepository(this.db).contactOwnershipEnded(String(contact.id))
     const review=typeof contact?.conversation_id==='string'?reviewedNumber(this.db,contact.conversation_id):null
     const reviewed=review?.active===1&&review.contact_id===contact?.id&&review.observed_phone==='+'+pn?.split('@')[0]&&
       review.registered_phone===contact?.phone_normalized
     if(contacts.length>1||registered.length>1||contact&&(
       contact.phone_normalized&&contact.phone_normalized!==phone&&!reviewed||
-      registered.some(record=>record.id!==contact.id)
+      !ended&&registered.some(record=>record.id!==contact.id)
     ))throw conflict()
     return jid
   }
+  ownershipHistoryCeiling(jid:string):number|undefined {
+    const handles=this.handles(jid)
+    if(!handles.length)return undefined
+    const row=this.db.prepare(`SELECT min(coalesce(json_extract(data,'$.ownershipHistoryCeiling'),0)) AS ceiling
+      FROM customer_records WHERE conversation_id IN (${handles.map(()=>'?').join(',')})
+      AND json_extract(data,'$.ownershipEndedAt') IS NOT NULL`).get(...handles)
+    return row?.ceiling==null?undefined:Number(row.ceiling)
+  }
+
   linkedHistoryJid(atendimentoId:string,conversationId:string) {
     const jid=this.technicalHistoryJid(conversationId)
     if(!jid)return null
@@ -177,7 +187,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const members=this.members(jid)
     const pn=members?.find(member=>member.endsWith('@s.whatsapp.net'))
     const phone=pn?normalizeCustomerPhone('+'+pn.split('@')[0]):null
-    if(!phone||this.contextHeld(jid))return false
+    if(!phone||this.contextHeld(jid)||new CustomerRepository(this.db).channelHasEndedOwnership(phone))return false
     const scope=this.handles(jid)
     const contacts=this.db.prepare(`SELECT c.id,c.phone_normalized FROM customer_records c
       JOIN customer_records e ON e.id=c.entity_id AND e.kind='entity'
@@ -411,7 +421,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     let channels=this.db.prepare(`SELECT id FROM customer_records WHERE kind='contact' AND conversation_id IN (${scope})`).all(...handles)
     const customers=new CustomerRepository(this.db)
     const matches=initial.phone?customers.phoneMatches(initial.phone):[]
-    if(matches.some(contact=>customers.contactNeedsTransferReview(contact.id))){
+    if(initial.phone&&customers.channelHasEndedOwnership(initial.phone)||matches.some(contact=>customers.contactNeedsTransferReview(contact.id)||customers.contactHasCivilRegularization(contact.id))){
       this.db.prepare('INSERT OR IGNORE INTO chat_local_context_holds VALUES(?,?)').run(id,'contact_transfer_review')
       return
     }

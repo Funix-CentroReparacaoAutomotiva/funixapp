@@ -165,7 +165,7 @@ export class ShortNumberReview {
     const registered=textualNumberTargets(this.db,channel.registeredPhone)
     const linked=this.db.prepare(`SELECT DISTINCT r.atendimento_id FROM atendimento_references r
       JOIN customer_records c ON c.id=r.record_id
-      WHERE r.kind='contact' AND c.kind='contact' AND c.phone_normalized=?
+      WHERE r.kind='contact' AND c.kind='contact' AND c.phone_normalized=? AND json_extract(c.data,'$.ownershipEndedAt') IS NULL
       AND json_extract(c.data,'$.canonicalContactId') IS NULL`).all(channel.registeredPhone)
     const candidates=channel.link?[String(channel.link.atendimento_id)]:
       [...new Set([...registered,...linked.map(row=>String(row.atendimento_id))])]

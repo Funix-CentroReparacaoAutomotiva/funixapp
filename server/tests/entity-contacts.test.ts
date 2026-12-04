@@ -420,16 +420,17 @@ test('retirement is explicit and atomic, preserves the original record and exclu
   assert.equal(updated.revision,entity.revision+1)
   assert.deepEqual(f.customers.contacts(entity.id).map(c=>c.id),[retained!.id])
   assert.deepEqual(f.customers.search('contact',phone1),[])
-  assert.throws(()=>f.customers.record(removed!.id),code('CONTACT_ARCHIVED'))
+  assert.equal(f.customers.record(removed!.id).text,phone1)
   const row=f.db.prepare('SELECT entity_id,data,phone_normalized FROM customer_records WHERE id=?').get(removed!.id)!
   assert.equal(row.entity_id,entity.id)
-  assert.equal(row.phone_normalized,null)
-  assert.equal(JSON.parse(String(row.data)).retiredContact.text,phone1)
-  f.at.create({references:{person:[{id:entity.id,text:entity.text}],contact:[{id:retained!.id,text:retained!.text}],vehicle:[],payer:[]}})
-  assert.throws(()=>f.customers.save({text:entity.text,revision:updated.revision,
-   retireContacts:[{id:retained!.id,revision:f.customers.record(retained!.id).revision}]},entity.id),
-    code('CONTACT_HISTORY_PROTECTED'))
-  assert.equal(f.customers.contacts(entity.id).length,1)
+  assert.equal(row.phone_normalized,phone1)
+  assert.ok(JSON.parse(String(row.data)).ownershipEndedAt)
+  const historical=f.at.create({references:{person:[{id:entity.id,text:entity.text}],contact:[{id:retained!.id,text:retained!.text}],vehicle:[],payer:[]}})
+  f.customers.save({text:entity.text,revision:updated.revision,
+   retireContacts:[{id:retained!.id,revision:f.customers.record(retained!.id).revision}]},entity.id)
+  assert.equal(f.customers.contacts(entity.id).length,0)
+  assert.equal(f.at.get(historical.id,true).references!.contact[0]!.id,retained!.id)
+  assert.equal(f.at.get(historical.id,true).phone,phone2)
  }finally{f.db.close()}
 })
 
@@ -469,5 +470,26 @@ test('explicit transfer of an unused telephone archives the old owner, records t
   assert.equal(f.checks.length,0)
   assert.throws(()=>f.channels.context(current!.id),code('CONTACT_CHANNEL_CONFLICT'))
   assert.equal(f.sends(),0)
+ }finally{f.db.close()}
+})
+
+test('replacing a verified number keeps its historical commercial link and verifies the new number independently',async()=>{
+ const f=entityContactsFixture()
+ try{
+  const owner=f.customers.save({kind:'entity',text:'Titular sintético',contacts:[{text:phone1}]})
+  const [old]=(await f.channels.verifyEntity(owner.id)).contacts
+  const at=f.at.create({references:{person:[{id:owner.id,text:owner.text}],
+    contact:[{id:old!.id,text:old!.text}],vehicle:[],payer:[]}})
+  const previous=f.channels.context(old!.id)
+  const replacement='+5531999990910'
+  f.customers.save({text:owner.text,revision:owner.revision,contacts:[{id:old!.id,text:replacement,revision:old!.revision}]},owner.id)
+  const [current]=(await f.channels.verifyEntity(owner.id)).contacts
+  assert.equal(current!.text,replacement)
+  assert.notEqual(current!.conversationId,previous.conversationId)
+  assert.equal(current!.whatsapp.state,'available')
+  assert.throws(()=>f.channels.context(old!.id),code('CONTACT_CHANNEL_CONFLICT'))
+  assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,old!.id)
+  assert.equal(f.at.get(at.id,true).phone,phone1)
+  assert.equal(f.links.listActive(previous.conversationId).items.length,1)
  }finally{f.db.close()}
 })
