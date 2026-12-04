@@ -134,3 +134,5 @@ Usar uma base descartável com dados sintéticos, instância WhatsApp simulada e
 4. Em caso de erro na migração ou regressão, preservar a cópia para diagnóstico. Restaurar o backup verificado em outro arquivo, validar com as imagens anteriores por digest e comprovar integridade e documentos. Para uma reversão depois da abertura a novas escritas, inventariar e reconciliar o delta antes de qualquer troca de arquivo. Uma reversão que descartaria novos registros exige decisão operacional específica.
 
 A abertura da PR é destinada a revisão e CI. Esta etapa não envolve deploy, migração real ou envio de mensagens.
+
+Na revisão da candidata para a [PR #424](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/424), o recorte passou a ser aplicado antes de escolher o estado mais recente por ID de mensagem. Quando o mesmo ID ocorre dos dois lados do limite em aliases da conversa, a mídia fica bloqueada porque a requisição ao provedor não oferece a sequência local para desambiguar. A regressão sintética preserva o texto do período anterior e recusa a mídia ambígua.

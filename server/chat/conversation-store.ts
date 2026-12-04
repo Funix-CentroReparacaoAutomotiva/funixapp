@@ -489,13 +489,13 @@ export class ConversationStore {
     }
   }
   /** Refresh only rendered messages, including edits/deletions outside the newest page. */
-  states(jid: string, known: Array<{ messageId: string; version?: string }>) {
+  states(jid: string, known: Array<{ messageId: string; version?: string }>, ownershipCeiling?: number) {
     const members = this.identities.identityJids(jid)
     if (!members) throw new EvolutionReadError('CONFLICT')
     const scope = members.map(() => '?').join(','),
       ids = known.map(() => '?').join(',')
-    const base = `FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id WHERE c.instance=? AND c.remote_jid IN (${scope}) AND m.message_id IN (${ids})`
-    const args = [instance, ...members, ...known.map((item) => item.messageId)]
+    const base = `FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id WHERE c.instance=? AND c.remote_jid IN (${scope}) AND m.message_id IN (${ids}) AND m.sequence<=?`
+    const args = [instance, ...members, ...known.map((item) => item.messageId), ownershipCeiling??Number.MAX_SAFE_INTEGER]
     if (
       this.db
         .prepare(
@@ -517,9 +517,13 @@ export class ConversationStore {
   hasMessageThrough(jid:string,messageId:string,ceiling:number) {
     const members=this.identities.identityJids(jid)
     if(!members?.length)return false
-    return !!this.db.prepare(`SELECT 1 FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+    // A remote media request identifies the message by ID, without a sequence.
+    // If the ID occurs across the boundary, the provider cannot disambiguate it.
+    const range=this.db.prepare(`SELECT min(m.sequence) AS first,max(m.sequence) AS last
+      FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
       WHERE c.instance=? AND c.remote_jid IN (${members.map(()=>'?').join(',')})
-      AND m.message_id=? AND m.sequence<=? LIMIT 1`).get(instance,...members,messageId,ceiling)
+      AND m.message_id=?`).get(instance,...members,messageId)
+    return range?.first!=null&&Number(range.last)<=ceiling
   }
 
   page(jid: string, page: number, cursor?: string, ownershipCeiling?: number) {
