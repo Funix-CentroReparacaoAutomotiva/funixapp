@@ -4,6 +4,8 @@ import type {RequestFailure} from './api'
 import {money} from './money'
 import type {CiliaPreview,CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering} from '../shared/cilia-preview'
 import './cilia-preview.css'
+import {CiliaScopeEditor} from './CiliaScopeEditor'
+import type {CiliaReviewPreview} from '../shared/cilia-comparison'
 
 const labels={T:'Troca',RI:'Remoção e instalação',R:'Reparação',P:'Pintura',manual:'Serviço manual'} as const
 const issueLabels:Record<string,string>={
@@ -72,7 +74,7 @@ function Results({r}:{r:CiliaPreview}){
 export function CiliaPreviewPanel({at,disabled,onAuthRequired}:{at:string;disabled:boolean;onAuthRequired:()=>void}){
  const [capability,setCapability]=useState<CiliaPreviewCapabilities|null>(null),[open,setOpen]=useState(false)
  const [file,setFile]=useState<File|null>(null),[steering,setSteering]=useState<CiliaSteering>('unknown')
- const [busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<CiliaPreview|null>(null)
+ const [busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<CiliaReviewPreview|null>(null)
  const pending=useRef<AbortController|null>(null)
  const auth=useEffectEvent(onAuthRequired)
  const url='/api/atendimentos/'+encodeURIComponent(at)+'/importar-cilia'
@@ -93,7 +95,7 @@ export function CiliaPreviewPanel({at,disabled,onAuthRequired}:{at:string;disabl
    const bytes=new Uint8Array(await file.arrayBuffer())
    let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
    if(controller.signal.aborted)return
-   const r=await api<CiliaPreview>(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format,fileBase64:btoa(binary),steering}),signal:controller.signal})
+   const r=await api<CiliaReviewPreview>(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format,fileBase64:btoa(binary),steering}),signal:controller.signal})
    if(!controller.signal.aborted)setResult(r)
   }catch(e){if(!controller.signal.aborted){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}}
   finally{if(!controller.signal.aborted)setBusy(false)}
@@ -106,7 +108,7 @@ export function CiliaPreviewPanel({at,disabled,onAuthRequired}:{at:string;disabl
     <label>Posição do volante<select value={steering} disabled={busy||disabled} onChange={e=>{setSteering(e.target.value as CiliaSteering);setResult(null)}}><option value="unknown">Não confirmado</option><option value="left">Esquerdo</option><option value="right">Direito</option></select></label></div>
    <button type="button" className="primary-btn" disabled={!file||busy||disabled} onClick={()=>void consult()}>{busy?'Analisando arquivo…':'Conferir prévia'}</button>
    {error&&<p className="form-error" role="alert">{error}</p>}
-   {result&&<Results key={result.evidenceSha256} r={result}/>}
+   {result&&file&&<><Results key={result.evidenceSha256} r={result}/><CiliaScopeEditor key={result.evidenceSha256} preview={result} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/></>}
   </>}
  </section>
 }

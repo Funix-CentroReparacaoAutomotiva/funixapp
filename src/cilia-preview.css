@@ -28,3 +28,17 @@
 .cilia-unresolved{border:1px solid #e2cba5;background:#fffcf5;border-radius:6px;padding:8px;min-width:0}
 .cilia-unresolved pre{font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
 @media(max-width:600px){.cilia-fields,.cilia-row{grid-template-columns:minmax(0,1fr)}.cilia-native{border-left:0;border-top:1px solid #dbe4ef}.cilia-summary,.cilia-totals dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.cilia-scope{margin-top:16px;border-top:1px solid #dbe4ef;padding-top:12px;font-size:13px;min-width:0}
+.cilia-review-row{border:1px solid #dbe4ef;border-radius:8px;padding:9px;margin:8px 0;min-width:0;overflow-wrap:anywhere}
+.cilia-review-row>summary{font-size:13px;font-weight:600}
+.cilia-review-body{display:flex;flex-direction:column;gap:8px;padding-top:10px}
+.cilia-review-body label:not(.cilia-checkbox){display:flex;flex-direction:column;gap:4px;font-size:12px;min-width:0}
+.cilia-review-body select,.cilia-review-body input:not([type=checkbox]){font:inherit;width:100%;min-width:0;box-sizing:border-box;padding:7px;border:1px solid #cbd8e8;border-radius:6px;background:white;color:#16315a}
+.cilia-review-operation{min-width:0;border:1px solid #dbe4ef;border-radius:6px;margin:0;padding:8px;display:flex;flex-direction:column;gap:8px}
+.cilia-review-operation legend{font-size:12px;font-weight:600}
+.cilia-checkbox{display:flex;align-items:center;gap:6px}
+.cilia-review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cilia-simulation{margin-top:12px}
+.cilia-simulation .cilia-summary strong{font-size:15px;overflow-wrap:anywhere}
+.cilia-priced{display:flex;flex-direction:column;gap:4px;padding:8px;border-bottom:1px solid #dbe4ef;overflow-wrap:anywhere}
+@media(max-width:600px){.cilia-review-grid{grid-template-columns:minmax(0,1fr)}}

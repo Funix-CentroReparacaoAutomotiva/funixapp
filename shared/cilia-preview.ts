@@ -6,7 +6,7 @@ export type CiliaSteering='left'|'right'|'unknown'
 export type CiliaPreviewCapabilities={enabled:boolean;maxBytes:number;canWrite:false}
 export type CiliaPreviewRow={
  id:string;name:string;code:string|null;quantity:string;scope:string|null;area:string|null
- sourceType:string|null;supply:string;supplyKind:string
+ sourceType:string|null;typeKind:string;replacement:boolean;supply:string;supplyKind:string
  grossPrice:string|null;netPrice:string|null;discount:{raw:string;value:string|null;unit:'percent'|'unspecified'}
  revisionMarker:string|null;page:number|null;line:number|null
  issues:string[];piece:{state:'candidate'|'review'|'unmapped';candidates:{pieceId:string;code:string;name:string}[];issues:string[]}

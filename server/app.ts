@@ -1,3 +1,4 @@
+import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,readCiliaComparisonRequest,sameCiliaContext} from './cilia-comparison.ts'
 import {consultCiliaPreview} from './cilia-preview.ts'
 import {CILIA_UPLOAD_MAX_BYTES} from '../shared/cilia-preview.ts'
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
@@ -1057,10 +1058,10 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         return send(201,workOrders.reissue(at,versionId,body))
       }
       // Authenticated operator consultation only; no new scenario or write path.
-      const ciliaPreviewRoute=/^\/api\/atendimentos\/([^/]{1,100})\/importar-cilia$/.exec(url.pathname)
+      const ciliaPreviewRoute=/^\/api\/atendimentos\/([^/]{1,100})\/importar-cilia(?:\/(comparar))?$/.exec(url.pathname)
       if(ciliaPreviewRoute){
         if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
-        if(req.method==='GET'){
+        if(req.method==='GET'&&!ciliaPreviewRoute[2]){
           options.atendimentos.get(ciliaPreviewRoute[1]!)
           return send(200,{enabled:ciliaPreviewEnabled,maxBytes:CILIA_UPLOAD_MAX_BYTES,canWrite:false})
         }
@@ -1068,17 +1069,22 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(!ciliaPreviewEnabled)return fail(403,'CILIA_PREVIEW_DISABLED','A prévia Cilia não está habilitada.')
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
-        const body=await readJson(req,4*Math.ceil(CILIA_UPLOAD_MAX_BYTES/3)+1024)
+        const body=await readJson(req,4*Math.ceil(CILIA_UPLOAD_MAX_BYTES/3)+(ciliaPreviewRoute[2]?200*1024:1024))
         if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
         if(ciliaPreviewBusy)return fail(429,'CILIA_PREVIEW_BUSY','Outra prévia Cilia está em andamento. Tente novamente.')
         ciliaPreviewBusy=true
         try{
           const a=options.atendimentos.get(ciliaPreviewRoute[1]!,true)
-          const result=await consultCiliaPreview(body,commercial.catalogs().items,{id:a.id,plate:a.plate,revision:a.revision})
+          const request=ciliaPreviewRoute[2]?readCiliaComparisonRequest(body):null
+          const catalog=commercial.catalogs().items,configuration=pricing.get(),state=pricing.settings(a.id)
+          const context=ciliaReviewContext(catalog,configuration.revision,state.revision)
+          const result=await consultCiliaPreview(request?request.upload:body,catalog,{id:a.id,plate:a.plate,revision:a.revision})
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
           const current=options.atendimentos.get(a.id,true)
           if(current.revision!==a.revision||current.plate!==a.plate)return fail(409,'CILIA_ATTENDANCE_CHANGED','O Atendimento mudou durante a consulta. Atualize a prévia.')
-          return send(200,result)
+          const currentContext=ciliaReviewContext(commercial.catalogs().items,pricing.get().revision,pricing.settings(a.id).revision)
+          if(!sameCiliaContext(context,currentContext))return fail(409,'CILIA_REVIEW_STALE','Catálogo ou parâmetros alterados durante a consulta. Atualize a prévia.')
+          return send(200,request?compareCiliaScope(result,request.review,catalog,configuration,state):{...result,reviewContext:context,reviewCatalog:ciliaReviewCatalog(catalog)})
         }finally{ciliaPreviewBusy=false}
       }
       const budgetRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos(?:\/([^/]{1,100}))?(\/pdf)?$/.exec(url.pathname)

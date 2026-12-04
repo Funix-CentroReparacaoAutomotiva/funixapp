@@ -112,3 +112,27 @@ test('disabled capability never accepts a file',async()=>{
   assert.equal(r.status,403);assert.equal(r.body.error.code,'CILIA_PREVIEW_DISABLED')
  }finally{h.db.close()}
 })
+
+test('authenticated comparison re-reads original bytes and current pricing, never persists a scenario',async()=>{
+ const h=harness(true)
+ try{
+  const {commercialFixture}=await import('./fixtures/commercial.ts')
+  const f=commercialFixture(h.db),path='/api/atendimentos/'+f.at.id+'/importar-cilia'
+  const Cookie=await h.login(),headers={Cookie,Origin:origin,'Content-Type':'application/json'}
+  const file=upload('xml',xml())
+  const before=h.db.prepare('SELECT total_changes() AS n').get()!.n
+  const p=await h.request(path,'POST',headers,file)
+  assert.equal(p.status,200);const src=p.body
+  const req={...file,review:{evidenceSha256:src.evidenceSha256,attendanceRevision:src.attendance.revision,context:src.reviewContext,vehicleReviewed:true,
+   assignments:[{rowId:src.rows[0].id,pieceId:src.rows[0].piece.candidates[0].pieceId,reason:'Revisado'}],
+   groups:[{operationIds:[src.rows[0].operations[0].sourceId],serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'1',reason:'Equivalência técnica sintética'}],components:[]}}
+  assert.equal((await h.request(path+'/comparar','POST',{},req)).status,401)
+  assert.equal((await h.request(path+'/comparar','POST',{...headers,Origin:'https://example.invalid'},req)).status,403)
+  const r=await h.request(path+'/comparar','POST',headers,req)
+  assert.equal(r.status,200,JSON.stringify(r.body));assert.equal(r.body.calculation.total,'100.05');assert.equal(r.body.canWrite,false)
+  assert.equal(h.db.prepare('SELECT total_changes() AS n').get()!.n,before)
+  assert.equal((await h.request(path+'/comparar','POST',headers,{...req,review:{...req.review,evidenceSha256:'0'.repeat(64)}})).status,409)
+  f.pricing.saveSettings(f.at.id,{revision:f.pricing.settings(f.at.id).revision,mrPercent:'5'})
+  assert.equal((await h.request(path+'/comparar','POST',headers,req)).status,409)
+ }finally{h.db.close()}
+})
