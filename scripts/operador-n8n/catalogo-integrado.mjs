@@ -57,7 +57,7 @@ export function operatorInventory(discovery,{protectedTransportVerified=false}={
   const filters=['q','plate','atendimentoId','experienceId','kind','state','from','to']
   const add=(name,route,args,requiredArguments,purpose)=>{
     if(seen.has(name)||names.has('funix_'+name.replaceAll('.','_')))throw Error('Nome MCP duplicado.')
-    const contract={name,mode:'read',route,arguments:Object.fromEntries(args.map(k=>[k,{}])),requiredArguments,purpose,
+    const contract={name,mode:'read',effect:name==='lote.preparar'?'prepare-draft':name==='documentos.entrega'?'prepare-delivery':'read',route,arguments:Object.fromEntries(args.map(k=>[k,{}])),requiredArguments,purpose,
       access:{protectedResponse:false}}
     directTools.push({name:'funix_'+name.replaceAll('.','_'),contract})
   }
@@ -136,7 +136,7 @@ function project(response,prepared,base){
     const data=b.data
     if(typeof data?.path!=='string'||!/^\/api\/documentos\/entrega#[A-Za-z0-9_-]{43}$/.test(data.path))
       return fail('ERP_DOCUMENT_LINK_INVALID')
-    return {ok:true,operation,requestId:b.requestId,data:{...data,url:new URL(data.path,base).href}}
+    return {ok:true,operation,requestId:b.requestId,data:{...data,url:base.replace(/\/api\/integrations\/ai-tools\/v1$/,'')+data.path}}
   }
   return {ok:true,operation,requestId:b.requestId,id:b.id,data:b.data,persisted:b.persisted,
     replayed:b.replayed,mutationRequestId:b.mutationRequestId}
@@ -179,7 +179,7 @@ export function integratedWorkflows(discovery,config={}){
   })
   const toolNodes=directTools.map(({name,contract:c},i)=>{
     const write=c.mode==='write'
-    const description=(c.purpose??c.name)+' | '+c.mode+
+    const description=(c.purpose??c.name)+' | '+(c.effect??c.mode)+
       ' | '+(c.result??'Consulte o resultado oficial do ERP; não presuma sucesso.')+(c.notes?' | '+c.notes:'')
     const argsDescription='Objeto JSON como texto. Campos: '+JSON.stringify(c.arguments)+
       '. Obrigatórios conhecidos: '+JSON.stringify(c.requiredArguments??[])+'. Não invente valores; valide no ERP.'
