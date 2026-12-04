@@ -1,5 +1,7 @@
 // A delegation is an explicit, revocable service credential grant, not an
-// agent-provided claim of human approval. Existing scopes and runtime gates
+// agent-provided claim of human approval. The separate 'delegate' scope
+// prevents a missing grant from falling back to a legacy supervised identity.
+// Existing scopes and runtime gates
 // remain necessary. Unknown/new operations are denied by default.
 export type Delegation = {id:string; operations:string[]}
 export const routineWrites: readonly string[] = [
@@ -9,6 +11,7 @@ export const routineWrites: readonly string[] = [
   'financeiro.titulo.criar','compras.solicitar','compras.previsao.alterar','compras.anotar',
   'estoque.material.criar','estoque.material.editar','tarefas.criar','tarefas.editar',
 ]
+export const delegatedAtendimentoFields = ['stage','purpose','reason','channel'] as const
 const plain=(value:unknown):value is Record<string,unknown> =>
   value!==null&&typeof value==='object'&&!Array.isArray(value)
 
@@ -26,7 +29,7 @@ export function delegatedInputAllowed(operation:string,raw:unknown):boolean {
   // Domain handlers enforce all revisions, allowed fields and protected records.
   if(operation==='atendimento.editar'&&Object.hasOwn(raw,'fields')){
     const f=raw.fields
-    if(!plain(f)||Object.keys(f).some(k=>!['stage','purpose','reason','channel'].includes(k))||
+    if(!plain(f)||Object.keys(f).some(k=>!delegatedAtendimentoFields.some(field=>field===k))||
        f.stage==='rejeitados'||f.purpose==='non_commercial')return false
   }
   return true

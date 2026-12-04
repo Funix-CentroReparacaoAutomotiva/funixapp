@@ -21,7 +21,7 @@ const unavailable=():never=>{throw new ServiceError(409,'AI_DOCUMENT_ORIGINAL_UN
 const pdf='application/pdf'
 
 export function canReadAiDocuments(credential:Credential) {
-  return credential.delegation===undefined && credential.scopes.includes('read') &&
+  return credential.delegation===undefined && !credential.scopes.includes('delegate') && credential.scopes.includes('read') &&
     (credential.scopes.includes('operate-read') || credential.environment==='hml'&&credential.scopes.includes('operate'))
 }
 

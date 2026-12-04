@@ -32,7 +32,7 @@ export const aiToolsPath = '/api/integrations/ai-tools/v1'
 export const aiBatchPath = aiToolsPath + '/lotes'
 export const aiToolsHmlOrigin = 'https://hml.funix.com.br'
 // Legacy operate remains HML-only. New identities can receive independent scopes.
-type Scope = 'read' | 'write' | 'operate' | 'operate-read' | 'operate-write'
+type Scope = 'read' | 'write' | 'operate' | 'operate-read' | 'operate-write' | 'delegate'
 export type Credential = {delegation?: Delegation, actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production', productionWriteEnabled?: boolean, productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
 type AiToolsConfig = {mode?: string, productionOrigin?: string, productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
 
@@ -51,7 +51,11 @@ const productionWriteOps = new Set([
   'estoque.material.criar','estoque.material.editar','tarefas.criar','tarefas.editar',
 ])
 export const operationAllowed = (credential: Credential, operation: string) => {
-  if (credential.delegation !== undefined && (!validDelegation(credential.delegation) || !credential.delegation.operations.includes(operation))) return false
+  if (credential.delegation !== undefined || credential.scopes.includes('delegate')) {
+    if (!credential.scopes.includes('delegate') || !validDelegation(credential.delegation) ||
+        !credential.delegation.operations.includes(operation) ||
+        ![...readOps,...operatorReadOps,...routineWrites].includes(operation)) return false
+  }
   const {scopes, environment} = credential
   const legacyOperate = environment !== 'production' && scopes.includes('operate')
   if (environment === 'production') {
@@ -101,7 +105,7 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
       // Supervised write permission is derived from runtime mode, never from the credential file.
       if (entries.some(entry => !entry || typeof entry !== 'object' || (production
         ? entry.environment !== 'production' || !Array.isArray(entry.scopes) ||
-          !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read' || (supervised && scope === 'operate-write'))
+          !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read' || scope === 'delegate' || (supervised && scope === 'operate-write'))
         : entry.environment !== undefined && entry.environment !== 'hml'))) throw new Error('Credenciais incompatíveis com o ambiente.')
       return entries.map(entry => ({...entry, environment: production ? 'production' : 'hml', productionWriteEnabled: production && supervised,
         productionRegistryEnabled: production && supervised && config.productionRegistryEnabled===true,
@@ -143,13 +147,16 @@ export function resolveAiCredential(sha256: string, credentials: () => unknown) 
   for (const entry of entries) {
     if (!entry || typeof entry.actor !== 'string' || !opaqueId.test(entry.actor) ||
         typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
-        !Array.isArray(entry.scopes) || !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'write' || scope === 'operate' || scope === 'operate-read' || scope === 'operate-write')) {
+        !Array.isArray(entry.scopes) || !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'write' || scope === 'operate' || scope === 'operate-read' || scope === 'operate-write' || scope === 'delegate')) {
       throw unauthorized()
     }
-    if (entry.delegation !== undefined && (!validDelegation(entry.delegation) ||
-        !['hml','production'].includes(entry.environment) ||
-        !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read' || scope === 'operate-write') ||
-        entry.delegation.operations.some((op: string) => ![...readOps,...operatorReadOps,...routineWrites].includes(op)))) throw unauthorized()
+    if (entry.delegation !== undefined || entry.scopes.includes('delegate')) {
+      if (!entry.scopes.includes('delegate') || !validDelegation(entry.delegation) ||
+          !['hml','production'].includes(entry.environment) ||
+          !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read' || scope === 'operate-write' || scope === 'delegate') ||
+          entry.delegation.operations.some((op: string) => ![...readOps,...operatorReadOps,...routineWrites].includes(op)) ||
+          entries.some(other=>other!==entry && other?.actor===entry.actor)) throw unauthorized()
+    }
     if (timingSafeEqual(supplied, Buffer.from(entry.sha256, 'hex'))) accepted.push(entry)
   }
   if (accepted.length !== 1) throw unauthorized()
@@ -173,7 +180,7 @@ export function canonical(value: unknown, depth = 0): string {
 
 export function canBatchWrite(credential: Credential, operation: string) {
   // Delegated credentials operate directly; existing supervised batch identities retain their gates.
-  if (credential.delegation !== undefined) return false
+  if (credential.delegation !== undefined || credential.scopes.includes('delegate')) return false
   if(credential.environment==='production'){
     const supervised=credential.productionWriteEnabled===true&&credential.scopes.includes('operate-write')
     if(registryWrites.some(name=>name===operation))return supervised&&credential.productionRegistryEnabled===true
@@ -228,7 +235,8 @@ export function executeAiTool(
         return {name, mode:write ? 'write' : 'read', requiresIdempotencyKey:write, ...describeAiOperation(name),
           ...(pilotCapability(name) ? {access:{
             environment:credential.environment ?? 'hml', direct:true, batch:batchWrites.includes(name),
-            scopeAlternatives: readOps.includes(name) ? [['read']]
+            scopeAlternatives: credential.delegation!==undefined ? [readOps.includes(name)?['read','delegate']:write?['operate-write','delegate']:['read','operate-read','delegate']]
+              : readOps.includes(name) ? [['read']]
               : write ? credential.environment==='production' ? [['operate-write']] : [['operate-write'], ['operate']]
               : credential.environment==='production' ? [['read','operate-read']] : [['read','operate-read'], ['read','operate']],
             requiresConfirmation:credential.environment==='production' && write && credential.delegation===undefined,

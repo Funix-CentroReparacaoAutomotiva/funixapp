@@ -61,7 +61,7 @@ export class AiBatches {
   }
 
   request(credential: Credential, raw: unknown) {
-    if (credential.delegation!==undefined || (!credential.scopes.includes('operate-write') && !(credential.environment === 'hml' && credential.scopes.includes('operate')))) forbidden()
+    if (credential.delegation!==undefined || credential.scopes.includes('delegate') || (!credential.scopes.includes('operate-write') && !(credential.environment === 'hml' && credential.scopes.includes('operate')))) forbidden()
     const body = inputObject(raw, ['operation','arguments','confirmation'])
     if (body.operation !== 'lote.confirmar' && body.confirmation !== undefined) invalid('Confirmação exclusiva do lote.')
     if (body.operation === 'lote.preparar') {
