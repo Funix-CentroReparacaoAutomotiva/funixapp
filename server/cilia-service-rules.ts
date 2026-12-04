@@ -3,7 +3,7 @@ import {normalizeCiliaPieceTitle,suggestCiliaPiece} from './cilia-piece-rules.ts
 export const CILIA_SERVICE_RULE_VERSION='cilia-service-candidates-v1'
 const prefix='coda:2zsjI-nqWr:grid-lhdFxol6x-:'
 const ids={montagem:prefix+'i-vmJ3Org23i',funilaria:prefix+'i-q8IL0mnuIJ',pintura:prefix+'i-XDTMBmueos',degrade:prefix+'i-SW0n7TLbtf',reparo:prefix+'i-5zkNjBv-Zg',eletrica:prefix+'i-6FW6UIOr8H',mecanica:prefix+'i-RoaRcVLUCo',vidracaria:prefix+'i-6v-u7Wk73b',tapecaria:prefix+'i-kNfje5jSDQ'} as const
-export type CiliaServiceSource={id:string;name:string;typeKind:string;scope:string;removalKind:string|null;netPrice:string;supplyKind:string;rawFlags:{troca:boolean};operations:readonly {kind:'T'|'RI'|'R'|'P';hours:string|null;rate:string|null;amount:string|null}[]}
+export type CiliaServiceSource={id:string;name:string;typeKind:string;scope:string;removalKind:string|null;netPrice:string|null;supplyKind:string;rawFlags:{troca:boolean};operations:readonly {kind:'T'|'RI'|'R'|'P';hours:string|null;rate:string|null;amount:string|null}[]}
 type Catalog=Parameters<typeof suggestCiliaPiece>[1]
 type Steering=Parameters<typeof suggestCiliaPiece>[2]
 const structural=/\b(LONGARINA|TRAVESSA|PAINEL|COLUNA|ASSOALHO|CAIXA DE RODA|CORTE|SOLDA)\b/
