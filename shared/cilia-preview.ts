@@ -1,5 +1,6 @@
 // Read-only public contract for the operator's import preview. An observed
 // source value is never a native price, quantity of work, or approval.
+import type {CiliaPdfHourlyRates} from './cilia-hourly.ts'
 export const CILIA_UPLOAD_MAX_BYTES=512*1024
 export type CiliaFormat='xml'|'pdf'
 export type CiliaSteering='left'|'right'|'unknown'
@@ -34,6 +35,7 @@ export type CiliaPreview={
  identity:{number:string;revision:string;plate:string|null;issuerName:string;status:string}|null
  financialIntegrity:'verified'|'review'|'not-verified'
  pdfFinancial?:CiliaPdfFinancial
+ pdfHourlyRates?:CiliaPdfHourlyRates
  reportedTotals:{global:string;workshopNet:string;labor:string;workshopParts:string;deductible:string;deduction:string}|null
  rows:CiliaPreviewRow[];unresolved:{page:number;line:number;scope:string|null;area:string|null;rawLines:string[];issues:string[]}[]
  issues:string[];requiresOperatorReview:true;canWrite:false

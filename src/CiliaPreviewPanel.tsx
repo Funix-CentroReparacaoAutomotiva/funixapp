@@ -4,6 +4,8 @@ import type {RequestFailure} from './api'
 import {money} from './money'
 import type {CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering,CiliaPdfFinancial} from '../shared/cilia-preview'
 import './cilia-preview.css'
+import {CiliaHourlyCalculator} from './CiliaHourlyCalculator'
+import {ciliaHourlyAmount} from '../shared/cilia-hourly'
 import {CiliaScopeEditor} from './CiliaScopeEditor'
 import {CiliaImportHistory} from './CiliaApplyPanel'
 import type {CiliaDictionary} from '../shared/cilia-dictionary'
@@ -50,7 +52,7 @@ function Row({row,matches}:{row:CiliaPreviewRow;matches:CiliaReviewPreview['dict
    <span>Fornecimento: <b>{row.supply}</b>{row.supplyKind==='partner'?' (terceiro)':row.supplyKind==='unknown'?' (a conferir)':''}</span>
    <span>Preço líquido informado: <b>{value(row.netPrice)}</b></span>
    <details><summary>Dados de preço</summary><div>Preço bruto: {value(row.grossPrice)}</div><div>Desconto: {row.discount.value===null?'Não informado':row.discount.raw+(row.discount.unit==='percent'&&!row.discount.raw.endsWith('%')?'%':row.discount.unit==='unspecified'?' (unidade a conferir)':'')}</div></details>
-   {row.operations.length?<ul className="cilia-ops">{row.operations.map(op=><li key={op.sourceId}><b>{labels[op.kind]}</b> · {op.hours===null?'Tempo não informado':op.hours.replace('.',',')+' h'}{op.amount!==null?' · '+money(op.amount):''}</li>)}</ul>:<span className="cilia-muted">Nenhuma operação explícita.</span>}
+   {row.operations.length?<ul className="cilia-ops">{row.operations.map(op=><li key={op.sourceId}><b>{labels[op.kind]}</b> · {op.hours===null?'Tempo não informado':op.hours.replace('.',',')+' h'}{op.rate!==null?' · '+money(op.rate)+'/h':''}{op.amount!==null?' · '+money(op.amount):ciliaHourlyAmount(op.hours,op.rate)!==null?' · '+money(ciliaHourlyAmount(op.hours,op.rate))+' (referência por hora)':''}</li>)}</ul>:<span className="cilia-muted">Nenhuma operação explícita.</span>}
   </div>
   <div className="cilia-native"><span className="cilia-kicker">FUNIX · SUGESTÕES</span>
    {row.piece.candidates.length?<><strong>{row.piece.candidates.map(p=>p.name).join(' / ')}</strong><small>{row.piece.state==='candidate'?'Equivalência candidata':'Equivalência a revisar'} · Não aprovada</small></>:<strong className="cilia-warning">Peça sem equivalência confirmada</strong>}
@@ -94,7 +96,8 @@ function Results({r}:{r:CiliaReviewPreview}){
    ['Total geral',r.reportedTotals.global],['Total líquido informado',r.reportedTotals.workshopNet],['Mão de obra',r.reportedTotals.labor],['Peças da oficina',r.reportedTotals.workshopParts],['Franquia',r.reportedTotals.deductible],['Dedução',r.reportedTotals.deduction]
   ].map(([label,amount])=><div key={label}><dt>{label}</dt><dd>{money(amount)}</dd></div>)}</dl></div>}
   {r.pdfFinancial&&<PdfFinancialSummary summary={r.pdfFinancial}/>}
-  <p className="cilia-notice">{r.financialIntegrity==='verified'?'A origem XML conciliou no perfil suportado. Isso não valida o orçamento FUNIX.':r.format==='pdf'?'O resumo do PDF não comprova valores individuais das operações nem a identidade do veículo. A comparação integral e o desconto automático permanecem indisponíveis.':'A conciliação da origem XML requer revisão.'} A prévia não altera o Atendimento, não cria cenário ou orçamento e não aprova nenhuma composição.</p>
+  <p className="cilia-notice">{r.financialIntegrity==='verified'?'A origem XML conciliou no perfil suportado. Isso não valida o orçamento FUNIX.':r.format==='pdf'?'O resumo do PDF não comprova valores líquidos individuais nem a identidade do veículo. A comparação integral e o desconto automático permanecem indisponíveis.':'A conciliação da origem XML requer revisão.'} A prévia não altera o Atendimento, não cria cenário ou orçamento e não aprova nenhuma composição.</p>
+  <CiliaHourlyCalculator preview={r}/>
   <Issues issues={r.issues}/>
   {r.unresolved.length>0&&<details className="cilia-unresolved"><summary>Linhas não interpretadas ({r.unresolved.length})</summary>{r.unresolved.map(b=><div key={b.page+':'+b.line}><strong>Página {b.page} · linha {b.line}</strong><Issues issues={b.issues}/><pre>{b.rawLines.join('\n')}</pre></div>)}</details>}
   <label className="cilia-filter"><input type="checkbox" checked={onlyPending} onChange={e=>setOnlyPending(e.target.checked)}/> Só itens com pendências</label>

@@ -16,13 +16,17 @@ async def device(browser, width):
         seed = """
 import {openDatabase} from './server/database.ts'
 import {commercialFixture} from './server/tests/fixtures/commercial.ts'
-import {xml,pdf,pdfLines,pdfSummaryLines} from './server/tests/fixtures/cilia-preview.ts'
+import {xml,pdf,pdfLines,pdfSummaryLines,pdfHourlyRateLines} from './server/tests/fixtures/cilia-preview.ts'
 import {writeFileSync} from 'node:fs'
+import {CILIA_HOURLY_NATIVE_SERVICES} from './shared/cilia-hourly.ts'
 const db=openDatabase(process.argv[1]),f=commercialFixture(db)
 f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'ZZZ0Z00'})
+for(const [key,id] of Object.entries(CILIA_HOURLY_NATIVE_SERVICES)){
+ db.prepare("INSERT INTO catalog_items(id,kind,code,name,status,source,suggestion,side,service_id,active,revision,created_at,updated_at) SELECT ?,kind,code,?,status,source,suggestion,side,service_id,active,revision,created_at,updated_at FROM catalog_items WHERE id=?").run(id,key,f.service.id)
+}
 const unavailable=f.commercial.saveCatalog({kind:'dimensao',name:'Sem etapas QA',serviceId:f.service.id,status:'validado'})
 writeFileSync(process.argv[2],xml())
-writeFileSync(process.argv[3],pdf([...pdfLines().map(l=>l.startsWith('P 0,80')?'T 0,50 P 0,80'.padEnd(30)+l.slice(30):l),...pdfSummaryLines()]))
+writeFileSync(process.argv[3],pdf([...pdfHourlyRateLines(),...pdfLines().map(l=>l.startsWith('P 0,80')?'T 0,50 P 0,80'.padEnd(30)+l.slice(30):l),...pdfSummaryLines()]))
 console.log(JSON.stringify({at:f.at.id,service:f.service.id,dimension:f.dimension.id,original:f.scenario.id,originalLine:f.item.services[0].id,unavailable:unavailable.id}))
 db.close()
 """
@@ -66,13 +70,29 @@ db.close()
                 await expect(summary.get_by_text("Aritmética do resumo conciliada.", exact=False)).to_be_visible()
                 await expect(summary.get_by_text("R$ 800,00", exact=True)).to_be_visible()
                 await expect(summary.get_by_text("R$ 700,00", exact=True)).to_be_visible()
+                hourly = panel.get_by_role("region", name="Simulação comercial por hora")
+                await hourly.get_by_role("button", name="Simular por hora").click()
+                await expect(hourly.get_by_text("Tarifas explícitas lidas", exact=False)).to_be_visible()
+                await hourly.get_by_role("button", name="Usar tarifas Cilia como hipótese").click()
+                await expect(hourly.get_by_text("Hipótese FUNIX · 2 operações", exact=True).locator("..").get_by_text("R$ 60,00", exact=True)).to_be_visible()
+                await hourly.get_by_label("Pintura · tarifa FUNIX (R$/h)").fill("60")
+                await expect(hourly.get_by_text("Hipótese FUNIX · 2 operações", exact=True).locator("..").get_by_text("R$ 68,00", exact=True)).to_be_visible()
+                await expect(hourly.get_by_text("Diferença FUNIX − Cilia · 2 operações coincidentes", exact=True).locator("..").get_by_text("R$ 8,00", exact=True)).to_be_visible()
+                grouping = hourly.get_by_role("region", name="Agrupar horas nas peças FUNIX")
+                await expect(grouping.get_by_text("2/2", exact=True)).to_be_visible()
+                await grouping.get_by_text("Ver composição por peça e serviço (2)", exact=True).click()
+                await expect(grouping.get_by_text("Capô · Montagem", exact=True)).to_be_visible()
+                await expect(grouping.get_by_text("Capô · Pintura", exact=True)).to_be_visible()
+                await expect(panel.get_by_role("button", name="Criar cenário Cilia")).to_have_count(0)
+                assert await read("/orcamentos") == originals
+                await hourly.get_by_role("button", name="Ocultar simulação por hora").click()
             await panel.get_by_role("button", name="Revisar composição FUNIX").click()
             editor = panel.get_by_role("region", name="Revisão técnica Cilia")
             await editor.get_by_label("Conferi o veículo e o arquivo para esta simulação").check()
             await editor.get_by_label("Simular esta operação").first.check()
             await editor.get_by_label("Serviço FUNIX", exact=False).select_option(data["service"])
             dimensions = editor.get_by_label("Dimensão FUNIX", exact=False)
-            await expect(dimensions.locator('option[value="%s"]' % data["unavailable"])).to_be_disabled()
+            assert await dimensions.locator('option[value="%s"]' % data["unavailable"]).evaluate('option => option.disabled')
             await expect(dimensions.locator('option[value="%s"]' % data["unavailable"])).to_have_text("Sem etapas QA · Sem etapas configuradas")
             await dimensions.select_option(data["dimension"])
             await editor.get_by_label("Quantidade nativa").fill("1")

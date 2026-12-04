@@ -56,3 +56,9 @@ export function pdfBatchLines(){
  lines.splice(5,0,'',fieldsAt([[0,'P 1,60'],[30,'1'],[40,'QA-3'],[64,'TAMPA TRASEIRA'],[110,'Oficina'],[130,'-'],[150,'-'],[170,'-']]))
  return lines
 }
+
+// Observed layout with entirely synthetic hourly rates.
+export const pdfHourlyRateLines=()=>[
+ fieldsAt([[0,'Tabela QA'],[65,'Mão de obra'],[96,'Reparação'],[130,'Pintura (Comum)']]),
+ fieldsAt([[0,'Contrato sintético'],[65,'R$ 40,00/h'],[96,'R$ 35,00/h'],[130,'R$ 50,00/h']])
+]

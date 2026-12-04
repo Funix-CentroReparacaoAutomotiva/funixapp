@@ -7,6 +7,8 @@ import {ServiceError} from './errors.ts'
 import {readCiliaBudgetXml} from './cilia-xml.ts'
 import {readCiliaPdfLayout,suggestCiliaPdfRow} from './cilia-pdf-text.ts'
 import {suggestCiliaServices} from './cilia-service-rules.ts'
+import {readCiliaPdfHourlyRates} from './cilia-pdf-hourly.ts'
+import {ciliaHourlyCategory} from '../shared/cilia-hourly.ts'
 import {readCiliaPdfFinancial} from './cilia-pdf-financial.ts'
 import {extractCiliaPdfLayout} from './cilia-pdf-extract.ts'
 
@@ -67,9 +69,15 @@ export async function consultCiliaPreview(raw:unknown,catalog:readonly CatalogIt
  }
  const layout=await extractCiliaPdfLayout(bytes)
  const s=readCiliaPdfLayout(layout)
- const pdfFinancial=readCiliaPdfFinancial(layout)
+ const pdfFinancial=readCiliaPdfFinancial(layout),pdfHourlyRates=readCiliaPdfHourlyRates(layout)
  if(s.rows.length+s.unresolved.length>1000)throw new ServiceError(422,'CILIA_PDF_ITEM_LIMIT','O PDF excede o limite de 1.000 itens/blocos nesta prévia.')
  const rows=s.rows.map(i=>({id:i.id,name:i.name,code:i.code,quantity:i.quantity,scope:i.scope,area:i.area,sourceType:i.sourceType,typeKind:i.typeKind,removalKind:i.removalKind,replacement:i.rawFlags.troca,supply:i.supply,supplyKind:i.supplyKind,
   grossPrice:i.grossPrice,netPrice:i.netPrice,discount:i.discount,revisionMarker:i.revisionMarker,page:i.page,line:i.line,issues:i.issues,...decorate(suggestCiliaPdfRow(i,ruleCatalog,steering))}))
- return {...common,identity:null,plateComparison:'unknown',financialIntegrity:'not-verified',pdfFinancial,reportedTotals:null,rows,unresolved:s.unresolved,issues:s.issues}
+ // Attach the explicitly stated document rate, not the unproven net
+ // amount. Existing PDF comparison/discount guarantees remain unchanged.
+ if(pdfHourlyRates.state==='read')for(const row of rows)for(const op of row.operations){
+  const category=ciliaHourlyCategory(op.kind)
+  if(category)op.rate=pdfHourlyRates.rates[category]
+ }
+ return {...common,identity:null,plateComparison:'unknown',financialIntegrity:'not-verified',pdfFinancial,pdfHourlyRates,reportedTotals:null,rows,unresolved:s.unresolved,issues:s.issues}
 }
