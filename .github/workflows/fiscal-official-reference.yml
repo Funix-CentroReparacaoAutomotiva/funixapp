@@ -73,6 +73,7 @@ jobs:
           "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-signature-crosscheck.py fiscal-reference/xsd/DPS_v1.01.xsd "$prefix/package.json"
           "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-signature.test.py
       - name: Discover public SEFIN restricted Swagger without credentials
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           python - <<'PY'
@@ -98,6 +99,7 @@ jobs:
               print('Swagger public JSON not obtained; no authenticated request attempted')
           PY
       - name: Save public reference files
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: nfse-official-reference-20261124
