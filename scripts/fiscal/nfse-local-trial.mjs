@@ -59,11 +59,19 @@ export function writeLocalTrial(input, directory, now=new Date()){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   try{
-    if(process.argv.length!==4||!isAbsolute(process.argv[2]))fail('USAGE');
+    if(process.argv.length!==4)fail('USAGE');
     const file=process.argv[2];
-    const stat=statSync(file);
-    if(!stat.isFile()||stat.size>16384)fail('INVALID_PRIVATE_INPUT');
-    const raw=readFileSync(file,'utf8');
+    let raw;
+    if(file==='--stdin'){
+      const chunks=[];let size=0;
+      for await(const chunk of process.stdin){size+=chunk.length;if(size>16384)fail('INVALID_PRIVATE_INPUT');chunks.push(chunk)}
+      raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));
+    }else{
+      if(!isAbsolute(file))fail('USAGE');
+      const stat=statSync(file);
+      if(!stat.isFile()||stat.size>16384)fail('INVALID_PRIVATE_INPUT');
+      raw=new TextDecoder('utf-8',{fatal:true}).decode(readFileSync(file));
+    }
     const input=JSON.parse(raw.replace(/^\uFEFF/,''));
     const result=writeLocalTrial(input,process.argv[3]);
     console.log(JSON.stringify({kind:result.kind,environment:result.environment,serviceCents:result.serviceCents}));
