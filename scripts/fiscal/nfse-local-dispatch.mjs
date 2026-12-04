@@ -13,6 +13,7 @@ export function openTrialDispatch(filename){
  const db=new DatabaseSync(filename);
  db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;');
  db.exec('CREATE TABLE IF NOT EXISTS fiscal_local_dispatch (request_id TEXT PRIMARY KEY, dps_id TEXT NOT NULL UNIQUE, signed_hash TEXT NOT NULL, signed_xml TEXT NOT NULL, request_json TEXT NOT NULL, status INTEGER, response_json TEXT, started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
+ db.exec('CREATE TABLE IF NOT EXISTS fiscal_local_recovery (request_id TEXT PRIMARY KEY, dps_id TEXT NOT NULL UNIQUE, chave_acesso TEXT NOT NULL, lookup_json TEXT NOT NULL, note_json TEXT NOT NULL, xml_hash TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
  const reservation=db.prepare('SELECT * FROM fiscal_poc_reservations WHERE request_id=?');
  const read=db.prepare('SELECT * FROM fiscal_local_dispatch WHERE request_id=?');
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v}catch(e){db.exec('ROLLBACK');throw e}}
@@ -46,6 +47,30 @@ export function openTrialDispatch(filename){
     return {kind:'reconciliation_required',status,codes,retryAllowed:false};
    });
   },
+  recoveryState(){
+   const row=get(), sent=read.get(key);
+   if(row.state!=='reconciliation_required'||!sent)fail('NO_DISPATCH_TO_RECOVER');
+   return {dpsId:row.dps_id,issuer:row.issuer,retryAllowed:false};
+  },
+  recordRecovery({lookupStatus,lookupBody,noteStatus,noteBody}){
+   return tx(()=>{
+    const row=get(), sent=read.get(key);
+    if(row.state!=='reconciliation_required'||!sent)fail('NO_DISPATCH_TO_RECOVER');
+    const blocked={kind:'reconciliation_required',retryAllowed:false};
+    if(lookupStatus!==200||noteStatus!==200||typeof lookupBody!=='string'||typeof noteBody!=='string'||Buffer.byteLength(lookupBody)>max||Buffer.byteLength(noteBody)>max)return blocked;
+    let lookup,note,xml;
+    try{lookup=JSON.parse(lookupBody);note=JSON.parse(noteBody);
+      if(lookup?.tipoAmbiente!==2||!matchesDpsResponse(lookup.idDps,row.dps_id)||typeof lookup.chaveAcesso!=='string'||lookup.chaveAcesso.length!==50||!(/^[0-9]{50}$/).test(lookup.chaveAcesso)||note?.tipoAmbiente!==2||note.chaveAcesso!==lookup.chaveAcesso)return blocked;
+      xml=decodeXml(note.nfseXmlGZipB64);if(!xml.trim())return blocked;
+    }catch{return blocked}
+    const digest=hash(xml);
+    const existing=db.prepare('SELECT * FROM fiscal_local_recovery WHERE request_id=?').get(key);
+    if(existing){
+      if(existing.chave_acesso!==lookup.chaveAcesso||existing.xml_hash!==digest)fail('CONFLICTING_RECOVERY');
+    }else db.prepare('INSERT INTO fiscal_local_recovery(request_id,dps_id,chave_acesso,lookup_json,note_json,xml_hash) VALUES(?,?,?,?,?,?)').run(key,row.dps_id,lookup.chaveAcesso,lookupBody,noteBody,digest);
+    return {kind:'unverified_candidate',retryAllowed:false};
+   });
+  },
   close(){db.close()}
  };
 }
@@ -53,12 +78,13 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  let ledger;
  try{
   const [op,filename]=process.argv.slice(2);
-  if(process.argv.length!==4||!isAbsolute(filename)||!['read','claim','record'].includes(op))fail('USAGE');
+  if(process.argv.length!==4||!isAbsolute(filename)||!['read','claim','record','recoveryState','recordRecovery'].includes(op))fail('USAGE');
   ledger=openTrialDispatch(filename);
   let output;
   if(op==='read'){const row=ledger.read();output={draft:row.draft_xml,issuer:row.issuer,dpsId:row.dps_id,state:row.state,draftHash:hash(row.draft_xml)}}
+  else if(op==='recoveryState')output=ledger.recoveryState();
   else{
-   const chunks=[];let size=0;for await(const chunk of process.stdin){size+=chunk.length;if(size>max+65536)fail('INPUT_TOO_LARGE');chunks.push(chunk)}
+   const chunks=[];let size=0;for await(const chunk of process.stdin){size+=chunk.length;if(size>2*max+65536)fail('INPUT_TOO_LARGE');chunks.push(chunk)}
    const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
    output=ledger[op](data);
   }
