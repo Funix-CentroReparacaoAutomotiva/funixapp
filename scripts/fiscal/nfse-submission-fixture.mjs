@@ -1,8 +1,8 @@
 // #176: test-only submission over loopback mTLS. No official POST exposed.
-// The production Swagger mirror suggests dpsXmlGZipB64 and HTTP 201;
-// restricted-environment wire contract and fiscal signature profile remain provisional.
+// Restricted OpenAPI v1 confirms dpsXmlGZipB64 and HTTP 201;
+// the signature profile and real authorization remain unverified.
 import { createSecureContext } from 'node:tls';
-import { encodeDps, decodeXml, consultationUrl } from './nfse-poc.mjs';
+import { encodeDps, decodeXml, consultationUrl, dpsQueryId, matchesDpsResponse } from './nfse-poc.mjs';
 import { nfseConsultationUrl } from './nfse-recovery.mjs';
 import { jsonExchange } from './nfse-json-exchange.mjs';
 import { simulationIdentity } from './nfse-reservation.mjs';
@@ -11,10 +11,10 @@ export function createLoopbackFixture({port,pfx,passphrase,ca,timeoutMs=1000}={}
   if(!Number.isInteger(port)||port<1||port>65535||!Buffer.isBuffer(pfx)||typeof passphrase!=='string'||!ca||
     !Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)throw new Error('INVALID_FIXTURE_CONFIGURATION');
   const secureContext=createSecureContext({pfx,passphrase,ca,minVersion:'TLSv1.2'});
-  const base=new URL('https://127.0.0.1:'+port+'/API/SefinNacional/');
+  const base=new URL('https://127.0.0.1:'+port+'/SefinNacional/');
   const get=path=>jsonExchange(new URL(path,base),{method:'GET',secureContext,timeoutMs,successStatus:200});
   return Object.freeze({
-    getDps(id){consultationUrl(id);return get('dps/'+id)},
+    getDps(id){return get('dps/'+dpsQueryId(id))},
     getNfse(key){nfseConsultationUrl(key);return get('nfse/'+key)},
     postDps(xml){
       const body=JSON.stringify(encodeDps(xml));
@@ -46,7 +46,7 @@ export async function submitLoopbackCandidate({ledger,requestId,client,sign,veri
     const result=await client.postDps(saved.signed_xml);
     if(result?.kind!=='http'||result.status!==201)return uncertain('post_unconfirmed');
     const body=result.body;
-    if(!body||body.tipoAmbiente!==2||body.idDps!==identity.dpsId||
+    if(!body||body.tipoAmbiente!==2||!matchesDpsResponse(body.idDps,identity.dpsId)||
         typeof body.chaveAcesso!=='string'||!/^[0-9]{50}$/.test(body.chaveAcesso))return uncertain('post_response_mismatch');
     const xml=decodeXml(body.nfseXmlGZipB64);
     if(!xml.trim())return uncertain('post_empty_xml');
