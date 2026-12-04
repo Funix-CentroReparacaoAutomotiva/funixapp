@@ -15,7 +15,7 @@ Execute `node scripts/operador-n8n/catalogo-integrado.mjs bundle config.json < d
 
 ## Inventário observado em 04/12/2026
 
-Produção e HML apresentaram as mesmas 53 operações delegadas, 33 de leitura e 20 de escrita. Cada MCP expõe 58 ferramentas, incluindo duas documentais e três de gerenciamento de lote. Produção anunciou 36 escritas em lote e HML 37. A diferença nominal foi `servico.editar`. Essa operação está no conjunto de composição, e a matriz produtiva tem allowlist própria. Preserve essa diferença até decisão explícita de alçada. A geração antes e depois desta alteração produziu bundles idênticos usando as duas respostas reais de descoberta, em ambos os ambientes.
+Produção e HML apresentaram as mesmas 53 operações delegadas, 33 de leitura e 20 de escrita. Cada MCP expõe 58 ferramentas, incluindo duas documentais e três de gerenciamento de lote. Produção anunciou 36 escritas em lote e HML 37. A diferença nominal foi `servico.editar`. Essa operação está no conjunto de composição, e a matriz produtiva tem allowlist própria. Preserve essa diferença até decisão explícita de alçada. Na segunda revisão, a descoberta local com concessões e alçadas equivalentes às respostas reais manteve os mesmos catálogos. Os três workflows gerados por ambiente continuaram idênticos. Os metadados de confirmação textual foram retirados do inventário.
 
 | Ambiente | MCP OAuth | Rotinas | Supervisão |
 | --- | --- | --- | --- |
@@ -31,10 +31,44 @@ A busca administrativa retornou 135 workflows, 18 ativos. Os seis acima aparecia
 3. Confirme que os formulários `h92MDoU0zsfA6Fzo` e `5UTxWbmX32quAVmn`, ambos inativos e sem revisão publicada na consulta, continuam sem endpoint publicado nem chamadores legítimos. Examine também as provas HML `Q8fEyYr0wCL9KD1N` e `2CHABSeZGJJQ709V`, também inativas. Arquive os artefatos com acesso restrito e remova a exposição administrativa sem afetar os seis workflows operacionais. Para o piloto #417, retire a publicação de `iwa6oNuM5zIFQMcg` antes do adaptador `vVZLMS4aLX8hhfHU`. Ambos apareciam ativos e fora do MCP administrativo. Use uma interface administrativa autorizada com visibilidade dos workflows. Reconfirme ausência de tráfego e mantenha descoberta operacional disponível.
 4. Confirme no host autorizado se existem `funix-piloto-erp`, a rede interna associada, ingresso temporário e aplicativo OAuth experimental, conforme [#416](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/issues/416) e [#418](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/issues/418). Verifique os membros da rede e referências de rota para determinar exclusividade. Revogue a credencial sintética, retire o ingresso e o aplicativo dedicados e remova o contêiner e a rede somente após confirmar essa exclusividade. A existência atual no host ainda requer verificação.
 5. Verifique as tabelas referenciadas pelos expurgos `uJN7rHt3pINBKTem` (PROD) e `09OimDlyfjCGZ1s3` (HML), ambos ativos e publicados. O expurgo PROD referencia a tabela `OA8bVbE7CqDzzzgq`. O de HML referencia `6Dp453ymIvho3FFp` e `DU4lkBxfJAONlh0o`. Os dois formulários PROD também referenciam `V3vpq5ZkJqrQ2407` e a prova HML `Q8fEyYr0wCL9KD1N` referencia `hYyuXxbS2fklBRd5`. Confira por metadados os produtores, consumidores, contagens, expirações e execuções pendentes, sem ler payloads. Após cortar os produtores, aguarde a janela de validade e verifique a ausência de resultados e envelopes legítimos. Só então despublique cada expurgo e retire tabelas estritamente temporárias. Defina retenção e destino de recibos históricos antes de remover qualquer armazenamento.
-6. Termine a migração da identidade produtiva pré-`delegate`/`supervise`. Confirme ausência de chamadores e lotes pendentes antes de revogar e excluir credenciais n8n órfãs. Revise os modos `production-read`, `operate` e `write` de HML e os consumidores de confirmação textual na API direta e em `lote.confirmar`. Use a revisão de configuração por ambiente, referências de credenciais e metadados de execução. Após confirmar ausência de consumidores, retire esses caminhos do código em uma mudança curta. Preserve os gates de cadastro, comercial e recebimentos enquanto representarem alçadas efetivas.
+6. Execute a [verificação e transição de identidades](#verificação-e-transição-de-identidades) em cada ambiente. Só remova as entradas antigas e as credenciais n8n depois de reconciliar seus consumidores e lotes. Mantenha os gates de cadastro, comercial e recebimentos conforme as alçadas vigentes.
 7. Reconfirme a descoberta dos dois MCPs, o plano de rotina/supervisão e a entrega privada. Mantenha Gmail, WhatsApp e automações de PDFs fora da intervenção. Preserve histórico de negócio e auditoria.
 
 Para reversão, mantenha a revisão operacional anterior e o mapeamento por ambiente. Antes de revogar identidades, recupere o acesso por republicação da revisão operacional aprovada. Após revogação, provisionar credencial nova requer aprovação. Revalidar o MCP é preferível a reativar confirmações textuais. Preserve a trilha de lotes e reconcilie resultados ambíguos antes de repetir operações.
+
+## Verificação e transição de identidades
+
+O carregador exige exatamente um perfil por credencial. Rotinas definem `delegate` e uma concessão explícita. Supervisores definem `supervise` e `operate-write`. `read` e `operate-read` continuam granulares. Escopos `write` e `operate`, identidades sem perfil e modo `production-read` foram retirados. Em HML mantenha `FUNIX_AI_TOOLS_MODE=hml`. Em PROD mantenha `FUNIX_AI_TOOLS_MODE=production-supervised` e a origem produtiva HTTPS exata. Os arquivos `ai-tools.credentials.json` e `ai-tools.production.credentials.json` continuam separados no diretório do SQLite. A API relê o arquivo a cada autenticação, ignora entradas incompatíveis e rejeita ambiguidades entre identidades válidas. O carregamento seguro, o limite de tamanho e as permissões de arquivo continuam em vigor.
+
+O conector administrativo registrou zero execuções visíveis para `h92MDoU0zsfA6Fzo`, `Q8fEyYr0wCL9KD1N` e `2CHABSeZGJJQ709V`. Para `5UTxWbmX32quAVmn` registrou duas execuções históricas em 01/12/2026, às 22h29 e 22h34 de São Paulo, uma com erro e uma bem-sucedida. Nenhuma estava pendente na consulta. O provisionador histórico `ZvReHkoYsMESin7w` está inativo e sem revisão publicada. Retire esse workflow junto às credenciais órfãs após confirmar ausência de consumidores. Os detalhes e as execuções do piloto #417 estão fora da visibilidade do conector. A consulta do n8n não mede tráfego direto na API nem lotes no SQLite instalado.
+
+Em cada host autorizado, antes da implantação, use os caminhos reais correspondentes ao serviço daquele ambiente. O auditor abre o SQLite em modo somente leitura, agrupa lotes abertos e bloqueados por ator, estado e evidência humana e conta ações aplicadas e em lease. Emite também a atividade histórica de mutações por ator e operação, sem valores de negócio, tokens ou hashes.
+
+```sh
+node deploy/funix-ai-audit.mjs "$BANCO_ERP" "$ARQUIVO_DE_IDENTIDADES"
+docker ps -a --filter name='^/funix-piloto-erp$' --format '{{.Names}} {{.Status}}'
+docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' funix-piloto-erp
+docker network inspect --format '{{range .Containers}}{{println .Name}}{{end}}' "$REDE_PILOTO"
+```
+
+- Cruze os atores com as referências de credenciais nos workflows e com os logs de chamadas da API disponíveis no ambiente. Use apenas metadados. Antes de cortar, resolva qualquer lease ativo e reconcilie as ações aplicadas com os registros ERP. Para trabalho ainda necessário, submeta só as ações faltantes em um novo lote supervisionado e solicite nova aprovação humana. Preserve o lote antigo e seus recibos. O worker bloqueia lotes enfileirados que não comprovem aprovação humana do plano exato.
+- Migre chamadores autorizados para o MCP. A criação de Atendimento usa o plano atual de pátio quando aplicável ou o fluxo do ERP. As antigas operações de reagendamento e título correspondem aos caminhos atuais `experiencia.reagendar` e `financeiro.titulo.criar`, respeitando seus contratos e alçadas. A preparação de lote usa `lote.preparar`, seguida de aprovação autenticada e `lote.consultar`.
+- Liste somente metadados do arquivo para identificar as duas entradas em uso. Para preparar o arquivo limpo, mantenha os atores dos perfis MCP já válidos. Gere segredos próprios por ambiente e perfil apenas se houver nova identidade a provisionar. Evite reaproveitar o segredo de uma identidade antiga. Confirme as duas descobertas e os IDs das credenciais antes do corte. O exemplo abaixo prepara um candidato no mesmo diretório com permissão restrita. Substitua somente os dois aliases com os valores confirmados no host. A instalação efetiva exige aprovação, conferência de dono/permissões e substituição atômica.
+
+```sh
+umask 077
+candidate=$(mktemp "${ARQUIVO_DE_IDENTIDADES}.mcp.XXXXXX")
+jq -e --arg routine "$ATOR_ROTINA" --arg supervisor "$ATOR_SUPERVISAO" '
+  map(select(type == "object")) |
+  (map(select(.actor == $routine and ((.scopes // []) | index("delegate")) != null))) as $r |
+  (map(select(.actor == $supervisor and ((.scopes // []) | index("supervise")) != null))) as $s |
+  if ($r|length) == 1 and ($s|length) == 1 and $routine != $supervisor
+  then $r + $s else error("Confirme os dois atores operacionais") end
+' "$ARQUIVO_DE_IDENTIDADES" > "$candidate"
+```
+
+- Após aprovação, no n8n, despublique o piloto OAuth antes de seu adaptador, usando a interface com acesso autorizado. Retire credenciais órfãs somente após confirmar o corte e a descoberta operacional. Para o contêiner e a rede, confirme primeiro o nome retornado acima, a exclusividade da rede, o desligamento do ingresso e a ausência de consumidores. Os comandos de retirada previstos são `docker stop funix-piloto-erp`, `docker rm funix-piloto-erp` e `docker network rm "$REDE_PILOTO"`. Não use remoção em massa. Para expurgos e tabelas, siga a verificação de dependências e de expiração do passo 5.
+- Após o corte, teste descoberta com os perfis atuais e negação de uma identidade legada em HML sintética. Confira na HML o lote preparado, a aprovação pela sessão e a entrega privada. Em PROD, repita a descoberta somente leitura. A reversão usa revisão, configuração e credenciais MCP conhecidas. Caso a evidência de aprovação de um lote esteja ausente, a reconciliação e a aprovação de um plano novo continuam obrigatórias.
 
 ## Decisões da consolidação
 

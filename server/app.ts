@@ -230,7 +230,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return sendDocument(result.archive)
         }
         const operation = body && typeof body === 'object' && 'operation' in body ? body.operation : undefined
-        const requiresEncryptedReply = commercialReads.some(name=>name===operation) || credential.environment === 'production' && credential.productionWriteEnabled === true &&
+        const requiresEncryptedReply = commercialReads.some(name=>name===operation) || credential.environment === 'production' &&
           conversationReadOps.some(name => name === operation)
         const result = aiHttpResponse(body, requestId, requiresEncryptedReply,
           domainBody => executeAiTool(aiServices, credential, domainBody, requestId, now))

@@ -2,7 +2,7 @@ import {discoverAiDocuments} from './ai-documents.ts'
 import {describeAiInventory} from './ai-inventory.ts'
 import {validDelegation, delegatedInputAllowed, routineWrites, delegatedDocumentOperations, type Delegation} from './ai-delegation.ts'
 import {executeAiYardWrite, reconcileAiYard, yardBatchOperations, yardBudgetEmission} from './ai-yard.ts'
-import {createHash, randomUUID, timingSafeEqual} from 'node:crypto'
+import {createHash, timingSafeEqual} from 'node:crypto'
 import {closeSync, constants, fstatSync, openSync, readSync} from 'node:fs'
 import {dirname, join} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
@@ -31,39 +31,23 @@ export const aiToolsTokenHeader = 'x-funix-ai-token'
 export const aiToolsPath = '/api/integrations/ai-tools/v1'
 export const aiBatchPath = aiToolsPath + '/lotes'
 export const aiToolsHmlOrigin = 'https://hml.funix.com.br'
-// Legacy operate remains HML-only. New identities can receive independent scopes.
-type Scope = 'read' | 'write' | 'operate' | 'operate-read' | 'operate-write' | 'delegate' | 'supervise'
-export type Credential = {delegation?: Delegation, actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production', productionWriteEnabled?: boolean, productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
+type Scope = 'read' | 'operate-read' | 'operate-write' | 'delegate' | 'supervise'
+export type Credential = {delegation?: Delegation, actor: string, sha256: string, scopes: Scope[], environment: 'hml' | 'production', productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
 type AiToolsConfig = {mode?: string, productionOrigin?: string, productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
 
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
-const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
 const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, ...commercialReads, 'funil.listar', 'oficina.conciliar_patio']
 const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps, ...managementWriteOps]
-const baseOperationAllowed = (credential: Credential, operation: string) => {
-  if (credential.delegation !== undefined || credential.scopes.includes('delegate')) {
-    if (!credential.scopes.includes('delegate') || !validDelegation(credential.delegation) ||
-        !credential.delegation.operations.includes(operation) ||
-        ![...readOps,...operatorReadOps,...routineWrites].includes(operation)) return false
-  }
-  const {scopes, environment} = credential
-  const legacyOperate = environment !== 'production' && scopes.includes('operate')
-  if (environment === 'production') {
-    if(commercialReads.some(name=>name===operation))return credential.productionRegistryEnabled===true&&scopes.includes('read')&&scopes.includes('operate-read')
-    // Allow linked, local conversation reads only in the explicitly supervised production mode.
-    // The legacy production-read mode remains unchanged; no chat send/sync operation is introduced.
-    if (writeOps.includes(operation) || (conversationReadOps.some(op => op === operation) && credential.productionWriteEnabled !== true)) return false
-    if (operatorWriteOps.includes(operation))
-      return credential.productionWriteEnabled === true && routineWrites.includes(operation) && scopes.includes('operate-write')
-  }
-  return readOps.includes(operation) ? scopes.includes('read')
-    : writeOps.includes(operation) ? scopes.includes('write')
-    : operatorReadOps.includes(operation) ? scopes.includes('read') && (legacyOperate || scopes.includes('operate-read'))
-    : operatorWriteOps.includes(operation) && (legacyOperate || scopes.includes('operate-write'))
+export const operationAllowed = (credential: Credential, operation: string) => {
+  const {scopes, delegation, environment} = credential
+  if (delegation ? !delegation.operations.includes(operation) : !scopes.includes('supervise')) return false
+  if (routineWrites.includes(operation)) return Boolean(delegation) && scopes.includes('operate-write')
+  if (!scopes.includes('read')) return false
+  if (readOps.includes(operation)) return true
+  if (!scopes.includes('operate-read') || !operatorReadOps.includes(operation)) return false
+  return environment !== 'production' || !commercialReads.some(name=>name===operation) || credential.productionRegistryEnabled===true
 }
-export const operationAllowed = (credential: Credential, operation: string) =>
-  !(credential.scopes.includes('supervise')&&(writeOps.includes(operation)||operatorWriteOps.includes(operation)))&&baseOperationAllowed(credential,operation)
 const opaqueId = /^[a-zA-Z0-9_-]{1,100}$/
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -74,8 +58,7 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
   if (!databasePath || databasePath === ':memory:') return undefined
   const hml = config.mode === 'hml' && origin === aiToolsHmlOrigin
   let production = false
-  const supervised = config.mode === 'production-supervised'
-  if ((config.mode === 'production-read' || supervised) && origin && origin === config.productionOrigin && origin !== aiToolsHmlOrigin) {
+  if (config.mode === 'production-supervised' && origin && origin === config.productionOrigin && origin !== aiToolsHmlOrigin) {
     try {
       const parsed = new URL(origin)
       production = parsed.protocol === 'https:' && parsed.origin === origin && !parsed.port &&
@@ -94,16 +77,12 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
       if (size !== stats.size) throw new Error('Arquivo de credenciais alterado durante a leitura.')
       const entries: unknown = JSON.parse(buffer.toString('utf8', 0, size))
       if (!Array.isArray(entries) || entries.length > 32) throw new Error('Arquivo de credenciais inválido.')
-      // Production is a separate identity store. Legacy scopes never grant production authority.
-      // Supervised write permission is derived from runtime mode, never from the credential file.
-      if (entries.some(entry => !entry || typeof entry !== 'object' || (production
-        ? entry.environment !== 'production' || !Array.isArray(entry.scopes) ||
-          !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read' || scope === 'delegate' || (supervised && (scope === 'operate-write' || scope === 'supervise')))
-        : entry.environment !== undefined && entry.environment !== 'hml'))) throw new Error('Credenciais incompatíveis com o ambiente.')
-      return entries.map(entry => ({...entry, environment: production ? 'production' : 'hml', productionWriteEnabled: production && supervised,
-        productionRegistryEnabled: production && supervised && config.productionRegistryEnabled===true,
-        productionCommercialEnabled: production && supervised && config.productionCommercialEnabled===true,
-        productionReceiptsEnabled: production && supervised && config.productionReceiptsEnabled===true}))
+      const environment = production ? 'production' : 'hml'
+      return entries.filter(entry => entry && (entry.environment === environment || (hml && entry.environment === undefined)))
+        .map(entry => ({...entry, environment,
+          productionRegistryEnabled: production && config.productionRegistryEnabled===true,
+          productionCommercialEnabled: production && config.productionCommercialEnabled===true,
+          productionReceiptsEnabled: production && config.productionReceiptsEnabled===true}))
     } finally {closeSync(fd)}
   }
   try {credentials()} catch {return undefined}
@@ -132,32 +111,33 @@ export function authenticateAiTool(token: string | string[] | undefined, credent
 
 export function resolveAiCredential(sha256: string, credentials: () => unknown) {
   const unauthorized = () => new ServiceError(401, 'AI_AUTH_REQUIRED', 'Credencial de integração inválida.')
+  if (!/^[a-f0-9]{64}$/.test(sha256)) throw unauthorized()
   let entries: unknown
   try { entries = credentials() } catch { throw unauthorized() }
   if (!Array.isArray(entries) || entries.length > 32) throw unauthorized()
+  if (!/^[a-f0-9]{64}$/.test(sha256)) throw unauthorized()
   const supplied = Buffer.from(sha256, 'hex')
-  const accepted: Credential[] = []
-  for (const entry of entries) {
-    if (!entry || typeof entry.actor !== 'string' || !opaqueId.test(entry.actor) ||
-        typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
-        !Array.isArray(entry.scopes) || !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'write' || scope === 'operate' || scope === 'operate-read' || scope === 'operate-write' || scope === 'delegate' || scope === 'supervise')) {
-      throw unauthorized()
-    }
-    if (entry.delegation !== undefined || entry.scopes.includes('delegate')) {
-      if (!entry.scopes.includes('delegate') || !validDelegation(entry.delegation) ||
-          !['hml','production'].includes(entry.environment) ||
-          !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read' || scope === 'operate-write' || scope === 'delegate') ||
-          entry.delegation.operations.some((op: string) => ![...readOps,...operatorReadOps,...routineWrites,...delegatedDocumentOperations].includes(op)) ||
-          entries.some(other=>other!==entry && other?.actor===entry.actor)) throw unauthorized()
-    }
-    if (entry.scopes.includes('supervise') && (entry.delegation!==undefined || !entry.scopes.includes('operate-write') ||
-        !['hml','production'].includes(entry.environment) ||
-        !entry.scopes.every((scope:unknown)=>scope==='read'||scope==='operate-read'||scope==='operate-write'||scope==='supervise') ||
-        entries.some(other=>other!==entry&&other?.actor===entry.actor))) throw unauthorized()
-    if (timingSafeEqual(supplied, Buffer.from(entry.sha256, 'hex'))) accepted.push(entry)
-  }
-  if (accepted.length !== 1) throw unauthorized()
-  return accepted[0]!
+  const accepted = entries.filter(validCredential)
+  const matches = accepted.filter(entry => timingSafeEqual(supplied, Buffer.from(entry.sha256, 'hex')))
+  const match = matches[0]
+  if (!match || matches.length !== 1 || accepted.some(other=>other!==match && other.actor===match.actor)) throw unauthorized()
+  return match
+}
+
+const integrationScopes = new Set(['read','operate-read','operate-write','delegate','supervise'])
+const delegatedOperations = new Set([...readOps,...operatorReadOps,...routineWrites,...delegatedDocumentOperations])
+
+function validCredential(entry: Credential): entry is Credential {
+  if (!entry || typeof entry.actor !== 'string' || !opaqueId.test(entry.actor) ||
+      typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
+      (entry.environment !== 'hml' && entry.environment !== 'production') ||
+      !Array.isArray(entry.scopes) || !entry.scopes.every(scope=>integrationScopes.has(scope))) return false
+  const delegate = entry.scopes.includes('delegate')
+  const supervise = entry.scopes.includes('supervise')
+  if (delegate === supervise) return false
+  return delegate
+    ? validDelegation(entry.delegation) && entry.delegation.operations.every(op=>delegatedOperations.has(op))
+    : entry.delegation === undefined && entry.scopes.includes('operate-write')
 }
 
 function identifier(value: unknown): string {
@@ -176,46 +156,36 @@ export function canonical(value: unknown, depth = 0): string {
 }
 
 export function canBatchWrite(credential: Credential, operation: string) {
-  // Delegated credentials operate directly; existing supervised batch identities retain their gates.
-  if (credential.delegation !== undefined || credential.scopes.includes('delegate')) return false
+  if (!credential.scopes.includes('supervise') || !credential.scopes.includes('operate-write')) return false
   if(credential.environment==='production'){
-    const supervised=credential.productionWriteEnabled===true&&credential.scopes.includes('operate-write')
-    if(registryWrites.some(name=>name===operation))return supervised&&credential.productionRegistryEnabled===true
-    if(productionCommercialBatchWrites.some(name=>name===operation))return supervised&&credential.productionCommercialEnabled===true
-    if(productionReceiptBatchWrites.some(name=>name===operation))return supervised&&credential.productionReceiptsEnabled===true
+    if(registryWrites.some(name=>name===operation))return credential.productionRegistryEnabled===true
+    if(productionCommercialBatchWrites.some(name=>name===operation))return credential.productionCommercialEnabled===true
+    if(productionReceiptBatchWrites.some(name=>name===operation))return credential.productionReceiptsEnabled===true
   }
-  if(commercialWrites.some(op=>op===operation))return credential.environment==='hml'&&(credential.scopes.includes('operate')||credential.scopes.includes('operate-write'))
-  if (operation===yardBudgetEmission || yardBatchOperations.some(op=>op===operation))
-    return credential.environment==='production'
-      ? credential.productionWriteEnabled===true&&credential.scopes.includes('operate-write')
-      : credential.environment==='hml'&&(credential.scopes.includes('operate')||credential.scopes.includes('operate-write'))
-  return (writeOps.includes(operation) || operatorWriteOps.includes(operation)) && baseOperationAllowed(credential, operation)
+  if(commercialWrites.some(op=>op===operation))return credential.environment==='hml'
+  if(operation===yardBudgetEmission || yardBatchOperations.some(op=>op===operation))return true
+  return credential.environment==='production' ? routineWrites.includes(operation) : operatorWriteOps.includes(operation)
 }
 
 export function executeAiTool(
   services: {atendimentos: AtendimentoRepository, production: ProductionRepository, finance: FinanceRepository, conversationRuntime?: ConversationRuntime},
   credential: Credential, body: unknown, requestId: string, now: () => number, participate = false,
 ) {
-  const {operation, arguments: raw, idempotencyKey, confirmation} = inputObject(body, ['operation', 'arguments', 'idempotencyKey', 'confirmation'])
+  const {operation, arguments: raw, idempotencyKey} = inputObject(body, ['operation', 'arguments', 'idempotencyKey'])
   const yardWrite = participate && yardBatchOperations.some(op=>op===operation)
   const commercialBatchWrite=participate&&commercialWrites.some(op=>op===operation)
   const compositionBatchWrite=participate&&productionCommercialBatchWrites.some(op=>op===operation)
   const batchWrite=yardWrite||commercialBatchWrite||compositionBatchWrite
-  if (typeof operation !== 'string' || !batchWrite && ![...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
+  if (typeof operation !== 'string' || !batchWrite && ![...readOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
     throw new ServiceError(404, 'AI_OPERATION_UNKNOWN', 'Operação fora do catálogo de integração.')
   }
-  const write = batchWrite || writeOps.includes(operation) || operatorWriteOps.includes(operation)
-  const humanBatch=credential.scopes.includes('supervise')&&participate&&write
-  if (!((batchWrite||humanBatch) ? canBatchWrite(credential,operation) : operationAllowed(credential, operation))) {
+  const write = batchWrite || operatorWriteOps.includes(operation)
+  if (!(participate ? write && canBatchWrite(credential,operation) : operationAllowed(credential,operation))) {
     throw new ServiceError(403, 'AI_SCOPE_REQUIRED', 'Credencial sem escopo para esta operação.')
   }
-  if (credential.delegation !== undefined && (participate || (write && !delegatedInputAllowed(operation,raw)))) {
+  if (write && !participate && !delegatedInputAllowed(operation,raw)) {
     throw new ServiceError(403,'AI_DELEGATION_REQUIRED','A operação ou seus campos excedem a competência delegada.')
   }
-  if (credential.environment === 'production' && write && credential.delegation === undefined && !humanBatch && confirmation !== 'user-confirmed') {
-    throw new ServiceError(403, 'AI_CONFIRMATION_REQUIRED', 'A escrita exige confirmação explícita da operação pelo usuário.')
-  }
-  if (confirmation !== undefined && (!write || credential.environment !== 'production' || credential.delegation !== undefined || credential.scopes.includes('supervise'))) invalid('Confirmação exclusiva de escrita produtiva supervisionada.')
   const {atendimentos, production, finance} = services
   const response = (data: unknown, id: string | null = null) => ({ok: true, requestId, operation, id, data})
   if (!write && idempotencyKey !== undefined) invalid('A chave de idempotência é exclusiva das escritas.')
@@ -226,25 +196,22 @@ export function executeAiTool(
   switch (operation) {
     case 'operacoes.listar': {
       inputObject(raw, [])
-      const operations = [...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential, op))
-      const batchWrites=[...writeOps,...operatorWriteOps,...yardBatchOperations,yardBudgetEmission,...commercialWrites].filter(op=>canBatchWrite(credential,op))
+      const operations = [...readOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential, op))
+      const batchWrites=[...operatorWriteOps,...yardBatchOperations,yardBudgetEmission,...commercialWrites].filter(op=>canBatchWrite(credential,op))
       const contracts = operations.map(name => {
-        const write = writeOps.includes(name) || operatorWriteOps.includes(name)
+        const write = operatorWriteOps.includes(name)
         return {name, mode:write ? 'write' : 'read', requiresIdempotencyKey:write, ...describeAiOperation(name,credential.delegation!==undefined),
           ...(pilotCapability(name) ? {access:{
-            environment:credential.environment ?? 'hml', direct:true, batch:batchWrites.includes(name),
-            scopeAlternatives: credential.delegation!==undefined ? [readOps.includes(name)?['read','delegate']:write?['operate-write','delegate']:['read','operate-read','delegate']]
-              : readOps.includes(name) ? [['read']]
-              : write ? credential.environment==='production' ? [['operate-write']] : [['operate-write'], ['operate']]
-              : credential.environment==='production' ? [['read','operate-read']] : [['read','operate-read'], ['read','operate']],
-            requiresConfirmation:credential.environment==='production' && write && credential.delegation===undefined,
+            environment:credential.environment, direct:true, batch:batchWrites.includes(name),
+            scopeAlternatives: [write ? ['operate-write','delegate']
+              : [...(readOps.includes(name)?['read']:['read','operate-read']),credential.delegation?'delegate':'supervise']],
           }} : {})}
       })
       const documents=discoverAiDocuments(credential)
-      const batchAvailable=credential.delegation===undefined&&(credential.scopes.includes('operate-write')||credential.scopes.includes('operate'))
-      const inventory=describeAiInventory(credential.environment??'hml',operations,
-        batchAvailable?batchWrites:[],name=>writeOps.includes(name)||operatorWriteOps.includes(name),documents,credential.delegation!==undefined)
-      return response({operations, documents, inventory, batch: batchAvailable ? {path:aiBatchPath, operations:credential.scopes.includes('supervise')?['lote.preparar','lote.consultar']:['lote.preparar','lote.confirmar','lote.consultar'], humanApprovalRequired:credential.scopes.includes('supervise'), writes:batchWrites,contracts:batchWrites.flatMap(name=>{const info=describeAiOperation(name);return Object.keys(info).length?[{name,...info}]:[]})} : undefined, contracts})
+      const batchAvailable=credential.scopes.includes('supervise')
+      const inventory=describeAiInventory(credential.environment,operations,
+        batchWrites,name=>operatorWriteOps.includes(name),documents,credential.delegation!==undefined)
+      return response({operations, documents, inventory, batch: batchAvailable ? {path:aiBatchPath, operations:['lote.preparar','lote.consultar'], humanApprovalRequired:true, writes:batchWrites,contracts:batchWrites.flatMap(name=>{const info=describeAiOperation(name);return Object.keys(info).length?[{name,...info}]:[]})} : undefined, contracts})
     }
     case 'oficina.conciliar_patio':
       return response(reconcileAiYard(atendimentos.db,production,raw,now()))
@@ -366,40 +333,6 @@ export function executeAiTool(
         data = saved
         const fieldsChanged = ['stage','purpose','reason','channel','notes','explicitRefusal','rejectionReason'] as const
         change = {beforeRevision: old.revision, afterRevision: saved.revision, fields: Object.fromEntries(fieldsChanged.filter(k => old[k] !== saved[k]).map(k => [k, {before: old[k] ?? null, after: saved[k] ?? null}]))}
-        break
-      }
-      case 'atendimento.criar': {
-        const saved = atendimentos.create(raw, true, true)
-        id = saved.id
-        data = saved
-        change = {revision: saved.revision}
-        break
-      }
-      case 'titulo.criar': {
-        const args = inputObject(raw, ['kind', 'counterparty', 'description', 'amountCents', 'dueDate', 'experienceId'])
-        const saved = finance.create({...args, id: randomUUID()}, true)
-        id = saved.id
-        data = saved
-        change = {kind: saved.kind, amountCents: saved.amountCents, dueDate: saved.dueDate, experienceId: saved.experienceId}
-        break
-      }
-      case 'agendamento.alterar': {
-        const {atendimentoId, scheduledEntry, expectedAtendimentoRevision, expectedExperienceRevision} = inputObject(raw,
-          ['atendimentoId', 'scheduledEntry', 'expectedAtendimentoRevision', 'expectedExperienceRevision'])
-        const at = identifier(atendimentoId)
-        const current = production.get(at, true)
-        const before = current.experience
-        if (!before) throw new ServiceError(404, 'EXPERIENCE_NOT_FOUND', 'Experiência agendada não encontrada.')
-        if (before.revision !== expectedExperienceRevision || current.atendimentoRevision !== expectedAtendimentoRevision) {
-          throw new ServiceError(409, 'SCHEDULE_CONFLICT', 'Consulte a revisão atual antes de reagendar.')
-        }
-        const result = production.schedule(at, {
-          budgetIds: [], scheduledEntry, deliveryDate: before.deliveryDate, expectedAtendimentoRevision, expectedExperienceRevision,
-        }, true)
-        id = before.id
-        data = result
-        change = {atendimentoId: at, before: before.scheduledEntry, after: result.experience!.scheduledEntry,
-          revision: result.experience!.revision}
         break
       }
       default: {

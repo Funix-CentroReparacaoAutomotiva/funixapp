@@ -14,13 +14,12 @@ import {routineWrites} from '../ai-delegation.ts'
 
 test('Delegação: matriz de rotinas, escopos e gates existentes, sem lote ou herança',()=>{
   const base:Credential={actor:'qa-delegated',sha256:'0'.repeat(64),environment:'production',
-    scopes:['read','operate-read','operate-write','delegate'],productionWriteEnabled:true,
+    scopes:['read','operate-read','operate-write','delegate'],
     delegation:{id:'grant-qa',operations:[...routineWrites,'operacoes.listar','oficina.patio']}}
   assert.equal(routineWrites.length,20)
   for(const op of routineWrites){
     assert.equal(operationAllowed(base,op),true,op)
     assert.equal(canBatchWrite(base,op),false,op)
-    assert.equal(operationAllowed({...base,productionWriteEnabled:false},op),false,op)
     assert.equal(operationAllowed({...base,scopes:['read','operate-read','delegate']},op),false,op)
     assert.equal(operationAllowed({...base,delegation:{id:'revoked',operations:[]}},op),false,op)
     assert.equal(operationAllowed({...base,delegation:undefined},op),false,op)
@@ -40,7 +39,7 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
   const hash=(v:string)=>createHash('sha256').update(v).digest('hex')
   const grant={id:'qa-rotinas',operations:['operacoes.listar','atendimento.consultar','atendimento.editar','tarefas.criar','tarefas.consultar','oficina.patio']}
   const entry={actor:'qa-integracao',sha256:hash(token),environment,scopes:['read','operate-read','operate-write','delegate'],delegation:grant}
-  const legacy={actor:'qa-supervised',sha256:hash(other),environment,scopes:['read','operate-read','operate-write']}
+  const legacy={actor:'qa-supervised',sha256:hash(other),environment,scopes:['read','operate-read','operate-write','supervise']}
   const save=(entries:unknown[])=>writeFileSync(file,JSON.stringify(entries),{mode:0o600})
   save([entry,legacy])
   const db=openDatabase(filename),repo=new AtendimentoRepository(db)
@@ -65,7 +64,6 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
     assert.equal(discovery.data.batch,undefined)
     assert.equal(discovery.data.documents,undefined)
     const editContract=discovery.data.inventory.capabilities.find((c:{name:string})=>c.name==='atendimento.editar')
-    assert.equal(editContract.access.directRequiresConfirmation,false)
     assert.deepEqual(editContract.arguments.fields.allowedFields,['stage','purpose','reason','channel'])
     const legacyShape=discovery.data.contracts.find((c:{name:string})=>c.name==='atendimento.editar')
     assert.deepEqual(legacyShape.arguments,editContract.arguments)

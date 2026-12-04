@@ -26,8 +26,8 @@ test('documentos autenticados são localizados e entregues como arquivos origina
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
   const delegated=randomBytes(32).toString('base64url')
   const legacyEntries=[
-    {actor:'qa-documentos',sha256:hash(token),scopes:['read','operate-read']},
-    {actor:'qa-restrito',sha256:hash(reader),scopes:['read']}
+    {actor:'qa-documentos',sha256:hash(token),scopes:['read','operate-read','operate-write','supervise']},
+    {actor:'qa-restrito',sha256:hash(reader),scopes:['read','operate-write','supervise']}
   ]
   const grant={actor:'qa-doc-delegated',sha256:hash(delegated),environment:'hml',
     scopes:['read','operate-read','delegate'],delegation:{id:'qa-documents',operations:['operacoes.listar','documentos.buscar','documentos.entrega']}}

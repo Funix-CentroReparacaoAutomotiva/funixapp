@@ -16,7 +16,7 @@ import {canBatchWrite,operationAllowed} from '../ai-tools.ts'
 import {productionCommercialBatchWrites,productionReceiptBatchWrites} from '../../shared/ai-commercial-contract.ts'
 
 test('ativação cadastral PROD exige escopos existentes e preserva as restrições financeiras',()=>{
-  const base={actor:'qa',sha256:'0'.repeat(64),environment:'production' as const,productionWriteEnabled:true,scopes:['read','operate-read','operate-write'] as ('read'|'operate-read'|'operate-write')[]}
+  const base={actor:'qa',sha256:'0'.repeat(64),environment:'production' as const,scopes:['read','operate-read','operate-write','supervise'] as ('read'|'operate-read'|'operate-write'|'supervise')[]}
   assert.equal(operationAllowed(base,'cadastro.buscar'),false)
   assert.equal(canBatchWrite(base,'cadastro.atendimento.completar'),false)
   const registry={...base,productionRegistryEnabled:true}
@@ -32,14 +32,12 @@ test('ativação cadastral PROD exige escopos existentes e preserva as restriç�
     assert.equal(canBatchWrite(commercial,op),true)
     assert.equal(canBatchWrite(receipts,op),false)
     assert.equal(operationAllowed(commercial,op),false)
-    assert.equal(canBatchWrite({...commercial,productionWriteEnabled:false},op),false)
     assert.equal(canBatchWrite({...commercial,scopes:['read','operate-read']},op),false)
   }
   for(const op of productionReceiptBatchWrites){
     assert.equal(canBatchWrite(commercial,op),false)
     assert.equal(canBatchWrite(receipts,op),true)
     assert.equal(operationAllowed(receipts,op),false)
-    assert.equal(canBatchWrite({...receipts,productionWriteEnabled:false},op),false)
     assert.equal(canBatchWrite({...receipts,scopes:['read','operate-read']},op),false)
   }
 })

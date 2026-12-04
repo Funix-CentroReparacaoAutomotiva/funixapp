@@ -23,9 +23,10 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
   const readOnly=randomBytes(32).toString('base64url')
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
   writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([
-    {actor:'qa-workshop',sha256:hash(token),scopes:['read','operate']},
-    {actor:'qa-read-only',sha256:hash(readOnly),scopes:['read','operate-read']},
-    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','write']},
+    {actor:'qa-workshop',sha256:hash(token),scopes:['read','operate-read','operate-write','delegate'],
+      delegation:{id:'qa-workshop',operations:['atendimento.buscar','atendimento.consultar','atendimento.editar','experiencia.consultar','catalogo.consultar','cadastro.consultar','tarefas.criar','diario.adicionar', 'diario.consultar', 'experiencia.detalhar', 'experiencia.listar', 'experiencia.reagendar', 'oficina.historico', 'oficina.impedir', 'oficina.patio', 'oficina.planejamento', 'oficina.planejamento.historico', 'oficina.planejamento.programar', 'oficina.previsao.alterar', 'oficina.qualidade.registrar', 'oficina.solicitar_comercial', 'oficina.veiculo', 'operacoes.listar']}},
+    {actor:'qa-read-only',sha256:hash(readOnly),scopes:['read','operate-read','delegate'],delegation:{id:'qa-read-only',operations:['operacoes.listar','atendimento.buscar','atendimento.consultar','experiencia.consultar','oficina.patio']}},
+    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','operate-read','operate-write','supervise']},
   ]),{mode:0o600})
   const db=openDatabase(database),now=()=>Date.parse('2026-11-27T12:00:00Z')
   const f=commercialFixture(db),at=f.at.id,production=new ProductionRepository(db,now)
@@ -63,8 +64,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
       assert.equal(contract.mode,contract.effect==='update'?'write':'read')
       assert.equal(contract.requiresIdempotencyKey,contract.mode==='write')
       assert.equal(contract.access.direct,true)
-      assert.equal(contract.access.batch,contract.mode==='write')
-      assert.equal(contract.access.requiresConfirmation,false)
+      assert.equal(contract.access.batch,false)
       const response=await call(contract.name,{outsideContract:true},contract.requiresIdempotencyKey?randomUUID():undefined)
       assert.equal(response.status,400)
     }
@@ -77,15 +77,16 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
       const original=discovery.data.contracts.find((x:{name:string})=>x.name===c.name)??discovery.data.batch.contracts.find((x:{name:string})=>x.name===c.name)
       assert.deepEqual(c.arguments,original?.arguments,c.name)
     }
-    const serviceEdit=inventory.capabilities.find((c:{name:string})=>c.name==='servico.editar')
+    const supervised=await (await call('operacoes.listar',{},undefined,legacy)).json()
+    const serviceEdit=supervised.data.inventory.capabilities.find((c:{name:string})=>c.name==='servico.editar')
     assert.ok(serviceEdit.arguments.fields.allowedFields.includes('id'))
     assert.equal(inventory.environment,'hml')
     assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{direct:boolean}})=>c.access.direct).map((c:{name:string})=>c.name)),new Set(ops))
-    assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{batch:boolean}})=>c.access.batch).map((c:{name:string})=>c.name)),new Set(discovery.data.batch.writes))
+    assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{batch:boolean}})=>c.access.batch).map((c:{name:string})=>c.name)),new Set())
     const inventoryPlan=operatorInventory(discovery)
     assert.ok(inventoryPlan.directTools.length>5)
     assert.ok(inventoryPlan.directTools.some((t:{contract:{name:string}})=>t.contract.name==='tarefas.criar'))
-    assert.ok(inventoryPlan.special.some((t:{name:string,reason:string})=>t.name==='os.autorizar_tecnicamente'&&t.reason==='lote-supervisionado'))
+    assert.ok(operatorInventory(supervised).special.some((t:{name:string,reason:string})=>t.name==='os.autorizar_tecnicamente'&&t.reason==='lote-supervisionado'))
     assert.ok(inventoryPlan.special.some((t:{name:string,reason:string})=>t.name==='cadastro.consultar'&&t.reason==='retorno-protegido'))
     assert.equal(inventory.capabilities.find((c:{name:string})=>c.name==='catalogo.consultar').arguments.limit!==undefined,true)
     const {child:generated}=integratedWorkflows(discovery)
@@ -141,7 +142,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     assert.equal((await call(edit.name,note,noteKey,readOnly)).status,403)
     assert.equal((await call(edit.name,note)).status,400)
     assert.equal((await call(edit.name,{...note,appendNote:'x'.repeat(edit.arguments.appendNote.maxLength+1)},noteKey)).status,400)
-    assert.equal((await call(edit.name,{...note,fields:{outsideContract:true}},noteKey)).status,400)
+    assert.equal((await call(edit.name,{...note,fields:{outsideContract:true}},noteKey)).status,403)
     assert.equal((await throughAdapter(edit.name,note,noteKey,readOnly)).code,'AI_SCOPE_REQUIRED')
     const written=await throughAdapter(edit.name,note,noteKey)
     assert.equal(written.persisted,true)
@@ -164,7 +165,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
       assert.ok(!ops.includes(name))
       assert.equal((await call(name,{},randomUUID())).status,404)
     }
-    assert.equal((await call('oficina.patio',{},undefined,legacy)).status,403)
+    assert.equal((await call('oficina.patio',{},undefined,legacy)).status,200)
     assert.equal((await success('experiencia.listar',{status:'scheduled'})).data.items[0].id,xp)
     assert.equal((await success('experiencia.detalhar',{id:xp})).data.atendimentoId,at)
     assert.equal((await success('oficina.veiculo',{experienceId:xp})).data.vehicle.present,false)

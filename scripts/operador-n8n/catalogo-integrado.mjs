@@ -40,7 +40,7 @@ export function operatorInventory(discovery,{protectedTransportVerified=false}={
        c.access.direct!==direct.has(c.name)||c.access.batch!==batch.has(c.name)||
        (!c.access.direct&&!c.access.batch)||
        (c.access.batch&&c.mode!=='write')||
-       typeof c.access.directRequiresConfirmation!=='boolean'||typeof c.access.protectedResponse!=='boolean'||
+       typeof c.access.protectedResponse!=='boolean'||
        (c.mode==='write'&&c.access.direct&&c.requiresIdempotencyKey!==true)||
        Object.keys(c.arguments).some(k=>!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(k)||['constructor','prototype'].includes(k))||
        (c.requiredArguments!==undefined&&(!Array.isArray(c.requiredArguments)||
@@ -54,9 +54,7 @@ export function operatorInventory(discovery,{protectedTransportVerified=false}={
   for(const c of inv.capabilities){
     const reason=!c.access.direct?'lote-supervisionado':c.access.protectedResponse&&!protectedTransportVerified?'retorno-protegido':
       c.schemaStatus==='unavailable'?'contrato-pendente':
-      c.access.directRequiresConfirmation?'confirmacao-supervisionada':
-      // Never fabricate user-confirmed. Only a dedicated ERP delegation can expose direct production writes.
-      inv.environment==='production'&&c.mode==='write'&&(inv.delegated!==true||c.access.delegated!==true)?'delegacao-pendente':null
+      c.mode==='write'&&(inv.delegated!==true||c.access.delegated!==true)?'delegacao-pendente':null
     if(reason)special.push({name:c.name,reason,contract:c})
     else directTools.push({name:'funix_'+c.name.replaceAll('.','_'),contract:c})
   }

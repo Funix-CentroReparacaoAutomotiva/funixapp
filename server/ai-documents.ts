@@ -23,8 +23,8 @@ const pdf='application/pdf'
 
 export function canReadAiDocuments(credential:Credential,operation?:unknown) {
   if(!credential.scopes.includes('read') ||
-     !(credential.scopes.includes('operate-read') || credential.environment==='hml'&&credential.scopes.includes('operate')))return false
-  if(credential.delegation===undefined&&!credential.scopes.includes('delegate'))return true
+     !credential.scopes.includes('operate-read'))return false
+  if(credential.scopes.includes('supervise'))return true
   if(!credential.scopes.includes('delegate')||!validDelegation(credential.delegation))return false
   return delegatedDocumentOperations.some(op=>(operation===undefined||operation===op)&&credential.delegation!.operations.includes(op))
 }
