@@ -147,6 +147,8 @@ jobs:
           $python = Join-Path $env:RUNNER_TEMP 'funix-win-fiscal-venv\Scripts\python.exe'
           & $python -m pip install --disable-pip-version-check 'lxml==6.0.2' 'cryptography==46.0.4'
           if ($LASTEXITCODE -ne 0) { throw 'Independent verifier installation failed' }
-          Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'funix-signed-fixture.json') | & $python scripts/fiscal/nfse-verify-reserved-fixture.py (Join-Path $xsd 'DPS_v1.01.xsd')
+          $OutputEncoding = [Text.UTF8Encoding]::new($false)
+          $env:PYTHONUTF8 = '1'
+          Get-Content -Raw -Encoding UTF8 (Join-Path $env:RUNNER_TEMP 'funix-signed-fixture.json') | & $python scripts/fiscal/nfse-verify-reserved-fixture.py (Join-Path $xsd 'DPS_v1.01.xsd')
           if ($LASTEXITCODE -ne 0) { throw 'Independent Windows signature verification failed' }
           Write-Host 'Windows signed DPS: independent XSD and XMLDSig verification passed.'
