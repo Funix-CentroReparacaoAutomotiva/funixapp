@@ -65,3 +65,54 @@ test('mismatched successful environment is never authorized',t=>{
  const body=JSON.stringify({tipoAmbiente:1,idDps:row.dps_id,chaveAcesso:'1'.repeat(50),nfseXmlGZipB64:encodeDps('<NFSe/>').dpsXmlGZipB64});
  assert.equal(ledger.record({status:201,body}).kind,'reconciliation_required');
 });
+
+function recoveryPayload(row,xml='<NFSe/>'){
+ const lookupBody=JSON.stringify({tipoAmbiente:2,idDps:row.dps_id.slice(3),chaveAcesso:'1'.repeat(50)});
+ const noteBody=JSON.stringify({tipoAmbiente:2,chaveAcesso:'1'.repeat(50),nfseXmlGZipB64:encodeDps(xml).dpsXmlGZipB64});
+ return {lookupStatus:200,lookupBody,noteStatus:200,noteBody};
+}
+test('recovery requires an existing dispatch; not-found never unlocks it',t=>{
+ const {ledger,row,signedXml,draftHash}=setup(t);
+ assert.throws(()=>ledger.recoveryState(),/NO_DISPATCH/);
+ assert.throws(()=>ledger.recordRecovery(recoveryPayload(row)),/NO_DISPATCH/);
+ ledger.claim({signedXml,draftHash},now);
+ assert.equal(ledger.recoveryState().dpsId,row.dps_id);
+ assert.deepEqual(ledger.recordRecovery({...recoveryPayload(row),lookupStatus:404}),{kind:'reconciliation_required',retryAllowed:false});
+ assert.throws(()=>ledger.claim({signedXml,draftHash},now),/RECONCILIATION_REQUIRED/);
+});
+test('recovery after lost response is durable, idempotent and never authorization',t=>{
+ const {path,ledger,row,signedXml,draftHash}=setup(t);
+ ledger.claim({signedXml,draftHash},now);
+ const payload=recoveryPayload(row);
+ const reopened=openTrialDispatch(path);
+ try{
+   assert.deepEqual(reopened.recordRecovery(payload),{kind:'unverified_candidate',retryAllowed:false});
+   assert.deepEqual(reopened.recordRecovery(payload),{kind:'unverified_candidate',retryAllowed:false});
+   assert.throws(()=>reopened.recordRecovery(recoveryPayload(row,'<NFSe>changed</NFSe>')),/CONFLICTING_RECOVERY/);
+   assert.equal(reopened.read().state,'reconciliation_required');
+ }finally{reopened.close()}
+ const reader=new DatabaseSync(path,{readOnly:true});
+ try{
+   const saved=reader.prepare('SELECT * FROM fiscal_local_recovery').get();
+   assert.equal(saved.note_json,payload.noteBody);
+   assert.equal(saved.lookup_json,payload.lookupBody);
+   assert.equal(saved.dps_id,row.dps_id);
+   assert.equal(reader.prepare('SELECT status FROM fiscal_local_dispatch').get().status,null);
+ }finally{reader.close()}
+});
+test('recovery rejects foreign environment, other DPS/key and invalid compression',t=>{
+ const {ledger,row,signedXml,draftHash}=setup(t);
+ ledger.claim({signedXml,draftHash},now);
+ const p=recoveryPayload(row);
+ const l=JSON.parse(p.lookupBody),n=JSON.parse(p.noteBody);
+ for(const patch of [
+  {lookupBody:JSON.stringify({...l,tipoAmbiente:1})},
+  {lookupBody:JSON.stringify({...l,idDps:'DPS'+'9'.repeat(42)})},
+  {lookupBody:JSON.stringify({...l,chaveAcesso:'A'.repeat(50)})},
+  {noteBody:JSON.stringify({...n,chaveAcesso:'2'.repeat(50)})},
+  {noteBody:JSON.stringify({...n,tipoAmbiente:0})},
+  {noteBody:JSON.stringify({...n,nfseXmlGZipB64:'invalid'})},
+  {noteStatus:403},{noteBody:'not json'}
+ ])assert.equal(ledger.recordRecovery({...p,...patch}).kind,'reconciliation_required');
+ assert.equal(ledger.recordRecovery(p).kind,'unverified_candidate');
+});
