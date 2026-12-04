@@ -177,3 +177,38 @@ jobs:
           if (Test-FunixTrialUnused @{status=404;body='{"tipoAmbiente":2,"erro":{"codigo":"E2400"}}'}) { throw 'Malformed identifier accepted' }
           if (Test-FunixTrialUnused @{status=404;body='not json'}) { throw 'Invalid JSON accepted' }
           Write-Host 'Windows XSD and dispatch preconditions passed; no network submission executed.'
+
+      - name: Parse all Windows fiscal scripts without running interactive code
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach ($file in (Get-ChildItem scripts/fiscal/nfse-windows-*.ps1)) {
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) { throw ('PowerShell parser failed: '+$file.Name) }
+          }
+      - name: Assemble restricted Windows candidate package (no secrets)
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'funix-fiscal-windows'
+          [void](New-Item -ItemType Directory -Path $dir)
+          $files=@('nfse-poc.mjs','nfse-confirmation.mjs','nfse-dps-draft.mjs','nfse-reservation.mjs','nfse-local-trial.mjs','nfse-local-dispatch.mjs','nfse-windows-preflight.ps1','nfse-windows-prepare.ps1','nfse-windows-sign.ps1','nfse-windows-submit.ps1','nfse-verify-return.py','LEIA-ME-WINDOWS.md')
+          foreach($name in $files){Copy-Item -LiteralPath (Join-Path 'scripts/fiscal' $name) -Destination $dir}
+          $xsd=Join-Path $dir 'xsd'
+          [void](New-Item -ItemType Directory -Path $xsd)
+          foreach($name in @('DPS_v1.01.xsd','NFSe_v1.01.xsd','tiposComplexos_v1.01.xsd','tiposSimples_v1.01.xsd','xmldsig-core-schema.xsd')){
+            Copy-Item -LiteralPath (Join-Path (Join-Path $env:RUNNER_TEMP 'funix-xsd') $name) -Destination $xsd
+          }
+          @("checkout=$env:GITHUB_SHA","run=$env:GITHUB_RUN_ID","event=$env:GITHUB_EVENT_NAME") | Set-Content -LiteralPath (Join-Path $dir 'REVISAO.txt') -Encoding ASCII
+          $manifest=Get-ChildItem -LiteralPath $dir -Recurse -File | Sort-Object FullName | ForEach-Object {
+            (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$_.FullName.Substring($dir.Length+1).Replace('\','/')
+          }
+          $manifest | Set-Content -LiteralPath (Join-Path $dir 'SHA256SUMS.txt') -Encoding ASCII
+      - name: Save Windows restricted candidate package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: funix-fiscal-windows-candidate
+          path: ${{ runner.temp }}/funix-fiscal-windows/
+          if-no-files-found: error
+          retention-days: 7
