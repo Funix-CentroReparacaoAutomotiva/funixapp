@@ -148,7 +148,10 @@ function project(response,prepared,base){
 }
 
 export function integratedWorkflows(discovery,config={}){
-  const plan=operatorInventory(discovery,config)
+  return buildWorkflows(operatorInventory(discovery,config),config)
+}
+
+function buildWorkflows(plan,config={}){
   const {environment,directTools}=plan
   const {parentId='UNBOUND',childId='UNBOUND',credentialId='UNBOUND',credentialName='UNBOUND',activationAuthorized=false}=config
   if(![parentId,childId,credentialId].every(validId)||typeof credentialName!=='string'||!credentialName.trim()||
@@ -202,10 +205,55 @@ export function integratedWorkflows(discovery,config={}){
   return {parent,child,plan}
 }
 
+// One OAuth entry point, separate least-privilege adapters. No supervisor
+// credential is usable by routine tools and no self-confirmation tool exists.
+export function integratedBundle(discoveries,config={}){
+  const {routine,supervised}=discoveries??{}
+  const routinePlan=operatorInventory(routine,config)
+  const supervisorPlan=operatorInventory(supervised,config)
+  const b=supervised?.data?.batch
+  if(routinePlan.environment!==supervisorPlan.environment||
+    routine.data.inventory.delegated!==true||routine.data.batch!==undefined||
+    supervised.data.inventory.delegated===true||b?.humanApprovalRequired!==true||
+    !Array.isArray(b.operations)||b.operations.length!==2||
+    !b.operations.includes('lote.preparar')||!b.operations.includes('lote.consultar')||
+    supervisorPlan.directTools.some(t=>t.contract.mode==='write'))throw Error('Perfis de competência incompatíveis.')
+  const discoveryTool=supervisorPlan.directTools.find(t=>t.contract.name==='operacoes.listar')
+  const supervisedTools=supervisorPlan.directTools.filter(t=>t.contract.route==='/lotes')
+  if(!discoveryTool||supervisedTools.length!==2)throw Error('Descoberta ou ferramentas de lote indisponíveis.')
+  const parentId=config.parentId??'UNBOUND'
+  const r=config.routine??{},s=config.supervised??{}
+  if(!plain(r)||!plain(s))throw Error('Configuração de perfis inválida.')
+  const ids=[parentId,r.childId??'UNBOUND',s.childId??'UNBOUND']
+  const credentials=[r.credentialId??'UNBOUND',s.credentialId??'UNBOUND']
+  if(new Set(ids.filter(v=>v!=='UNBOUND')).size!==ids.filter(v=>v!=='UNBOUND').length||
+    new Set(credentials.filter(v=>v!=='UNBOUND')).size!==credentials.filter(v=>v!=='UNBOUND').length)
+    throw Error('Workflows e credenciais devem ser distintos.')
+  const ready=config.activationAuthorized===true&&ids.every(v=>v!=='UNBOUND')&&credentials.every(v=>v!=='UNBOUND')&&
+    [r.credentialName,s.credentialName].every(v=>typeof v==='string'&&v!=='UNBOUND'&&v.trim())
+  if(config.activationAuthorized!==undefined&&typeof config.activationAuthorized!=='boolean')throw Error('Ativação inválida.')
+  const configFor=profile=>({childId:profile.childId,credentialId:profile.credentialId,credentialName:profile.credentialName,parentId,activationAuthorized:ready})
+  const a=buildWorkflows(routinePlan,configFor(r))
+  const planB={...supervisorPlan,directTools:[
+    {...discoveryTool,name:'funix_lote_capacidades',contract:{...discoveryTool.contract,purpose:'Consulta as capacidades autorizadas para preparar lotes supervisionados. Use data.batch.writes e data.batch.contracts; não confirma ações.'}},
+    ...supervisedTools]}
+  const z=buildWorkflows(planB,configFor(s))
+  const tools=[...a.parent.nodes.slice(1),...z.parent.nodes.slice(1)]
+  if(new Set(tools.map(t=>t.name)).size!==tools.length)throw Error('Ferramentas duplicadas.')
+  tools.forEach((t,j)=>{t.position=[220*(j%6),240+180*Math.floor(j/6)]})
+  a.parent.nodes=[a.parent.nodes[0],...tools]
+  a.parent.connections={...a.parent.connections,...z.parent.connections}
+  a.parent.nodes[0].parameters.instructions+=' Use funix_operacoes_listar para rotinas e funix_lote_capacidades para planos supervisionados. Encaminhe approvalUrl ao responsável; jamais tente aprovar pelo agente.'
+  a.child.name='FUNIX | '+routinePlan.environment+' | Rotinas delegadas (OFF)'
+  z.child.name='FUNIX | '+routinePlan.environment+' | Lotes supervisionados (OFF)'
+  return {parent:a.parent,routineChild:a.child,supervisedChild:z.child,
+    plan:{environment:routinePlan.environment,routine:routinePlan,supervised:planB}}
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const [kind='plan',configPath]=process.argv.slice(2)
-  if(!['plan','parent','child'].includes(kind))throw Error('Use catalogo-integrado.mjs plan|parent|child [config.json].')
+  if(!['plan','parent','child','bundle'].includes(kind))throw Error('Use catalogo-integrado.mjs plan|parent|child|bundle [config.json].')
   const discovery=JSON.parse(readFileSync(0,'utf8'))
   const config=configPath?JSON.parse(readFileSync(configPath,'utf8')):{}
-  process.stdout.write(JSON.stringify(kind==='plan'?operatorInventory(discovery,config):integratedWorkflows(discovery,config)[kind],null,2)+'\n')
+  process.stdout.write(JSON.stringify(kind==='bundle'?integratedBundle(discovery,config):kind==='plan'?operatorInventory(discovery,config):integratedWorkflows(discovery,config)[kind],null,2)+'\n')
 }

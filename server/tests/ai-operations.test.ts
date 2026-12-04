@@ -71,6 +71,14 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     // Full inventory is additive: existing pilot and supervised interfaces remain unchanged.
     const inventory=discovery.data.inventory
     assert.equal(inventory.version,1)
+    assert.ok(inventory.capabilities.every((c:{schemaStatus:string})=>c.schemaStatus!=='unavailable'),'Toda operação habilitada tem contrato')
+    for(const c of inventory.capabilities){
+      assert.ok(c.requiredArguments.every((key:string)=>Object.hasOwn(c.arguments,key)),c.name)
+      const original=discovery.data.contracts.find((x:{name:string})=>x.name===c.name)??discovery.data.batch.contracts.find((x:{name:string})=>x.name===c.name)
+      assert.deepEqual(c.arguments,original?.arguments,c.name)
+    }
+    const serviceEdit=inventory.capabilities.find((c:{name:string})=>c.name==='servico.editar')
+    assert.ok(serviceEdit.arguments.fields.allowedFields.includes('id'))
     assert.equal(inventory.environment,'hml')
     assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{direct:boolean}})=>c.access.direct).map((c:{name:string})=>c.name)),new Set(ops))
     assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{batch:boolean}})=>c.access.batch).map((c:{name:string})=>c.name)),new Set(discovery.data.batch.writes))

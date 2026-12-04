@@ -6,7 +6,7 @@ import {aiHttpResponse} from '../ai-response-encryption.ts'
 import {ServiceError} from '../errors.ts'
 
 const requireModule=createRequire(import.meta.url)
-const {integratedWorkflows}=requireModule('../../scripts/operador-n8n/catalogo-integrado.mjs')
+const {integratedWorkflows,integratedBundle}=requireModule('../../scripts/operador-n8n/catalogo-integrado.mjs')
 const config={parentId:'qa-parent',childId:'qa-child',credentialId:'qa-credential',credentialName:'QA',activationAuthorized:true}
 const item=(json:unknown)=>({first:()=>({json})})
 const cap=(name:string,protectedResponse=false,batch=false)=>({
@@ -75,4 +75,42 @@ test('MCP integrado: criptografia existente, vinculação criptográfica da resp
   const denied=aiHttpResponse(prepared.payload,id,true,()=>{throw new ServiceError(403,'AI_SCOPE_REQUIRED','Negado')})
   assert.equal(decode(denied.body,denied.status).code,'AI_SCOPE_REQUIRED')
   assert.throws(()=>prepare(item(args),()=>{throw Error('crypto unavailable')}))
+})
+
+test('MCP único usa dois adaptadores restritos e credenciais distintas',()=>{
+  const routineWrite={...cap('tarefas.criar'),mode:'write',arguments:{fields:{type:'object'}},requiresIdempotencyKey:true,
+    access:{...cap('tarefas.criar').access,delegated:true}}
+  const routine={ok:true,operation:'operacoes.listar',data:{
+    operations:['operacoes.listar','tarefas.criar'],inventory:{version:1,environment:'production',delegated:true,capabilities:[cap('operacoes.listar'),routineWrite]}}}
+  const supervised={...discovery,data:{...discovery.data,batch:{...discovery.data.batch,humanApprovalRequired:true,
+    operations:['lote.preparar','lote.consultar']}}}
+  const pair={routine,supervised}
+  const settings={parentId:'qa-parent',activationAuthorized:true,routine:{childId:'qa-routine',credentialId:'qa-routine-key',credentialName:'QA rotina'},
+    supervised:{childId:'qa-supervised',credentialId:'qa-supervised-key',credentialName:'QA lote'}}
+  const bundle=integratedBundle(pair,settings)
+  const {parent,routineChild,supervisedChild}=bundle
+  assert.equal(parent.active,false)
+  assert.equal(routineChild.active,false)
+  assert.equal(supervisedChild.active,false)
+  assert.equal(parent.nodes.filter((n:{type:string})=>n.type.endsWith('mcpTrigger')).length,1)
+  assert.equal(routineChild.nodes[2].credentials.httpHeaderAuth.id,'qa-routine-key')
+  assert.equal(supervisedChild.nodes[2].credentials.httpHeaderAuth.id,'qa-supervised-key')
+  assert.equal(routineChild.settings.callerIds,settings.parentId)
+  assert.equal(supervisedChild.settings.callerIds,settings.parentId)
+  const tool=(name:string)=>parent.nodes.find((n:{name:string})=>n.name===name)
+  assert.equal(tool('funix_tarefas_criar').parameters.workflowId.value,'qa-routine')
+  assert.equal(tool('funix_lote_preparar').parameters.workflowId.value,'qa-supervised')
+  assert.equal(tool('funix_lote_capacidades').parameters.workflowInputs.value.operation,'operacoes.listar')
+  assert.equal(tool('funix_lote_confirmar'),undefined)
+  assert.equal(tool('funix_cadastro_consultar'),undefined)
+  const routineGuard=new Function('$input','require',routineChild.nodes[1].parameters.jsCode)
+  const batchGuard=new Function('$input','require',supervisedChild.nodes[1].parameters.jsCode)
+  const input={operation:'tarefas.criar',arguments_json:'{"fields":{"title":"QA"}}',idempotencyKey:randomUUID()}
+  assert.equal(routineGuard(item(input),requireModule)[0].json.payload.operation,'tarefas.criar')
+  assert.throws(()=>batchGuard(item(input),requireModule),/OPERACAO_FORA_DO_CATALOGO/)
+  assert.throws(()=>routineGuard(item({operation:'lote.preparar',arguments_json:'{}'}),requireModule),/OPERACAO_FORA_DO_CATALOGO/)
+  assert.throws(()=>integratedBundle(pair,{...settings,supervised:{...settings.supervised,credentialId:settings.routine.credentialId}}),/distintos/)
+  assert.throws(()=>integratedBundle({...pair,supervised:discovery},settings),/incompatíveis/)
+  const off=integratedBundle(pair,{...settings,activationAuthorized:false})
+  assert.throws(()=>new Function('$input','require',off.routineChild.nodes[1].parameters.jsCode)(item(input),requireModule),/ADAPTADOR_NAO_LIBERADO/)
 })
