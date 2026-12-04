@@ -5,11 +5,8 @@ export type OAuthOptions = {
   resource: string
   issuer: string
   jwks: string
-  readerSubject: string
-  writerSubject: string
-  clientId: string
+  clients: {clientId: string, readerSubject: string, writerSubject: string}[]
 }
-export type ProofActor = 'proof-reader' | 'proof-writer'
 
 function httpsUrl(value: string) {
   const url = new URL(value)
@@ -23,13 +20,22 @@ export function proofOAuth(options: OAuthOptions, testKeys?: Keys) {
   const resource = httpsUrl(options.resource)
   const issuer = httpsUrl(options.issuer)
   const jwks = httpsUrl(options.jwks)
+  const clients = options.clients
   if (resource.pathname !== '/mcp' || issuer.origin !== jwks.origin ||
-      !options.clientId || !options.readerSubject || !options.writerSubject || options.readerSubject === options.writerSubject) {
-    throw new Error('Recurso, emissor e sujeitos sintéticos inválidos.')
+      !Array.isArray(clients) || clients.length < 1 || clients.length > 2 ||
+      clients.some(c => !c || ![c.clientId, c.readerSubject, c.writerSubject].every(v => typeof v === 'string' && v.trim())) ||
+      new Set(clients.map(c => c.clientId)).size !== clients.length ||
+      new Set(clients.flatMap(c => [c.readerSubject, c.writerSubject])).size !== clients.length * 2) {
+    throw new Error('Recurso, emissor, clientes ou sujeitos sintéticos inválidos.')
   }
+  const grants = clients.flatMap((client, index) => [
+    {clientId: client.clientId, subject: client.readerSubject, actor: `proof-${index + 1}-reader`, write: false},
+    {clientId: client.clientId, subject: client.writerSubject, actor: `proof-${index + 1}-writer`, write: true},
+  ])
   const keys = testKeys ?? createRemoteJWKSet(jwks)
   const metadataPath = '/.well-known/oauth-protected-resource/mcp'
   return {
+    grants,
     host: resource.host,
     metadataPath,
     challenge: `Bearer resource_metadata="${resource.origin}${metadataPath}", scope="funix.proof"`,
@@ -39,15 +45,14 @@ export function proofOAuth(options: OAuthOptions, testKeys?: Keys) {
       scopes_supported: ['funix.proof'],
       bearer_methods_supported: ['header'],
     },
-    async actor(token: string): Promise<ProofActor | undefined> {
+    async actor(token: string): Promise<string | undefined> {
       const {payload} = await jwtVerify(token, keys, {
         issuer: options.issuer, audience: options.resource, algorithms: ['RS256'],
         typ: 'at+jwt', requiredClaims: ['sub', 'iat', 'exp', 'client_id'], maxTokenAge: '10m',
       })
-      if (payload.client_id !== options.clientId || payload.aud !== options.resource || payload.exp! - payload.iat! > 600 ||
+      if (payload.aud !== options.resource || payload.exp! - payload.iat! > 600 ||
           typeof payload.scope !== 'string' || !payload.scope.split(' ').includes('funix.proof')) return
-      if (payload.sub === options.readerSubject) return 'proof-reader'
-      if (payload.sub === options.writerSubject) return 'proof-writer'
+      return grants.find(grant => grant.clientId === payload.client_id && grant.subject === payload.sub)?.actor
     },
   }
 }

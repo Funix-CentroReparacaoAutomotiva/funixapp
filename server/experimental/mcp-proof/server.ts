@@ -114,6 +114,9 @@ export async function startMcpProof(options?: {enabled: boolean, environment: st
   try {
     const writer = grant('proof-writer', '+5511000000001', ['read', 'operate-write'])
     const reader = grant('proof-reader', '+5511000000002', ['read'])
+    oauth?.grants.forEach((entry, index) => {
+      grant(entry.actor, '+55110000000' + String(index + 10), entry.write ? ['read', 'operate-write'] : ['read'])
+    })
     saveGrants()
     const credentials = initAiTools(db, aiToolsHmlOrigin, databasePath, {mode: 'hml'})
     if (!credentials) throw new Error('Inicialização da credencial sintética falhou.')
@@ -174,7 +177,7 @@ export async function startMcpProof(options?: {enabled: boolean, environment: st
     if (!address || typeof address === 'string') throw new Error('Endereço de loopback indisponível.')
     return {
       url: new URL(`http://127.0.0.1:${address.port}/mcp`), writer, reader, close,
-      revoke(actor: 'proof-reader' | 'proof-writer') {
+      revoke(actor: string) {
         grants.delete(actor)
         saveGrants()
       },

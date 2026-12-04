@@ -119,7 +119,10 @@ test('MCP OAuth anuncia o recurso e valida emissor, audiência, validade, escopo
   const {proofOAuth} = await import('../experimental/mcp-proof/oauth.ts')
   const {privateKey, publicKey} = await generateKeyPair('RS256')
   const resource = 'https://mcp.example.test/mcp', issuer = 'https://auth.example.test/'
-  const oauth = proofOAuth({resource, issuer, jwks: issuer + 'jwks', readerSubject: 'reader', writerSubject: 'writer', clientId: 'test-client'}, publicKey)
+  const oauth = proofOAuth({resource, issuer, jwks: issuer + 'jwks', clients: [
+    {readerSubject: 'reader', writerSubject: 'writer', clientId: 'test-client'},
+    {readerSubject: 'reader2', writerSubject: 'writer2', clientId: 'another-client'},
+  ]}, publicKey)
   const proof = await startMcpProof({...hml, oauth})
   t.after(proof.close)
   const request = (token?: string) => fetch(proof.url, {
@@ -144,6 +147,20 @@ test('MCP OAuth anuncia o recurso e valida emissor, audiência, validade, escopo
   assert.equal((await reader.listTools()).tools.some(tool => tool.name === write), false)
   assert.equal((await writer.listTools()).tools.some(tool => tool.name === write), true)
   assert.equal((await reader.callTool({name: read, arguments: {id: proof.writer.fixtureId}})).isError, true)
-  proof.revoke('proof-writer')
-  await assert.rejects(writer.listTools(), error => error instanceof StreamableHTTPError && error.code === 401)
+  const other = await connect(proof.url, await build('writer2', resource, issuer, '5m', 'funix.proof', 'another-client'))
+  t.after(() => other.close())
+  const first = await writer.callTool({name: 'funix_desafio', arguments: {challenge}})
+  const second = await other.callTool({name: 'funix_desafio', arguments: {challenge}})
+  const own = (second.structuredContent as {fixtureId: string}).fixtureId
+  assert.notDeepEqual(first.structuredContent, second.structuredContent)
+  assert.equal((await writer.callTool({name: read, arguments: {id: own}})).isError, true)
+  const saved = await other.callTool({name: write, arguments: {id: own, revision: 1, state: 'reviewed', idempotencyKey: randomUUID()}})
+  assert.equal(saved.isError, false)
+  const renewed = await connect(proof.url, await build('writer2', resource, issuer, '6m', 'funix.proof', 'another-client'))
+  t.after(() => renewed.close())
+  assert.deepEqual((await renewed.callTool({name: read, arguments: {id: own}})).structuredContent,
+    {id: own, revision: 2, state: 'reviewed'})
+  proof.revoke('proof-1-writer')
+  assert.equal((await other.listTools()).tools.some(tool => tool.name === write), true)
+  await assert.rejects(writer.listTools(),  error => error instanceof StreamableHTTPError && error.code === 401)
 })

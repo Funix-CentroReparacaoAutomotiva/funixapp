@@ -30,16 +30,15 @@ function stop() {
     const force = setTimeout(() => tunnel?.kill('SIGKILL'), 2000)
     tunnel.once('exit', () => clearTimeout(force))
   }
-  proof.revoke('proof-reader')
-  proof.revoke('proof-writer')
+  for (const grant of oauth.grants) proof.revoke(grant.actor)
   input.close()
-  process.stdin.pause()
+  process.stdin.destroy()
   void proof.close().catch(() => { process.exitCode = 1 })
 }
 
 input.on('line', line => {
-  if (line === 'revoke-reader') proof.revoke('proof-reader')
-  if (line === 'revoke-writer') proof.revoke('proof-writer')
+  const grant = oauth.grants.find(entry => line === 'revoke ' + entry.actor)
+  if (grant) proof.revoke(grant.actor)
   if (line === 'stop') stop()
 })
 process.once('SIGTERM', stop)
