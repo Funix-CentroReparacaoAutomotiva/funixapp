@@ -9,7 +9,11 @@ type ReviewAction={operation:string;arguments?:Record<string,unknown>;recordFrom
 type Review={title:string;target:string;facts:string[];warning?:string;complete:boolean}
 const text=(v:unknown)=>typeof v==='string'?v:''
 const object=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{}
-const brl=(v:string|null|undefined)=>v==null?'pendente':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
+const brl=(v:string|null|undefined)=>{
+  if(v==null||! /^-?\d+(?:\.\d+)?$/.test(v))return 'pendente ou inválido'
+  const negative=v.startsWith('-'),[whole='',fraction='']=v.replace(/^-/,'').split('.')
+  return (negative?'-':'')+'R$ '+whole.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+fraction.padEnd(2,'0')
+}
 const titles:Record<string,string>={
   'orcamento.emitir':'Emitir novo orçamento',
   'orcamento.registrar_consentimento':'Registrar aceite comercial',
