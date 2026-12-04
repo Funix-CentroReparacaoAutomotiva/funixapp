@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
 import {once} from 'node:events'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
@@ -17,9 +18,11 @@ import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
 test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem simular eventos físicos',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-ai-operations-')),database=join(dir,'synthetic.sqlite')
   const token=randomBytes(32).toString('base64url'),legacy=randomBytes(32).toString('base64url')
+  const readOnly=randomBytes(32).toString('base64url')
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
   writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([
     {actor:'qa-workshop',sha256:hash(token),scopes:['read','operate']},
+    {actor:'qa-read-only',sha256:hash(readOnly),scopes:['read','operate-read']},
     {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','write']},
   ]),{mode:0o600})
   const db=openDatabase(database),now=()=>Date.parse('2026-11-27T12:00:00Z')
@@ -47,7 +50,109 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     const ui=<T=unknown>(path:string,body?:unknown):T=>handleWorkshop({db,path,method:body===undefined?'GET':'POST',query:new URLSearchParams(),body,now}) as T
     const vehicle=()=>listWorkshopVehicles(db,now()).find(v=>v.experienceId===xp)!
     const count=(table:'ai_tool_mutations'|'erp_workshop_events'|'erp_experience_diary'|'erp_tasks'|'erp_workshop_plan')=>Number(db.prepare('SELECT COUNT(*) AS n FROM '+table).get()!.n)
-    const ops=(await success('operacoes.listar',{})).data.operations
+    const discovery=await success('operacoes.listar',{})
+    const ops=discovery.data.operations
+    const artifact=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo.mjs'],{
+      input:JSON.stringify(discovery),encoding:'utf8',
+    }))
+    const pilotNames=['atendimento.buscar','atendimento.consultar','experiencia.consultar','oficina.patio','atendimento.editar']
+    assert.deepEqual(artifact.contracts.map((contract:{name:string})=>contract.name),pilotNames)
+    for(const contract of artifact.contracts){
+      assert.equal(contract.contractVersion,1)
+      assert.ok(contract.purpose && contract.result)
+      assert.equal(contract.mode,contract.effect==='update'?'write':'read')
+      assert.equal(contract.requiresIdempotencyKey,contract.mode==='write')
+      assert.equal(contract.access.direct,true)
+      assert.equal(contract.access.batch,contract.mode==='write')
+      assert.equal(contract.access.requiresConfirmation,false)
+      const response=await call(contract.name,{outsideContract:true},contract.requiresIdempotencyKey?randomUUID():undefined)
+      assert.equal(response.status,400)
+    }
+    const [search,consult,experience,yard,edit]=artifact.contracts
+    const limited=await (await call('operacoes.listar',{},undefined,readOnly)).json()
+    assert.deepEqual(limited.data.contracts.filter((contract:{contractVersion?:number})=>contract.contractVersion===1)
+      .map((contract:{name:string})=>contract.name),pilotNames.slice(0,-1))
+    assert.ok(!limited.data.batch)
+    assert.equal((await call(search.name,{q:'x'.repeat(search.arguments.q.maxLength+1)})).status,400)
+    assert.equal((await call(search.name,{q:' '})).status,400)
+    const matches=(await success(search.name,{q:f.at.name})).data
+    assert.equal(matches.total,1)
+    const found=(await success(consult.name,{id:matches.items[0].id})).data
+    const link=(await success(experience.name,{atendimentoId:found.id})).data
+    assert.equal(link.atendimentoRevision,found.revision)
+    const vehicleFromDiscovery=(await success(yard.name,{})).data.vehicles
+      .find((item:{experienceId:string})=>item.experienceId===link.experience.id)
+    assert.equal(vehicleFromDiscovery.atendimentoId,found.id)
+    // Execute the generated n8n Code nodes with the actual locally served v1 HTTP API.
+    const generate=(kind:string,configPath?:string)=>JSON.parse(execFileSync(process.execPath,[
+      'scripts/operador-n8n/piloto-mcp.mjs',kind,...(configPath?[configPath]:[]),
+    ],{encoding:'utf8'}))
+    const code=(workflow:{nodes:{name:string,parameters:{jsCode:string}}[]},name:string)=>
+      new Function('$input','$',workflow.nodes.find(node=>node.name===name)!.parameters.jsCode)
+    const item=(json:unknown)=>({first:()=>({json})})
+    const blocked=generate('child')
+    assert.throws(()=>code(blocked,'Montar chamada')(item({operation:'operacoes.listar'})),/PROVENIENCIA/)
+    assert.equal(blocked.active,false)
+    assert.equal(blocked.settings.saveManualExecutions,false)
+    const configPath=join(dir,'pilot.json')
+    writeFileSync(configPath,JSON.stringify({
+      target:'https://isolated.example.test/api/integrations/ai-tools/v1',
+      credentialId:'fixture-only',credentialName:'synthetic',parentId:'pilot-parent',childId:'pilot-child',
+      provenanceVerified:true,
+    }))
+    const parent=generate('parent',configPath),child=generate('child',configPath)
+    assert.equal(parent.active,false)
+    assert.equal(parent.nodes[0].parameters.authentication,'n8nOAuth2')
+    assert.equal(parent.nodes[0].parameters.requireExecuteAccess,true)
+    const noteTool=parent.nodes.find((node:{name:string})=>node.name==='funix_incluir_nota')
+    assert.deepEqual(Object.keys(noteTool.parameters.workflowInputs.value),['operation','id','revision','appendNote','idempotencyKey'])
+    assert.equal(child.nodes[2].parameters.options.redirect.redirect.followRedirects,false)
+    assert.equal(child.nodes[2].retryOnFail,false)
+    const prepare=code(child,'Montar chamada'),project=code(child,'Retorno direto')
+    const decode=(body:unknown,statusCode:number,operation:string)=>project(item({body,statusCode}),
+      ()=>item({payload:{operation}}))[0].json
+    const throughPilot=async (input:Record<string,unknown>,credential=token)=>{
+      const {payload}=prepare(item(input))[0].json
+      const res=await call(payload.operation,payload.arguments,payload.idempotencyKey,credential)
+      return decode(await res.json(),res.status,payload.operation)
+    }
+    const discoveryResult=await throughPilot({operation:'operacoes.listar'})
+    assert.throws(()=>decode(limited,200,'operacoes.listar'),/CONTRATO_HML_INCOMPATIVEL/)
+    const contracts=discoveryResult.contracts
+    const write=contracts.find((contract:{mode:string})=>contract.mode==='write')
+    assert.deepEqual(Object.keys(write.arguments),['id','revision','appendNote'])
+    assert.equal(write.tool,'funix_incluir_nota')
+    const pilotSearch=await throughPilot({operation:search.name,q:f.at.name})
+    const pilotAt=await throughPilot({operation:consult.name,id:pilotSearch.data.items[0].id})
+    const pilotExperience=await throughPilot({operation:experience.name,atendimentoId:pilotAt.data.id})
+    const pilotYard=await throughPilot({operation:yard.name})
+    assert.ok(pilotYard.data.vehicles.some((v:{experienceId:string})=>v.experienceId===pilotExperience.data.experience.id))
+    assert.throws(()=>prepare(item({operation:edit.name,id:found.id,fields:{stage:'novo-lead'}})),/ARGUMENTOS_FORA_DO_PILOTO/)
+    assert.throws(()=>prepare(item({operation:'titulo.criar'})),/OPERACAO_FORA_DO_PILOTO/)
+    const note={id:found.id,revision:found.revision,appendNote:'Revisar pendência sintética antes da entrada.'}
+    const noteKey=randomUUID()
+    assert.equal((await call(edit.name,note,noteKey,readOnly)).status,403)
+    assert.equal((await call(edit.name,note)).status,400)
+    assert.equal((await call(edit.name,{...note,appendNote:'x'.repeat(edit.arguments.appendNote.maxLength+1)},noteKey)).status,400)
+    assert.equal((await call(edit.name,{...note,fields:{outsideContract:true}},noteKey)).status,400)
+    const pilotNote={operation:edit.name,...note,idempotencyKey:noteKey}
+    assert.equal((await throughPilot(pilotNote,readOnly)).code,'AI_SCOPE_REQUIRED')
+    const written=await throughPilot(pilotNote)
+    assert.equal(written.persisted,true)
+    const replay=await throughPilot(pilotNote)
+    assert.equal(replay.replayed,true)
+    assert.equal(replay.data,null)
+    assert.equal(replay.mutationRequestId,written.mutationRequestId)
+    const stale=await call(edit.name,note,randomUUID())
+    assert.equal(stale.status,409)
+    assert.equal((await stale.json()).error.code,'VERSION_CONFLICT')
+    const changed=await call(edit.name,{...note,appendNote:'Outro texto'},noteKey)
+    assert.equal(changed.status,409)
+    assert.equal((await changed.json()).error.code,'AI_IDEMPOTENCY_CONFLICT')
+    const reread=(await throughPilot({operation:consult.name,id:found.id})).data
+    assert.equal(reread.revision,found.revision+1)
+    assert.equal(reread.notes,[found.notes,note.appendNote].filter(Boolean).join('\n'))
+    assert.equal(count('ai_tool_mutations'),1)
     assert.ok(ops.includes('oficina.planejamento.programar')&&ops.includes('diario.adicionar'))
     for(const name of ['oficina.entrada','oficina.saida','oficina.liberar','oficina.planejamento.setup','oficina.planejamento.realizado','experiencia.autorizar','experiencia.excluir']){
       assert.ok(!ops.includes(name))
@@ -59,7 +164,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     assert.equal((await success('oficina.veiculo',{experienceId:xp})).data.vehicle.present,false)
     assert.equal((await success('oficina.patio',{})).data.vehicles[0].experienceId,xp)
     assert.equal((await call('oficina.impedir',{experienceId:xp,revision:0,note:'Peça pendente'},randomUUID())).status,409)
-    const reschedule={atendimentoId:at,scheduledEntry:'2026-11-20T11:30',expectedAtendimentoRevision:scheduled.atendimentoRevision,
+    const reschedule={atendimentoId:at,scheduledEntry:'2026-11-20T11:30',expectedAtendimentoRevision:reread.revision,
       expectedExperienceRevision:scheduled.experience!.revision}
     const rescheduleKey=randomUUID()
     assert.equal((await success('experiencia.reagendar',reschedule,rescheduleKey)).data.experience.scheduledEntry,reschedule.scheduledEntry)
