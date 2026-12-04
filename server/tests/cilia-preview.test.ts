@@ -150,6 +150,26 @@ test('operator route is authenticated, opt-in, same-origin, and never writes to 
   assert.deepEqual(h.repo.get(h.at.id),h.at)
  }finally{h.db.close()}
 })
+test('authenticated preview carries current native dimension recommendation without mutating the attendance or catalog',async()=>{
+ const h=harness(true)
+ try{
+  const {commercialFixture}=await import('./fixtures/commercial.ts'),f=commercialFixture(h.db)
+  h.db.prepare("INSERT INTO catalog_items(id,kind,name,status,source,created_at,updated_at) VALUES(?,'servico','Montagem','validado','operador','qa','qa')").run(assembly)
+  const dim=f.commercial.saveCatalog({kind:'dimensao',name:'M QA',serviceId:assembly,status:'validado'})
+  const diag=f.commercial.saveCatalog({kind:'diagnostico',name:'Diagnóstico QA',status:'validado'})
+  const config=f.pricing.get().config,copy=structuredClone(config.services[0]!)
+  copy.serviceId=assembly;copy.dimensions[0]!.dimensionId=dim.id;config.services.push(copy)
+  f.pricing.save({revision:f.pricing.get().revision,config})
+  h.db.prepare("INSERT INTO diagnosis_recommendations(id,source_table,source_row_id,diagnosis_id,intensity,service_id,dimension_id,selected_by_default,status,reason) VALUES('qa-ref','qa','qa',?,'moderado',?,?,1,'valid',NULL)").run(diag.id,assembly,dim.id)
+  const Cookie=await h.login(),headers={Cookie,Origin:origin,'Content-Type':'application/json'}
+  const before=h.db.prepare('SELECT total_changes() n').get()!.n
+  const r=await h.request(h.path,'POST',headers,upload('xml',xml()))
+  assert.equal(r.status,200);assert.equal(r.body.canWrite,false)
+  assert.deepEqual(r.body.dimensionReference.diagnoses,[{id:diag.id,name:diag.name}])
+  assert.deepEqual(r.body.dimensionReference.sets,[{diagnosisId:diag.id,intensity:'moderado',rules:[{id:'qa-ref',sourceRowId:'qa',sourceTable:'qa',serviceId:assembly,dimensionId:dim.id,selectedByDefault:true}]}])
+  assert.equal(h.db.prepare('SELECT total_changes() n').get()!.n,before)
+ }finally{h.db.close()}
+})
 test('disabled capability never accepts a file',async()=>{
  const h=harness(false)
  try{

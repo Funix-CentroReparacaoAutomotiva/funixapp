@@ -1,6 +1,6 @@
 // External Cilia reference only. Hours and source prices never become native
 // pricing, quantities, equipment, technical stages or energy.
-import type {CiliaPreview} from './cilia-preview.ts'
+import type {CiliaPreview,CiliaPreviewRow} from './cilia-preview.ts'
 import type {CiliaReviewPreview} from './cilia-comparison.ts'
 import {codaServiceId} from './commercial-curation.ts'
 import {ciliaRememberedPiece} from './cilia-review-batch.ts'
@@ -30,7 +30,15 @@ export function ciliaHourlyAmount(hours:string|null,rate:string|null):string|nul
  const h=micros(hours),r=micros(rate)
  return h!==null&&r!==null?decimal(h*r,12):null
 }
-export type CiliaHourlyLine={rowId:string;operationId:string;name:string;kind:string;category:CiliaHourlyCategory|null;hours:string|null;sourceRate:string|null;sourceAmount:string|null;eligible:boolean;reason:'outside-impact'|'manual'|'unknown-time'|'zero-time'|'quantity-review'|null}
+type CiliaTimeIssue='outside-impact'|'manual'|'unknown-time'|'zero-time'|'quantity-review'
+export type CiliaHourlyLine={rowId:string;operationId:string;name:string;kind:string;category:CiliaHourlyCategory|null;hours:string|null;sourceRate:string|null;sourceAmount:string|null;eligible:boolean;reason:CiliaTimeIssue|null}
+// Shared time eligibility for the commercial and technical reference. No price inputs.
+export function ciliaSourceTime(row:Pick<CiliaPreviewRow,'scope'|'quantity'>,op:Pick<CiliaPreviewRow['operations'][number],'kind'|'hours'>):{microHours:bigint;reason:null}|{microHours:null;reason:CiliaTimeIssue}{
+ const h=micros(op.hours),category=ciliaHourlyCategory(op.kind)
+ const reason=row.scope?.normalize('NFD').replace(/\p{M}/gu,'').trim().toUpperCase()!=='IMPACTO'?'outside-impact':category===null?'manual':h===null?'unknown-time':h===0n?'zero-time':micros(row.quantity)!==SCALE?'quantity-review':null
+ return reason===null?{microHours:h!,reason:null}:{microHours:null,reason}
+}
+export const formatCiliaReferenceHours=(microHours:bigint)=>decimal(microHours,6)
 export function ciliaHourlyReferenceRates(preview:CiliaPreview):CiliaHourlyRates{
  if(preview.format==='pdf'&&preview.pdfHourlyRates?.state==='read')return {...preview.pdfHourlyRates.rates}
  return Object.fromEntries(ciliaHourlyCategories.map(k=>{
@@ -45,8 +53,7 @@ export function summarizeCiliaHourlyReference(preview:CiliaPreview){
  const lines:CiliaHourlyLine[]=[]
  let hours=0n,source=0n,eligible=0,sourceCount=0
  for(const row of preview.rows)for(const op of row.operations){
-  const category=ciliaHourlyCategory(op.kind),h=micros(op.hours),rate=micros(op.rate)
-  const reason=row.scope?.normalize('NFD').replace(/\p{M}/gu,'').trim().toUpperCase()!=='IMPACTO'?'outside-impact':category===null?'manual':h===null?'unknown-time':h===0n?'zero-time':micros(row.quantity)!==SCALE?'quantity-review':null
+  const category=ciliaHourlyCategory(op.kind),{microHours:h,reason}=ciliaSourceTime(row,op),rate=micros(op.rate)
   const included=reason===null
   lines.push({rowId:row.id,operationId:op.sourceId,name:row.name,kind:op.kind,category,hours:op.hours,sourceRate:op.rate,sourceAmount:included?ciliaHourlyAmount(op.hours,op.rate):null,eligible:included,reason})
   if(!included||h===null)continue

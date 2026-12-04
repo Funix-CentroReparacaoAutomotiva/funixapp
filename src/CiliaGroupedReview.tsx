@@ -4,6 +4,7 @@ import type {CiliaPreparedGroup} from '../shared/cilia-grouped-review'
 import {ciliaGroupPieceRequiresReview,ciliaPreparedGroupReady} from '../shared/cilia-grouped-review'
 import type {CiliaOpDraft,CiliaPieceDraft} from '../shared/cilia-review-batch'
 import {ciliaOperationLabels} from '../shared/cilia-review-batch'
+import {CiliaDimensionAssistance} from './CiliaDimensionAssistance'
 
 type GroupPatch=Partial<Pick<CiliaOpDraft,'enabled'|'dimensionId'|'quantity'|'reason'>>
 export function CiliaGroupedReview({preview,groups,pieces,operations,disabled,onGroupChange,onPieceReason,onIndividual}:{preview:CiliaReviewPreview;groups:CiliaPreparedGroup[];pieces:Record<string,CiliaPieceDraft>;operations:Record<string,CiliaOpDraft>;disabled:boolean;onGroupChange:(group:CiliaPreparedGroup,patch:GroupPatch)=>void;onPieceReason:(rowId:string,reason:string)=>void;onIndividual:()=>void}){
@@ -22,6 +23,7 @@ export function CiliaGroupedReview({preview,groups,pieces,operations,disabled,on
     <small>{g.operationIds.length} operações de origem · {d.enabled?(isReady?'Dimensionamento preenchido':'A revisar'):'Grupo não incluído'}</small>
     <details><summary>Operações de origem ({g.operationIds.length})</summary><ul>{g.operationIds.map(id=>{const hit=ops.get(id)!;return <li key={id}>{hit.row.name} · {ciliaOperationLabels[hit.op.kind]} · {hit.op.hours===null?'Tempo não informado':hit.op.hours.replace('.',',')+' h'}</li>})}</ul></details>
     {d.enabled&&<div className="cilia-review-body">
+     <CiliaDimensionAssistance preview={preview} group={g} disabled={disabled} onUse={dimensionId=>{if(dimensionId!==d.dimensionId)onGroupChange(g,{dimensionId,quantity:'',reason:''})}}/>
      <div className="cilia-review-grid">
       <label>Dimensão FUNIX<select value={d.dimensionId} disabled={disabled} onChange={e=>onGroupChange(g,{dimensionId:e.target.value})}><option value="">Selecionar dimensão</option>{service?.dimensions.map(dim=><option key={dim.id} value={dim.id} disabled={!!dim.configurationIssue}>{dim.name}{dim.configurationIssue?' · '+ciliaDimensionIssueLabel(dim.configurationIssue):''}</option>)}</select></label>
       <label>Quantidade nativa<input inputMode="decimal" value={d.quantity} placeholder="Informe a avaliação" disabled={disabled} onChange={e=>onGroupChange(g,{quantity:e.target.value})}/></label>

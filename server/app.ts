@@ -27,6 +27,7 @@ import{createVoiceEndpoint}from'./voice-endpoint.ts'
 import{openAIVoiceProvider}from'./voice-provider.ts'
 import type{VoiceProvider}from'./voice-provider.ts'
 import{applySuggestedServices}from'./apply-recommendations.ts'
+import {ciliaDimensionReference} from './cilia-dimension-assistance.ts'
 import{recommendations}from'./diagnosis-recommendations.ts'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
@@ -1171,7 +1172,9 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             if(comparison.calculation.errors.length)return fail(422,'CILIA_DICTIONARY_INVALID','Corrija a configuração técnica antes de memorizar equivalências.')
             return send(200,ciliaDictionary.remember(result,readCiliaPreviewUpload(remember.upload).steering,remember.review,remember.operationIds,remember.dictionaryRevision,catalog))
           }
-          return send(200,request?compareCiliaScope(result,request.review,catalog,configuration,state):{...result,reviewContext:context,reviewCatalog:ciliaReviewCatalog(catalog,configuration.config),dictionary:ciliaDictionary.preview(result,readCiliaPreviewUpload(body).steering,catalog)})
+          if(request)return send(200,compareCiliaScope(result,request.review,catalog,configuration,state))
+          const reviewCatalog=ciliaReviewCatalog(catalog,configuration.config)
+          return send(200,{...result,reviewContext:context,reviewCatalog,dimensionReference:ciliaDimensionReference(options.atendimentos.db,catalog,reviewCatalog),dictionary:ciliaDictionary.preview(result,readCiliaPreviewUpload(body).steering,catalog)})
         }finally{ciliaPreviewBusy=false}
       }
       const budgetRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos(?:\/([^/]{1,100}))?(\/pdf)?$/.exec(url.pathname)

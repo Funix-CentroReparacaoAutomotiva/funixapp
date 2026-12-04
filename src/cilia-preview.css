@@ -67,3 +67,7 @@
 .cilia-grouped-card{margin:9px 0}
 .cilia-grouped-card .cilia-review-body{padding-top:0}
 .cilia-grouped-card ul{padding-left:20px;font-size:12px}
+.cilia-dimension-assist{display:flex;flex-direction:column;gap:5px;padding:8px;border:1px solid #dbe4ef;border-radius:6px;min-width:0}
+.cilia-dimension-assist summary{font-size:12px;font-weight:600;cursor:pointer}
+.cilia-dimension-options{display:flex;flex-direction:column;gap:6px}
+.cilia-dimension-options>div{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
