@@ -1,5 +1,5 @@
 // Offline fiscal reservation experiment. Dedicated synthetic DB only.
-// No signer, authorization, HTTP, production migration or release of uncertain attempts.
+// No signer, real authorization, HTTP, production migration or release of uncertain attempts.
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { draftDps } from './nfse-dps-draft.mjs';
@@ -27,6 +27,14 @@ export function prepareReservation(prepared, options) {
   });
 }
 
+// Only synthetic records may enter the simulation outcome path.
+export function simulationIdentity(row) {
+  if (!row || row.issuer !== '00000000000000') fail('SYNTHETIC_RECORD_REQUIRED');
+  const doc = JSON.parse(row.snapshot_json).tomador?.document;
+  if (doc !== '00000000000' && doc !== '00000000000000') fail('SYNTHETIC_RECORD_REQUIRED');
+  return Object.freeze({ dpsId: row.dps_id, draftHash: hash(row.draft_xml) });
+}
+
 export function openReservationLedger(filename) {
   const db = new DatabaseSync(filename);
   db.exec('PRAGMA busy_timeout = 5000');
@@ -39,13 +47,20 @@ export function openReservationLedger(filename) {
     "service_cents INTEGER NOT NULL CHECK(service_cents > 0), snapshot_json TEXT NOT NULL, draft_xml TEXT NOT NULL," +
     "state TEXT NOT NULL CHECK(state IN ('reserved','reconciliation_required'))," +
     "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, dispatch_started_at TEXT," +
-    "UNIQUE(issuer,series,number));"
+    "UNIQUE(issuer,series,number));" +
+    "CREATE TABLE IF NOT EXISTS fiscal_poc_simulation_outcomes (" +
+    "request_id TEXT PRIMARY KEY REFERENCES fiscal_poc_reservations(request_id)," +
+    "dps_id TEXT NOT NULL UNIQUE, draft_hash TEXT NOT NULL," +
+    "kind TEXT NOT NULL CHECK(kind IN (\'simulated_authorized\',\'simulated_rejected\'))," +
+    "recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);"
   );
   const read = db.prepare('SELECT * FROM fiscal_poc_reservations WHERE request_id = ?');
   const byExperience = db.prepare('SELECT request_id FROM fiscal_poc_reservations WHERE experience_id = ?');
   const seq = db.prepare('SELECT last_number FROM fiscal_poc_sequences WHERE issuer = ? AND series = ?');
   const setSeq = db.prepare('INSERT INTO fiscal_poc_sequences(issuer,series,last_number) VALUES(?,?,?) ON CONFLICT(issuer,series) DO UPDATE SET last_number=excluded.last_number');
   const insert = db.prepare("INSERT INTO fiscal_poc_reservations(request_id,experience_id,digest,dps_id,issuer,series,number,service_cents,snapshot_json,draft_xml,state) VALUES(?,?,?,?,?,?,?,?,?,?,'reserved')");
+  const readOutcome = db.prepare('SELECT * FROM fiscal_poc_simulation_outcomes WHERE request_id = ?');
+  const insertOutcome = db.prepare('INSERT INTO fiscal_poc_simulation_outcomes(request_id,dps_id,draft_hash,kind) VALUES(?,?,?,?)');
   const claim = db.prepare("UPDATE fiscal_poc_reservations SET state='reconciliation_required', dispatch_started_at=CURRENT_TIMESTAMP WHERE request_id=? AND state='reserved'");
   const transact = work => {
     db.exec('BEGIN IMMEDIATE');
@@ -92,6 +107,27 @@ export function openReservationLedger(filename) {
       return transact(() => {
         if (claim.run(key).changes !== 1) fail('DISPATCH_NOT_AVAILABLE');
         return read.get(key);
+      });
+    },
+    getSimulationOutcome(requestId) {
+      return readOutcome.get(requestKey(requestId)) ?? null;
+    },
+    recordSimulationOutcome(requestId, result) {
+      const key = requestKey(requestId);
+      return transact(() => {
+        const row = read.get(key);
+        const identity = simulationIdentity(row);
+        if (row.state !== 'reconciliation_required') fail('DISPATCH_NOT_CLAIMED');
+        if (!result || result.mode !== 'simulation' ||
+            !['simulated_authorized','simulated_rejected'].includes(result.kind) ||
+            result.dpsId !== identity.dpsId || result.draftHash !== identity.draftHash) fail('UNMATCHED_SIMULATION_OUTCOME');
+        const existing = readOutcome.get(key);
+        if (existing) {
+          if (existing.kind !== result.kind || existing.dps_id !== identity.dpsId || existing.draft_hash !== identity.draftHash) fail('CONFLICTING_SIMULATION_OUTCOME');
+          return existing;
+        }
+        insertOutcome.run(key, identity.dpsId, identity.draftHash, result.kind);
+        return readOutcome.get(key);
       });
     },
     close() { db.close(); },
