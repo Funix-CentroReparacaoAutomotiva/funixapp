@@ -1,17 +1,24 @@
-name: Fiscal official reference download
+name: Fiscal official XSD validation
 on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
       - '.github/workflows/fiscal-official-reference.yml'
-  workflow_dispatch:
-permissions: {}
+      - 'scripts/fiscal/**'
+permissions:
+  contents: read
 jobs:
   reference:
     if: github.event_name == 'pull_request' && github.head_ref == 'poc/176-nfse-consulta-hml'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
       - name: Obtain public government reference files (no certificate or authentication)
         shell: bash
         run: |
@@ -34,6 +41,26 @@ jobs:
                       assert any(n.lower().endswith(".xsd") for n in names), "No XSD files"
               print(filename.name, hashlib.sha256(filename.read_bytes()).hexdigest())
           PY
+      - name: Verify reference hashes and validate synthetic DPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '1ca83c1a7929f6d5684c9a17700fe3d3a375e4ea12b7ccb832bfc369768902c0  fiscal-reference/esquemas-xsd-20261124.zip' | sha256sum -c -
+          echo 'cf4d1d36daae5600060db2b36d9a84a703aa209cb099a0abbd7d3793c3e7e928  fiscal-reference/anexo-i-20261124.xlsx' | sha256sum -c -
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+          root = Path("fiscal-reference/xsd")
+          root.mkdir()
+          with zipfile.ZipFile("fiscal-reference/esquemas-xsd-20261124.zip") as z:
+              for name in z.namelist():
+                  assert name == Path(name).name and name.endswith(".xsd")
+                  (root / name).write_bytes(z.read(name))
+          PY
+          python -m venv "${RUNNER_TEMP}/fiscal-xsd-venv"
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" -m pip install --disable-pip-version-check 'lxml==6.0.2'
+          node --test scripts/fiscal/*.test.mjs
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-xsd-check.py fiscal-reference/xsd/DPS_v1.01.xsd
       - name: Save public reference files
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
