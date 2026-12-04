@@ -70,6 +70,33 @@ jq -e --arg routine "$ATOR_ROTINA" --arg supervisor "$ATOR_SUPERVISAO" '
 - Após aprovação, no n8n, despublique o piloto OAuth antes de seu adaptador, usando a interface com acesso autorizado. Retire credenciais órfãs somente após confirmar o corte e a descoberta operacional. Para o contêiner e a rede, confirme primeiro o nome retornado acima, a exclusividade da rede, o desligamento do ingresso e a ausência de consumidores. Os comandos de retirada previstos são `docker stop funix-piloto-erp`, `docker rm funix-piloto-erp` e `docker network rm "$REDE_PILOTO"`. Não use remoção em massa. Para expurgos e tabelas, siga a verificação de dependências e de expiração do passo 5.
 - Após o corte, teste descoberta com os perfis atuais e negação de uma identidade legada em HML sintética. Confira na HML o lote preparado, a aprovação pela sessão e a entrega privada. Em PROD, repita a descoberta somente leitura. A reversão usa revisão, configuração e credenciais MCP conhecidas. Caso a evidência de aprovação de um lote esteja ausente, a reconciliação e a aprovação de um plano novo continuam obrigatórias.
 
+## Pré-corte em 04/12/2026
+
+As contagens no n8n foram obtidas por metadados, sem devolver linhas. Os únicos workflows ativos com referências a essas tabelas nas definições administrativas acessíveis eram os dois expurgos.
+
+| Estrutura | ID | Linhas | Encaminhamento |
+| --- | --- | ---: | --- |
+| PROD envelopes cifrados | `OA8bVbE7CqDzzzgq` | 0 | Retirar após confirmar o corte dos produtores. |
+| HML resultados temporários | `6Dp453ymIvho3FFp` | 0 | Retirar após confirmar o corte dos produtores. |
+| HML envelopes cifrados | `DU4lkBxfJAONlh0o` | 0 | Retirar após confirmar o corte dos produtores. |
+| PROD recibos | `V3vpq5ZkJqrQ2407` | 190 | Preservar o histórico conforme retenção definida pela FUNIX. |
+| HML recibos | `7T9EF9S0FzXwYiEB` | 124 | Preservar o histórico conforme retenção definida pela FUNIX. |
+| Prova de escrita HML inativa | `hYyuXxbS2fklBRd5` | 1 | Confirmar que o registro é a fixture do ensaio antes de descartar. |
+
+Os formulários PROD `h92MDoU0zsfA6Fzo` e `5UTxWbmX32quAVmn` ainda referenciam a credencial administrativa do conector denominada `FUNIX PROD Operador IA`. Em HML as definições inativas `tyRTL26XyjXo8HCs`, `zgS5MQb4UQ3yxMdI`, `6lrtaqxP9sHlTnZH`, `FRXeqHdmSCOZQWlH` e `84KgTkeX0CRP0jt5` referenciam `FUNIX HML Operador IA - token exclusivo`. São referências em definições sem revisão publicada. Os dois workflows do piloto #417 apareceram ativos e fora do MCP administrativo. A issue #416 confirma que no ensaio o ERP sintético atendia por rede interna, sem porta publicada. A presença atual da rede, contêiner, ingresso OAuth e registro do aplicativo depende de inspeção administrativa. Preserve o OAuth dos MCPs operacionais durante essa conferência.
+
+O acesso SSH administrativo está vinculado ao n8n. O workflow HML `2ay7vrShi3PKN6Tr` consulta release, saúde e imagens. O workflow `Rp0zWqQyIk9e0IHK` está fixado na release antiga da PR #403 e só confere o esquema de lotes. Nenhum executa o auditor atual. O workflow `ZvReHkoYsMESin7w` é de ativação, escreve credenciais e recria a API. A inspeção dos bancos e a preparação dos candidatos definitivos exigem uma sessão administrativa que possa executar o auditor e o comando de preparação do arquivo no host. Use os caminhos abaixo, conferindo a montagem SQLite antes de rodar.
+
+```sh
+# HML
+node deploy/funix-ai-audit.mjs /var/lib/funix-hml/app-data/funix.sqlite /var/lib/funix-hml/app-data/ai-tools.credentials.json
+
+# PROD
+node deploy/funix-ai-audit.mjs /var/lib/funix/app-data/funix.sqlite /var/lib/funix/app-data/ai-tools.production.credentials.json
+```
+
+**Sequência de autorização.** Obtenha os resultados acima, reconcilie os lotes pendentes por ator e verifique os consumidores nos logs da API e no inventário n8n. Identifique os atores operacionais e prepare o arquivo candidato localmente no host pelo comando da seção anterior, sem transferir seu conteúdo. Depois de autorizada a implantação, homologue a revisão e a configuração em HML, valide descoberta, lote com aprovação humana e entrega documental. Só então publique em PROD e confirme a descoberta dos dois perfis. Retire os workflows e credenciais obsoletos após a validação do corte. Despublique o pai do piloto antes do adaptador e confirme quais recursos de ingresso e OAuth pertencem só ao piloto. Reconfirme as contagens e a ausência de consumidores antes de aposentar os expurgos e as tabelas temporárias.
+
 ## Decisões da consolidação
 
 | Componente | Decisão |
@@ -80,7 +107,7 @@ jq -e --arg routine "$ATOR_ROTINA" --arg supervisor "$ATOR_SUPERVISAO" '
 | Limite das escritas rotineiras e produtivas | Consolidar as duas listas idênticas em uma allowlist explícita. Os escopos, as concessões e os gates continuam decidindo o acesso efetivo. |
 | API de negócio, delegação, executor de lotes e aprovação humana | Manter. São controles efetivos em descoberta e execução. |
 | Criptografia em memória, busca e entrega privada de documentos | Manter. A criptografia não depende da tabela de envelopes. |
-| Autorização prévia à separação de competências, escopos e flag de leitura legados, `user-confirmed` | Pendente de verificação. A descoberta operacional usa os perfis atuais, mas a ausência de outros consumidores e lotes não foi demonstrada. |
+| Identidades sem perfil, escopos `write` e `operate`, modo `production-read`, confirmação textual e `lote.confirmar` | Eliminados do código. A retirada das credenciais instaladas depende da inspeção de consumidores e da reconciliação dos lotes no host. |
 | Workflows de expiração, tabelas e infraestrutura do piloto | Pendente de verificação operacional conforme a sequência acima. |
 | Prova MCP direta [#414](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/414) | Suspender. Está em PR separada, fora da main. |
 
