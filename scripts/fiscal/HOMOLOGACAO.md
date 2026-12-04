@@ -4,7 +4,23 @@ Data da revisão: 04/12/2026. Proposta técnica, não autorização de uso de A1
 
 ## Evidência já obtida
 
-Revisão 311322764384596a0880a2fd931b19487a746990: 11 workflows aprovados. Execução fiscal 47283651026: 53/53 testes Node, 7/7 testes adicionais do fluxo assinado em loopback mTLS, 4 DPS assinadas + verificação independente e 4 controles de adulteração; XSD 24/11 validado. Swagger público restrito não obtido. Não equivale a autorização fiscal ou validação de cadeia ICP-Brasil.
+Revisão 311322764384596a0880a2fd931b19487a746990: 11 workflows aprovados. Execução fiscal 47283651026: 53/53 testes Node, 7/7 testes adicionais do fluxo assinado em loopback mTLS, 4 DPS assinadas + verificação independente e 4 controles de adulteração; XSD 24/11 validado. Swagger restrito obtido posteriormente pelo proprietário no Chrome (ver evidência abaixo). Não equivale a autorização fiscal ou validação de cadeia ICP-Brasil.
+
+## Evidência de 04/12/2026 — acesso pelo Windows e contrato OpenAPI
+
+Direção informa A1 instalado e arquivo disponível no Windows da empresa. Consulta HEAD via PowerShell retornou HTTP 403 (relato do proprietário), usando identificador fictício, sem emissão. Chrome solicitou seleção de certificado; proprietário selecionou o A1 correto e abriu a documentação de produção restrita. Isso confirma acesso à documentação, não autorização da operação fiscal.
+
+OpenAPI 2.0, API NFS-e - Sefin Nacional v1, JSON fornecido pelo proprietário a partir do download da documentação oficial, exemplo de data 2026-12-04T11:12:22.538609-03:00. SHA-256 da linha JSON UTF-8 recebida, sem delimitadores Markdown e sem newline: cc545a437d631c4dbb705f5634ecc153b14f205cf18bc4328ee6d089252e3aa6. O conteúdo público não inclui credenciais.
+
+- host: sefin.producaorestrita.nfse.gov.br; basePath: /SefinNacional; schemes: ["http"]. O teste anterior usou HTTPS com /API/SefinNacional/. Não trocar para HTTP: a descrição exige mTLS; tratar diferença de prefixo como hipótese diagnóstica, confirmar por GET somente leitura via Chrome na URL HTTPS declarada, usando DPS fictícia. Não alterar rota canônica do cliente sem evidência.
+- GET /dps/{id}: 200, 400, 404. HEAD /dps/{id}: 200, 400, 404. 403 não está listado para HEAD, portanto não interpretar como prova de certificado inválido.
+- POST /nfse: JSON dpsXmlGZipB64; 201, 400, 403, 500. Sucesso exige tipoAmbiente, versaoAplicativo, dataHoraProcessamento, idDps, chaveAcesso, nfseXmlGZipB64; alertas opcional. Erro exige tipoAmbiente, versaoAplicativo, dataHoraProcessamento, erros; idDPS (maiúsculas distintas) opcional.
+- GET /dps/{id} sucesso exige tipoAmbiente, versaoAplicativo, dataHoraProcessamento, idDps, chaveAcesso; GET /nfse/{chaveAcesso} sucesso exige tipoAmbiente, versaoAplicativo, dataHoraProcessamento, chaveAcesso, nfseXmlGZipB64. Chave v1: 50 números. Erro de consulta: objeto erro (singular).
+- POST /nfse/{chaveAcesso}/eventos: pedidoRegistroEventoXmlGZipB64; 201, 400, 401. Cancelamento depende do leiaute e regras de evento, não apenas do endpoint.
+- Documentação confirma TLS com autenticação mútua, A1/A3 ICP-Brasil com autenticação cliente, XMLDSIG, XML 1.0 UTF-8, JSON, GZip/Base64. Não especifica nesta descrição o algoritmo de assinatura DPS; segue pendente.
+- DANFSe e parâmetros municipais aparecem como serviços movidos para ADN; validar situação atual antes de implementação. Não deduzir disponibilidade pelo índice.
+
+Próximo teste manual: GET via Chrome em https://sefin.producaorestrita.nfse.gov.br/SefinNacional/dps/DPS311860120000000000000000123000000000000001 . Não usar identificador produtivo. Registrar somente status e erro sanitizado. Sem POST, alteração da VPS, exportação de certificado ou senha.
 
 ## Pré-condições para consulta somente leitura
 
@@ -16,7 +32,7 @@ Revisão 311322764384596a0880a2fd931b19487a746990: 11 workflows aprovados. Execu
 
 ## Gate seguinte: emissão oficial de teste
 
-- Confirmar contrato do Swagger da produção restrita (a obtenção anônima via CI não funcionou), perfil exigido para assinatura DPS e regras fiscais atuais. Obter informações por canal autorizado; nunca compartilhar segredo.
+- Contrato v1 da produção restrita recebido; confirmar rota HTTPS efetiva e revalidar versão antes da emissão. Confirmar perfil exigido para assinatura DPS e regras fiscais atuais. Obter informações por canal autorizado; nunca compartilhar segredo.
 - Confirmar com contabilidade regime, código de serviço, parâmetros de tributos, ISS/competência e tomador/destinatário, inclusive associação com destinatário distinto. Dados históricos são referência, não regra.
 - Revalidar XSD e contrato antes do teste. Cronograma oficial atualizado 02/12/2026: releases 1/2 produção em 07/12; release 3 restrita e produção em 07/12, com mudança anunciada de composição da chave de acesso (série DPS e quatro caracteres alfanuméricos; especificação v1.02 a publicar). A atual regex de 50 dígitos é provisória: não relaxar nem presumir o novo formato antes de documentação confirmada. Release 4 (Simples Nacional) previsto para 24/12 nos dois ambientes. Fonte https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/atualizacoes-e-implantacoes/cronograma-das-releases-da-nota-tecnica-009 .
 - Implementar caminho restrito real com bloqueio explícito de produção, configuração de série/numeração de teste sem colisão, signer autorizado, persistência, verificação do documento retornado e proteção de segredo. Hoje apenas a fixture loopback tem POST; não há emissor real pronto. Não remover controles sintéticos para habilitar o A1.
