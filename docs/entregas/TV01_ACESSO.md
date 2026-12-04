@@ -1,0 +1,7 @@
+# FunixERP — TV01 com acesso independente (issue #408)
+
+Candidato de desenvolvimento. URL canônica /tv/1, mesmo hostname. Na Gestão → Gestão à Vista, a direção gera um link de uso único (10 min) para o aparelho, abre-o na TV e salva /tv/1 como favorito. A credencial persistente é válida por até 365 dias, ou até revogação; novo link se o navegador limpar cookies. A lista permite revogar autorizações individuais. O fragmento não é enviado ao servidor no GET e é removido antes da troca via POST. Não publicar links de ativação, não compartilhar sessão administrativa. Limite de 20 dispositivos/links vigentes.
+
+A tabela aditiva V37 guarda somente hash SHA-256 de credenciais aleatórias de 256 bits, rótulo, ID, estado e validade. Cookie host-only HttpOnly/SameSite Strict/Secure em HTTPS, separado da sessão ERP e com caminho /api/tv/1. Rota de dados estritamente GET, projeção V22B no servidor, sem IDs operacionais, clientes, pagadores ou detalhes de recursos. Rotas administrativas anteriores permanecem protegidas. Sem novo domínio, serviço ou integração. TV02/03 não implementadas.
+
+Validação obrigatória: CI completo, migração/backup, Chromium e HML com fixtures, inspeção da API e teste físico de persistência no navegador da TV. A reversão de uma migração versionada exige backup compatível; não rebaixar a API sobre V37 sem avaliar o rollback oficial. Nenhum merge/deploy ou alteração produtiva autorizados nesta etapa.

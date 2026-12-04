@@ -2,6 +2,8 @@ import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocum
 import {documentPage,documentPagePolicy} from './document-delivery-page.ts'
 import {prepareAiBudgetEmission} from './ai-yard.ts'
 import {AiBatches} from './ai-batches.ts'
+import {TvAccess,tvSessionSeconds} from './tv-access.ts'
+import {readTv01} from './erp/tv01.ts'
 import { erpHandlers } from './erp/index.ts'
 import {createExperienceCopilot,openAIExperienceAdvisor,type ExperienceAdvisor} from './experience-copilot.ts'
 import {conversationReadOps} from './ai-conversations.ts'
@@ -138,6 +140,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const voiceContextMode=options.voiceContextMode??(process.env.FUNIX_VOICE_CONTEXT_MODE==='omit_recommendations'?'omit_recommendations':'standard')
   const voice=createVoiceEndpoint(options.atendimentos.db,options.voiceProvider===undefined?openAIVoiceProvider():options.voiceProvider??undefined,options.voiceProcessingMs,voiceContextMode)
   const now = options.now ?? Date.now
+  const tvAccess = new TvAccess(options.atendimentos.db,now)
   const deliveries = documentDeliveries(options.atendimentos.db,osCache,now)
   const aiServices = {atendimentos: options.atendimentos, production, finance, conversationRuntime: options.conversationRuntime}
   const batches = options.aiToolCredentials && new AiBatches(options.atendimentos.db, options.aiToolCredentials,
@@ -164,6 +167,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const trustedLoginProxies = options.trustedLoginProxies ?? parseTrustedLoginProxies(process.env.FUNIX_LOGIN_TRUSTED_PROXY_IPS)
   const maxAttemptBuckets = 4096
   const duration = 8 * 60 * 60 * 1000
+  const tvAttempts = new Map<string,{count:number;expires:number}>()
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const requestId = randomUUID()
@@ -268,6 +272,51 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       const cookie = req.headers.cookie?.split(';').map(item => item.trim()).find(item => item.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1) ?? ''
       const authenticated = (sessions.get(cookie) ?? 0) > now()
       if (cookie && !authenticated) sessions.delete(cookie)
+
+      // TV credentials never participate in the general ERP session gate.
+      if(url.pathname==='/api/tv/1/data'||url.pathname==='/api/tv/1/activate'){
+        if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
+        if(url.pathname.endsWith('/data')){
+          if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Use GET.')
+          const cookies=(req.headers.cookie??'').split(';').map(v=>v.trim()).filter(v=>v.startsWith('funix_tv1='))
+          if(cookies.length!==1||!tvAccess.authorized(cookies[0]!.slice('funix_tv1='.length)))return fail(401,'TV_AUTH_REQUIRED','Autorize este aparelho na Gestão à Vista do FunixERP.')
+          return send(200,readTv01(options.atendimentos.db,now()))
+        }
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
+        const address=loginRateLimitIdentity(req.socket.remoteAddress,req.headers,trustedLoginProxies)
+        const previous=tvAttempts.get(address),attempt=previous&&previous.expires>now()?previous:{count:0,expires:now()+15*60*1000}
+        if(attempt.count>=20)return fail(429,'TV_RATE_LIMIT','Muitas tentativas. Tente novamente mais tarde.')
+        if(!tvAttempts.has(address)&&tvAttempts.size>=maxAttemptBuckets){
+          for(const [key,entry] of tvAttempts)if(entry.expires<=now())tvAttempts.delete(key)
+          if(tvAttempts.size>=maxAttemptBuckets)tvAttempts.delete(tvAttempts.keys().next().value!)
+        }
+        attempt.count++;tvAttempts.set(address,attempt)
+        const body=await readJson(req,1024)
+        const token=body&&typeof body==='object'&&'token' in body?body.token:null
+        const session=tvAccess.redeem(token)
+        if(!session)return fail(401,'TV_ACTIVATION_INVALID','Link de ativação inválido, usado ou vencido.')
+        tvAttempts.delete(address)
+        res.setHeader('Set-Cookie','funix_tv1='+session+'; HttpOnly; SameSite=Strict; Path=/api/tv/1; Max-Age='+tvSessionSeconds+(secure?'; Secure':''))
+        return send(200,{activated:true})
+      }
+
+      if(url.pathname==='/api/erp/tv/devices'){
+        if(!authenticated)return fail(401,'AUTH_REQUIRED','Entre no FunixERP.')
+        if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
+        if(req.method==='GET')return send(200,{devices:tvAccess.list()})
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
+        const body=await readJson(req,1024)
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+        if(body&&typeof body==='object'&&'action' in body){
+          if(body.action==='issue'&&'label' in body)return send(200,tvAccess.issue(body.label))
+          if(body.action==='revoke'&&'id' in body)return send(200,tvAccess.revoke(body.id))
+        }
+        return fail(400,'TV_ACTION','Ação inválida.')
+      }
 
       if(url.pathname===documentDeliveryPath){
         if(req.method==='GET'){

@@ -16,7 +16,8 @@ const password = 'test-only-password-123'
 function start(secret: string | undefined = password, now?: () => number, appOrigin = origin, revision?: string) {
   const db = openDatabase(':memory:')
   const repository = new AtendimentoRepository(db)
-  const handler = createRequestHandler({budgetRenderer:syntheticRenderer, atendimentos: repository, password: secret, origin: appOrigin, now, revision })
+  const makeHandler=()=>createRequestHandler({budgetRenderer:syntheticRenderer, atendimentos: repository, password: secret, origin: appOrigin, now, revision })
+  let handler=makeHandler()
   const request = async (path: string, init?: RequestInit): Promise<Response> => {
     const req = Object.assign(Readable.from(init?.body ? [String(init.body)] : []), {
       url: path, method: init?.method ?? 'GET', headers: Object.fromEntries(new Headers(init?.headers)), socket: { remoteAddress: '127.0.0.1' },
@@ -34,7 +35,7 @@ function start(secret: string | undefined = password, now?: () => number, appOri
   }
   const login = () => request('/api/session', { method: 'POST', headers: { Origin: appOrigin, 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) })
   const write = async (path: string, method: string, body: unknown, cookie: string, writeOrigin = appOrigin) => request(path, { method, headers: { Origin: writeOrigin, Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  return { db, repository, request, login, write, close: () => db.close() }
+  return { db, repository, request, login, write, restart:()=>{handler=makeHandler()}, close: () => db.close() }
 }
 
 async function authenticate(app: ReturnType<typeof start>) {
@@ -646,4 +647,50 @@ test('operational ERP reuses authentication and same-origin writes', async () =>
     assert.equal((await app.request(path, {headers: {...headers, Origin: origin}, method: 'POST', body: '{}'})).status, 415)
     assert.equal((await app.request('/api/erp/unknown/items', {headers})).status, 404)
   } finally { app.close() }
+})
+
+test('TV01: authorization is independent, single-use, persistent, limited and revocable',async()=>{
+  let time=Date.parse('2026-12-03T15:00:00Z')
+  const app=start(password,()=>time,'https://erp.example')
+  const admin='/api/erp/tv/devices',data='/api/tv/1/data',activate='/api/tv/1/activate'
+  const activation=(token:string,origin='https://erp.example')=>app.write(activate,'POST',{token},'',origin)
+  try{
+    assert.equal((await app.request(data)).status,401)
+    assert.equal((await app.request(admin)).status,401)
+    const cookie=await authenticate(app)
+    const grant=await app.write(admin,'POST',{action:'issue',label:'Oficina'},cookie,'https://erp.example')
+    assert.equal(grant.status,200)
+    const {id,token}=await grant.json()
+    assert.match(token,/^[0-9a-f]{64}$/)
+    assert.notEqual(app.db.prepare('SELECT token_hash FROM tv_devices WHERE id=?').get(id)!.token_hash,token)
+    assert.equal((await activation(token,'https://evil.example')).status,403)
+    const redeemed=await activation(token)
+    assert.equal(redeemed.status,200)
+    const header=redeemed.headers.get('set-cookie')!
+    assert.match(header,/HttpOnly; SameSite=Strict; Path=\/api\/tv\/1; Max-Age=\d+; Secure/)
+    const tvCookie=header.split(';')[0]!
+    assert.notEqual(tvCookie,'funix_tv1='+token)
+    assert.equal((await activation(token)).status,401)
+    const read=await app.request(data,{headers:{Cookie:tvCookie}})
+    assert.equal(read.status,200)
+    assert.equal(read.headers.get('cache-control'),'no-store')
+    assert.deepEqual(Object.keys(await read.json()).sort(),['deliveredToday','today','vehicles'])
+    for(const path of ['/api/atendimentos','/api/erp/workshop/yard','/api/erp/workshop/planning','/api/tv/2/data',admin]){
+      assert.equal((await app.request(path,{headers:{Cookie:tvCookie}})).status,401)
+    }
+    assert.equal((await app.request(data,{method:'POST',headers:{Cookie:tvCookie}})).status,405)
+    assert.equal((await app.request(data+'?extra=1',{headers:{Cookie:tvCookie}})).status,400)
+    assert.equal((await app.request(data,{headers:{Cookie:cookie}})).status,401)
+    app.restart()
+    assert.equal((await app.request(data,{headers:{Cookie:tvCookie}})).status,200)
+    const newAdmin=await authenticate(app)
+    const listed=await (await app.request(admin,{headers:{Cookie:newAdmin}})).json()
+    assert.deepEqual(Object.keys(listed.devices[0]).sort(),['expiresAt','id','label','state'])
+    assert.equal((await app.write(admin,'POST',{action:'revoke',id},newAdmin,'https://erp.example')).status,200)
+    assert.equal((await app.request(data,{headers:{Cookie:tvCookie}})).status,401)
+    assert.equal((await app.request('/api/atendimentos',{headers:{Cookie:newAdmin}})).status,200)
+    const pending=await (await app.write(admin,'POST',{action:'issue',label:'TV'},newAdmin,'https://erp.example')).json()
+    time+=11*60*1000
+    assert.equal((await activation(pending.token)).status,401)
+  }finally{app.close()}
 })
