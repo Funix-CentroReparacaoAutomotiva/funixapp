@@ -1,9 +1,11 @@
+import {ciliaV4Aliases,ciliaV4Specialties} from './cilia-curation-v4.ts'
+import type {CiliaCuratedRemoval} from './cilia-curation-v4.ts'
 import {normalizeCiliaPieceTitle} from './cilia-piece-rules.ts'
 
 // Exact, generic title families from the private homologation. These are
 // technical hypotheses for a PDF whose removal specialty is NOT disclosed,
 // not Cilia's category, an OEM mapping, or an instruction to perform work.
-export type RemovalSpecialty='montagem'|'funilaria'|'eletrica'|'mecanica'|'vidracaria'|'tapecaria'
+export type RemovalSpecialty=CiliaCuratedRemoval
 const families:{keys:readonly RemovalSpecialty[];titles:readonly string[]}[]=[
  {keys:['montagem'],titles:[
   'CAPÔ','ANTI-RUÍDO DO CAPÔ','DOBRADIÇA DIR DO CAPÔ','DOBRADIÇA ESQ DO CAPÔ','CABO DA FECHADURA DO CAPÔ','EMBLEMA DO CAPÔ',
@@ -49,6 +51,12 @@ for(const family of families)for(const title of family.titles){
  const key=normalizeCiliaPieceTitle(title)
  if(byTitle.has(key))throw new Error('CILIA_REMOVAL_SPECIALTY_CONFLICT')
  byTitle.set(key,family.keys)
+}
+for(const [title,keys] of [...ciliaV4Aliases.map(([title,,,keys])=>[title,keys] as const),...ciliaV4Specialties]){
+ if(!keys.length)continue
+ const key=normalizeCiliaPieceTitle(title),prior=byTitle.get(key)
+ if(prior){if(prior.join('|')!==keys.join('|'))throw new Error('CILIA_REMOVAL_SPECIALTY_CONFLICT');continue}
+ byTitle.set(key,keys)
 }
 export const CILIA_REMOVAL_SPECIALTY_RULE_COUNT=byTitle.size
 export function suggestCiliaRemovalSpecialty(title:string):readonly RemovalSpecialty[]{return byTitle.get(normalizeCiliaPieceTitle(title))??[]}

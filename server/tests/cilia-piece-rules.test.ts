@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {ciliaV4Aliases,ciliaV4Gaps} from '../cilia-curation-v4.ts'
 import {CILIA_PIECE_RULE_COUNT,normalizeCiliaPieceTitle,suggestCiliaPiece} from '../cilia-piece-rules.ts'
 const entry=(code:string,active=true,id=code)=>({id,code,kind:'peca',name:code,active})
 const catalog=['capo','para_lama_dianteiro__motorista','para_lama_dianteiro__passageiro','para_barro_dianteiro__passageiro','para_choque_dianteiro','spoiler_dianteiro','moldura_farol_milha__passageiro','farol__passageiro','longarina_dianteira__motorista','veiculo_completo'].map(c=>entry(c))
 
 test('Cilia piece rules: versioned seed and exact controlled normalization',()=>{
- assert.equal(CILIA_PIECE_RULE_COUNT,140)
+ assert.equal(CILIA_PIECE_RULE_COUNT,228)
  assert.equal(normalizeCiliaPieceTitle('  Para-lama DIANT. DIR '),'PARALAMA DIANTEIRO. DIREITO')
  const p=suggestCiliaPiece('para-lama dianteiro direita',catalog,'left')
  assert.equal(p.state,'candidate')
@@ -67,4 +68,37 @@ test('v3 exact aliases retain material/variant uncertainty and do not assign mis
  assert.equal(suggestCiliaPiece('TAMPA TRAS FIBRA',extended,'left').candidates.length,2)
  assert.equal(suggestCiliaPiece('COLUNA DO MOTORISTA ESQ',extended,'left').classification,'R')
  for(const title of ['RADIADOR','CAPOTA FUNERAL EM FIBRA','AMORTECEDOR DIANTEIRO LD','EMBLEMA VEÍCULO'])assert.equal(suggestCiliaPiece(title,extended,'left').candidates.length,0)
+})
+
+test('v4 aliases are exact, preserve review and only select existing codes for the verified side',()=>{
+ const codes=[...new Set(ciliaV4Aliases.flatMap(([, ,list])=>list.split(',')))]
+ const native=codes.map(c=>entry(c))
+ for(const [title,classification,list] of ciliaV4Aliases){
+  const p=suggestCiliaPiece(title,native,'left')
+  assert.equal(p.classification,classification,title)
+  assert.deepEqual(p.candidates.map(c=>c.code),list.split(','),title)
+  assert.equal(p.canWrite,false);assert.equal(p.requiresOperatorReview,true)
+  if(classification!=='D')assert.equal(p.state,'review',title)
+  for(const steering of ['unknown','right'] as const){
+   const unsure=suggestCiliaPiece(title,native,steering)
+   assert.ok(unsure.candidates.every(c=>!/__motorista$|__passageiro$/.test(c.code)),title)
+  }
+ }
+ assert.equal(suggestCiliaPiece('FAROL DIREITO (XENON)',native,'left').state,'unmapped')
+ for(const title of ['NOVA PAINEL TRASEIRO','EDITADA GUIA ESQ DO PARACHOQUE DIANT']){
+  const p=suggestCiliaPiece(title,native,'left')
+  assert.ok(p.issues.includes('REVISION_MARKER_REVIEW'));assert.equal(p.state,'review')
+ }
+})
+test('v4 known gaps remain explicit without inventing catalog identities',()=>{
+ for(const [title,issue] of ciliaV4Gaps){
+  const p=suggestCiliaPiece(title,[],'left')
+  assert.ok(p.issues.includes(issue),title);assert.equal(p.candidates.length,0)
+  assert.equal(p.canWrite,false);assert.equal(p.requiresOperatorReview,true)
+ }
+ const extended=[...catalog,entry('farol__passageiro')]
+ assert.deepEqual(suggestCiliaPiece('FAROL DIREITO (PEÇA CANCELADA, SEM SUBSTITUIÇÃO, BPROAUTO)',extended,'left').candidates,[])
+ assert.deepEqual(suggestCiliaPiece('ALINHAMENTO (JOBCAR)',catalog,'left').candidates,[])
+ assert.deepEqual(suggestCiliaPiece('KIT SENSOR DE ESTACIONAMENTO',catalog,'left').issues,['SOURCE_MULTI_PIECE_REVIEW'])
+ assert.deepEqual(suggestCiliaPiece('ITEM INÉDITO',catalog,'left').issues,['UNKNOWN_TITLE'])
 })

@@ -1,7 +1,9 @@
 // Candidate seed from the approved research scope and generic homologation, NOT an
 // approved technical mapping or automatic merge. Only generic part names
 // and public catalog codes are included; no customer or quote data.
-export const CILIA_PIECE_RULE_VERSION='cilia-piece-candidates-v3'
+import {ciliaV4Aliases,ciliaV4Gaps} from './cilia-curation-v4.ts'
+import type {CiliaCurationGap} from './cilia-curation-v4.ts'
+export const CILIA_PIECE_RULE_VERSION='cilia-piece-candidates-v4'
 type RuleClass='D'|'G'|'R'
 type Steering='left'|'right'|'unknown'
 type PieceCatalogEntry={id:string;kind:string;code:string|null;name:string;active:boolean}
@@ -158,7 +160,8 @@ export function normalizeCiliaPieceTitle(value:string){
   .replace(/\bSUP\b/g,'SUPERIOR')
 }
 const rules=new Map<string,{id:string;classification:RuleClass;codes:readonly string[]}>()
-for(const [index,line] of rawRules.split('\n').entries()){
+const allRules=[...rawRules.split('\n'),...ciliaV4Aliases.map(([title,classification,codes])=>[title,classification,codes].join('|'))]
+for(const [index,line] of allRules.entries()){
  const fields=line.split('|'),codeList=fields.pop(),classification=fields.pop(),title=fields.join('|')
  if(!title||(classification!=='D'&&classification!=='G'&&classification!=='R')||codeList===undefined)throw new Error('CILIA_RULE_INVALID')
  const key=normalizeCiliaPieceTitle(title),codes=codeList?codeList.split(','):[]
@@ -166,13 +169,17 @@ for(const [index,line] of rawRules.split('\n').entries()){
  rules.set(key,{id:'piece-'+(index+1),classification,codes})
 }
 export const CILIA_PIECE_RULE_COUNT=rules.size
+const knownGaps=new Map<string,CiliaCurationGap>()
+for(const [title,issue] of ciliaV4Gaps){const key=normalizeCiliaPieceTitle(title);if(knownGaps.has(key))throw new Error('CILIA_GAP_CONFLICT');knownGaps.set(key,issue)}
 
 /** Read-only identity suggestion; the caller must retain the source row,
  * operations and components separately. Never changes catalog or native data. */
 export function suggestCiliaPiece(title:string,catalog:readonly PieceCatalogEntry[],steering:Steering='unknown'){
- const rule=rules.get(normalizeCiliaPieceTitle(title))
+ const key=normalizeCiliaPieceTitle(title),rule=rules.get(key),gap=knownGaps.get(key)
  const issues:string[]=[],candidates:{code:string;pieceId:string}[]=[]
- if(!rule)return {version:CILIA_PIECE_RULE_VERSION,ruleId:null,classification:null,state:'unmapped' as const,candidates,issues:['UNKNOWN_TITLE'],requiresOperatorReview:true as const,canWrite:false as const}
+ if(!rule)return {version:CILIA_PIECE_RULE_VERSION,ruleId:null,classification:null,state:'unmapped' as const,candidates,issues:[gap??'UNKNOWN_TITLE'],requiresOperatorReview:true as const,canWrite:false as const}
+ if(gap)issues.push(gap)
+ if(/^(NOVA|EDITADA)\b/.test(key))issues.push('REVISION_MARKER_REVIEW')
  if(rule.classification==='G')issues.push('GROUP_SCOPE_REVIEW')
  if(rule.classification==='R')issues.push('IDENTITY_REVIEW')
  for(const code of rule.codes){

@@ -41,7 +41,7 @@ test('Cilia services never infer absent catalog identity or merge repeated opera
  assert.equal(suggest({name:'PEÇA DESCONHECIDA'}).operations[0]!.state,'review')
 })
 test('PDF T/R&I suggests only exact generic titles, with explicit review and no inferred source specialty',()=>{
- assert.equal(CILIA_REMOVAL_SPECIALTY_RULE_COUNT,125)
+ assert.equal(CILIA_REMOVAL_SPECIALTY_RULE_COUNT,225)
  const pdf=(name:string,kind:'T'|'RI'='T')=>suggestCiliaServices(row({name,removalKind:null,typeKind:'unknown',operations:[op(kind,'0.8',null)]}),catalog,'unknown','pdf')
  const expected=[['CAPÔ',['i-vmJ3Org23i']],['FAROL DIREITO',['i-vmJ3Org23i','i-6FW6UIOr8H']],['VIDRO DA PORTA DIANT ESQ',['i-6v-u7Wk73b']],['FORRO DA TAMPA TRASEIRA',['i-vmJ3Org23i','i-kNfje5jSDQ']],['LONGARINA DIANT ESQ',['i-vmJ3Org23i','i-q8IL0mnuIJ']],['RADIADOR',['i-RoaRcVLUCo']]] as const
  for(const [title,ids] of expected)for(const kind of ['T','RI'] as const){
@@ -75,4 +75,26 @@ test('inferred specialties do not promote unavailable/duplicate services or manu
   assert.deepEqual(p.candidates,[]);assert.ok(p.issues.includes('SERVICE_CATALOG_UNAVAILABLE:montagem'))
   assert.ok(p.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW))
  }
+})
+
+test('v4 exact nomenclature expands PDF specialty hypotheses, never approval or XML fallback',()=>{
+ for(const [name,keys] of [
+  ['FAROL DIREITO (LED)',['montagem','eletrica']],
+  ['NOVA PAINEL TRASEIRO',['montagem','funilaria']],
+  ['FORRO DA PORTA TRASEIRA DIR',['montagem','tapecaria']],
+  ['VIDRO DA TAMPA TRASEIRA (VIDRO DA TAMPA TRASEIRA)',['vidracaria']]
+ ] as const){
+  assert.deepEqual(suggestCiliaRemovalSpecialty(name),keys)
+  const source=row({name,typeKind:'unknown',removalKind:null,operations:[op('RI','1',null)]})
+  const pdf=suggestCiliaServices(source,catalog,'left','pdf').operations[0]!
+  assert.ok(pdf.candidates.length>0);assert.equal(pdf.state,'review')
+  assert.ok(pdf.issues.includes(CILIA_SPECIALTY_TITLE_REVIEW));assert.ok(pdf.requiresOperatorReview)
+  assert.equal(pdf.amount,null)
+  const xml=suggestCiliaServices(source,catalog,'left','xml').operations[0]!
+  assert.deepEqual(xml.candidates,[])
+ }
+ for(const title of ['FAROL DIREITO (PEÇA CANCELADA, SEM SUBSTITUIÇÃO, BPROAUTO)','ALINHAMENTO (JOBCAR)','FAROL DIREITO (XENON)'])
+  assert.deepEqual(suggestCiliaRemovalSpecialty(title),[])
+ // Existing kit specialty remains a hypothesis; the piece rule still blocks assignment.
+ assert.deepEqual(suggestCiliaRemovalSpecialty('KIT SENSOR DE ESTACIONAMENTO'),['montagem','eletrica'])
 })

@@ -11,7 +11,7 @@ import type {CiliaReviewPreview} from '../shared/cilia-comparison'
 
 const labels={T:'Troca',RI:'Remoção e instalação',R:'Reparação',P:'Pintura',manual:'Serviço manual'} as const
 const issueLabels:Record<string,string>={
- UNKNOWN_TITLE:'Nome ainda sem equivalência no catálogo',STEERING_REVIEW:'Confirme a posição do volante para definir o lado',
+ UNKNOWN_TITLE:'Nome ainda sem equivalência no catálogo',NATIVE_CATALOG_GAP_REVIEW:'Componente sem correspondência específica no catálogo observado',SOURCE_SCOPE_AMBIGUOUS:'Descrição sem identidade ou posição suficiente',SOURCE_MULTI_PIECE_REVIEW:'Conjunto ou múltiplas peças: definir composição individualmente',SOURCE_SERVICE_NOT_PART_REVIEW:'Descrição de serviço: revisar classificação e peça de referência',SOURCE_CANCELLED_PART_REVIEW:'Peça indicada como cancelada: conferir revisão e escopo',STEERING_REVIEW:'Confirme a posição do volante para definir o lado',
  GROUP_SCOPE_REVIEW:'Revisar agrupamento da peça',IDENTITY_REVIEW:'Identidade da peça a conferir',SCOPE_REVIEW:'Conferir cobertura',
  ITEM_TYPE_REVIEW:'Tipo de item não confirmado',SUPPLY_REVIEW:'Fornecimento a conferir',STRUCTURAL_METHOD_REVIEW:'Método estrutural a conferir',
  SPECIALTY_METHOD_REVIEW:'Especialidade a conferir',SPECIALTY_TITLE_REVIEW:'Especialidade sugerida pela nomenclatura, não informada no PDF; confirme a operação',MANUAL_OPERATION_REVIEW:'Operação ou tipo de item a conferir',
