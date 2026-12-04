@@ -31,3 +31,5 @@ jobs:
           FUNIX_CILIA_APPLY_ENABLED=false python tests/browser/cilia_preview.py
       - name: Cilia complete and reviewed partial creation (synthetic)
         run: python tests/browser/cilia_apply.py
+      - name: Cilia batch review and native creation (synthetic)
+        run: python tests/browser/cilia_batch.py

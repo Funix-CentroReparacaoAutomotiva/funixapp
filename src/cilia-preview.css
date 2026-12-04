@@ -42,3 +42,12 @@
 .cilia-simulation .cilia-summary strong{font-size:15px;overflow-wrap:anywhere}
 .cilia-priced{display:flex;flex-direction:column;gap:4px;padding:8px;border-bottom:1px solid #dbe4ef;overflow-wrap:anywhere}
 @media(max-width:600px){.cilia-review-grid{grid-template-columns:minmax(0,1fr)}}
+.cilia-batch{border:1px solid #dbe4ef;border-radius:8px;padding:10px;margin:10px 0;background:#f5f8fc;min-width:0;overflow-wrap:anywhere}
+.cilia-batch-actions{display:flex;flex-wrap:wrap;gap:8px}
+.cilia-batch-actions button{font:inherit;border:1px solid #cbd8e8;border-radius:6px;background:white;padding:7px 9px;color:#16315a}
+.cilia-batch-list{display:flex;flex-direction:column;gap:4px;max-height:320px;overflow:auto;min-width:0}
+.cilia-batch-item{padding:8px;border:1px solid #dbe4ef;border-radius:6px;background:white;min-width:0;align-items:flex-start}
+.cilia-batch-item input{flex:0 0 auto}
+.cilia-batch-item span{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
+.cilia-row-filter{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0;font-size:12px;font-weight:600}
+.cilia-row-filter select{font:inherit;border:1px solid #cbd8e8;border-radius:6px;background:white;padding:7px;color:#16315a;max-width:100%;min-width:0}

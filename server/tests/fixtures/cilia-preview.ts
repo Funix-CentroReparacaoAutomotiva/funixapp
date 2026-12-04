@@ -50,3 +50,9 @@ export const pdfSummaryLines=()=>[
  fieldsAt([[25,'R$ 1.000,00'],[84,'R$ 200,00'],[164,'R$ 800,00']]),
  fieldsAt([[25,'Total Geral'],[84,'Peças pela Associação'],[164,'Líquido Geral']])
 ]
+
+export function pdfBatchLines(){
+ const lines=pdfLines()
+ lines.splice(5,0,'',fieldsAt([[0,'P 1,60'],[30,'1'],[40,'QA-3'],[64,'TAMPA TRASEIRA'],[110,'Oficina'],[130,'-'],[150,'-'],[170,'-']]))
+ return lines
+}
