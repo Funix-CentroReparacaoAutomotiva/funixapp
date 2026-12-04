@@ -111,7 +111,7 @@ export function executeCompositionWrite(db: DatabaseSync, operation: string, raw
         const index = lines.findIndex(line => line.id === lineId)
         if (index < 0) throw new ServiceError(404, 'NOT_FOUND', 'Serviço não pertence a esta peça.')
         const current = lines[index]!
-        const next = {...current, ...patch, id: lineId}
+        const next: Record<string, unknown> = {...current, ...patch, id: lineId}
         // Master attributes are shared; only inclusion is scenario-local. A
         // delegated edit must not silently change another enabled scenario.
         const attributes = ['serviceId','dimensionId','quantity','notes','diagnosisId']
