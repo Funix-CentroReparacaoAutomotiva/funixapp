@@ -1,4 +1,4 @@
-name: Operador IA arquivos e paridade
+name: MCP FUNIX documentos e paridade
 on:
   pull_request:
     paths:
@@ -12,7 +12,7 @@ on:
       - 'scripts/operador-n8n/**'
       - 'shared/ai-commercial-contract.ts'
       - 'server/tests/ai-commercial-workflow.test.ts'
-      - 'scripts/tests/operador-n8n.test.mjs'
+      - 'server/tests/ai-integrated-adapter.test.ts'
       - '.github/workflows/operador-documentos.yml'
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .nvmrc
-      - run: node --test scripts/tests/operador-n8n.test.mjs
+      - run: node --test server/tests/ai-integrated-adapter.test.ts
       - run: node --test server/tests/ai-commercial-workflow.test.ts
       - run: node --test server/tests/ai-documents.test.ts
         env:

@@ -5,6 +5,8 @@
 // remain necessary. Unknown/new operations are denied by default.
 export type Delegation = {id:string; operations:string[]}
 export const delegatedDocumentOperations = ['documentos.buscar','documentos.entrega'] as const
+// The explicit routine allowlist also caps production writes. New handlers
+// and new credential grants do not add operations to this list.
 export const routineWrites: readonly string[] = [
   'atendimento.editar','peca.adicionar','diagnostico.editar','servico.adicionar','componente.adicionar',
   'diario.adicionar','experiencia.reagendar','oficina.impedir','oficina.qualidade.registrar',

@@ -1,5 +1,7 @@
 # FunixERP — catálogo de capacidades da Fase 2A
 
+> Histórico. A referência operacional vigente é [Integração ChatGPT com o FUNIX ERP](funixerp-mcp.md). Os artefatos retirados estão na revisão `6136b60`.
+
 A descoberta continua em `POST /api/integrations/ai-tools/v1`, com `operation: "operacoes.listar"` e `arguments: {}`. A resposta v1 conserva as coleções existentes. Os cinco contratos do piloto incluem `contractVersion: 1`, finalidade, argumentos, efeito, retorno, erros e acesso efetivo. As listas de operações e de lote continuam filtradas pela credencial. A API verifica a autorização de novo na execução. Um contrato recebido anteriormente não é uma concessão.
 
 As definições da fatia estão em `server/ai-contracts.ts`. Os handlers consultam as chaves admitidas e reaproveitam os limites de busca e nota. A validação de domínio continua nos serviços existentes. `mode` e `requiresIdempotencyKey` usam a classificação da execução. `access` descreve o contexto da descoberta, as alternativas de escopo, a elegibilidade para lote e a confirmação exigida em chamada direta. O lote mantém sua própria aprovação.

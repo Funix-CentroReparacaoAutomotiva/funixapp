@@ -1,7 +1,18 @@
 import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
 
-const request=JSON.parse(readFileSync(new URL('./parametros.json',import.meta.url),'utf8')).request
+const request={
+  method:'POST',
+  authentication:'genericCredentialType',
+  sendBody:true,
+  specifyBody:'json',
+  jsonBody:'={{ JSON.stringify($json.payload) }}',
+  options:{
+    timeout:15000,
+    redirect:{redirect:{followRedirects:false}},
+    response:{response:{fullResponse:true,neverError:true,responseFormat:'json'}},
+  },
+}
 const environments={
   hml:'https://hml.funix.com.br/api/integrations/ai-tools/v1',
   production:'https://app.funix.com.br/api/integrations/ai-tools/v1',
@@ -257,8 +268,8 @@ export function integratedBundle(discoveries,config={}){
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const [kind='plan',configPath]=process.argv.slice(2)
-  if(!['plan','parent','child','bundle'].includes(kind))throw Error('Use catalogo-integrado.mjs plan|parent|child|bundle [config.json].')
+  if(!['plan','bundle'].includes(kind))throw Error('Use catalogo-integrado.mjs plan|bundle [config.json].')
   const discovery=JSON.parse(readFileSync(0,'utf8'))
   const config=configPath?JSON.parse(readFileSync(configPath,'utf8')):{}
-  process.stdout.write(JSON.stringify(kind==='bundle'?integratedBundle(discovery,config):kind==='plan'?operatorInventory(discovery,config):integratedWorkflows(discovery,config)[kind],null,2)+'\n')
+  process.stdout.write(JSON.stringify(kind==='bundle'?integratedBundle(discovery,config):operatorInventory(discovery,config),null,2)+'\n')
 }

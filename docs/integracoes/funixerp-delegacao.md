@@ -1,5 +1,7 @@
 # FunixERP AI Native — delegação de rotinas
 
+> Histórico. A referência operacional vigente é [Integração ChatGPT com o FUNIX ERP](funixerp-mcp.md). Os artefatos retirados estão na revisão `6136b60`.
+
 Implementação em desenvolvimento (#418). Não cria credenciais nem libera o runtime de produção. O arquivo de credenciais por ambiente continua sob controle do gestor/administrador. O perfil delegado exige escopo explícito `delegate` e concessão `delegation: {id, operations}`, com lista de operações exatas (não aceita curingas); os escopos de leitura/escrita e gates existentes continuam obrigatórios.
 
 - Cada identidade técnica delegada tem ator exclusivo. Não atribuir identidade nominal OAuth sem evidência.

@@ -41,15 +41,6 @@ const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
 const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, ...commercialReads, 'funil.listar', 'oficina.conciliar_patio']
 const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps, ...managementWriteOps]
-// Freeze the productive MVP to the 20 write operations exercised through the HML interface.
-// Adding a new handler does not automatically grant production authority.
-const productionWriteOps = new Set([
-  'atendimento.editar','peca.adicionar','diagnostico.editar','servico.adicionar','componente.adicionar',
-  'diario.adicionar','experiencia.reagendar','oficina.impedir','oficina.qualidade.registrar',
-  'oficina.solicitar_comercial','oficina.previsao.alterar','oficina.planejamento.programar',
-  'financeiro.titulo.criar','compras.solicitar','compras.previsao.alterar','compras.anotar',
-  'estoque.material.criar','estoque.material.editar','tarefas.criar','tarefas.editar',
-])
 const baseOperationAllowed = (credential: Credential, operation: string) => {
   if (credential.delegation !== undefined || credential.scopes.includes('delegate')) {
     if (!credential.scopes.includes('delegate') || !validDelegation(credential.delegation) ||
@@ -64,7 +55,7 @@ const baseOperationAllowed = (credential: Credential, operation: string) => {
     // The legacy production-read mode remains unchanged; no chat send/sync operation is introduced.
     if (writeOps.includes(operation) || (conversationReadOps.some(op => op === operation) && credential.productionWriteEnabled !== true)) return false
     if (operatorWriteOps.includes(operation))
-      return credential.productionWriteEnabled === true && productionWriteOps.has(operation) && scopes.includes('operate-write')
+      return credential.productionWriteEnabled === true && routineWrites.includes(operation) && scopes.includes('operate-write')
   }
   return readOps.includes(operation) ? scopes.includes('read')
     : writeOps.includes(operation) ? scopes.includes('write')

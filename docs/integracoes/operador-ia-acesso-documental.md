@@ -1,5 +1,7 @@
 # Operador IA e acesso documental
 
+> Histórico. A referência operacional vigente é [Integração ChatGPT com o FUNIX ERP](funixerp-mcp.md). Os artefatos retirados estão na revisão `6136b60`.
+
 ## Paridade entre ambientes
 
 A revisão produtiva de referência antes desta alteração é `4d6c087`. A API de HML usada para validar a PR #403 estava em `4f25027`, com a mesma árvore. A Web de HML permaneceu na variante própria do painel. O workflow manual de produção `5UTxWbmX32quAVmn` usava a lista anterior a lotes. O ensaio de HML `6lrtaqxP9sHlTnZH` já validava lote, mas estava preso a um fixture. Ambos permanecem fora de disparos publicados.
