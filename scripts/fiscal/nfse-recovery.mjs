@@ -1,9 +1,9 @@
 // #176: read-only SEFIN restricted-environment adapter, not an emitter.
 // No POST, automatic retry, real certificate access or fiscal state mutation.
-// Routes from the official manual; JSON shape provisional, from a public mirror.
+// Contract v1 confirmed in restricted OpenAPI supplied by FUNIX; query route verified by owner.
 import { jsonExchange } from './nfse-json-exchange.mjs';
 import { createSecureContext } from 'node:tls';
-import { HML, consultationUrl, decodeXml } from './nfse-poc.mjs';
+import { HML, consultationUrl, decodeXml, matchesDpsResponse } from './nfse-poc.mjs';
 
 const isKey = value => typeof value === 'string' && /^[0-9]{50}$/.test(value);
 const isId = value => typeof value === 'string' && /^DPS[0-9]{42}$/.test(value);
@@ -41,7 +41,7 @@ export async function recoverNfseCandidate(client,id) {
     if(lookup?.kind!=='http')return unavailable('dps_transport');
     if(lookup.status!==200)return unavailable('dps_http',lookup.status);
     const dps=lookup.body;
-    if(!isObject(dps)||dps.tipoAmbiente!==2||dps.idDps!==id||!isKey(dps.chaveAcesso))return unavailable('dps_response_mismatch');
+    if(!isObject(dps)||dps.tipoAmbiente!==2||!matchesDpsResponse(dps.idDps,id)||!isKey(dps.chaveAcesso))return unavailable('dps_response_mismatch');
     const key=dps.chaveAcesso;
     const note=await client.getNfse(key);
     if(note?.kind!=='http')return unavailable('nfse_transport');
