@@ -1,3 +1,4 @@
+import {ciliaIssuedScopes} from './cilia-issued-scope.ts'
 import {CiliaDictionaryRepository,readCiliaRememberRequest,readCiliaRevokeRequest} from './cilia-dictionary.ts'
 import {CiliaImportRepository,readCiliaApplyRequest} from './cilia-import.ts'
 import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,readCiliaComparisonRequest,sameCiliaContext} from './cilia-comparison.ts'
@@ -1178,7 +1179,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           const reviewCatalog=ciliaReviewCatalog(catalog,configuration.config),steering=readCiliaPreviewUpload(body).steering
           const reviewPreview={...result,reviewContext:context,reviewCatalog,dimensionReference:ciliaDimensionReference(options.atendimentos.db,catalog,reviewCatalog),dictionary:ciliaDictionary.preview(result,steering,catalog)}
           const commercialPartners=ciliaCommercialPartners(current.references)
-          return send(200,{...reviewPreview,dimensionHistory:ciliaDimensionHistory(options.atendimentos.db,reviewPreview,steering),commercialPartners,commercialHistory:ciliaCommercialHistory(options.atendimentos.db,a.id,commercialPartners,state.settings.tableId)})
+          return send(200,{...reviewPreview,issuedScopes:ciliaIssuedScopes(options.atendimentos.db,result),dimensionHistory:ciliaDimensionHistory(options.atendimentos.db,reviewPreview,steering),commercialPartners,commercialHistory:ciliaCommercialHistory(options.atendimentos.db,a.id,commercialPartners,state.settings.tableId)})
         }finally{ciliaPreviewBusy=false}
       }
       const budgetRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos(?:\/([^/]{1,100}))?(\/pdf)?$/.exec(url.pathname)

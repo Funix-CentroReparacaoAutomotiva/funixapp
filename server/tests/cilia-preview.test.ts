@@ -256,3 +256,26 @@ test('dictionary memorize explicitly persists only verified mapping; next docume
   assert.deepEqual(snapshot(),before)
  }finally{h.db.close()}
 })
+
+test('authenticated Cilia preview exposes only the scoped immutable issued groups for the matching vehicle',async()=>{
+ const h=harness(true)
+ try{
+  const {commercialFixture}=await import('./fixtures/commercial.ts'),{BudgetRepository}=await import('./fixtures/budget-renderer.ts'),f=commercialFixture(h.db)
+  const at=f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'ZZZ0Z00'})
+  const budgets=new BudgetRepository(h.db),request={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
+  const base=budgets.preview(at.id,request)
+  await budgets.emit(at.id,{...request,previewToken:base.token,idempotencyKey:'qa-issued-scope-0001'})
+  const snapshot=h.db.prepare('SELECT * FROM budget_versions').all()
+  const path='/api/atendimentos/'+at.id+'/importar-cilia',headers={Cookie:await h.login(),Origin:origin,'Content-Type':'application/json'},file=upload('xml',xml())
+  const r=await h.request(path,'POST',headers,file)
+  assert.equal(r.status,200)
+  assert.equal(r.body.issuedScopes.versions.length,1)
+  const issued=r.body.issuedScopes.versions[0]
+  assert.equal(issued.state,'read');assert.equal(issued.groups.length,1)
+  assert.equal(issued.groups[0].pieceId,f.item.pieceId);assert.equal(issued.groups[0].serviceId,f.service.id)
+  assert.deepEqual(Object.keys(issued.groups[0]).sort(),['lineCount','pieceId','pieceName','serviceId','serviceName'])
+  const wrong=await h.request(path,'POST',headers,upload('xml',Buffer.from(xml().toString().replace('ZZZ0Z00','ZZZ0Z01'))))
+  assert.equal(wrong.status,200);assert.equal(wrong.body.plateComparison,'mismatch');assert.equal(wrong.body.issuedScopes,undefined)
+  assert.deepEqual(h.db.prepare('SELECT * FROM budget_versions').all(),snapshot)
+ }finally{h.db.close()}
+})

@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import type {CiliaReviewPreview} from '../shared/cilia-comparison'
 import {ciliaHourlyLabels,groupCiliaHourly} from '../shared/cilia-hourly'
+import {compareCiliaIssuedScope} from '../shared/cilia-issued-scope'
 import {money} from './money'
 const PAGE_SIZE=15
 export function CiliaHourlyPieceGrouping({preview,pieces,onPieceChange,prepareDisabled,onPrepare}:{preview:CiliaReviewPreview;pieces:Record<string,string>;prepareDisabled:boolean;onPrepare:()=>void;onPieceChange:(rowId:string,pieceId:string)=>void}){
@@ -34,6 +35,27 @@ export function CiliaHourlyPieceGrouping({preview,pieces,onPieceChange,prepareDi
    <summary>Ver composição por peça e serviço ({result.groups.length})</summary>
    {result.groups.map(g=><article key={g.pieceId+':'+g.serviceId} className="cilia-priced"><strong>{g.pieceName} · {ciliaHourlyLabels[g.category]}</strong><span>{g.hours===null?'Horas indisponíveis':g.hours.replace('.',',')+' h'} · {g.timeCount}/{g.operationIds.length} operações com tempo elegível</span><span>Referência Cilia: {g.sourceAmount===null?'Indisponível':money(g.sourceAmount)} ({g.sourceCount}/{g.operationIds.length} operações)</span>{g.reviewRows>0&&<small className="cilia-warning">{g.reviewRows} vínculos de peça a conferir</small>}<details><summary>Itens de origem</summary><ul>{g.rowIds.map(id=><li key={id}>{byRow.get(id)?.name}</li>)}</ul></details></article>)}
   </details>
+  {!!preview.issuedScopes?.versions.length&&<details>
+   <summary>Conferir escopo dos orçamentos FUNIX já emitidos ({preview.issuedScopes.versions.length})</summary>
+   <p>Somente coincidência de peça e serviço no orçamento emitido deste Atendimento. A mesma placa não comprova o mesmo sinistro, reparo, quantidade ou dimensão. Nenhum valor, dimensão ou vínculo é copiado; não calcule fator de correção dos totais por esta conferência.</p>
+   {preview.issuedScopes.truncated&&<small>Exibindo os dez orçamentos mais recentes.</small>}
+   {preview.issuedScopes.versions.map((v,i)=>{
+    const c=compareCiliaIssuedScope(result.groups,v)
+    return <article className="cilia-priced" key={i}>
+     <strong>{v.documentNumber}{v.cancelled?' · Cancelado':''}</strong>
+     {v.state==='unavailable'?<span>Escopo histórico indisponível ou placa da emissão diferente.</span>:<>
+      <span>{c.matched.length}/{result.groups.length} grupos Cilia coincidentes · {c.sourceOnly.length} só no Cilia · {c.issuedOnly.length} só no FUNIX</span>
+      <small>{v.components} componentes na emissão · {v.unresolved} linhas não identificadas · {c.duplicateNative} grupos FUNIX com múltiplos serviços</small>
+      {(result.pending.length>0||preview.unresolved.length>0)&&<small className="cilia-warning">A origem ainda tem operações ou blocos pendentes.</small>}
+      <details><summary>Ver coincidências e diferenças</summary>
+       <p>Coincidentes</p><ul>{c.matched.map(g=><li key={g.pieceId+':'+g.serviceId}>{g.pieceName} · {ciliaHourlyLabels[g.category]}</li>)}</ul>
+       <p>Só na tradução Cilia</p><ul>{c.sourceOnly.map(g=><li key={g.pieceId+':'+g.serviceId}>{g.pieceName} · {ciliaHourlyLabels[g.category]}</li>)}</ul>
+       <p>Só no orçamento emitido FUNIX</p><ul>{c.issuedOnly.map(g=><li key={g.pieceId+':'+g.serviceId}>{g.pieceName} · {g.serviceName}</li>)}</ul>
+      </details>
+     </>}
+    </article>
+   })}
+  </details>}
   <button type="button" className="primary-btn" disabled={prepareDisabled||!result.groups.length} onClick={onPrepare}>Preparar {result.groups.length} grupos para revisão</button>
   {prepareDisabled&&<p className="cilia-muted">Preparação indisponível enquanto a revisão estiver em andamento, bloqueada ou já editada. Ajuste os vínculos na revisão individual.</p>}
   <p className="cilia-notice">Agrupamento provisório de escopo. Preparar a revisão transfere os vínculos e serviços para o rascunho técnico, sem aceitar dimensões, quantidades, preços ou reparos. Nenhuma composição é gravada.</p>

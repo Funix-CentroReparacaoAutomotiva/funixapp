@@ -3,6 +3,7 @@ import type {CiliaDictionaryPreview} from './cilia-dictionary.ts'
 import type {Calculation} from './pricing.ts'
 import type {CiliaDimensionReference} from './cilia-dimension-assistance.ts'
 import type {CiliaCommercialComparison,CiliaCommercialPartner,CiliaCommercialHistory} from './cilia-commercial-history.ts'
+import type {CiliaIssuedScopes} from './cilia-issued-scope.ts'
 import type {CiliaDimensionHistory} from './cilia-technical-history.ts'
 
 // Review inputs are choices of native catalog identities and explicit work
@@ -17,7 +18,7 @@ export type CiliaReviewCatalog={
  pieces:{id:string;name:string;code:string}[];
  services:{id:string;name:string;dimensions:CiliaReviewDimension[]}[]
 }
-export type CiliaReviewPreview=CiliaPreview&{reviewContext:CiliaReviewContext;reviewCatalog:CiliaReviewCatalog;dictionary:CiliaDictionaryPreview;dimensionReference?:CiliaDimensionReference;dimensionHistory?:CiliaDimensionHistory[];commercialPartners?:CiliaCommercialPartner[];commercialHistory?:CiliaCommercialHistory[]}
+export type CiliaReviewPreview=CiliaPreview&{reviewContext:CiliaReviewContext;reviewCatalog:CiliaReviewCatalog;dictionary:CiliaDictionaryPreview;dimensionReference?:CiliaDimensionReference;dimensionHistory?:CiliaDimensionHistory[];commercialPartners?:CiliaCommercialPartner[];commercialHistory?:CiliaCommercialHistory[];issuedScopes?:CiliaIssuedScopes}
 export type CiliaScopeReview={
  evidenceSha256:string;attendanceRevision:number;context:CiliaReviewContext;vehicleReviewed:true
  assignments:{rowId:string;pieceId:string;reason:string}[]
