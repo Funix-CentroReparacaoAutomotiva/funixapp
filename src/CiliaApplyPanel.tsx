@@ -1,0 +1,44 @@
+import {useState,useEffect,useEffectEvent} from 'react'
+import {api} from './api'
+import type {RequestFailure} from './api'
+import type {CiliaComparison,CiliaReviewPreview,CiliaScopeReview} from '../shared/cilia-comparison'
+import type {CiliaSteering} from '../shared/cilia-preview'
+import {ciliaPendingExclusions} from '../shared/cilia-import'
+import type {CiliaApplyResult,CiliaImportReceipt,CiliaExclusionKind} from '../shared/cilia-import'
+import {money} from './money'
+const labels={operation:'Operação não incluída',component:'Componente não incluído',unclassified:'Item sem classificação'} as const
+export function CiliaApplyPanel({comparison,review,preview,file,steering,url,disabled,onAuthRequired,onBusy,onOpenScenario}:{comparison:CiliaComparison;review:CiliaScopeReview;preview:CiliaReviewPreview;file:File;steering:CiliaSteering;url:string;disabled:boolean;onAuthRequired:()=>void;onBusy:(value:boolean)=>void;onOpenScenario:(id:string)=>void}){
+ const [reasons,setReasons]=useState<Record<string,string>>({}),[confirmed,setConfirmed]=useState(false),[external,setExternal]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[receipt,setReceipt]=useState<CiliaImportReceipt|null>(null)
+ const pending=ciliaPendingExclusions(comparison.pending),externalCount=comparison.calculation.lines.filter(l=>l.included&&l.execution==='external_confirmation').length
+ const key=(kind:CiliaExclusionKind,id:string)=>kind+':'+id
+ const complete=pending.every(p=>!!reasons[key(p.kind,p.id)]?.trim())
+ const blocked=!!comparison.pending.unresolvedBlocks||!!comparison.calculation.errors.length||comparison.calculation.total===null||!comparison.calculation.lines.some(l=>l.included)
+ const label=(kind:CiliaExclusionKind,id:string)=>{const row=preview.rows.find(r=>r.id===id||kind==='operation'&&r.operations.some(o=>o.sourceId===id));const op=row?.operations.find(o=>o.sourceId===id);return (row?.name??id)+(op?' · '+op.kind:'')}
+ async function apply(){
+  if(disabled||busy||blocked||!confirmed||!complete||(externalCount>0&&!external)||receipt)return
+  setBusy(true);onBusy(true);setError('')
+  try{
+   const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+   const r=await api<CiliaApplyResult>(url+'/aplicar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:preview.format,fileBase64:btoa(binary),steering,review,confirmed:true,externalServicesReviewed:external,exclusions:pending.map(p=>({...p,reason:reasons[key(p.kind,p.id)]!}))})})
+   setReceipt(r.receipt);onOpenScenario(r.receipt.scenarioId)
+  }catch(e){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}
+  finally{setBusy(false);onBusy(false)}
+ }
+ return <section className="cilia-simulation" aria-label="Criar cenário Cilia"><h3>Criar cenário FUNIX</h3>
+  <p>Será criado um cenário separado, com as inclusões revisadas. Nenhum orçamento será emitido. As composições anteriores serão preservadas.</p>
+  {blocked?<p className="cilia-warning">Corrija a leitura e a configuração do cálculo antes de importar.</p>:<>
+   {pending.length>0&&<details open><summary>Escopo parcial · Justifique {pending.length} pendências que ficarão de fora</summary>{pending.map(p=><label key={key(p.kind,p.id)}>{labels[p.kind]} — {label(p.kind,p.id)}<input value={reasons[key(p.kind,p.id)]??''} maxLength={300} disabled={disabled||busy||!!receipt} onChange={e=>{setConfirmed(false);setReasons(prev=>({...prev,[key(p.kind,p.id)]:e.target.value}))}} placeholder="Motivo da exclusão"/></label>)}</details>}
+   {externalCount>0&&<label className="cilia-checkbox"><input type="checkbox" checked={external} disabled={disabled||busy||!!receipt} onChange={e=>{setConfirmed(false);setExternal(e.target.checked)}}/> Confirmo a inclusão comercial de {externalCount} serviço(s) de terceiros; não é ordem de execução.</label>}
+   <label className="cilia-checkbox"><input type="checkbox" checked={confirmed} disabled={disabled||busy||!!receipt||!complete||(externalCount>0&&!external)} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo a composição e {pending.length?'as exclusões justificadas':'o escopo revisado'}. Criar um novo cenário, sem emitir orçamento.</label>
+   <button type="button" className="primary-btn" disabled={disabled||busy||!!receipt||!confirmed||!complete||(externalCount>0&&!external)} onClick={()=>void apply()}>{busy?'Criando cenário…':'Criar cenário Cilia'}</button>
+  </>}
+  {error&&<p role="alert" className="form-error">{error} Se houve falha de comunicação, repita a mesma solicitação; o documento não será duplicado.</p>}
+  {receipt&&<p className="cilia-notice">Cenário registrado · {receipt.scenarioName} · {money(receipt.originalTotal)}. <button type="button" className="primary-btn" disabled={disabled} onClick={()=>onOpenScenario(receipt.scenarioId)}>Abrir cenário</button></p>}
+ </section>
+}
+export function CiliaImportHistory({url,disabled,onOpenScenario,onAuthRequired}:{url:string;disabled:boolean;onOpenScenario:(id:string)=>void;onAuthRequired:()=>void}){
+ const [entries,setEntries]=useState<CiliaImportReceipt[]|null>(null),[error,setError]=useState('')
+ const auth=useEffectEvent(onAuthRequired)
+ useEffect(()=>{let active=true;api<CiliaImportReceipt[]>(url+'/recibos').then(r=>{if(active)setEntries(r)}).catch((e:RequestFailure)=>{if(active){setError(e.message);if(e.status===401)auth()}});return()=>{active=false}},[url])
+ return <details className="cilia-simulation"><summary>Importações anteriores ({entries?.length??'…'})</summary>{error&&<p role="alert">{error}</p>}{entries?.map(r=><article key={r.id} className="cilia-priced"><strong>{r.scenarioName} · {r.format.toUpperCase()}</strong><span>{r.serviceCount} serviços · {r.componentCount} componentes · {r.excludedCount} exclusões · Total original: {money(r.originalTotal)}</span><small>Hash do arquivo: {r.evidenceSha256.slice(0,16)}…</small>{r.available?<button type="button" disabled={disabled} onClick={()=>onOpenScenario(r.scenarioId)}>Abrir cenário</button>:<small>Cenário removido; recibo preservado.</small>}</article>)}{entries?.length===0&&<p>Nenhuma importação registrada.</p>}</details>
+}

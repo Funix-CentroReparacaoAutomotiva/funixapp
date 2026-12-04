@@ -1,4 +1,5 @@
 import {CiliaDictionaryRepository,readCiliaRememberRequest,readCiliaRevokeRequest} from './cilia-dictionary.ts'
+import {CiliaImportRepository,readCiliaApplyRequest} from './cilia-import.ts'
 import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,optimizeCiliaScope,readCiliaComparisonRequest,readCiliaOptimizationRequest,sameCiliaContext} from './cilia-comparison.ts'
 import {consultCiliaPreview,readCiliaPreviewUpload} from './cilia-preview.ts'
 import {CILIA_UPLOAD_MAX_BYTES} from '../shared/cilia-preview.ts'
@@ -80,7 +81,8 @@ import{readQuoteContext}from'./component-quote-context.ts'
 import{readSavedComponentQuoteContext}from'./component-quote-saved-context.ts'
 
 export interface AppOptions {
-  ciliaPreviewEnabled?:boolean // explicit consultation and dictionary gate; no budget import authorization
+  ciliaPreviewEnabled?:boolean // explicit consultation and dictionary gate
+  ciliaApplyEnabled?:boolean // independent explicit gate for creating a reviewed scenario
   aiToolCredentials?: () => unknown
   gmailAnalysis?: GmailAnalysisService
   conversationRuntime?: ConversationRuntime
@@ -111,8 +113,10 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const customerView=(id:string)=>{const r=contactChannels.customers.record(id);return r.kind==='entity'?contactChannels.entity(id):r.kind==='contact'?{...r,whatsapp:contactChannels.status(r.id)}:r}
   const commercial = new CommercialRepository(options.atendimentos.db)
   const ciliaPreviewEnabled=options.ciliaPreviewEnabled??process.env.FUNIX_CILIA_PREVIEW_ENABLED==='true'
+  const ciliaApplyEnabled=ciliaPreviewEnabled&&(options.ciliaApplyEnabled??process.env.FUNIX_CILIA_APPLY_ENABLED==='true')
   let ciliaPreviewBusy=false
   const ciliaDictionary=new CiliaDictionaryRepository(options.atendimentos.db,options.now)
+  const ciliaImport=new CiliaImportRepository(options.atendimentos.db,options.now)
   const chat = new ChatRepository(options.atendimentos.db)
   const updates = new UpdatePackageRepository(options.atendimentos.db)
   const gmailIntake = new GmailIntakeRepository(options.atendimentos.db)
@@ -1114,13 +1118,18 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if ((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a confirmação.')
         return send(201,workOrders.reissue(at,versionId,body))
       }
-      // Authenticated consultation; only explicit dictionary decisions persist. No budget/scenario write path.
-      const ciliaPreviewRoute=/^\/api\/atendimentos\/([^/]{1,100})\/importar-cilia(?:\/(comparar|otimizar|memorizar|dicionario|revogar))?$/.exec(url.pathname)
+      // Independent gates for consultation/dictionary and explicit scenario creation. Never emits a budget.
+      const ciliaPreviewRoute=/^\/api\/atendimentos\/([^/]{1,100})\/importar-cilia(?:\/(comparar|otimizar|memorizar|dicionario|revogar|aplicar|recibos))?$/.exec(url.pathname)
       if(ciliaPreviewRoute){
         if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
         if(req.method==='GET'&&!ciliaPreviewRoute[2]){
           options.atendimentos.get(ciliaPreviewRoute[1]!)
-          return send(200,{enabled:ciliaPreviewEnabled,maxBytes:CILIA_UPLOAD_MAX_BYTES,canWrite:false})
+          return send(200,{enabled:ciliaPreviewEnabled,maxBytes:CILIA_UPLOAD_MAX_BYTES,canWrite:false,...(ciliaApplyEnabled?{canApply:true}:{})})
+        }
+        if(ciliaPreviewRoute[2]==='aplicar'||ciliaPreviewRoute[2]==='recibos'){
+          if(!ciliaApplyEnabled)return fail(403,'CILIA_APPLY_DISABLED','A criação de cenários Cilia não está habilitada.')
+          if(req.method==='GET'&&ciliaPreviewRoute[2]==='recibos')return send(200,ciliaImport.list(ciliaPreviewRoute[1]!))
+          if(req.method!=='POST'||ciliaPreviewRoute[2]==='recibos')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
         }
         if(req.method==='GET'&&ciliaPreviewRoute[2]==='dicionario'){
           if(!ciliaPreviewEnabled)return fail(403,'CILIA_PREVIEW_DISABLED','A prévia Cilia não está habilitada.')
@@ -1146,7 +1155,8 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           const a=options.atendimentos.get(ciliaPreviewRoute[1]!,true)
           const optimization=ciliaPreviewRoute[2]==='otimizar'?readCiliaOptimizationRequest(body):null
           const remember=ciliaPreviewRoute[2]==='memorizar'?readCiliaRememberRequest(body):null
-          const request=remember??optimization??(ciliaPreviewRoute[2]?readCiliaComparisonRequest(body):null)
+          const application=ciliaPreviewRoute[2]==='aplicar'?readCiliaApplyRequest(body):null
+          const request=application??remember??optimization??(ciliaPreviewRoute[2]?readCiliaComparisonRequest(body):null)
           const catalog=commercial.catalogs().items,configuration=pricing.get(),state=pricing.settings(a.id)
           const context=ciliaReviewContext(catalog,configuration.revision,state.revision)
           const result=await consultCiliaPreview(request?request.upload:body,catalog,{id:a.id,plate:a.plate,revision:a.revision})
@@ -1155,6 +1165,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           if(current.revision!==a.revision||current.plate!==a.plate)return fail(409,'CILIA_ATTENDANCE_CHANGED','O Atendimento mudou durante a consulta. Atualize a prévia.')
           const currentContext=ciliaReviewContext(commercial.catalogs().items,pricing.get().revision,pricing.settings(a.id).revision)
           if(!sameCiliaContext(context,currentContext))return fail(409,'CILIA_REVIEW_STALE','Catálogo ou parâmetros alterados durante a consulta. Atualize a prévia.')
+          if(application){const applied=ciliaImport.apply(result,application);return send(applied.created?201:200,applied)}
           if(remember){
             const comparison=compareCiliaScope(result,remember.review,catalog,configuration,state)
             if(comparison.calculation.errors.length)return fail(422,'CILIA_DICTIONARY_INVALID','Corrija a configuração técnica antes de memorizar equivalências.')

@@ -5,6 +5,7 @@ import {money} from './money'
 import type {CiliaPreviewCapabilities,CiliaPreviewRow,CiliaSteering} from '../shared/cilia-preview'
 import './cilia-preview.css'
 import {CiliaScopeEditor} from './CiliaScopeEditor'
+import {CiliaImportHistory} from './CiliaApplyPanel'
 import type {CiliaDictionary} from '../shared/cilia-dictionary'
 import type {CiliaReviewPreview} from '../shared/cilia-comparison'
 
@@ -73,7 +74,7 @@ function Results({r}:{r:CiliaReviewPreview}){
   {rows.map(row=><Row key={row.id} row={row} matches={r.dictionary.matches}/>)}
  </section>
 }
-export function CiliaPreviewPanel({at,disabled,onAuthRequired}:{at:string;disabled:boolean;onAuthRequired:()=>void}){
+export function CiliaPreviewPanel({at,disabled,onAuthRequired,onBusy,onOpenScenario}:{at:string;disabled:boolean;onAuthRequired:()=>void;onBusy:(v:boolean)=>void;onOpenScenario:(id:string)=>void}){
  const [capability,setCapability]=useState<CiliaPreviewCapabilities|null>(null),[open,setOpen]=useState(false)
  const [file,setFile]=useState<File|null>(null),[steering,setSteering]=useState<CiliaSteering>('unknown')
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<CiliaReviewPreview|null>(null)
@@ -104,13 +105,13 @@ export function CiliaPreviewPanel({at,disabled,onAuthRequired}:{at:string;disabl
  }
  if(!capability?.enabled)return null
  return <section className="cilia-panel" aria-label="Importação Cilia">
-  <div className="cilia-heading"><button type="button" className="primary-btn" disabled={disabled&&!open} aria-expanded={open} onClick={()=>open?close():setOpen(true)}>{open?'Fechar prévia':'Importar orçamento Cilia'}</button><span className="cilia-tag">Sem gravar orçamento</span></div>
-  {open&&<><CiliaDictionaryManager url={url} disabled={disabled||busy} onChange={()=>setResult(null)} onAuthRequired={onAuthRequired}/><p className="cilia-muted">Selecione o XML ou PDF original (até 512 KiB). O orçamento não é gravado. Somente equivalências explicitamente memorizadas são persistidas.</p>
+  <div className="cilia-heading"><button type="button" className="primary-btn" disabled={disabled} aria-expanded={open} onClick={()=>open?close():setOpen(true)}>{open?'Fechar prévia':'Importar orçamento Cilia'}</button><span className="cilia-tag">{capability.canApply?'Criar cenário revisado · sem emissão':'Sem gravar orçamento'}</span></div>
+  {open&&<>{capability.canApply&&<CiliaImportHistory url={url} disabled={disabled||busy} onOpenScenario={onOpenScenario} onAuthRequired={onAuthRequired}/>}<CiliaDictionaryManager url={url} disabled={disabled||busy} onChange={()=>setResult(null)} onAuthRequired={onAuthRequired}/><p className="cilia-muted">Selecione o XML ou PDF original (até 512 KiB). {capability.canApply?'Após revisão, você poderá criar um cenário separado, sem emitir orçamento.':'O orçamento não é gravado. Somente equivalências explicitamente memorizadas são persistidas.'}</p>
    <div className="cilia-fields"><label>Arquivo Cilia<input type="file" accept=".xml,.pdf,application/xml,text/xml,application/pdf" disabled={busy||disabled} onChange={e=>{setFile(e.target.files?.[0]??null);setResult(null);setError('')}}/></label>
     <label>Posição do volante<select value={steering} disabled={busy||disabled} onChange={e=>{setSteering(e.target.value as CiliaSteering);setResult(null)}}><option value="unknown">Não confirmado</option><option value="left">Esquerdo</option><option value="right">Direito</option></select></label></div>
    <button type="button" className="primary-btn" disabled={!file||busy||disabled} onClick={()=>void consult()}>{busy?'Analisando arquivo…':'Conferir prévia'}</button>
    {error&&<p className="form-error" role="alert">{error}</p>}
-   {result&&file&&<><Results key={result.evidenceSha256} r={result}/><CiliaScopeEditor key={result.evidenceSha256} preview={result} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/></>}
+   {result&&file&&<><Results key={result.evidenceSha256} r={result}/><CiliaScopeEditor key={result.evidenceSha256} preview={result} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired} canApply={capability.canApply===true} onBusy={onBusy} onOpenScenario={onOpenScenario}/></>}
   </>}
  </section>
 }

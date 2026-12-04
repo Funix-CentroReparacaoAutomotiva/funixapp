@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {api} from './api'
 import type {RequestFailure} from './api'
 import {money} from './money'
+import {CiliaApplyPanel} from './CiliaApplyPanel'
 import type {CiliaAlternative,CiliaAlternativeGroup,CiliaOptimization,CiliaComparison,CiliaReviewPreview,CiliaScopeReview} from '../shared/cilia-comparison'
 import type {CiliaSteering} from '../shared/cilia-preview'
 import {CILIA_SPECIALTY_TITLE_REVIEW,ciliaInitialServiceId} from '../shared/cilia-preview'
@@ -44,7 +45,7 @@ function ComparisonResult({value}:{value:CiliaComparison}){
   </div>:<p className="cilia-warning">Comparação financeira integral indisponível: origem não conciliada, identidade, escopo ou configuração pendente. O total simulado não é o total aprovado do Cilia.</p>}
  </section>
 }
-export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequired}:{preview:CiliaReviewPreview;file:File;steering:CiliaSteering;url:string;disabled:boolean;onAuthRequired:()=>void}){
+export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequired,canApply,onBusy,onOpenScenario}:{preview:CiliaReviewPreview;file:File;steering:CiliaSteering;url:string;disabled:boolean;onAuthRequired:()=>void;canApply:boolean;onBusy:(v:boolean)=>void;onOpenScenario:(id:string)=>void}){
  const [open,setOpen]=useState(false),[vehicleReviewed,setVehicleReviewed]=useState(false)
  const [expanded,setExpanded]=useState<Record<string,boolean>>(()=>preview.rows.length===1?{[preview.rows[0]!.id]:true}:{})
  const [pieces,setPieces]=useState<Record<string,PieceDraft>>(()=>Object.fromEntries(preview.rows.map(r=>[r.id,{pieceId:rememberedPiece(preview,r)??(r.piece.candidates.length===1&&r.piece.state==='candidate'?r.piece.candidates[0]!.pieceId:''),reason:''}])))
@@ -136,6 +137,7 @@ export function CiliaScopeEditor({preview,file,steering,url,disabled,onAuthRequi
    <button type="button" className="primary-btn" disabled={disabled||busy||!vehicleReviewed||(!selected.length&&!partCount)} onClick={()=>void simulate()}>{busy?'Calculando…':'Simular composição FUNIX'}</button>
    {error&&<p role="alert" className="form-error">{error}</p>}
    {result&&<ComparisonResult value={result}/>}
+   {canApply&&result&&lastReview&&<CiliaApplyPanel comparison={result} review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired} onBusy={onBusy} onOpenScenario={onOpenScenario}/>}
    {result&&lastReview&&!result.calculation.errors.length&&<CiliaRemember review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/>}
    {result&&lastReview&&<CiliaOptimizer baseline={result} review={lastReview} preview={preview} file={file} steering={steering} url={url} disabled={disabled||busy} onAuthRequired={onAuthRequired}/>}
   </>}

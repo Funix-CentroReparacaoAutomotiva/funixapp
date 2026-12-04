@@ -1,4 +1,5 @@
 import {createCiliaDictionarySchema} from './cilia-dictionary.ts'
+import {createCiliaImportSchema} from './cilia-import.ts'
 import {migrateAcquisition,migrateAcquisitionWorkflow,migrateComponentPayers} from './erp/acquisition.ts'
 import { migrateOperationalErp } from './erp/index.ts'
 import {createCustomerIdentitySchema,createShortNumberReviewSchema,registerCustomerPhoneFunction} from './customer-identity-schema.ts'
@@ -398,6 +399,7 @@ const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
   {version:35,apply:migrateAcquisitionWorkflow},
   {version:36,apply:migrateComponentPayers},
   {version:37,apply:createCiliaDictionarySchema},
+  {version:38,apply:createCiliaImportSchema},
 ]
 
 export function migrate(db: DatabaseSync) {

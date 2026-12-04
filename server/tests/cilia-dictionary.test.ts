@@ -17,11 +17,11 @@ test('V37 is additive, persisted across restart, immutable history and stale cat
  let db=openDatabase(path)
  try{
   const f=commercialFixture(db)
-  db.exec('DROP TABLE cilia_dictionary_events; DELETE FROM schema_migrations WHERE version=37')
+  db.exec('DROP TABLE cilia_import_receipts; DROP TABLE cilia_dictionary_events; DELETE FROM schema_migrations WHERE version IN (37,38)')
   const before=db.prepare('SELECT * FROM atendimentos').all()
   migrate(db);migrate(db)
   assert.deepEqual(db.prepare('SELECT * FROM atendimentos').all(),before)
-  assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,37)
+  assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,38)
   const catalog=f.commercial.catalogs().items,config=f.pricing.get(),state=f.pricing.settings(f.at.id)
   const preview=await consultCiliaPreview(upload('xml',xml()),catalog,{id:f.at.id,plate:'ZZZ0Z00',revision:f.at.revision})
   const row=preview.rows[0]!,op=row.operations[0]!

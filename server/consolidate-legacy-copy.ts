@@ -11,8 +11,8 @@ const source=resolve(sourceArg),target=resolve(targetArg)
 if(source===target||existsSync(target)||!lstatSync(source).isFile())throw Error('Use uma origem regular e um destino novo e diferente.')
 const readOnly=new DatabaseSync(source,{readOnly:true})
 try{
-  if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37].includes(Number(readOnly.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v)))
-    throw Error('Requer origem V23 a V37; nenhuma migração automática.')
+  if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38].includes(Number(readOnly.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v)))
+    throw Error('Requer origem V23 a V38; nenhuma migração automática.')
   await backupDatabase(readOnly,target)
 }finally{readOnly.close()}
 const db=new DatabaseSync(target)

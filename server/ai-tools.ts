@@ -21,7 +21,7 @@ import {recommendations} from './diagnosis-recommendations.ts'
 import {conversationReadOps,executeConversationRead} from './ai-conversations.ts'
 import {describeAiOperation} from './ai-contracts.ts'
 import {commercialReads,commercialWrites,commercialRead,commercialWrite} from './ai-commercial.ts'
-import {registryWrites} from '../shared/ai-commercial-contract.ts'
+import {registryWrites,productionCommercialBatchWrites,productionReceiptBatchWrites} from '../shared/ai-commercial-contract.ts'
 import type {ConversationRuntime} from './chat/conversation-runtime.ts'
 import type {AtendimentoStage} from '../shared/contracts.ts'
 
@@ -31,8 +31,8 @@ export const aiBatchPath = aiToolsPath + '/lotes'
 export const aiToolsHmlOrigin = 'https://hml.funix.com.br'
 // Legacy operate remains HML-only. New identities can receive independent scopes.
 type Scope = 'read' | 'write' | 'operate' | 'operate-read' | 'operate-write'
-export type Credential = {actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production', productionWriteEnabled?: boolean, productionRegistryEnabled?: boolean}
-type AiToolsConfig = {mode?: string, productionOrigin?: string, productionRegistryEnabled?: boolean}
+export type Credential = {actor: string, sha256: string, scopes: Scope[], environment?: 'hml' | 'production', productionWriteEnabled?: boolean, productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
+type AiToolsConfig = {mode?: string, productionOrigin?: string, productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
 
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 const writeOps = ['atendimento.criar', 'agendamento.alterar', 'titulo.criar']
@@ -101,7 +101,9 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
           !entry.scopes.every((scope: unknown) => scope === 'read' || scope === 'operate-read' || (supervised && scope === 'operate-write'))
         : entry.environment !== undefined && entry.environment !== 'hml'))) throw new Error('Credenciais incompatíveis com o ambiente.')
       return entries.map(entry => ({...entry, environment: production ? 'production' : 'hml', productionWriteEnabled: production && supervised,
-        productionRegistryEnabled: production && supervised && config.productionRegistryEnabled===true}))
+        productionRegistryEnabled: production && supervised && config.productionRegistryEnabled===true,
+        productionCommercialEnabled: production && supervised && config.productionCommercialEnabled===true,
+        productionReceiptsEnabled: production && supervised && config.productionReceiptsEnabled===true}))
     } finally {closeSync(fd)}
   }
   try {credentials()} catch {return undefined}
@@ -163,7 +165,12 @@ export function canonical(value: unknown, depth = 0): string {
 }
 
 export function canBatchWrite(credential: Credential, operation: string) {
-  if(credential.environment==='production'&&registryWrites.some(name=>name===operation))return credential.productionRegistryEnabled===true&&credential.productionWriteEnabled===true&&credential.scopes.includes('operate-write')
+  if(credential.environment==='production'){
+    const supervised=credential.productionWriteEnabled===true&&credential.scopes.includes('operate-write')
+    if(registryWrites.some(name=>name===operation))return supervised&&credential.productionRegistryEnabled===true
+    if(productionCommercialBatchWrites.some(name=>name===operation))return supervised&&credential.productionCommercialEnabled===true
+    if(productionReceiptBatchWrites.some(name=>name===operation))return supervised&&credential.productionReceiptsEnabled===true
+  }
   if(commercialWrites.some(op=>op===operation))return credential.environment==='hml'&&(credential.scopes.includes('operate')||credential.scopes.includes('operate-write'))
   if (operation===yardBudgetEmission || yardBatchOperations.some(op=>op===operation))
     return credential.environment==='production'
@@ -179,7 +186,8 @@ export function executeAiTool(
   const {operation, arguments: raw, idempotencyKey, confirmation} = inputObject(body, ['operation', 'arguments', 'idempotencyKey', 'confirmation'])
   const yardWrite = participate && yardBatchOperations.some(op=>op===operation)
   const commercialBatchWrite=participate&&commercialWrites.some(op=>op===operation)
-  const batchWrite=yardWrite||commercialBatchWrite
+  const compositionBatchWrite=participate&&productionCommercialBatchWrites.some(op=>op===operation)
+  const batchWrite=yardWrite||commercialBatchWrite||compositionBatchWrite
   if (typeof operation !== 'string' || !batchWrite && ![...readOps, ...writeOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
     throw new ServiceError(404, 'AI_OPERATION_UNKNOWN', 'Operação fora do catálogo de integração.')
   }

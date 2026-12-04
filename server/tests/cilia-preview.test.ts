@@ -86,9 +86,9 @@ test('PDF extraction is bounded to one concurrent job and clears the gate after 
  assert.match(await extractCiliaPdfLayout(pdf()),/OPERACOES/)
 })
 const origin='http://localhost:5173',password='qa-cilia-preview-login'
-function harness(enabled:boolean){
+function harness(enabled:boolean,applyEnabled=false){
  const db=openDatabase(':memory:'),repo=new AtendimentoRepository(db),at=repo.create({name:'QA Cilia',plate:'ZZZ0Z00'})
- const handler=createRequestHandler({atendimentos:repo,password,origin,ciliaPreviewEnabled:enabled})
+ const handler=createRequestHandler({atendimentos:repo,password,origin,ciliaPreviewEnabled:enabled,ciliaApplyEnabled:applyEnabled})
  const request=async(path:string,method='GET',headers:Record<string,string>={},body?:unknown)=>{
   const req=Object.assign(Readable.from(body===undefined?[]:[JSON.stringify(body)]),{url:path,method,headers:Object.fromEntries(new Headers(headers)),socket:{remoteAddress:'127.0.0.1'}}) as unknown as IncomingMessage
   let code=200,result='',responseHeaders=new Headers()
@@ -100,6 +100,28 @@ function harness(enabled:boolean){
  const path='/api/atendimentos/'+at.id+'/importar-cilia'
  return {db,repo,at,request,login,path}
 }
+test('scenario application has an independent default-off gate and strict auth/origin, and is idempotent',async()=>{
+ const disabled=harness(true),h=harness(true,true)
+ try{
+  const dCookie=await disabled.login();assert.equal((await disabled.request(disabled.path+'/aplicar','POST',{Cookie:dCookie,Origin:origin,'Content-Type':'application/json'},{})).body.error.code,'CILIA_APPLY_DISABLED')
+  const {commercialFixture}=await import('./fixtures/commercial.ts'),f=commercialFixture(h.db)
+  f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'ZZZ0Z00'})
+  const path='/api/atendimentos/'+f.at.id+'/importar-cilia',Cookie=await h.login(),headers={Cookie,Origin:origin,'Content-Type':'application/json'}
+  assert.equal((await h.request(path,'GET',{Cookie})).body.canApply,true)
+  const file=upload('xml',xml()),p=(await h.request(path,'POST',headers,file)).body
+  const req={...file,review:{evidenceSha256:p.evidenceSha256,attendanceRevision:p.attendance.revision,context:p.reviewContext,vehicleReviewed:true,assignments:[{rowId:p.rows[0].id,pieceId:p.rows[0].piece.candidates[0].pieceId,reason:'QA'}],groups:[{operationIds:[p.rows[0].operations[0].sourceId],serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'1',reason:'QA'}],components:[]},confirmed:true,externalServicesReviewed:false,exclusions:[]}
+  assert.equal((await h.request(path+'/aplicar','POST',{},req)).status,401)
+  assert.equal((await h.request(path+'/aplicar','POST',{...headers,Origin:'https://example.invalid'},req)).status,403)
+  assert.equal((await h.request(path+'/aplicar','POST',headers,{...req,confirmed:false})).status,422)
+  assert.equal((await h.request(path+'/recibos','GET',{Cookie})).body.length,0)
+  const r=await h.request(path+'/aplicar','POST',headers,req);assert.equal(r.status,201,JSON.stringify(r.body));assert.equal(r.body.receipt.originalTotal,'100.05');assert.equal(r.body.created,true)
+  const retry=await h.request(path+'/aplicar','POST',headers,req);assert.equal(retry.status,200);assert.deepEqual(retry.body,{receipt:r.body.receipt,created:false})
+  assert.deepEqual((await h.request(path+'/recibos','GET',{Cookie})).body,[r.body.receipt])
+  assert.equal((await h.request(path+'/aplicar','POST',headers,{...req,review:{...req.review,groups:[{...req.review.groups[0],quantity:'2'}]}})).status,409)
+  assert.equal(h.db.prepare('SELECT COUNT(*) n FROM budget_versions').get()!.n,0)
+  assert.equal(f.scenarios.list(f.at.id).length,2)
+ }finally{disabled.db.close();h.db.close()}
+})
 test('operator route is authenticated, opt-in, same-origin, and never writes to the database',async()=>{
  const h=harness(true)
  try{

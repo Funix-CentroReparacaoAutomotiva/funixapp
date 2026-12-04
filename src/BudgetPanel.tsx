@@ -27,7 +27,7 @@ export async function downloadIssuedPdf(at:string,version:Pick<BudgetVersion,'id
  }finally{setTimeout(()=>URL.revokeObjectURL(url),5000)}
 }
 
-export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,externalBusy,versionId,onTitle,onOpenVersion,onOpenProduction,inConfirmation}:{inConfirmation:boolean;at:string;refresh:number;onScheduleSaved:()=>void;onBusy:(v:boolean)=>void;onAuthRequired:()=>void;externalBusy:boolean;versionId:string|null;onOpenProduction:()=>void;onOpenVersion:(id:string)=>void;onTitle:(title:string)=>void}){
+export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,externalBusy,versionId,onTitle,onOpenVersion,onOpenProduction,inConfirmation,onOpenImportScenario,importBlocked}:{inConfirmation:boolean;at:string;refresh:number;onScheduleSaved:()=>void;onBusy:(v:boolean)=>void;onAuthRequired:()=>void;externalBusy:boolean;versionId:string|null;onOpenProduction:()=>void;onOpenVersion:(id:string)=>void;onTitle:(title:string)=>void;onOpenImportScenario:(id:string)=>void;importBlocked:boolean}){
  const [status,setStatus]=useState<ProductionOverview|null>(null)
  const [recordSummary,setRecordSummary]=useState<{record:Atendimento;context:SalesContext;experienceId:string|null}|null>(null)
  const [closing,setClosing]=useState(false),[closeReason,setCloseReason]=useState(''),[refused,setRefused]=useState(false)
@@ -178,7 +178,7 @@ export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,ex
     {orderHistory.length>1&&<details><summary>Histórico de emissões da OS</summary>{orderHistory.map((item,index)=><p key={item.revision??1}><a href={orderUrl(selected.id,item.revision??1)} target="_blank" rel="noopener noreferrer">R{String(item.revision??1).padStart(2,'0')} · {deliveryDateLabel(item.scope.deliveryDate)}</a> · {item.cancellation?'Cancelada':index===0?selectedMeta?.workOrderNeedsReissue?'Desatualizada':'Vigente':'Substituída'}</p>)}</details>}
   </>}
  </div>:versionId?<p className="at-form-hint">{error?'Versão indisponível. Use Voltar para retornar.':'Carregando documento…'}</p>:<>
- <CiliaPreviewPanel key={at} at={at} disabled={busy} onAuthRequired={onAuthRequired}/>
+ <CiliaPreviewPanel key={at} at={at} disabled={busy||importBlocked} onAuthRequired={onAuthRequired} onBusy={onBusy} onOpenScenario={onOpenImportScenario}/>
  {budgetHistory(versions).map(group=><section key={group.id} className="budget-history-group" aria-label={group.name}>
  <h2>{group.name}</h2>
  {group.versions.map(v=><div className={`budget-history-row${v.cancelledAt?' is-cancelled':''}`} key={v.id}>

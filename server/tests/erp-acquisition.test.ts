@@ -125,11 +125,11 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
 test('V33 é aditiva, idempotente e mantém atendimentos/OS V32',()=>{
   const db=openDatabase(':memory:')
   try {
-    db.exec('DROP TABLE erp_component_payer_events; DROP TABLE commercial_work_orders; DROP TABLE erp_component_events; DROP TABLE cilia_dictionary_events; DELETE FROM schema_migrations WHERE version>=33;')
+    db.exec('DROP TABLE erp_component_payer_events; DROP TABLE commercial_work_orders; DROP TABLE erp_component_events; DROP TABLE cilia_import_receipts; DROP TABLE cilia_dictionary_events; DELETE FROM schema_migrations WHERE version>=33;')
     commercialFixture(db)
     const old=db.prepare('SELECT * FROM atendimentos ORDER BY id').all()
     migrate(db);migrate(db)
-    assert.equal(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version,37)
+    assert.equal(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version,38)
     assert.deepEqual(db.prepare('SELECT * FROM atendimentos ORDER BY id').all(),old)
     assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
   }finally{db.close()}
@@ -138,7 +138,7 @@ test('V33 é aditiva, idempotente e mantém atendimentos/OS V32',()=>{
 test('V35 preserva eventos V33 em banco V34, histórico, previsão opcional e vínculo com a peça',async()=>{
   const db=openDatabase(':memory:')
   try {
-    db.exec('DROP TABLE erp_component_payer_events; ALTER TABLE erp_component_events DROP COLUMN action; ALTER TABLE erp_component_events DROP COLUMN operator; ALTER TABLE erp_component_events DROP COLUMN arrival_date; ALTER TABLE erp_component_events DROP COLUMN workflow_status; DROP TABLE cilia_dictionary_events; DELETE FROM schema_migrations WHERE version>=35;')
+    db.exec('DROP TABLE erp_component_payer_events; ALTER TABLE erp_component_events DROP COLUMN action; ALTER TABLE erp_component_events DROP COLUMN operator; ALTER TABLE erp_component_events DROP COLUMN arrival_date; ALTER TABLE erp_component_events DROP COLUMN workflow_status; DROP TABLE cilia_import_receipts; DROP TABLE cilia_dictionary_events; DELETE FROM schema_migrations WHERE version>=35;')
     const f=commercialFixture(db)
     new ComponentRepository(db).save(f.at.id,{pieceId:f.item.id,name:'Farol legado',quantity:'1',manualPrice:'10',notes:''})
     identifyForProduction(db,f.at.id)
@@ -160,7 +160,7 @@ test('V35 preserva eventos V33 em banco V34, histórico, previsão opcional e v�
     assert.equal(item.status,'received');assert.equal(item.custody,'stored');assert.equal(item.arrivalDate,null)
     const resolved=handleAcquisition({db,method:'POST',path:'/update',query:new URLSearchParams(),now:()=>Date.parse(now),body:{experienceId:item.experienceId,budgetVersionId:item.budgetVersionId,lineId:item.lineId,revision:item.revision,action:'validate',operator:'Supervisor QA'}}) as AcquisitionComponent
     assert.equal(resolved.status,'resolved');assert.equal(resolved.custody,'stored')
-    assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,37)
+    assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,38)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   } finally {db.close()}
 })

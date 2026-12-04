@@ -3,7 +3,7 @@
 export const CILIA_UPLOAD_MAX_BYTES=512*1024
 export type CiliaFormat='xml'|'pdf'
 export type CiliaSteering='left'|'right'|'unknown'
-export type CiliaPreviewCapabilities={enabled:boolean;maxBytes:number;canWrite:false}
+export type CiliaPreviewCapabilities={enabled:boolean;maxBytes:number;canWrite:false;canApply?:true}
 export type CiliaPreviewRow={
  id:string;name:string;code:string|null;quantity:string;scope:string|null;area:string|null
  sourceType:string|null;typeKind:string;removalKind:string|null;replacement:boolean;supply:string;supplyKind:string
