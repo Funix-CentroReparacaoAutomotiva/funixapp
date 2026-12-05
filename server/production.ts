@@ -10,6 +10,9 @@ import {parseDeliveryDate, writeDeliveryDate} from './delivery-date.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject, transaction} from './scenarios.ts'
 import {authorizedOrderSources,currentOrder} from './erp/current-order.ts'
+import {fiscalCommercialScope} from './fiscal-commercial-scope.ts'
+import {fiscalHistoryOverview} from './fiscal-history.ts'
+import {fiscalReservationOverview} from './fiscal-experience-reservations.ts'
 import {capturePlansForAtendimento} from './erp/delivery-plan.ts'
 import {requestCommercialReview,requirePhysicalEntry} from './erp/technical-request.ts'
 import {assertBudgetIdentity,WorkOrderRepository} from './work-orders.ts'
@@ -90,6 +93,7 @@ export class ProductionRepository {
     const deliveryDate = record.deliveryDate ?? null
     const row = this.row(at)
     const active=row?currentOrder(this.db,String(row.id)):null
+    const fiscalReservations=row?fiscalReservationOverview(this.db,String(row.id)):undefined
     const history = new Map<string,BudgetTransition[]>()
     for(const event of this.db.prepare('SELECT * FROM production_budget_transitions WHERE atendimento_id=? ORDER BY id').all(at)){
       const version=String(event.budget_version_id)
@@ -100,6 +104,9 @@ export class ProductionRepository {
     return {
       experience: row ? experienceFrom(row,deliveryDate) : null,
       atendimentoRevision: record.revision, deliveryDate, references: {person,vehicle,payer},
+      ...(active?{fiscalCommercialScope:fiscalCommercialScope(active,at)}:{}),
+      ...(row?{fiscalHistory:fiscalHistoryOverview(this.db,String(row.id))}:{}),
+      ...(fiscalReservations?{fiscalReservations}:{}),
       budgets: this.budgets.list(at).map(item=>{
         const id=String(item.id), events=history.get(id)??[]
         return {

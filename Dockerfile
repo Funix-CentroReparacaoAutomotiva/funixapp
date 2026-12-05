@@ -54,7 +54,12 @@ COPY --chown=node:node server/experimental/evolution-read/*.ts ./server/experime
 COPY --chown=node:node server/data ./server/data
 COPY --chown=node:node server/templates ./server/templates
 COPY --chown=node:node shared ./shared
+# Exact local dependencies of the fiscal reservation library; no signer or sender.
+COPY --chown=node:node scripts/fiscal/nfse-confirmation.mjs scripts/fiscal/nfse-dps-draft.mjs scripts/fiscal/nfse-poc.mjs ./scripts/fiscal/
 USER node
+# Import the inactive library at build time to catch missing runtime modules.
+# No database, credentials, network operation or fiscal transmission.
+RUN --network=none node --input-type=module -e 'await import("./server/fiscal-experience-reservations.ts")'
 EXPOSE 8787
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
     CMD node -e 'fetch("http://127.0.0.1:8787/api/ready",{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))'

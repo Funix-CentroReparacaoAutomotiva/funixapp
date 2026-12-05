@@ -1,0 +1,269 @@
+name: Fiscal official XSD validation
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/fiscal-official-reference.yml'
+      - 'scripts/fiscal/**'
+permissions:
+  contents: read
+jobs:
+  reference:
+    if: github.event_name == 'pull_request' && github.head_ref == 'poc/176-nfse-consulta-hml'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Obtain public government reference files (no certificate or authentication)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p fiscal-reference
+          curl --fail --silent --show-error --location --max-redirs 3 --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 25000000 --output fiscal-reference/esquemas-xsd-20261124.zip 'https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/esquemas-xsd-producao-restrita-20261124.zip'
+          curl --fail --silent --show-error --location --max-redirs 3 --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 25000000 --output fiscal-reference/anexo-i-20261124.xlsx 'https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_i-sefin_adn-dps_nfse-snnfse_prodrest-v1-01-20261124.xlsx'
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          import zipfile
+          directory = Path("fiscal-reference")
+          for filename in sorted(directory.iterdir()):
+              with zipfile.ZipFile(filename) as z:
+                  names = z.namelist()
+                  assert sum(info.file_size for info in z.infolist()) <= 200_000_000, "Archive too large"
+                  if filename.suffix == ".xlsx":
+                      assert "xl/workbook.xml" in names, "Not an XLSX"
+                  else:
+                      assert any(n.lower().endswith(".xsd") for n in names), "No XSD files"
+              print(filename.name, hashlib.sha256(filename.read_bytes()).hexdigest())
+          PY
+      - name: Verify reference hashes and validate synthetic DPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '1ca83c1a7929f6d5684c9a17700fe3d3a375e4ea12b7ccb832bfc369768902c0  fiscal-reference/esquemas-xsd-20261124.zip' | sha256sum -c -
+          echo 'cf4d1d36daae5600060db2b36d9a84a703aa209cb099a0abbd7d3793c3e7e928  fiscal-reference/anexo-i-20261124.xlsx' | sha256sum -c -
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+          root = Path("fiscal-reference/xsd")
+          root.mkdir()
+          with zipfile.ZipFile("fiscal-reference/esquemas-xsd-20261124.zip") as z:
+              for name in z.namelist():
+                  assert name == Path(name).name and name.endswith(".xsd")
+                  (root / name).write_bytes(z.read(name))
+          PY
+          python -m venv "${RUNNER_TEMP}/fiscal-xsd-venv"
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" -m pip install --disable-pip-version-check 'lxml==6.0.2'
+          node --test scripts/fiscal/*.test.mjs
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-xsd-check.py fiscal-reference/xsd/DPS_v1.01.xsd
+      - name: Evaluate XML signature candidate in isolated test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$(mktemp -d "${RUNNER_TEMP}/nfse-signature.XXXXXX")"
+          trap 'rm -rf "$prefix"' EXIT
+          printf '{"name":"nfse-offline-fixture","private":true}\n' > "$prefix/package.json"
+          npm install --prefix "$prefix" --ignore-scripts --save-exact --no-audit --no-fund xml-crypto@6.4.0
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" -m pip install --disable-pip-version-check 'cryptography==46.0.4'
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-signature-crosscheck.py fiscal-reference/xsd/DPS_v1.01.xsd "$prefix/package.json"
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-signature.test.py
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-verify-return.test.py fiscal-reference/xsd
+          journal_tmp="$(mktemp -d "${RUNNER_TEMP}/nfse-guarded.XXXXXX")"
+          trap 'rm -rf "$prefix" "$journal_tmp"' EXIT
+          node scripts/fiscal/nfse-linux-reservation-rehearsal.mjs prepare "$journal_tmp/trial.sqlite" >/dev/null
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-linux-guarded-journal.py --self-test "$journal_tmp/trial.sqlite" fiscal-reference/xsd
+          FUNIX_SIGNED_FIXTURE_MODE=1 \
+            FUNIX_FIXTURE_XML_CRYPTO_PACKAGE="$prefix/package.json" \
+            FUNIX_FIXTURE_PYTHON="${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" \
+            FUNIX_FIXTURE_XSD="$PWD/fiscal-reference/xsd/DPS_v1.01.xsd" \
+            node --test scripts/fiscal/nfse-submission-fixture.test.mjs
+      - name: Collect public event contract candidates (no credentials)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, subprocess, pathlib, hashlib, zipfile, io, xml.etree.ElementTree as ET
+          root = pathlib.Path('fiscal-reference')
+          root.mkdir(exist_ok=True)
+          def fetch(url, limit, redirects=False):
+              args=['curl','--fail','--silent','--show-error','--proto','=https','--max-time','12','--max-filesize',str(limit)]
+              if redirects:
+                  args += ['--location','--max-redirs','3','--proto-redir','=https']
+              r=subprocess.run(args+[url],capture_output=True)
+              return r.stdout if r.returncode==0 and len(r.stdout)<=limit else None
+          def preserve(name,data,url):
+              (root/name).write_bytes(data)
+              digest=hashlib.sha256(data).hexdigest()
+              (root/(name+'.source.txt')).write_text(url+'\n'+digest+'\n')
+              print(name, 'sha256='+digest)
+          url='https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_ii-sefin_adn-pedregevt_evt-snnfse_prodrest-v1-01-20261020.xlsx'
+          data=fetch(url,25000000,redirects=True)
+          try:
+              if data is None:
+                  raise ValueError('unavailable')
+              with zipfile.ZipFile(io.BytesIO(data)) as z:
+                  assert sum(info.file_size for info in z.infolist())<=200_000_000
+                  assert z.getinfo('xl/workbook.xml').file_size<=1_000_000
+                  workbook=ET.fromstring(z.read('xl/workbook.xml'))
+                  ns={'s':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+                  sheets=workbook.findall('s:sheets/s:sheet',ns)
+                  assert sheets
+              preserve('anexo-ii-20261020.xlsx',data,url)
+              # Sheet names are public reference metadata, not adopted rules.
+              names=[s.get('name','')[:100] for s in sheets[:100]]
+              print('Anexo II sheets:',json.dumps(names,ensure_ascii=True))
+          except (ValueError,KeyError,AssertionError,zipfile.BadZipFile,ET.ParseError):
+              print('Anexo II candidate not obtained or invalid')
+          targets={
+              'sefin-restricted':[
+                  'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/docs/v1/swagger.json',
+                  'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/swagger/v1/swagger.json',
+                  'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/docs/swagger.json',
+                  'https://sefin.producaorestrita.nfse.gov.br/SefinNacional/docs/v1/swagger.json',
+              ],
+              'adn-restricted':[
+                  'https://adn.producaorestrita.nfse.gov.br/contribuintes/docs/v1/swagger.json',
+                  'https://adn.producaorestrita.nfse.gov.br/contribuintes/swagger/v1/swagger.json',
+                  'https://adn.producaorestrita.nfse.gov.br/contribuintes/docs/swagger.json',
+              ],
+          }
+          for label,urls in targets.items():
+              for url in urls:
+                  data=fetch(url,5000000)
+                  if data is None:
+                      continue
+                  try:
+                      spec=json.loads(data)
+                      paths=spec.get('paths',{})
+                      assert isinstance(paths,dict) and ('swagger' in spec or 'openapi' in spec)
+                      assert any('/nfse' in p.lower() for p in paths)
+                      if label=='sefin-restricted':
+                          assert any('/dps/' in p.lower() for p in paths)
+                      event_gets=[p for p,v in paths.items() if 'eventos' in p.lower() and isinstance(v,dict) and 'get' in v]
+                  except (ValueError,TypeError,AttributeError,AssertionError):
+                      continue
+                  preserve(label+'-swagger.json',data,url)
+                  print(label,'event GET routes:',json.dumps(event_gets[:50],ensure_ascii=True))
+                  break
+              else:
+                  print(label,'public Swagger unavailable; no authenticated request attempted')
+          PY
+      - name: Save public reference files
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nfse-official-reference-20261124
+          path: fiscal-reference/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-signature:
+    if: github.event_name == 'pull_request' && github.head_ref == 'poc/176-nfse-consulta-hml'
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Test Windows certificate-store signing with synthetic data
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $draft = Join-Path $env:RUNNER_TEMP 'funix-dps-fixture.xml'
+          $result = Join-Path $env:RUNNER_TEMP 'funix-signed-fixture.json'
+          node scripts/fiscal/nfse-windows-fixture.mjs $draft
+          if ($LASTEXITCODE -ne 0) { throw 'DPS fixture generation failed' }
+          & scripts/fiscal/nfse-windows-sign.test.ps1 -DraftPath $draft -ResultPath $result
+      - name: Verify Windows signature independently against pinned XSD
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'funix-xsd.zip'
+          $xsd = Join-Path $env:RUNNER_TEMP 'funix-xsd'
+          curl.exe --retry 2 --retry-all-errors --retry-max-time 120 --fail --silent --show-error --location --max-redirs 3 --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 25000000 --output $archive 'https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/esquemas-xsd-producao-restrita-20261124.zip'
+          if ($LASTEXITCODE -ne 0) { throw 'XSD download failed' }
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant() -cne '1ca83c1a7929f6d5684c9a17700fe3d3a375e4ea12b7ccb832bfc369768902c0') { throw 'XSD hash mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $xsd
+          python -m venv (Join-Path $env:RUNNER_TEMP 'funix-win-fiscal-venv')
+          if ($LASTEXITCODE -ne 0) { throw 'Python venv failed' }
+          $python = Join-Path $env:RUNNER_TEMP 'funix-win-fiscal-venv\Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check 'lxml==6.0.2' 'cryptography==46.0.4'
+          if ($LASTEXITCODE -ne 0) { throw 'Independent verifier installation failed' }
+          $OutputEncoding = [Text.UTF8Encoding]::new($false)
+          $env:PYTHONUTF8 = '1'
+          Get-Content -Raw -Encoding UTF8 (Join-Path $env:RUNNER_TEMP 'funix-signed-fixture.json') | & $python scripts/fiscal/nfse-verify-reserved-fixture.py (Join-Path $xsd 'DPS_v1.01.xsd')
+          if ($LASTEXITCODE -ne 0) { throw 'Independent Windows signature verification failed' }
+          Write-Host 'Windows signed DPS: independent XSD and XMLDSig verification passed.'
+
+      - name: Validate Windows dispatch preconditions offline
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . scripts/fiscal/nfse-windows-submit.ps1
+          $disabled=$false
+          try { Invoke-FunixRestrictedTrial 'unused' } catch { $disabled=($_.Exception.Message -eq 'LEGACY_SUBMISSION_DISABLED') }
+          if (-not $disabled) { throw 'Legacy trial entry point not disabled' }
+          $disabled=$false
+          try { Invoke-FunixTrialHttp $null 'submit' ('DPS'+('0'*42)) '{}' } catch { $disabled=($_.Exception.Message -eq 'LEGACY_SUBMISSION_DISABLED') }
+          if (-not $disabled) { throw 'Legacy direct POST not disabled' }
+          $fixture = Get-Content -Raw -Encoding UTF8 (Join-Path $env:RUNNER_TEMP 'funix-signed-fixture.json') | ConvertFrom-Json
+          $xsd = Join-Path $env:RUNNER_TEMP 'funix-xsd'
+          Assert-FunixTrialXsd $fixture.draft $xsd
+          Assert-FunixTrialXsd $fixture.signed $xsd
+          $rejected=$false
+          try { Assert-FunixTrialXsd ($fixture.draft.Replace('<finNFSe>0</finNFSe>','')) $xsd } catch { $rejected=$true }
+          if (-not $rejected) { throw 'Invalid XSD accepted' }
+          foreach ($amb in @(0,2)) {
+            $response=@{status=404;body=(@{tipoAmbiente=$amb;erro=@{codigo='E2404'}} | ConvertTo-Json -Compress)}
+            if (-not (Test-FunixTrialUnused $response)) { throw 'Expected not-found response rejected' }
+          }
+          foreach ($status in @(200,400,403,500)) {
+            if (Test-FunixTrialUnused @{status=$status;body='{"tipoAmbiente":2,"erro":{"codigo":"E2404"}}'}) { throw 'Unexpected status accepted' }
+          }
+          if (Test-FunixTrialUnused @{status=404;body='{"tipoAmbiente":1,"erro":{"codigo":"E2404"}}'}) { throw 'Production response accepted' }
+          if (Test-FunixTrialUnused @{status=404;body='{"tipoAmbiente":2,"erro":{"codigo":"E2400"}}'}) { throw 'Malformed identifier accepted' }
+          if (Test-FunixTrialUnused @{status=404;body='not json'}) { throw 'Invalid JSON accepted' }
+          Write-Host 'Windows XSD and dispatch preconditions passed; no network submission executed.'
+
+      - name: Parse all Windows fiscal scripts without running interactive code
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach ($file in (Get-ChildItem scripts/fiscal/nfse-windows-*.ps1)) {
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) { throw ('PowerShell parser failed: '+$file.Name) }
+          }
+      - name: Assemble restricted Windows candidate package (no secrets)
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'funix-fiscal-windows'
+          [void](New-Item -ItemType Directory -Path $dir)
+          $files=@('nfse-poc.mjs','nfse-confirmation.mjs','nfse-dps-draft.mjs','nfse-reservation.mjs','nfse-local-trial.mjs','nfse-local-dispatch.mjs','nfse-windows-preflight.ps1','nfse-windows-prepare.ps1','nfse-windows-sign.ps1','nfse-windows-submit.ps1','nfse-verify-return.py','LEIA-ME-WINDOWS.md')
+          foreach($name in $files){Copy-Item -LiteralPath (Join-Path 'scripts/fiscal' $name) -Destination $dir}
+          $xsd=Join-Path $dir 'xsd'
+          [void](New-Item -ItemType Directory -Path $xsd)
+          foreach($name in @('DPS_v1.01.xsd','NFSe_v1.01.xsd','tiposComplexos_v1.01.xsd','tiposSimples_v1.01.xsd','xmldsig-core-schema.xsd')){
+            Copy-Item -LiteralPath (Join-Path (Join-Path $env:RUNNER_TEMP 'funix-xsd') $name) -Destination $xsd
+          }
+          @("checkout=$env:GITHUB_SHA","run=$env:GITHUB_RUN_ID","event=$env:GITHUB_EVENT_NAME") | Set-Content -LiteralPath (Join-Path $dir 'REVISAO.txt') -Encoding ASCII
+          $manifest=Get-ChildItem -LiteralPath $dir -Recurse -File | Sort-Object FullName | ForEach-Object {
+            (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$_.FullName.Substring($dir.Length+1).Replace('\','/')
+          }
+          $manifest | Set-Content -LiteralPath (Join-Path $dir 'SHA256SUMS.txt') -Encoding ASCII
+      - name: Save Windows restricted candidate package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: funix-fiscal-windows-candidate
+          path: ${{ runner.temp }}/funix-fiscal-windows/
+          if-no-files-found: error
+          retention-days: 7

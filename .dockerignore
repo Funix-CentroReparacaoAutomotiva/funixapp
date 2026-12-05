@@ -30,3 +30,10 @@
 !docs/design/painel-orquestracao/app.mjs
 !docs/design/painel-orquestracao/model.mjs
 !docs/design/painel-orquestracao/snapshot.json
+
+# Exact fiscal runtime dependencies only; no fixtures, certificates or tooling.
+!scripts/
+!scripts/fiscal/
+!scripts/fiscal/nfse-confirmation.mjs
+!scripts/fiscal/nfse-dps-draft.mjs
+!scripts/fiscal/nfse-poc.mjs
