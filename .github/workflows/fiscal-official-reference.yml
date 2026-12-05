@@ -73,6 +73,10 @@ jobs:
           "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-signature-crosscheck.py fiscal-reference/xsd/DPS_v1.01.xsd "$prefix/package.json"
           "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-signature.test.py
           "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-verify-return.test.py fiscal-reference/xsd
+          journal_tmp="$(mktemp -d "${RUNNER_TEMP}/nfse-guarded.XXXXXX")"
+          trap 'rm -rf "$prefix" "$journal_tmp"' EXIT
+          node scripts/fiscal/nfse-linux-reservation-rehearsal.mjs prepare "$journal_tmp/trial.sqlite" >/dev/null
+          "${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" scripts/fiscal/nfse-linux-guarded-journal.py --self-test "$journal_tmp/trial.sqlite" fiscal-reference/xsd
           FUNIX_SIGNED_FIXTURE_MODE=1 \
             FUNIX_FIXTURE_XML_CRYPTO_PACKAGE="$prefix/package.json" \
             FUNIX_FIXTURE_PYTHON="${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" \
