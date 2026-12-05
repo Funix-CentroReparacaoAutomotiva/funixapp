@@ -17,7 +17,7 @@ test('official note and matching dispatch consume value only once; open reservat
  assert.deepEqual(calc(),{status:'reviewed-balance',availableCents:45000,authorizedCents:30000,reservedCents:15000,reviewedServiceCents:90000})
 })
 test('verified cancellation reconciles dispatch without consuming balance',()=>{
- assert.deepEqual(calc({...snapshot,notes:[{...note,status:'cancelled'}]}),{status:'reviewed-balance',availableCents:75000,authorizedCents:0,reservedCents:15000,reviewedServiceCents:90000})
+ assert.deepEqual(calc({...snapshot,notes:[{...note,status:'cancelled',cancellation:{eventCode:'101101',replacementKey:null}}]}),{status:'reviewed-balance',availableCents:75000,authorizedCents:0,reservedCents:15000,reviewedServiceCents:90000})
 })
 test('missing or incomplete history never becomes a verified empty history',()=>{
  assert.equal(calc(null).status,'blocked')
@@ -39,4 +39,40 @@ test('historical verified note without local attempt consumes balance',()=>{
 test('invalid amount or over-allocation blocks',()=>{
  assert.equal(calc({...snapshot,notes:[{...note,grossServiceCents:0}]}).status,'blocked')
  assert.equal(calc({...snapshot,reviewedServiceCents:40000}).status,'blocked')
+})
+
+const replacement:Note={...note,officialKey:'2'.repeat(50),dpsId:dps(3)}
+const substituted:Note={...note,status:'cancelled',cancellation:{eventCode:'105102',replacementKey:replacement.officialKey}}
+test('substitution consumes replacement amount once, including partial differences',()=>{
+ assert.deepEqual(calc({...snapshot,notes:[substituted,{...replacement,grossServiceCents:35000}]}),{status:'reviewed-balance',availableCents:40000,authorizedCents:35000,reservedCents:15000,reviewedServiceCents:90000})
+})
+test('missing or cross-XP replacement blocks instead of releasing value',()=>{
+ assert.equal(calc({...snapshot,notes:[substituted]}).status,'blocked')
+ assert.equal(calc({...snapshot,notes:[substituted,{...replacement,experienceId:'other'}]}).status,'blocked')
+ assert.equal(calc({...snapshot,notes:[substituted,{...replacement,environment:1}]}).status,'blocked')
+})
+test('replacement chains count terminal note once and reject cycles',()=>{
+ const terminal:Note={...note,officialKey:'3'.repeat(50),dpsId:dps(4),grossServiceCents:40000}
+ const second:Note={...replacement,status:'cancelled',cancellation:{eventCode:'105102',replacementKey:terminal.officialKey}}
+ assert.equal(calc({...snapshot,notes:[second,terminal,substituted]}).availableCents,35000)
+ assert.equal(calc({...snapshot,notes:[substituted,{...second,cancellation:{eventCode:'105102',replacementKey:note.officialKey}}]}).status,'blocked')
+})
+test('replacement chain ending in separately verified direct cancellation releases no more than its scope',()=>{
+ const cancelled:Note={...replacement,status:'cancelled',cancellation:{eventCode:'105104',replacementKey:null}}
+ assert.equal(calc({...snapshot,notes:[substituted,cancelled]}).availableCents,75000)
+})
+test('missing cancellation evidence, request, denial, and inconsistent event semantics block',()=>{
+ const invalid:unknown[]=[
+   {...note,status:'cancelled'},
+   {...note,status:'cancelled',cancellation:{eventCode:'101103',replacementKey:null}},
+   {...note,status:'cancelled',cancellation:{eventCode:'105105',replacementKey:null}},
+   {...note,status:'cancelled',cancellation:{eventCode:'101101',replacementKey:replacement.officialKey}},
+   {...note,cancellation:{eventCode:'101101',replacementKey:null}},
+ ]
+ for(const item of invalid)assert.equal(calc({...snapshot,notes:[item as Note]}).status,'blocked')
+})
+test('ambiguous multiple predecessors and self substitution block',()=>{
+ const other:Note={...substituted,officialKey:'3'.repeat(50),dpsId:dps(5)}
+ assert.equal(calc({...snapshot,notes:[substituted,other,replacement]}).status,'blocked')
+ assert.equal(calc({...snapshot,notes:[{...substituted,cancellation:{eventCode:'105102',replacementKey:note.officialKey}}]}).status,'blocked')
 })
