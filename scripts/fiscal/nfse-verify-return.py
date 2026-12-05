@@ -80,6 +80,70 @@ def identity(node):
     require(all(not c.tail or not c.tail.strip() for c in children), 'MIXED_CONTENT')
     return (node.tag, tuple(sorted(node.attrib.items())), node.text if not children else (node.text or '').strip(), tuple(identity(c) for c in children))
 
+def verify_note_signature(note, info, actual):
+    # This narrow profile accepts one outer signature only. Embedded DPS
+    # signatures and other profiles require separate validation, not bypasses.
+    ids = note.xpath('//*[@Id or @ID or @id]')
+    require(len(ids)==2 and ids[0] is info and ids[1] is actual, 'DUPLICATE_OR_EXTRA_ID')
+    sig = one(note,'d:Signature')
+    require(len(note.findall('.//d:Signature',NS))==1, 'SIGNATURE_COUNT')
+    si = one(sig,'d:SignedInfo')
+    require(one(si,'d:CanonicalizationMethod').get('Algorithm')==EXC and len(one(si,'d:CanonicalizationMethod'))==0, 'C14N_PROFILE')
+    require(one(si,'d:SignatureMethod').get('Algorithm')==RSA and len(one(si,'d:SignatureMethod'))==0, 'SIGNATURE_PROFILE')
+    ref = one(si,'d:Reference')
+    require(ref.get('URI')=='#'+info.get('Id'), 'REFERENCE')
+    transforms = one(ref,'d:Transforms').findall('d:Transform',NS)
+    require([t.get('Algorithm') for t in transforms]==[D+'enveloped-signature',EXC] and all(len(t)==0 for t in transforms), 'TRANSFORMS')
+    require(one(ref,'d:DigestMethod').get('Algorithm')==SHA and len(one(ref,'d:DigestMethod'))==0, 'DIGEST_PROFILE')
+    require(b64(text(ref,'d:DigestValue'))==hashlib.sha256(canon(info)).digest(), 'DIGEST_MISMATCH')
+    cert = x509.load_der_x509_certificate(b64(one(sig,'d:KeyInfo/d:X509Data/d:X509Certificate').text))
+    public = cert.public_key()
+    require(isinstance(public,rsa.RSAPublicKey) and public.key_size>=2048,'RSA_KEY')
+    public.verify(b64(text(sig,'d:SignatureValue')),canon(si),padding.PKCS1v15(),hashes.SHA256())
+
+
+def candidate_amount_cents(value, positive=False):
+    require(isinstance(value,str) and re.fullmatch(r'[0-9]{1,15}(?:\.[0-9]{1,2})?',value), 'AMOUNT_FORMAT')
+    amount = int(Decimal(value)*100)
+    require(amount <= 9007199254740991 and (not positive or amount > 0), 'AMOUNT_RANGE')
+    return amount
+
+def inspect_restricted_candidate(note_bytes, key, expected_issuer, folder):
+    """Offline v1.01 restricted-environment document inspection, not fiscal evidence.
+
+    Uses pinned restricted schemas and the existing narrow signature profile.
+    No inference of cancellation, issuer ownership, XP association or current
+    official status. Never feed the returned claims into a trusted review.
+    """
+    require(isinstance(key,str) and re.fullmatch(r'[0-9]{50}',key), 'KEY_FORMAT')
+    require(isinstance(expected_issuer,str) and re.fullmatch(r'[0-9]{14}',expected_issuer), 'ISSUER_FORMAT')
+    note = parse(note_bytes)
+    schema(folder,'NFSe_v1.01.xsd').assertValid(note)
+    require(note.tag == '{'+N+'}NFSe' and note.get('versao')=='1.01' and len(note)==2, 'NOTE_STRUCTURE')
+    info = one(note,'n:infNFSe')
+    actual = one(info,'n:DPS/n:infDPS')
+    require(info.get('Id')=='NFS'+key, 'NOTE_ID')
+    require(text(actual,'n:tpAmb')=='2', 'ENVIRONMENT')
+    dps_id = actual.get('Id','')
+    require(re.fullmatch(r'DPS[0-9]{42}',dps_id), 'DPS_ID')
+    require(text(info,'n:emit/n:CNPJ')==text(actual,'n:prest/n:CNPJ')==expected_issuer, 'ISSUER_MISMATCH')
+    require(text(info,'n:cStat')=='100', 'FISCAL_STATUS_UNCONFIRMED')
+    number = text(info,'n:nNFSe')
+    require(isinstance(number,str) and re.fullmatch(r'[0-9]{1,30}',number), 'NOTE_NUMBER')
+    gross = candidate_amount_cents(text(actual,'n:valores/n:vServPrest/n:vServ'), positive=True)
+    net = candidate_amount_cents(text(info,'n:valores/n:vLiq'))
+    require(net<=gross, 'VALUE_MISMATCH')
+    verify_note_signature(note,info,actual)
+    return {
+        'kind':'cryptographically_consistent_candidate',
+        'environment':2, 'officialKey':key, 'dpsId':dps_id,
+        'officialNumber':number, 'grossServiceCents':gross, 'netCents':net,
+        'xmlSha256':hashlib.sha256(note_bytes).hexdigest(),
+        'chainVerified':False, 'currentStatusVerified':False,
+        'experienceAssociationVerified':False,
+        'authorizationRecorded':False, 'retryAllowed':False,
+    }
+
 def verify_candidate(draft_bytes, note_bytes, key, folder):
     require(isinstance(key,str) and re.fullmatch(r'[0-9]{50}',key), 'KEY_FORMAT')
     draft = parse(draft_bytes)
@@ -99,23 +163,7 @@ def verify_candidate(draft_bytes, note_bytes, key, folder):
     require(text(info,'n:cStat')=='100', 'FISCAL_STATUS_UNCONFIRMED')
     require(text(source,'n:valores/n:trib/n:tribMun/n:tpRetISSQN')=='1', 'UNSUPPORTED_RETENTION')
     require(Decimal(text(source,'n:valores/n:vServPrest/n:vServ'))==Decimal('100.00') and Decimal(text(info,'n:valores/n:vLiq'))==Decimal('100.00'), 'VALUE_MISMATCH')
-    ids = note.xpath('//*[@Id or @ID or @id]')
-    require(len(ids)==2 and ids[0] is info and ids[1] is actual, 'DUPLICATE_OR_EXTRA_ID')
-    sig = one(note,'d:Signature')
-    require(len(note.findall('.//d:Signature',NS))==1, 'SIGNATURE_COUNT')
-    si = one(sig,'d:SignedInfo')
-    require(one(si,'d:CanonicalizationMethod').get('Algorithm')==EXC and len(one(si,'d:CanonicalizationMethod'))==0, 'C14N_PROFILE')
-    require(one(si,'d:SignatureMethod').get('Algorithm')==RSA and len(one(si,'d:SignatureMethod'))==0, 'SIGNATURE_PROFILE')
-    ref = one(si,'d:Reference')
-    require(ref.get('URI')=='#'+info.get('Id'), 'REFERENCE')
-    transforms = one(ref,'d:Transforms').findall('d:Transform',NS)
-    require([t.get('Algorithm') for t in transforms]==[D+'enveloped-signature',EXC] and all(len(t)==0 for t in transforms), 'TRANSFORMS')
-    require(one(ref,'d:DigestMethod').get('Algorithm')==SHA and len(one(ref,'d:DigestMethod'))==0, 'DIGEST_PROFILE')
-    require(b64(text(ref,'d:DigestValue'))==hashlib.sha256(canon(info)).digest(), 'DIGEST_MISMATCH')
-    cert = x509.load_der_x509_certificate(b64(one(sig,'d:KeyInfo/d:X509Data/d:X509Certificate').text))
-    public = cert.public_key()
-    require(isinstance(public,rsa.RSAPublicKey) and public.key_size>=2048,'RSA_KEY')
-    public.verify(b64(text(sig,'d:SignatureValue')),canon(si),padding.PKCS1v15(),hashes.SHA256())
+    verify_note_signature(note,info,actual)
     # Never trust a certificate merely because it is embedded in the document.
     return {'kind':'cryptographically_consistent_candidate','chainVerified':False,'authorizationRecorded':False,'retryAllowed':False}
 
