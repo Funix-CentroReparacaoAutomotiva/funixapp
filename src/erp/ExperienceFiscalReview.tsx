@@ -72,6 +72,12 @@ export default function ExperienceFiscalReview({experienceId,atendimentoId,onAut
           <p>{context.commercialScope?.status==='requires-consolidation'?'O escopo exige consolidação da OS.':context.commercialScope?.status==='no-authorized-order'?'Nenhuma OS autorizada encontrada.':'Valores do escopo ainda não conferidos.'}</p>
           {context.scopeCandidates.map(b=><article className="experience-budget" key={b.id}><div className="experience-section-heading"><strong>{b.label}</strong><strong>{money(b.commercialTotal)}</strong></div><small>Valor comercial candidato, não base fiscal</small></article>)}
         </>}
+        <h3>Preparações locais · Homologação</h3>
+        {context.fiscalReservations?<dl className="experience-fields">
+          <div><dt>Reservas sem marca de tentativa incerta</dt><dd>{context.fiscalReservations.reservedCount}</dd></div>
+          <div><dt>Reservas com marca de tentativa incerta</dt><dd>{context.fiscalReservations.uncertaintyMarkedCount}</dd></div>
+        </dl>:<p>Registro de reservas ainda indisponível.</p>}
+        <small>Registros locais não comprovam envio, autorização ou situação fiscal atual.</small>
         <h3>Histórico fiscal</h3>
         <small>Conciliação pendente. Uma referência financeira não comprova autorização nem cancelamento da NFS-e.</small>
         {context.fiscalHistory?.financialReferences.length?<details>
