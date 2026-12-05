@@ -105,8 +105,15 @@ def prepare_reviewed_signature(record,review_digest,p12,password,public_crls,ref
     public_crls are DER lists obtained by a separate public-only network worker.
     No network, write, credential log or XML export is performed here.
     """
-    # Prevent use of the historical contract after its explicit review cutoff.
-    require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-07T00:00:00-03:00'),'REVALIDATE_OFFICIAL_CONTRACT')
+    root=Path(reference_dir)
+    return _prepare_reviewed_signature(record,review_digest,p12,password,public_crls,
+        P['read_roots'](root/'roots'),P['schema'](root/'xsd'),dt.datetime.now(dt.timezone.utc),False)
+
+def _prepare_reviewed_signature(record,review_digest,p12,password,public_crls,roots,xsd,clock,synthetic_only):
+    # Shared internal implementation. The public candidate always pins roots
+    # and uses the actual clock. Tests have no access to the real A1.
+    cutoff=dt.datetime.fromisoformat('2026-12-07T00:00:00-03:00')
+    require(clock.tzinfo is not None and clock<cutoff,'REVALIDATE_OFFICIAL_CONTRACT')
     require(set(record)=={'row','evidence'},'REVIEW_REQUIRED')
     row,evidence=record['row'],record['evidence']
     require(row['request_id']==evidence['request_id']=='first-restricted-trial' and row['experience_id']=='XP-FIRST-RESTRICTED-TRIAL' and row['state']=='reserved' and row['dispatch_started_at'] is None and row['number']==1 and row['service_cents']==10000,'INVALID_REVIEWED_TRIAL')
@@ -121,19 +128,24 @@ def prepare_reviewed_signature(record,review_digest,p12,password,public_crls,ref
     require(row['digest']==h(compact([h(row['snapshot_json'].encode('utf-8')),row['draft_xml']])) and evidence['reservation_digest']==row['digest'] and evidence['draft_hash']==digest,'REVIEW_INTEGRITY')
     expected=h(compact([row['digest'],{k:review[k] for k in fields}]))
     require(review_digest==evidence['review_digest']==expected,'STALE_REVIEW')
-    require(P['valid_cnpj'](row['issuer']),'INVALID_ISSUER')
-    root=Path(reference_dir)
-    roots=P['read_roots'](root/'roots')
-    xsd=P['schema'](root/'xsd')
+    reviewed_at=dt.datetime.fromisoformat(review['reviewedAt'].replace('Z','+00:00'))
+    require(reviewed_at.tzinfo is not None and reviewed_at<=clock and reviewed_at<cutoff,'REVIEW_TIME')
+    snapshot=json.loads(row['snapshot_json'])
+    if synthetic_only:
+        require(row['issuer']=='00000000000000' and snapshot['tomador']['document']=='00000000000','SYNTHETIC_ONLY')
+    else:
+        require(P['valid_cnpj'](row['issuer']) and snapshot['tomador']['document']!='00000000000','INVALID_ISSUER')
     _,info=check_draft(draft,digest,row['dps_id'],row['issuer'],xsd)
     require(info.findtext('n:valores/n:vServPrest/n:vServ',namespaces=NS)=='100.00' and info.findtext('n:valores/n:trib/n:tribMun/n:tpRetISSQN',namespaces=NS)=='1','PROFILE')
+    require(info.findtext('n:toma/n:CPF',namespaces=NS)==snapshot['tomador']['document'] and snapshot['issRetention']=='not_retained' and snapshot['serviceCents']==10000,'SNAPSHOT_PROFILE')
+    require(dt.datetime.fromisoformat(info.findtext('n:dhEmi',namespaces=NS))==reviewed_at,'REVIEW_TIME')
     # The leaf and chain come from the same P12 used to sign. A CRL result from
     # a different certificate, or a bare boolean from another worker, is insufficient.
     key,cert,chain=P['load_p12'](p12,password,row['issuer'])
     require(isinstance(public_crls,(list,tuple)) and 0<len(public_crls)<=12 and all(isinstance(c,bytes) and 0<len(c)<=32*LIMIT for c in public_crls),'CRL_INPUT')
     crls=[x509.load_der_x509_crl(c) for c in public_crls]
     signed=sign_checked_reservation(draft,digest,row['dps_id'],row['issuer'],key,cert,chain,roots,crls,xsd)
-    return {'signedXml':signed,'draftHash':digest,'signedHash':h(signed),'reviewDigest':expected,'certificateSha256':P['fingerprint'](cert),'crlSha256':[h(c) for c in public_crls],'contract':review['contract'],'transmissionAuthorized':False}
+    return {'signedXml':signed,'draftHash':digest,'signedHash':h(signed),'reviewDigest':expected,'certificateSha256':P['fingerprint'](cert),'crlSha256':[h(c) for c in public_crls],'contract':review['contract'],'trustMode':'synthetic_only' if synthetic_only else 'icp_pinned_preparation','transmissionAuthorized':False}
 
 def main():
     require(len(sys.argv)==2,'USAGE')
