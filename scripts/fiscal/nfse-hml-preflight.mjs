@@ -5,7 +5,26 @@ import { constants, openSync, fstatSync, readSync, closeSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createSecureContext } from 'node:tls';
-import { consultationUrl, probeDps } from './nfse-poc.mjs';
+import { consultationUrl, probeDps, dpsId } from './nfse-poc.mjs';
+import { jsonExchange } from './nfse-json-exchange.mjs';
+
+export const FIXTURE_DPS_ID=dpsId({municipality:'3118601',registrationType:'2',registration:'00000000000000',series:'123',number:'1'});
+
+// This classification is diagnostic only: never unlocks a fiscal reservation.
+export function classifyFixtureLookup(response) {
+  const status=response?.kind==='http'?response.status:null;
+  const body=response?.body;
+  const expected=status===404&&[0,2].includes(body?.tipoAmbiente)&&body?.erro?.codigo==='E2404';
+  return {mode:'restricted_fixture_read_only',kind:expected?'expected_not_found':'inconclusive',
+    status,apiCode:expected?'E2404':null,retryAllowed:false,authorizationRecorded:false};
+}
+
+export async function probeFixtureGet(a1) {
+  const secureContext=createSecureContext({pfx:a1.pfx,passphrase:a1.passphrase,minVersion:'TLSv1.2'});
+  return classifyFixtureLookup(await jsonExchange(consultationUrl(FIXTURE_DPS_ID),{
+    method:'GET',secureContext,timeoutMs:15000,successStatus:200,additionalJsonStatuses:[404]
+  }));
+}
 
 export function readPrivateFile(path, maxBytes) {
   if (typeof process.getuid !== 'function' || typeof path !== 'string' || !isAbsolute(path) ||
@@ -49,11 +68,14 @@ export function loadProtectedA1({pfxFile,passwordFile}={}) {
 // Never log file paths, request identifiers, certificates, raw error messages or payloads.
 // A successful HTTP exchange is not proof of issuer identity, tax eligibility or authorization.
 export async function main(args,env) {
-  if (args.length !== 2 || args[0] !== 'head-hml-read-only') throw new Error('INVALID_COMMAND');
-  const id=args[1];
+  const fixture=args.length===1&&args[0]==='get-hml-fixture-read-only';
+  if (!fixture&&(args.length!==2||args[0]!=='head-hml-read-only')) throw new Error('INVALID_COMMAND');
+  if(fixture&&(typeof process.getuid!=='function'||process.getuid()===0))throw new Error('UNPRIVILEGED_PROCESS_REQUIRED');
+  const id=fixture?FIXTURE_DPS_ID:args[1];
   consultationUrl(id);
   const a1=loadProtectedA1({pfxFile:env.FUNIX_NFSE_PFX_FILE,passwordFile:env.FUNIX_NFSE_PASSWORD_FILE});
   try {
+    if(fixture)return await probeFixtureGet(a1);
     const result=await probeDps(id,a1);
     return {mode:'restricted_read_only',...result};
   } finally {a1.pfx.fill(0);a1.passphrase='';}
@@ -62,7 +84,7 @@ if(process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href){
   try {
     const result=await main(process.argv.slice(2),process.env);
     console.log(JSON.stringify(result));
-    if(result.kind!=='http')process.exitCode=1;
+    if(!['http','expected_not_found'].includes(result.kind))process.exitCode=1;
   } catch {
     console.error('Preflight não executado: comando ou configuração inválida.');
     process.exitCode=2;
