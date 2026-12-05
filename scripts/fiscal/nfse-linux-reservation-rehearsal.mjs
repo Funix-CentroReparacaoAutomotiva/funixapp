@@ -3,12 +3,13 @@
 import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {isAbsolute} from 'node:path';
 import {prepareConfirmation} from './nfse-confirmation.mjs';
 import {prepareReservation,openReservationLedger,simulationIdentity} from './nfse-reservation.mjs';
 import {openTrialDispatch} from './nfse-local-dispatch.mjs';
 import {decodeXml,encodeDps} from './nfse-poc.mjs';
 
-const file='/scratch/trial.sqlite';
+const file=process.argv[3]??'/scratch/trial.sqlite';
 const id='first-restricted-trial';
 const now=new Date('2026-12-05T12:00:00-03:00');
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -25,6 +26,7 @@ function prepare(){
   assert.deepEqual(db.reserve(id,p,options,digest),row);
   assert.throws(()=>db.reserve('second-request',p,options,digest),/EXPERIENCE_ALREADY_RESERVED/);
   const identity=simulationIdentity(row);
+  openTrialDispatch(file).close();
   return {draft:row.draft_xml,draftHash:identity.draftHash,dpsId:identity.dpsId,issuer:row.issuer};
  }finally{db.close()}
 }
@@ -62,6 +64,6 @@ function claim(){
 }
 const op=process.argv[2];
 try{
- assert(process.argv.length===3&&['prepare','claim'].includes(op));
+ assert([3,4].includes(process.argv.length)&&isAbsolute(file)&&['prepare','claim'].includes(op));
  console.log(JSON.stringify(op==='prepare'?prepare():claim()));
 }catch{console.error('SYNTHETIC_RESERVATION_REHEARSAL_FAILED');process.exitCode=1}
