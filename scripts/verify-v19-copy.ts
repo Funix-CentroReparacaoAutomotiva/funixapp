@@ -34,13 +34,13 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
   try{
    before.exec('BEGIN');after.exec('BEGIN')
    const beforeVersion=healthy(before),afterVersion=healthy(after)
-   requireCheck([18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42].includes(beforeVersion)&&[19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42].includes(afterVersion)&&afterVersion>=beforeVersion,'V19_COPY_EXPECTED_SUPPORTED_VERSION')
+   requireCheck([18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43].includes(beforeVersion)&&[19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43].includes(afterVersion)&&afterVersion>=beforeVersion,'V19_COPY_EXPECTED_SUPPORTED_VERSION')
    const growing=new Set(['schema_migrations','chat_provider_conversations','v20_conversations','v20_associations'])
    const tables=before.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
    const results=[]
    for(const row of tables){
     const table=String(row.name)
-    requireCheck(after.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table),'V19_COPY_MISSING_TABLE:'+table)
+    requireCheck(after.prepare("SELECT 1 FROM sqlite_schema WHERE type IN ('table','view') AND name=?").get(table),'V19_COPY_MISSING_TABLE:'+table)
     const oldColumns=before.prepare(`PRAGMA table_info(${quote(table)})`).all().map(c=>String(c.name)),newColumns=after.prepare(`PRAGMA table_info(${quote(table)})`).all().map(c=>String(c.name))
     requireCheck(oldColumns.every(c=>newColumns.includes(c)),'V19_COPY_MISSING_COLUMN:'+table)
     // V19 increments this revision only when promoting a previously explicit historical link.
@@ -52,7 +52,7 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
     if(beforeVersion===18&&table==='v20_conversations')for(const r of before.prepare('SELECT id,revision FROM v20_conversations').all())requireCheck(Number(after.prepare('SELECT revision FROM v20_conversations WHERE id=?').get(r.id!)?.revision)>=Number(r.revision),'V19_COPY_REVISION_REGRESSION')
     results.push({table,beforeRows:oldCount,afterRows:newCount,preserved:true})
    }
-   for(const table of ['customer_records','atendimento_references','conversation_initialization','atendimento_contact_events','conversation_message_reads','conversation_read_state','chat_local_context_holds'])requireCheck(after.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table),'V19_COPY_MISSING_V19_TABLE:'+table)
+   for(const table of ['customer_records','atendimento_references','conversation_initialization','atendimento_contact_events','conversation_message_reads','conversation_read_state','chat_local_context_holds'])requireCheck(after.prepare("SELECT 1 FROM sqlite_schema WHERE type IN ('table','view') AND name=?").get(table),'V19_COPY_MISSING_V19_TABLE:'+table)
    if(beforeVersion===18)for(const table of ['customer_records','atendimento_references','conversation_initialization','atendimento_contact_events','conversation_message_reads','conversation_read_state'])requireCheck(after.prepare(`SELECT COUNT(*) n FROM ${quote(table)}`).get()!.n===0,'V19_COPY_UNEXPECTED_BACKFILL:'+table)
    if(beforeVersion===18){
     requireCheck(!after.prepare('SELECT 1 FROM atendimentos WHERE closed_at IS NOT NULL LIMIT 1').get(),'V19_COPY_UNEXPECTED_CLOSURE')

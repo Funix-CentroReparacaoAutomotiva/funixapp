@@ -293,7 +293,9 @@ export class ConversationStore {
     if (Date.parse(e.occurredAt) > Date.parse(this.now()) + 300000)
       throw new ServiceError(422, 'CHAT_FUTURE_EVENT', 'Horário do evento inválido.')
     return this.transaction(() => {
-      const digest = hash({ ...e, displayName: undefined }),
+      const digest = hash({ ...e, displayName: undefined, message:{
+        ...e.message, ...(e.message.media?{media:{...e.message.media,sha256:undefined}}:{})
+      } }),
         prior = this.db
           .prepare('SELECT * FROM chat_events WHERE instance=? AND event_id=?')
           .get(instance, e.eventId)
@@ -353,7 +355,7 @@ export class ConversationStore {
             LIMIT 1`).get(instance,this.autonomousSince,e.message.messageId,...members,...members)
           newMessage = e.occurredAt >= this.autonomousSince && !accepted
         }
-        this.apply(e, id)
+        this.apply(e, id, true)
         this.identities.inbound?.(e,newMessage,!!this.autonomousSince && e.type==='message.upsert' && e.message.timestamp!=null &&
           new Date(e.message.timestamp*1000).toISOString()>=this.autonomousSince)
         if (identity === 'context_conflict') disposition = 'pending'
@@ -391,7 +393,7 @@ export class ConversationStore {
       return { receiptId, eventId: e.eventId, state: 'persisted', disposition }
     })
   }
-  private apply(e: ConversationEvent, id: string) {
+  private apply(e: ConversationEvent, id: string, allowProof=false) {
     const m = e.message,
       prior = this.db
         .prepare('SELECT * FROM chat_message_state WHERE conversation_id=? AND message_id=?')
@@ -428,6 +430,10 @@ export class ConversationStore {
             available: false as const,
           }
         : null
+      const proof=allowProof&&e.type==='message.upsert'&&m.media?.sha256&&!prior&&
+        !this.db.prepare('SELECT 1 FROM chat_messages WHERE conversation_id=? AND message_id=?').get(id,m.messageId)
+        && this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='chat_media_proofs'").get()
+        ?m.media.sha256:null
       this.write(
         m.remoteJid,
         {
@@ -442,6 +448,11 @@ export class ConversationStore {
         e.occurredAt,
         e.type,
       )
+      if(proof)this.db.prepare(`INSERT INTO chat_media_proofs(message_sequence,sha256,mutation_revision)
+        SELECT m.sequence,?,coalesce(u.revision,0) FROM chat_messages m
+        LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
+        WHERE m.conversation_id=? AND m.message_id=?`).run(proof,id,m.messageId)
+
     }
     this.db
       .prepare(

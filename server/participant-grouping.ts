@@ -66,7 +66,9 @@ export function applyParticipantGrouping(db:DatabaseSync,expected:ParticipantGro
  try{
    const current=planParticipantGrouping(db)
    if(JSON.stringify(current)!==JSON.stringify(expected))throw Error('Plano de agrupamento desatualizado; gere novo inventário.')
-   const update=db.prepare("UPDATE atendimento_references SET data=json_set(data,'$.participantKey',?) WHERE atendimento_id=? AND kind=? AND position=?")
+   const links=db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()
+     ?'atendimento_reference_links':'atendimento_references'
+   const update=db.prepare(`UPDATE ${links} SET data=json_set(data,'$.participantKey',?) WHERE atendimento_id=? AND kind=? AND position=?`)
    let references=0
    for(const entry of current.entries){
      for(const change of entry.changes){

@@ -799,9 +799,11 @@ export class CustomerRepository {
     const write=(kind:'person'|'contact',index:number,record:CustomerRecord)=>{
       const previous=refs[kind][index]
       const ref={id:record.id,text:record.text,...(kind==='person'&&previous?.participantKey?{participantKey:previous.participantKey}:{})}
-      this.db.prepare(`INSERT INTO atendimento_references VALUES(?,?,?,?,?)
-        ON CONFLICT(atendimento_id,kind,position) DO UPDATE SET record_id=excluded.record_id,data=excluded.data`)
-        .run(at,kind,index,ref.id,JSON.stringify(ref))
+      const exists=this.db.prepare('SELECT 1 FROM atendimento_references WHERE atendimento_id=? AND kind=? AND position=?')
+        .get(at,kind,index)
+      if(exists)this.db.prepare('UPDATE atendimento_references SET record_id=?,data=? WHERE atendimento_id=? AND kind=? AND position=?')
+        .run(ref.id,JSON.stringify(ref),at,kind,index)
+      else this.db.prepare('INSERT INTO atendimento_references VALUES(?,?,?,?,?)').run(at,kind,index,ref.id,JSON.stringify(ref))
       refs[kind][index]=ref
       changed=true
     }

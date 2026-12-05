@@ -2,7 +2,7 @@
 
 A primeira etapa parte da `main` em `3fd3e801502ccc6abc3a2b2ef62566ae91a7d761`, com SQLite V37. A V38 adiciona o registro civil e os papéis cadastrais, com a mesma chave usada pela ficha, e disponibiliza pesquisa comercial por fragmento. A migração de identidade técnica, conversas, mensagens e consumidores depende das etapas abaixo.
 
-## DER físico vigente na PR · V42
+## DER físico vigente na PR · V43
 
 As linhas identificadas como derivadas são junções lógicas. As demais representam vínculos por chave ou extensão da chave existente.
 
@@ -99,6 +99,17 @@ A reativação exige confirmação humana com motivo e verificação vigente do 
 A expiração da verificação técnica e a revogação desabilitam novos envios. Os recibos aceitos e as mensagens confirmadas continuam consultáveis no próprio período. Mudanças de revisão, telefone, instância ou aliases exigem reavaliação da autorização. A triagem aparece junto ao Contato reativado quando o histórico local está habilitado. O operador confirma uma mensagem de texto pelo identificador de versão e registra a evidência. O fluxo aceita reenvio do mesmo pedido sem repetir a atribuição e rejeita uma versão alterada. Edições e exclusões posteriores ocultam a projeção da mensagem revisada. Mensagens de mídia ainda exigem revisão por outro fluxo.
 
 Os relacionamentos têm FKs tipadas na projeção física, com `atendimento_references` como fonte única para vínculos escritos, posição e seleção de destinatário. A leitura cadastral usa o alvo tipado e preserva a representação textual das referências incompletas. Os consumidores de histórico técnico e os vínculos históricos dependem das tabelas de compatibilidade para os casos sem evidência de titularidade consolidada.
+
+### Fonte de vínculos, cronologia e mídia V43
+
+| Tabela | Campos e chaves físicas |
+|---|---|
+| `atendimento_reference_links` | PK `(atendimento_id,kind,position)`; FKs `atendimento_id → atendimentos.id`, `entity_id → entity_registry.id`, `contact_id → contacts.id`, `vehicle_id → vehicles.id` e `unresolved_id → customer_records.id`. Campos `kind`, `position` e `data` preservam papel contextual, ordem, seleção e atributos. Uma referência tem até um alvo. |
+| `chat_media_proofs` | PK/FK `message_sequence → chat_messages.sequence`, `sha256`, `mutation_revision`. Cada mensagem técnica tem no máximo uma prova da versão inicial. |
+
+Na V43, `atendimento_reference_links` é a única tabela gravável de relacionamentos cadastrais de Atendimento. As interfaces SQL `atendimento_references` e `atendimento_catalog_targets` são views dessa tabela. A primeira preserva a forma das operações legadas por triggers e a segunda expõe somente alvos tipados. Referências antigas de tipo incompatível mantêm a chave em `unresolved_id` e o conteúdo original para revisão.
+
+O histórico do período reativado ordena mensagens pela ocorrência original e usa o identificador da operação para desempatar a paginação. Para mídia de entrada revisada, a recuperação exige atribuição ao período, versão preservada, prova SHA-256 capturada na entrada autenticada e conferência do envelope e dos bytes devolvidos. Registros antigos sem prova permanecem visíveis na triagem, com o anexo indisponível. A recuperação aceita imagem, áudio e vídeo suportados pelo gateway. Documentos preservam a referência, com download indisponível.
 
 ## DER de destino
 

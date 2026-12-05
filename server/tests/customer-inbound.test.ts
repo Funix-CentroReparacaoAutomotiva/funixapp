@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import {Q} from '../exact.ts'
 import assert from 'node:assert/strict'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -774,5 +774,47 @@ test('post-transfer text stays in triage until an idempotent operator decision',
   assert.deepEqual((await channels.messages(contact.id,period.conversationId,1)).items,[])
   assert.deepEqual(approve(),{conversationId:period.conversationId,sequence:candidate!.sequence})
   assert.equal(f.runtime.store.hasMessageThrough(PN,'ambiguous',f.runtime.authority!.ownershipHistoryCeiling(PN)!),false)
+ }finally{f.db.close()}
+})
+
+test('reviewed period media requires the original bytes and keeps original chronology',async()=>{
+ const f=fixture()
+ try{
+  f.ingest(event('before-media'))
+  const at=f.at.get(f.at.list().items[0]!.id,true)
+  const old=f.customers.record(at.references!.contact[0]!.id!)
+  const next=f.customers.save({kind:'entity',text:'Titular sintético'})
+  f.customers.save({text:next.text,revision:next.revision,contacts:[{
+   id:old.id,text:old.text,revision:old.revision,transferFrom:old.entityId!
+  }]},next.id)
+  const contact=f.customers.contacts(next.id)[0]!,base64='/9j/AA=='
+  const sha256=createHash('sha256').update(Buffer.from(base64,'base64')).digest('hex')
+  let actual=base64
+  const channels=new ContactChannels(f.db,{
+   checkNumber:async()=> 'available',
+   findMessages:async()=>{throw Error('provider history is out of scope')},
+   findMediaEnvelope:async(_jid,id)=>({envelope:{key:{id,remoteJid:PN,fromMe:false},messageTimestamp:1767225601},kind:'image',bytes:4}),
+  },'synthetic',undefined,Date.now,{
+   send:async()=>{throw Error('send out of scope')},
+   get:async()=>({kind:'image',mimeType:'image/jpeg',base64:actual}),
+  },f.runtime)
+  const period=await channels.reactivate(contact.id,contact.revision,'Confirmação sintética',()=>{})
+  const photo=event('period-image')
+  f.ingest({...photo,occurredAt:'2026-01-01T00:00:01.000Z',message:{...photo.message,timestamp:1767225601,
+   kind:'image',media:{mimeType:'image/jpeg',bytes:4,sha256}}})
+  const text=event('period-text')
+  f.ingest({...text,occurredAt:'2026-01-01T00:00:02.000Z',message:{...text.message,timestamp:1767225602}})
+  await assert.rejects(()=>channels.readMedia(contact.id,period.conversationId,'period-image',1))
+  const candidates=channels.pendingPeriodMessages(contact.id)
+  const approve=(candidate:typeof candidates[number])=>channels.reviewPeriodMessage(contact.id,Number(candidate.sequence),
+   candidate.content_digest,'Evidência sintética confirmada',randomUUID())
+  approve(candidates.find(item=>item.message_id==='period-text')!)
+  approve(candidates.find(item=>item.message_id==='period-image')!)
+  const history=await channels.messages(contact.id,period.conversationId,1)
+  assert.deepEqual(history.items.map(item=>item.messageId),['period-text','period-image'])
+  assert.equal((await channels.readMedia(contact.id,period.conversationId,'period-image',1)).base64,base64)
+  actual='/9j/AQ=='
+  await assert.rejects(()=>channels.readMedia(contact.id,period.conversationId,'period-image',1))
+  await assert.rejects(()=>channels.readMedia(old.id,period.conversationId,'period-image',1))
  }finally{f.db.close()}
 })

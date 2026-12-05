@@ -3,6 +3,25 @@ import {registerCustomerPhoneFunction} from '../../customer-identity-schema.ts'
 
 /** Only for synthetic upgrade fixtures. Operational rollback restores a backup. */
 export function removeV38FixtureSchema(db:DatabaseSync) {
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()){
+    db.exec(`CREATE TEMP TABLE fixture_reference_restore AS SELECT * FROM atendimento_references;
+      DROP VIEW atendimento_catalog_targets;
+      DROP VIEW atendimento_catalog_references;
+      DROP VIEW atendimento_references;
+      DROP TABLE atendimento_reference_links;
+      DROP TABLE chat_media_proofs;
+      DELETE FROM schema_migrations WHERE version=43;
+      CREATE TABLE atendimento_references (
+        atendimento_id TEXT NOT NULL REFERENCES atendimentos(id) ON DELETE RESTRICT,
+        kind TEXT NOT NULL CHECK(kind IN ('person','contact','vehicle','payer')),
+        position INTEGER NOT NULL CHECK(position>=0), record_id TEXT REFERENCES customer_records(id) ON DELETE RESTRICT,
+        data TEXT NOT NULL, PRIMARY KEY(atendimento_id,kind,position)
+      );
+      CREATE INDEX atendimento_reference_record ON atendimento_references(record_id,atendimento_id);
+      INSERT INTO atendimento_references SELECT * FROM fixture_reference_restore;
+      DROP TABLE fixture_reference_restore;
+      CREATE VIEW atendimento_catalog_references AS SELECT * FROM atendimento_references;`)
+  }
   db.exec(`DROP TRIGGER IF EXISTS atendimento_catalog_target_insert;
     DROP TRIGGER IF EXISTS atendimento_catalog_target_update;
     DROP TRIGGER IF EXISTS atendimento_catalog_target_delete;

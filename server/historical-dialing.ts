@@ -61,7 +61,9 @@ export function applyHistoricalDialing(db:DatabaseSync,expected:HistoricalDialin
    const current=planHistoricalDialing(db)
    if(JSON.stringify(current)!==JSON.stringify(expected))throw Error('Plano de normalização desatualizado; gere nova simulação.')
    const update=db.prepare(`UPDATE ${contactCatalog(db)} SET data=json_set(data,'$.text',?),phone_normalized=?,revision=revision+1 WHERE id=? AND phone_normalized IS NULL`)
-   const ref=db.prepare("UPDATE atendimento_references SET data=json_set(data,'$.text',?) WHERE atendimento_id=? AND kind='contact' AND record_id=?")
+   const links=db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()
+     ?'atendimento_reference_links':'atendimento_references'
+   const ref=db.prepare(`UPDATE ${links} SET data=json_set(data,'$.text',?) WHERE atendimento_id=? AND kind='contact' AND ${links==='atendimento_reference_links'?'contact_id':'record_id'}=?`)
    const at=db.prepare("UPDATE atendimentos SET phone=?,phone_normalized=?,search_text=search_text||char(10)||?,revision=revision+1 WHERE id=?")
    let atendimentos=0
    for(const entry of current.entries){

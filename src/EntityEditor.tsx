@@ -12,7 +12,7 @@ function readOnlyConversation(contact:EntityContact){
    contact.whatsapp.state==='pending'?(contact.whatsapp.conversationId??contact.conversationId):null
 }
 const contactNumber=(contact:EntityContact)=>contact.text||contact.whatsapp.observedPhone||'Telefone incompleto'
-type PendingMessage={sequence:number;text:string;occurred_at:string;content_digest:string}
+type PendingMessage={sequence:number;kind:string;text:string|null;occurred_at:string;content_digest:string}
 function PeriodReview({contactId}:{contactId:string}){
  const [items,setItems]=useState<PendingMessage[]|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
  const path='/api/customer-records/'+contactId+'/review-whatsapp'
@@ -34,10 +34,10 @@ function PeriodReview({contactId}:{contactId:string}){
  }
  return <details><summary>Triagem de mensagens</summary>
    <button type="button" disabled={busy} onClick={()=>void load()}>Consultar pendências</button>
-   {items?.length===0&&<p>Nenhuma mensagem de texto pendente.</p>}
+   {items?.length===0&&<p>Nenhuma mensagem pendente.</p>}
    {items?.map(message=><div key={message.sequence}>
      <small>{new Date(message.occurred_at).toLocaleString('pt-BR')}</small>
-     <p>{message.text}</p>
+     <p>{message.kind==='text'?message.text:message.text??'Anexo sem legenda'}</p>
      <button type="button" disabled={busy} onClick={()=>void review(message)}>Atribuir ao titular atual</button>
    </div>)}
    {error&&<p role="alert">{error}</p>}
