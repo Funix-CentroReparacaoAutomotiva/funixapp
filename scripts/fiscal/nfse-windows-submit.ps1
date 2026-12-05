@@ -48,9 +48,7 @@ function Invoke-FunixTrialHttp($Certificate,[string]$Mode,[string]$DpsId,[string
         $uri=$base+'nfse/'+$Body
         $method=[System.Net.Http.HttpMethod]::Get
     } elseif ($Mode -ceq 'submit') {
-        if ([string]::IsNullOrWhiteSpace($Body) -or [Text.Encoding]::UTF8.GetByteCount($Body) -gt 2097152) {throw 'INVALID_BODY'}
-        $uri=$base+'nfse'
-        $method=[System.Net.Http.HttpMethod]::Post
+        throw 'LEGACY_SUBMISSION_DISABLED'
     } else {throw 'INVALID_MODE'}
     $handler=New-Object System.Net.Http.HttpClientHandler
     $handler.AllowAutoRedirect=$false
@@ -65,9 +63,6 @@ function Invoke-FunixTrialHttp($Certificate,[string]$Mode,[string]$DpsId,[string
     $res=$null;$stream=$null;$buffer=$null
     try {
       [void]$req.Headers.Accept.ParseAdd('application/json')
-      if($Mode -ceq 'submit') {
-        $req.Content=New-Object System.Net.Http.StringContent($Body,[Text.UTF8Encoding]::new($false),'application/json')
-      }
       $res=$client.SendAsync($req,[System.Net.Http.HttpCompletionOption]::ResponseHeadersRead,$cts.Token).GetAwaiter().GetResult()
       $stream=$res.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
       $buffer=New-Object IO.MemoryStream
@@ -90,49 +85,7 @@ function Test-FunixTrialUnused($Response) {
     } catch {return $false}
 }
 function Invoke-FunixRestrictedTrial([string]$XsdFolder) {
-    # DO NOT invoke until reviewed Windows CI, fiscal parameters and authorization confirmed.
-    $ErrorActionPreference='Stop'
-    try {
-      if ([DateTimeOffset]::UtcNow -ge [DateTimeOffset]::Parse('2026-12-07T00:00:00-03:00')) {throw 'REVALIDATE_OFFICIAL_CONTRACT'}
-      $db=Join-Path $env:LOCALAPPDATA 'FUNIX-Fiscal-Teste\primeiro-ensaio\trial.sqlite'
-      if(-not [IO.File]::Exists($db)){throw 'PREPARE_TRIAL_FIRST'}
-      $node=(Get-Command node.exe -ErrorAction Stop).Source
-      $bridge=Join-Path $PSScriptRoot 'nfse-local-dispatch.mjs'
-      $OutputEncoding=[Text.UTF8Encoding]::new($false)
-      # Set console decoder for native UTF-8 output; restore on exit.
-      $previous=[Console]::OutputEncoding
-      [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-      try {
-        $local=& $node $bridge read $db
-        if($LASTEXITCODE -ne 0){throw 'READ_FAILED'}
-        $row=$local | ConvertFrom-Json
-        if($row.state -cne 'reserved'){throw 'RECONCILIATION_REQUIRED'}
-        Assert-FunixTrialXsd $row.draft $XsdFolder
-        $certs=New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection
-        foreach($c in (Get-ChildItem Cert:\CurrentUser\My,Cert:\LocalMachine\My -ErrorAction SilentlyContinue)){
-          if($c.HasPrivateKey -and $c.NotBefore -le (Get-Date) -and $c.NotAfter -gt (Get-Date)){[void]$certs.Add($c)}
-        }
-        $selected=[System.Security.Cryptography.X509Certificates.X509Certificate2UI]::SelectFromCollection($certs,'FUNIX - homologacao','Selecione o A1 da FUNIX.',[System.Security.Cryptography.X509Certificates.X509SelectionFlag]::SingleSelection)
-        if($selected.Count -ne 1){throw 'CANCELLED'}
-        Assert-FunixTrialCertificate $selected[0] $row.issuer
-        Write-Host 'Confira o documento local. R$ 100,00; somente ambiente de testes.'
-        Write-Host $row.draft
-        if((Read-Host 'Autoriza a consulta e UMA emissao em homologacao? Digite EMITIR HOMOLOGACAO') -cne 'EMITIR HOMOLOGACAO'){throw 'CANCELLED'}
-        $signed=Sign-FunixRestrictedDps $row.draft $row.issuer $selected[0]
-        Assert-FunixTrialXsd $signed $XsdFolder
-        $lookup=Invoke-FunixTrialHttp $selected[0] 'lookup' $row.dpsId ''
-        if(-not (Test-FunixTrialUnused $lookup)){throw 'DPS_AVAILABILITY_UNCONFIRMED'}
-        $claim=@{draftHash=$row.draftHash;signedXml=$signed} | ConvertTo-Json -Compress | & $node $bridge claim $db
-        if($LASTEXITCODE -ne 0){throw 'CLAIM_FAILED'}
-        $claimed=$claim | ConvertFrom-Json
-        # Reservation is durably blocked BEFORE this call. Send precisely the stored JSON.
-        $response=Invoke-FunixTrialHttp $selected[0] 'submit' $claimed.dpsId $claimed.requestJson
-        $result=$response | ConvertTo-Json -Compress | & $node $bridge record $db
-        if($LASTEXITCODE -ne 0){throw 'RESULT_PERSISTENCE_FAILED'}
-        Write-Host ('RESULTADO: '+$result)
-        Write-Host 'Nao reenviar. Mesmo HTTP 201 requer verificacao independente da NFS-e retornada.'
-      } finally {[Console]::OutputEncoding=$previous}
-    } catch {Write-Host 'RESULTADO: procedimento interrompido; verificar reserva e reconciliar antes de qualquer nova tentativa.'}
+    throw 'LEGACY_SUBMISSION_DISABLED'
 }
 
 # Separate recovery path: only GET, never signs, reserves or submits again.
