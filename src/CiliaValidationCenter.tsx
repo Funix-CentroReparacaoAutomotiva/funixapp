@@ -18,7 +18,7 @@ const endpoint='/api/central-validacao-cilia'
 const emptyCorrections:CiliaValidationCorrections={pieces:{},services:{}}
 const storageKey='funix-cilia-validation-v1'
 type Decision={state:'approved'|'rejected';reason:string;residualAccepted:boolean;at:string}
-type Review={catalogDigest:string;corrections:CiliaValidationCorrections;correctionReason:string;decision?:Decision}
+type Review={catalogDigest:string;corrections:CiliaValidationCorrections;correctionReason:string;dimensions?:CiliaValidationDimensions;decision?:Decision}
 type Document={
  id:number;file:File;state:'queued'|'reading'|'ready'|'error';error?:string;result?:CiliaValidation;review?:Review
 }
@@ -83,8 +83,8 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
     const initial=await project(file,request.signal)
     const stored=readRecords()[initial.evidenceSha256]
     const review=stored?.catalogDigest===initial.context.catalogDigest?stored:undefined
-    const corrected=review&&(Object.keys(review.corrections.pieces).length||Object.keys(review.corrections.services).length)
-    const result=corrected?await project(file,request.signal,initial,review.corrections):initial
+    const corrected=review&&(Object.keys(review.corrections.pieces).length||Object.keys(review.corrections.services).length||Object.keys(review.dimensions??{}).length)
+    const result=corrected?await project(file,request.signal,initial,review.corrections,review.dimensions):initial
     if(request.signal.aborted)return
     setDocuments(previous=>{
      if(previous.some(other=>other.id!==id&&other.result?.evidenceSha256===result.evidenceSha256))
@@ -187,7 +187,7 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
 }){
  const corrections=doc.review?.corrections??emptyCorrections
  const [editing,setEditing]=useState(false),[draft,setDraft]=useState(corrections),[correctionReason,setCorrectionReason]=useState('')
- const [dimensionDraft,setDimensionDraft]=useState<CiliaValidationDimensions>({})
+ const [dimensionDraft,setDimensionDraft]=useState<CiliaValidationDimensions>(doc.review?.dimensions??{})
  const [simulation,setSimulation]=useState<CiliaValidation|null>(null)
  const [residual,setResidual]=useState(false),[reason,setReason]=useState(''),[error,setError]=useState(''),[stale,setStale]=useState(false)
  const view=simulation??result,decision=doc.review?.decision
@@ -207,9 +207,9 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
    setEditing(false);setDimensionDraft({});setSimulation(null);setResidual(false);setReason('')
   }catch(cause){failed(cause)}
  }
- async function simulate(){
+ async function simulate(nextDraft=dimensionDraft){
   setError('')
-  const dimensions=Object.fromEntries(Object.entries(dimensionDraft).filter(([,d])=>d.dimensionId||d.quantity)
+  const dimensions=Object.fromEntries(Object.entries(nextDraft).filter(([,d])=>d.dimensionId&&d.quantity.trim())
    .map(([id,d])=>[id,{...d,quantity:d.quantity.trim().replace(',','.')}]))
   try{setSimulation(await onProject(corrections,dimensions))}
   catch(cause){failed(cause)}
@@ -218,13 +218,13 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
   const approved=state==='approved'
   if(approved&&result.needsResidualAcceptance&&!residual||!approved&&!reason.trim())return
   try{
-   const current=approved?await onProject(corrections):result
+   const current=approved?await onProject(corrections,dimensionDraft):result
    if(approved&&current.needsResidualAcceptance&&!residual){
     onSave(current,review)
     setSimulation(null)
     return
    }
-   onSave(current,{...review,decision:{state,reason:approved?'':reason.trim(),residualAccepted:approved&&residual,at:new Date().toISOString()}})
+   onSave(current,{...review,dimensions:dimensionDraft,decision:{state,reason:approved?'':reason.trim(),residualAccepted:approved&&residual,at:new Date().toISOString()}})
    onAdvance()
   }catch(cause){failed(cause)}
  }
@@ -247,8 +247,8 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
    {view.pieces.map(piece=><details key={piece.key} className="cv-piece" open={editing||undefined}>
     <summary><span><strong>{piece.name}</strong>{piece.residual&&<small className="cv-residual">Vínculo residual</small>}</span><Investments source={piece.source} native={piece.native}/></summary>
     {piece.services.map(service=><Service key={service.key} service={service} result={result} pieceId={piece.residual?'':piece.pieceId??''}
-     editing={editing} busy={busy} draft={draft} update={updateDraft} dimension={dimensionDraft[service.key]}
-     onDimension={value=>{setSimulation(null);setDimensionDraft(old=>({...old,[service.key]:value}))}}/>)}
+     editing={editing} busy={busy} draft={draft} update={updateDraft} dimension={dimensionDraft[service.key]??service.selection}
+     onDimension={(value,commit)=>{const next={...dimensionDraft,[service.key]:value};setDimensionDraft(next);if(commit&&value.dimensionId&&/^\d+(?:[.,]\d+)?$/.test(value.quantity)&&Number(value.quantity.replace(',','.'))>0)void simulate(next)}} onCommit={()=>void simulate()}/>)}
    </details>)}
   </div>
   {!result.pieces.length&&<p>Nenhum vínculo identificado neste PDF.</p>}
@@ -262,7 +262,8 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
    </div>
   </div>:<>
    <div className="cv-actions">
-    <p className="cilia-muted">{result.tableName?`Simulação FUNIX com parâmetros padrão configurados · tabela ${result.tableName}.`:'Simulação FUNIX indisponível sem tabela padrão configurada.'} Cada dimensão e quantidade é informada por serviço.</p>
+    <p className="cilia-muted">{result.tableName?`Simulação FUNIX com parâmetros padrão configurados · tabela ${result.tableName}.`:'Simulação FUNIX indisponível sem tabela padrão configurada.'} Dimensões e quantidades sugeridas automaticamente; ajuste as exceções.</p>
+    {view.pricingAssumptions?.length? <ul>{view.pricingAssumptions.map(item=><li key={item}>{item}</li>)}</ul>:null}
     {view.pricingErrors.length>0&&<ul>{view.pricingErrors.map((item,index)=><li key={index}>{item}</li>)}</ul>}
     <div className="cilia-batch-actions">
      <button type="button" disabled={busy||stale||!Object.values(dimensionDraft).some(d=>d.dimensionId&&d.quantity.trim())} onClick={()=>void simulate()}>Simular investimento FUNIX</button>
@@ -287,19 +288,20 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
 }
 const colorClass=(id:string|null)=>id===CILIA_HOURLY_NATIVE_SERVICES.assembly?'vb-sector-assembly':
  id===CILIA_HOURLY_NATIVE_SERVICES.repair?'vb-sector-bodywork':id===CILIA_HOURLY_NATIVE_SERVICES.paint?'vb-sector-paint':''
-function Service({service,result,pieceId,editing,busy,draft,update,dimension,onDimension}:{
+function Service({service,result,pieceId,editing,busy,draft,update,dimension,onDimension,onCommit}:{
  service:CiliaValidationService;result:CiliaValidation;pieceId:string;editing:boolean;busy:boolean
  draft:CiliaValidationCorrections;update:(kind:keyof CiliaValidationCorrections,id:string,value:string)=>void
- dimension?:{dimensionId:string;quantity:string};onDimension:(value:{dimensionId:string;quantity:string})=>void
+ dimension?:{dimensionId:string;quantity:string};onDimension:(value:{dimensionId:string;quantity:string},commit?:boolean)=>void;onCommit:()=>void
 }){
- const dimensions=result.catalog.services.find(s=>s.id===service.serviceId)?.dimensions.filter(d=>!d.configurationIssue)??[]
+ const dimensions=result.catalog.services.find(s=>s.id===service.serviceId)?.dimensions??[]
  return <details open={editing||undefined} className={`cv-service ${colorClass(service.serviceId)}`}>
-  <summary><strong>{service.name}</strong><Investments source={service.source} native={service.native}/></summary>
+  <summary><strong>{service.name}{service.selection&&<small> · {dimensions.find(d=>d.id===service.selection?.dimensionId)?.name} × {service.selection.quantity} · {service.selection.origin==='estimated'?'Estimado':'Ajustado'}</small>}</strong><Investments source={service.source} native={service.native}/></summary>
   {!editing&&service.dimensionable&&<div className="cv-dimensions">
-   <label>Dimensão · {service.name}<select disabled={busy} value={dimension?.dimensionId??''} onChange={e=>onDimension({dimensionId:e.target.value,quantity:dimension?.quantity??''})}>
+   <label>Dimensão · {service.name}<select disabled={busy} value={dimension?.dimensionId??''} onChange={e=>onDimension({dimensionId:e.target.value,quantity:dimension?.quantity??'1'},true)}>
     <option value="">Selecionar dimensão</option>{dimensions.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
    </select></label>
-   <label>Quantidade nativa<input disabled={busy} inputMode="decimal" value={dimension?.quantity??''} onChange={e=>onDimension({dimensionId:dimension?.dimensionId??'',quantity:e.target.value})}/></label>
+   <label>Quantidade nativa<input disabled={busy} inputMode="decimal" value={dimension?.quantity??''} onChange={e=>onDimension({dimensionId:dimension?.dimensionId??'',quantity:e.target.value})} onBlur={()=>{if(dimension?.dimensionId&&dimension.quantity.trim()&&Number(dimension.quantity.replace(',','.'))>0)onCommit()}}/></label>
+   {service.selection&&<small>{service.selection.reason}</small>}
   </div>}
   {service.rows.map(row=><details className="cv-origin" open={editing||undefined} key={row.note.rowId}>
    <summary>{row.note.description}{row.operations.length>0&&<small> · {row.operations.map(op=>ciliaOperationLabels[op.kind]).join(', ')}</small>}</summary>

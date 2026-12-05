@@ -26,6 +26,7 @@ export type CiliaValidationRow={
 export type CiliaValidationService={
  key:string;serviceId:string|null;name:string;rows:CiliaValidationRow[];source:CiliaValidationAmount;native:CiliaValidationAmount
  dimensionable:boolean
+ selection?:{dimensionId:string;quantity:string;reason:string;origin:'estimated'|'operator'}
 }
 export type CiliaValidationPiece={
  key:string;pieceId:string|null;name:string;residual:boolean;services:CiliaValidationService[];source:CiliaValidationAmount;native:CiliaValidationAmount
@@ -34,5 +35,5 @@ export type CiliaValidation={
  context:CiliaReviewContext;evidenceSha256:string;catalog:CiliaReviewCatalog;pieces:CiliaValidationPiece[]
  source:CiliaValidationAmount;native:CiliaValidationAmount;financial?:CiliaPdfFinancial;labor?:CiliaPdfLaborReconciliation
  comparison?:CiliaCommercialComparison;unresolved:CiliaPreview['unresolved'];issues:string[];duplicateCount:number
- needsResidualAcceptance:boolean;tableName:string|null;pricingErrors:string[]
+ needsResidualAcceptance:boolean;tableName:string|null;pricingErrors:string[];pricingAssumptions?:string[]
 }
