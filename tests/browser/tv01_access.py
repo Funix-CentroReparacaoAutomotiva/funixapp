@@ -61,7 +61,7 @@ async def run():
             with sqlite3.connect(h.folder/'atendimentos.sqlite') as db:
                 assert db.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0]==38
                 assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
-            h.mark('TV01: isolated activation, clean URL, revocation, reboot, two viewport sizes, V37')
+            h.mark('TV01: isolated activation, clean URL, revocation, reboot, two viewport sizes, V38')
             await browser.close()
     finally:
         h.cleanup()
