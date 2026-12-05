@@ -145,7 +145,15 @@ def self_test(path,xsd_path):
         if revoked:b=b.add_revoked_certificate(x509.RevokedCertificateBuilder().serial_number(cert.serial_number).revocation_date(now-dt.timedelta(days=1)).build())
         return b.sign(otherkey if wrong else rootkey,hashes.SHA256())
     valid=[crl()]
-    signed=S['sign_reserved'](draft,*args,key,cert,xsd)
+    signed=S['sign_checked_reservation'](draft,*args,key,cert,[],[root],valid,xsd)
+    # The actual preparation helper must reject revocation BEFORE signing.
+    rejected_signing=0
+    for bad in ([crl(revoked=True)],[crl(expired=True)],[crl(wrong=True)]):
+        try:S['sign_checked_reservation'](draft,*args,key,cert,[],[root],bad,xsd)
+        except ValueError as exc:
+            require(str(exc)=='REVOCATION_UNCONFIRMED','SIGNING_REJECTION')
+            rejected_signing+=1
+    require(rejected_signing==3,'SIGNING_REVOCATION_GATE')
     changed=draft.replace(b'<vServ>100.00</vServ>',b'<vServ>101.00</vServ>')
     require(changed!=draft,'TEST_FIXTURE')
     changed_signed=S['sign_reserved'](changed,sha(changed),args[1],args[2],key,cert,xsd)
@@ -225,7 +233,7 @@ def self_test(path,xsd_path):
     finally:
         before.unlink(missing_ok=True)
         after.unlink(missing_ok=True)
-    return {'kind':'synthetic_guarded_journal_verified','negativeTests':len(tests),'rollbackVerified':True,'duplicateBlocked':True,'exactPayloadVerified':True,'backupVerified':True,'backupPreservesBlockedState':True,'olderBackupNotProofOfNoDispatch':True,'backupOverwriteBlocked':True,'realClaimEnabled':False,'transmitted':False}
+    return {'kind':'synthetic_guarded_journal_verified','negativeTests':len(tests),'preSigningRevocationRejections':rejected_signing,'rollbackVerified':True,'duplicateBlocked':True,'exactPayloadVerified':True,'backupVerified':True,'backupPreservesBlockedState':True,'olderBackupNotProofOfNoDispatch':True,'backupOverwriteBlocked':True,'realClaimEnabled':False,'transmitted':False}
 
 if __name__=='__main__':
     try:
