@@ -87,6 +87,10 @@ def verify_note_signature(note, info, actual):
     require(len(ids)==2 and ids[0] is info and ids[1] is actual, 'DUPLICATE_OR_EXTRA_ID')
     sig = one(note,'d:Signature')
     require(len(note.findall('.//d:Signature',NS))==1, 'SIGNATURE_COUNT')
+    verify_bound_signature(sig,info)
+
+
+def verify_bound_signature(sig, info):
     si = one(sig,'d:SignedInfo')
     require(one(si,'d:CanonicalizationMethod').get('Algorithm')==EXC and len(one(si,'d:CanonicalizationMethod'))==0, 'C14N_PROFILE')
     require(one(si,'d:SignatureMethod').get('Algorithm')==RSA and len(one(si,'d:SignatureMethod'))==0, 'SIGNATURE_PROFILE')
@@ -100,7 +104,6 @@ def verify_note_signature(note, info, actual):
     public = cert.public_key()
     require(isinstance(public,rsa.RSAPublicKey) and public.key_size>=2048,'RSA_KEY')
     public.verify(b64(text(sig,'d:SignatureValue')),canon(si),padding.PKCS1v15(),hashes.SHA256())
-
 
 def candidate_amount_cents(value, positive=False):
     require(isinstance(value,str) and re.fullmatch(r'[0-9]{1,15}(?:\.[0-9]{1,2})?',value), 'AMOUNT_FORMAT')
@@ -166,6 +169,82 @@ def verify_candidate(draft_bytes, note_bytes, key, folder):
     verify_note_signature(note,info,actual)
     # Never trust a certificate merely because it is embedded in the document.
     return {'kind':'cryptographically_consistent_candidate','chainVerified':False,'authorizationRecorded':False,'retryAllowed':False}
+
+# Pinned public event references, obtained in CI 47570163686 and reviewed
+# against Anexo II 20261020. No automatic adoption of updated schemas.
+EVENT_SCHEMAS = {
+    'evento_v1.01.xsd':'986d0a1c4d27454f712169849aa7c2380aaa4560bd9c920e0ff03ba6599ae28b',
+    'tiposEventos_v1.01.xsd':'1b32bea21089dc232d78b62d805e9c07382f440d4e0ea2cb3fb6b82ebde68c11',
+}
+CANCELLATION_EVENTS = {
+    '101101':'cancellation_record',
+    '105102':'substitution_record',
+    '101103':'cancellation_analysis_request',
+    '105104':'cancellation_analysis_granted',
+    '105105':'cancellation_analysis_denied',
+    '305101':'official_cancellation_record',
+}
+KNOWN_EVENTS = set(CANCELLATION_EVENTS) | {
+    '202201','203202','204203','205204','202205','203206','204207','205208','305102','305103',
+}
+REQUEST_SIGNATURE_REQUIRED = {'101101','101103'}
+
+def inspect_restricted_event(event_bytes, key, expected_issuer, folder):
+    """Verify a registered event XML candidate, not an API response or status.
+
+    Only the studied numeric-key, restricted SEFIN and XMLDSig profile.
+    Embedded certificates are untrusted. No completeness/current-state
+    assertion, cancellation authority, balance release or automatic retry.
+    """
+    require(isinstance(key,str) and re.fullmatch(r'[0-9]{50}',key), 'KEY_FORMAT')
+    require(isinstance(expected_issuer,str) and re.fullmatch(r'[0-9]{14}',expected_issuer), 'ISSUER_FORMAT')
+    folder=Path(folder).resolve(strict=True)
+    for filename,expected in EVENT_SCHEMAS.items():
+        p=folder/filename
+        require(p.is_file() and not p.is_symlink() and p.stat().st_size<=4*LIMIT,'XSD_FILE')
+        require(hashlib.sha256(p.read_bytes()).hexdigest()==expected,'XSD_HASH')
+    event=parse(event_bytes)
+    schema(folder,'evento_v1.01.xsd').assertValid(event)
+    require(event.tag=='{'+N+'}evento' and event.get('versao')=='1.01','EVENT_STRUCTURE')
+    info=one(event,'n:infEvento')
+    request=one(info,'n:pedRegEvento')
+    require(request.get('versao')=='1.01','REQUEST_VERSION')
+    actual=one(request,'n:infPedReg')
+    require(text(actual,'n:tpAmb')=='2' and text(info,'n:ambGer')=='2','ENVIRONMENT')
+    require(text(actual,'n:chNFSe')==key,'EVENT_KEY')
+    types=[x for x in actual if isinstance(x.tag,str) and re.fullmatch(r'\{'+re.escape(N)+r'\}e[0-9]{6}',x.tag)]
+    require(len(types)==1,'EVENT_TYPE')
+    code=ET.QName(types[0]).localname[1:]
+    require(code in KNOWN_EVENTS,'UNSUPPORTED_EVENT')
+    request_id='PRE'+key+code
+    seq=text(info,'n:nSeqEvento')
+    require(isinstance(seq,str) and re.fullmatch(r'[0-9]{1,3}',seq) and int(seq)>0,'EVENT_SEQUENCE')
+    require(actual.get('Id')==request_id and info.get('Id')=='EVT'+key+code+seq.zfill(3),'EVENT_ID')
+    if code in CANCELLATION_EVENTS:
+        require(int(seq)==1,'EVENT_SEQUENCE')
+    if code in REQUEST_SIGNATURE_REQUIRED:
+        require(text(actual,'n:CNPJAutor')==expected_issuer,'EVENT_AUTHOR')
+    replacement=None
+    if code=='105102':
+        replacement=text(types[0],'n:chSubstituta')
+        require(isinstance(replacement,str) and re.fullmatch(r'[0-9]{50}',replacement) and replacement!=key,'REPLACEMENT_KEY')
+    ids=event.xpath('//*[@Id or @ID or @id]')
+    require(len(ids)==2 and ids[0] is info and ids[1] is actual,'DUPLICATE_OR_EXTRA_ID')
+    outer=one(event,'d:Signature')
+    inner=request.findall('d:Signature',NS)
+    require(len(inner)<=1 and len(event.findall('.//d:Signature',NS))==1+len(inner),'SIGNATURE_COUNT')
+    require(code not in REQUEST_SIGNATURE_REQUIRED or len(inner)==1,'REQUEST_SIGNATURE_REQUIRED')
+    if inner:
+        verify_bound_signature(inner[0],actual)
+    verify_bound_signature(outer,info)
+    return {
+        'kind':'cryptographically_consistent_event_candidate',
+        'environment':2,'officialKey':key,'eventCode':code,
+        'eventId':info.get('Id'),'eventCategory':CANCELLATION_EVENTS.get(code,'other_event'),
+        'replacementKey':replacement,'xmlSha256':hashlib.sha256(event_bytes).hexdigest(),
+        'chainVerified':False,'currentStatusVerified':False,'historyComplete':False,
+        'cancellationVerified':False,'authorizationRecorded':False,'retryAllowed':False,
+    }
 
 def verify_journal(filename, folder):
     uri=Path(filename).resolve(strict=True).as_uri()+'?mode=ro'
