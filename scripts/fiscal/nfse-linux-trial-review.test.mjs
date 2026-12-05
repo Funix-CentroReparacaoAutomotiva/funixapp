@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -83,6 +84,7 @@ test('detect altered stored draft even if a new unkeyed draft hash was substitut
    const xml=row.draft_xml.replace('100.00','101.00');
    assert.notEqual(xml,row.draft_xml);
    raw.prepare('UPDATE fiscal_poc_reservations SET draft_xml=?').run(xml);
+   raw.prepare('UPDATE fiscal_poc_trial_reviews SET draft_hash=?').run(createHash('sha256').update(xml).digest('hex'));
    assert.throws(()=>loadReviewedTrial(db),/REVIEW_INTEGRITY/);
  }finally{raw.close();db.close()}
 });
