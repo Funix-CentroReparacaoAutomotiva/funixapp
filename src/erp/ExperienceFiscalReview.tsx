@@ -40,8 +40,18 @@ export default function ExperienceFiscalReview({experienceId,atendimentoId,onAut
           <div><dt>Tomador fiscal</dt><dd>A confirmar</dd></div>
           <div><dt>Valor disponível para NFS-e</dt><dd>A apurar</dd></div>
         </dl>
-        <h3>Orçamentos para conferência</h3>
-        {context.scopeCandidates.length===0?<p>Nenhum orçamento elegível para análise de escopo nesta consulta.</p>:context.scopeCandidates.map(b=><article className="experience-budget" key={b.id}><div className="experience-section-heading"><strong>{b.label}</strong><strong>{money(b.commercialTotal)}</strong></div><small>{b.state==='executed'?'Executado':'Autorizado'} · Valor comercial, não base fiscal</small></article>)}
+        <h3>Escopo comercial autorizado</h3>
+        {context.commercialScope?.status==='verified-commercial-scope'?<>
+          <dl className="experience-fields">
+            <div><dt>Serviços após descontos</dt><dd>{money(context.commercialScope.serviceNet)}</dd></div>
+            <div><dt>Componentes</dt><dd>{money(context.commercialScope.componentSubtotal)}</dd></div>
+          </dl>
+          <small>Valores congelados nas ORs autorizadas, sem duplicar os itens da OS consolidada. Não representam saldo fiscal disponível.</small>
+          {context.commercialScope.sources.map(b=><article className="experience-budget" key={b.budgetId}><div className="experience-section-heading"><strong>{context.sourceLabels[b.budgetId]??'Orçamento autorizado'}</strong><strong>{money(b.commercialTotal)}</strong></div><small>Serviços {money(b.serviceNet)} · Componentes {money(b.componentSubtotal)}</small></article>)}
+        </>:<>
+          <p>{context.commercialScope?.status==='requires-consolidation'?'O escopo exige consolidação da OS.':context.commercialScope?.status==='no-authorized-order'?'Nenhuma OS autorizada encontrada.':'Valores do escopo ainda não conferidos.'}</p>
+          {context.scopeCandidates.map(b=><article className="experience-budget" key={b.id}><div className="experience-section-heading"><strong>{b.label}</strong><strong>{money(b.commercialTotal)}</strong></div><small>Valor comercial candidato, não base fiscal</small></article>)}
+        </>}
         <p role="status">A emissão permanece bloqueada até a conferência de serviços, tomador e documentos fiscais anteriores.</p>
       </>}
       <button type="button" className="experience-secondary" disabled={!context&&!error} onClick={reload}>Atualizar conferência</button>
