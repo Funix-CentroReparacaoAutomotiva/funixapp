@@ -80,6 +80,8 @@ export function executeCompositionWrite(db: DatabaseSync, operation: string, raw
     case 'peca.substituir': {
       exact('id','revision','pieceId','compositionRevision','scenarios')
       id = identifier(args.id)
+      if(delegated&&before.scenarios.filter(s=>s.pieceFlags[id]===true).length>1)
+        throw new ServiceError(409,'AI_COMPOSITION_REVIEW_REQUIRED','Peça utilizada em vários cenários. Resolva a divergência de escopo antes de substituir.')
       data = commercial.replacePiece(at, id, {pieceId: identifier(args.pieceId), revision: revision(args.revision),
         compositionRevision: revision(args.compositionRevision), scenarios: args.scenarios})
       break
@@ -147,6 +149,8 @@ export function executeCompositionWrite(db: DatabaseSync, operation: string, raw
         id = identifier(args.id)
         const old = components.list(at).find(item => item.id === id)
         if (!old) throw new ServiceError(404, 'NOT_FOUND', 'Componente não pertence a este Atendimento.')
+        if(delegated&&before.scenarios.some(s=>s.id!==scene.scenarioId&&s.componentFlags[id]===true))
+          throw new ServiceError(409,'AI_COMPOSITION_REVIEW_REQUIRED','Componente compartilhado. Crie alternativa e altere somente a inclusão no cenário pretendido.')
         data = components.save(at, {pieceId: old.pieceId, name: old.name, quantity: old.quantity, manualPrice: old.manualPrice,
           notes: old.notes, ...patch, ...scene, revision: revision(args.revision)}, id, true)
       }

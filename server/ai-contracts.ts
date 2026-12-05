@@ -477,6 +477,16 @@ export function describeAiOperation(name:string,delegated=false) {
   const extra=specific[name]
   const args:Record<string,Parameter>=Object.fromEntries(keys.map(k=>[k,k==='fields'&&editFields[name]?{type:'object',allowedFields:editFields[name]}:{}]))
   const required=extra?.requiredArguments??requiredArguments[name]??[]
-  const notes=extra?.notes??operationNotes[name]
+  const delegatedNotes:Record<string,string>={
+    'patio.atendimento.criar':'Cadastro comercial por placa confirmada; não registra presença física. Duplicidade e substituição de identidade são bloqueadas.',
+    'cadastro.salvar':'Delegação limitada a novo cadastro individual; sem edição de identidade existente ou inclusão em massa de contatos. Use busca e vínculo de registros existentes.',
+    'cadastro.atendimento.completar':'Vincula cadastros existentes sem remover ou substituir vínculos; não altera ficha com Experiência ou OS.',
+    'experiencia.criar':'Agenda após consentimento da versão já registrado; não confirma presença nem cria autorização técnica.',
+    'peca.substituir':'Somente rascunho, revisões explícitas e peça sem uso simultâneo em alternativas.',
+    'componente.editar':'Somente rascunho; não altera atributos de componente compartilhado com outro cenário.',
+    'recomendacoes.aplicar':'Somente regras selecionadas explicitamente no diagnóstico confirmado; não substitui inspeção.',
+    'cenario.consolidar_orcamentos':'Consolida versões existentes e bloqueia divergências; não emite ou altera documentos históricos.',
+    'financeiro.recebimento.pendencia':'Registra tarefa interna de conferência de recebimento informado; não movimenta saldo.'}
+  const notes=(delegated?delegatedNotes[name]:undefined)??extra?.notes??operationNotes[name]
   return {arguments:{...args,...extra?.arguments},requiredArguments:required,...(notes?{notes}:{})}
 }
