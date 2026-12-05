@@ -7,7 +7,7 @@ import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {createFiscalHistorySchema,recordFiscalCandidate} from '../fiscal-history-schema.ts'
 import {readFiscalEvidenceInventory,balanceFromFiscalEvidence} from '../fiscal-evidence.ts'
-import {createFiscalReservationSchema,readFiscalReservations,reserveFiscalExperience,registerRestrictedFiscalSeries,recordFiscalAttemptUncertainty} from '../fiscal-experience-reservations.ts'
+import {createFiscalReservationSchema,readFiscalReservations,reserveFiscalExperience,registerRestrictedFiscalSeries,recordFiscalAttemptUncertainty,fiscalReservationOverview} from '../fiscal-experience-reservations.ts'
 import {prepareConfirmation} from '../../scripts/fiscal/nfse-confirmation.mjs'
 import {draftDps} from '../../scripts/fiscal/nfse-dps-draft.mjs'
 import type {DpsDraftOptions} from '../../scripts/fiscal/nfse-dps-draft.mjs'
@@ -221,4 +221,20 @@ test('integrated restricted lifecycle across SQLite connections and synthetic re
  assert.equal(balance(other,{...reviewed.review,attempts:readFiscalReservations(other,'xp',2)!}).availableCents,50000)
  assert.equal(count(other),2)
  assert.equal(readFiscalReservations(other,'xp',1)?.length,0)
+})
+
+test('Experience projection counts only local restricted preparations and does not disclose payloads',t=>{
+ const db=setup(t,':memory:',false)
+ assert.equal(fiscalReservationOverview(db,'xp'),undefined)
+ createFiscalReservationSchema(db)
+ registerRestrictedFiscalSeries(db,seriesReview)
+ assert.deepEqual(fiscalReservationOverview(db,'xp'),{environment:2,reservedCount:0,uncertaintyMarkedCount:0})
+ const first=input(db)
+ reserve(db,first)
+ reserve(db,input(db,2,10000,60000))
+ reserve(db,input(db,3,10000,90000,'other'))
+ recordFiscalAttemptUncertainty(db,{requestId:first.requestId,experienceId:first.experienceId,dpsId:first.dpsId,draftDigest:first.expectedDraftDigest},()=>0)
+ assert.deepEqual(fiscalReservationOverview(db,'xp'),{environment:2,reservedCount:1,uncertaintyMarkedCount:1})
+ assert.deepEqual(fiscalReservationOverview(db,'other'),{environment:2,reservedCount:1,uncertaintyMarkedCount:0})
+ assert.equal(count(db),3)
 })
