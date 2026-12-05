@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
 import {once} from 'node:events'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
@@ -14,13 +15,18 @@ import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
 
+const {integratedWorkflows,operatorInventory}=createRequire(import.meta.url)('../../scripts/operador-n8n/catalogo-integrado.mjs')
+
 test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem simular eventos físicos',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-ai-operations-')),database=join(dir,'synthetic.sqlite')
   const token=randomBytes(32).toString('base64url'),legacy=randomBytes(32).toString('base64url')
+  const readOnly=randomBytes(32).toString('base64url')
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
   writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([
-    {actor:'qa-workshop',sha256:hash(token),scopes:['read','operate']},
-    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','write']},
+    {actor:'qa-workshop',sha256:hash(token),scopes:['read','operate-read','operate-write','delegate'],
+      delegation:{id:'qa-workshop',operations:['atendimento.buscar','atendimento.consultar','atendimento.editar','experiencia.consultar','catalogo.consultar','cadastro.consultar','tarefas.criar','diario.adicionar', 'diario.consultar', 'experiencia.detalhar', 'experiencia.listar', 'experiencia.reagendar', 'oficina.historico', 'oficina.impedir', 'oficina.patio', 'oficina.planejamento', 'oficina.planejamento.historico', 'oficina.planejamento.programar', 'oficina.previsao.alterar', 'oficina.qualidade.registrar', 'oficina.solicitar_comercial', 'oficina.veiculo', 'operacoes.listar']}},
+    {actor:'qa-read-only',sha256:hash(readOnly),scopes:['read','operate-read','delegate'],delegation:{id:'qa-read-only',operations:['operacoes.listar','atendimento.buscar','atendimento.consultar','experiencia.consultar','oficina.patio']}},
+    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','operate-read','operate-write','supervise']},
   ]),{mode:0o600})
   const db=openDatabase(database),now=()=>Date.parse('2026-11-27T12:00:00Z')
   const f=commercialFixture(db),at=f.at.id,production=new ProductionRepository(db,now)
@@ -47,19 +53,125 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     const ui=<T=unknown>(path:string,body?:unknown):T=>handleWorkshop({db,path,method:body===undefined?'GET':'POST',query:new URLSearchParams(),body,now}) as T
     const vehicle=()=>listWorkshopVehicles(db,now()).find(v=>v.experienceId===xp)!
     const count=(table:'ai_tool_mutations'|'erp_workshop_events'|'erp_experience_diary'|'erp_tasks'|'erp_workshop_plan')=>Number(db.prepare('SELECT COUNT(*) AS n FROM '+table).get()!.n)
-    const ops=(await success('operacoes.listar',{})).data.operations
+    const discovery=await success('operacoes.listar',{})
+    const ops=discovery.data.operations
+    const contracts=discovery.data.contracts.filter((contract:{contractVersion?:number})=>contract.contractVersion===1)
+    const pilotNames=['atendimento.buscar','atendimento.consultar','experiencia.consultar','oficina.patio','atendimento.editar']
+    assert.deepEqual(contracts.map((contract:{name:string})=>contract.name),pilotNames)
+    for(const contract of contracts){
+      assert.equal(contract.contractVersion,1)
+      assert.ok(contract.purpose && contract.result)
+      assert.equal(contract.mode,contract.effect==='update'?'write':'read')
+      assert.equal(contract.requiresIdempotencyKey,contract.mode==='write')
+      assert.equal(contract.access.direct,true)
+      assert.equal(contract.access.batch,false)
+      const response=await call(contract.name,{outsideContract:true},contract.requiresIdempotencyKey?randomUUID():undefined)
+      assert.equal(response.status,400)
+    }
+    // Full inventory is additive: existing pilot and supervised interfaces remain unchanged.
+    const inventory=discovery.data.inventory
+    assert.equal(inventory.version,1)
+    assert.ok(inventory.capabilities.every((c:{schemaStatus:string})=>c.schemaStatus!=='unavailable'),'Toda operação habilitada tem contrato')
+    for(const c of inventory.capabilities){
+      assert.ok(c.requiredArguments.every((key:string)=>Object.hasOwn(c.arguments,key)),c.name)
+      const original=discovery.data.contracts.find((x:{name:string})=>x.name===c.name)??discovery.data.batch.contracts.find((x:{name:string})=>x.name===c.name)
+      assert.deepEqual(c.arguments,original?.arguments,c.name)
+    }
+    const supervised=await (await call('operacoes.listar',{},undefined,legacy)).json()
+    const serviceEdit=supervised.data.inventory.capabilities.find((c:{name:string})=>c.name==='servico.editar')
+    assert.ok(serviceEdit.arguments.fields.allowedFields.includes('id'))
+    assert.equal(inventory.environment,'hml')
+    assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{direct:boolean}})=>c.access.direct).map((c:{name:string})=>c.name)),new Set(ops))
+    assert.deepEqual(new Set(inventory.capabilities.filter((c:{access:{batch:boolean}})=>c.access.batch).map((c:{name:string})=>c.name)),new Set())
+    const inventoryPlan=operatorInventory(discovery)
+    assert.ok(inventoryPlan.directTools.length>5)
+    assert.ok(inventoryPlan.directTools.some((t:{contract:{name:string}})=>t.contract.name==='tarefas.criar'))
+    assert.ok(operatorInventory(supervised).special.some((t:{name:string,reason:string})=>t.name==='os.autorizar_tecnicamente'&&t.reason==='lote-supervisionado'))
+    assert.ok(inventoryPlan.special.some((t:{name:string,reason:string})=>t.name==='cadastro.consultar'&&t.reason==='retorno-protegido'))
+    assert.equal(inventory.capabilities.find((c:{name:string})=>c.name==='catalogo.consultar').arguments.limit!==undefined,true)
+    const {child:generated}=integratedWorkflows(discovery)
+    assert.equal(generated.active,false)
+    assert.equal(generated.settings.availableInMCP,false)
+    assert.equal(generated.settings.saveDataSuccessExecution,'none')
+    assert.throws(()=>new Function('$input',generated.nodes[1].parameters.jsCode)({first:()=>({json:{operation:'oficina.patio',arguments_json:'{}'}})}),/ADAPTADOR_NAO_LIBERADO/)
+    // Bound generated adapter is tested with synthetic input; no installed n8n or real ERP.
+    const {parent:integratedParent,child:integratedChild}=integratedWorkflows(discovery,{
+      parentId:'qa-parent',childId:'qa-child',credentialId:'qa-credential',credentialName:'QA',activationAuthorized:true,
+    })
+    assert.equal(integratedParent.active,false)
+    assert.equal(integratedParent.nodes[0].parameters.authentication,'n8nOAuth2')
+    assert.equal(integratedParent.nodes.length,inventoryPlan.directTools.length+1)
+    assert.equal(integratedChild.settings.callerIds,'qa-parent')
+    const makeIntegrated=new Function('$input',integratedChild.nodes[1].parameters.jsCode)
+    const integratedInput=(json:unknown)=>({first:()=>({json})})
+    const integratedKey=randomUUID()
+    const generatedPayload=makeIntegrated(integratedInput({operation:'tarefas.criar',arguments_json:JSON.stringify({fields:{title:'QA'}}),idempotencyKey:integratedKey}))[0].json.payload
+    assert.deepEqual(generatedPayload,{operation:'tarefas.criar',arguments:{fields:{title:'QA'}},idempotencyKey:integratedKey})
+    for(const invalidInput of [
+      {operation:'os.autorizar_tecnicamente',arguments_json:'{}'},
+      {operation:'tarefas.criar',arguments_json:'{"outside":true}',idempotencyKey:integratedKey},
+      {operation:'tarefas.criar',arguments_json:'{"fields":{}}'},
+      {operation:'oficina.patio',arguments_json:'{}',idempotencyKey:integratedKey},
+    ])assert.throws(()=>makeIntegrated(integratedInput(invalidInput)))
+    const [search,consult,experience,yard,edit]=contracts
+    const limited=await (await call('operacoes.listar',{},undefined,readOnly)).json()
+    assert.deepEqual(limited.data.contracts.filter((contract:{contractVersion?:number})=>contract.contractVersion===1)
+      .map((contract:{name:string})=>contract.name),pilotNames.slice(0,-1))
+    assert.ok(!limited.data.batch)
+    const limitedPlan=operatorInventory(limited)
+    assert.ok(limitedPlan.directTools.every((t:{contract:{mode:string}})=>t.contract.mode==='read'))
+    assert.equal((await call(search.name,{q:'x'.repeat(search.arguments.q.maxLength+1)})).status,400)
+    assert.equal((await call(search.name,{q:' '})).status,400)
+    const matches=(await success(search.name,{q:f.at.name})).data
+    assert.equal(matches.total,1)
+    const found=(await success(consult.name,{id:matches.items[0].id})).data
+    const link=(await success(experience.name,{atendimentoId:found.id})).data
+    assert.equal(link.atendimentoRevision,found.revision)
+    const vehicleFromDiscovery=(await success(yard.name,{})).data.vehicles
+      .find((item:{experienceId:string})=>item.experienceId===link.experience.id)
+    assert.equal(vehicleFromDiscovery.atendimentoId,found.id)
+    // Exercise the integrated adapter against the isolated HTTP API.
+    const project=new Function('$input','$',integratedChild.nodes[3].parameters.jsCode)
+    const throughAdapter=async(operation:string,args:unknown,key?:string,credential=token)=>{
+      const prepared=makeIntegrated(integratedInput({operation,arguments_json:JSON.stringify(args),idempotencyKey:key}))[0].json
+      const res=await call(prepared.payload.operation,prepared.payload.arguments,prepared.payload.idempotencyKey,credential)
+      return project(integratedInput({body:await res.json(),statusCode:res.status}),()=>integratedInput(prepared))[0].json
+    }
+    const note={id:found.id,revision:found.revision,appendNote:'Revisar pendência sintética antes da entrada.'}
+    const noteKey=randomUUID()
+    assert.equal((await call(edit.name,note,noteKey,readOnly)).status,403)
+    assert.equal((await call(edit.name,note)).status,400)
+    assert.equal((await call(edit.name,{...note,appendNote:'x'.repeat(edit.arguments.appendNote.maxLength+1)},noteKey)).status,400)
+    assert.equal((await call(edit.name,{...note,fields:{outsideContract:true}},noteKey)).status,403)
+    assert.equal((await throughAdapter(edit.name,note,noteKey,readOnly)).code,'AI_SCOPE_REQUIRED')
+    const written=await throughAdapter(edit.name,note,noteKey)
+    assert.equal(written.persisted,true)
+    const replay=await throughAdapter(edit.name,note,noteKey)
+    assert.equal(replay.replayed,true)
+    assert.equal(replay.data,null)
+    assert.equal(replay.mutationRequestId,written.mutationRequestId)
+    const stale=await call(edit.name,note,randomUUID())
+    assert.equal(stale.status,409)
+    assert.equal((await stale.json()).error.code,'VERSION_CONFLICT')
+    const changed=await call(edit.name,{...note,appendNote:'Outro texto'},noteKey)
+    assert.equal(changed.status,409)
+    assert.equal((await changed.json()).error.code,'AI_IDEMPOTENCY_CONFLICT')
+    const reread=(await throughAdapter(consult.name,{id:found.id})).data
+    assert.equal(reread.revision,found.revision+1)
+    assert.equal(reread.notes,[found.notes,note.appendNote].filter(Boolean).join('\n'))
+    assert.equal(count('ai_tool_mutations'),1)
     assert.ok(ops.includes('oficina.planejamento.programar')&&ops.includes('diario.adicionar'))
     for(const name of ['oficina.entrada','oficina.saida','oficina.liberar','oficina.planejamento.setup','oficina.planejamento.realizado','experiencia.autorizar','experiencia.excluir']){
       assert.ok(!ops.includes(name))
       assert.equal((await call(name,{},randomUUID())).status,404)
     }
-    assert.equal((await call('oficina.patio',{},undefined,legacy)).status,403)
+    assert.equal((await call('oficina.patio',{},undefined,legacy)).status,200)
     assert.equal((await success('experiencia.listar',{status:'scheduled'})).data.items[0].id,xp)
     assert.equal((await success('experiencia.detalhar',{id:xp})).data.atendimentoId,at)
     assert.equal((await success('oficina.veiculo',{experienceId:xp})).data.vehicle.present,false)
     assert.equal((await success('oficina.patio',{})).data.vehicles[0].experienceId,xp)
     assert.equal((await call('oficina.impedir',{experienceId:xp,revision:0,note:'Peça pendente'},randomUUID())).status,409)
-    const reschedule={atendimentoId:at,scheduledEntry:'2026-11-20T11:30',expectedAtendimentoRevision:scheduled.atendimentoRevision,
+    const reschedule={atendimentoId:at,scheduledEntry:'2026-11-20T11:30',expectedAtendimentoRevision:reread.revision,
       expectedExperienceRevision:scheduled.experience!.revision}
     const rescheduleKey=randomUUID()
     assert.equal((await success('experiencia.reagendar',reschedule,rescheduleKey)).data.experience.scheduledEntry,reschedule.scheduledEntry)

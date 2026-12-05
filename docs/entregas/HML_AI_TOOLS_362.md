@@ -1,5 +1,7 @@
 # FunixERP no ChatGPT via n8n
 
+> Histórico. Para provisionamento, consulte [Integração ChatGPT com o FUNIX ERP](../integracoes/funixerp-mcp.md).
+
 O piloto #362 usa a revisão do MVP da PR #361 e o endpoint HTTPS
 `POST https://hml.funix.com.br/api/integrations/ai-tools/v1`. O corpo JSON tem
 até 16 KiB. O gateway HML mantém sua autenticação Basic. A API exige um

@@ -24,10 +24,15 @@ test('documentos autenticados são localizados e entregues como arquivos origina
   const dir=mkdtempSync(join(tmpdir(),'funix-docs-')),path=join(dir,'funix.sqlite'),db=openDatabase(path)
   const token=randomBytes(32).toString('base64url'),reader=randomBytes(32).toString('base64url')
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
-  writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([
-    {actor:'qa-documentos',sha256:hash(token),scopes:['read','operate-read']},
-    {actor:'qa-restrito',sha256:hash(reader),scopes:['read']}
-  ]),{mode:0o600})
+  const delegated=randomBytes(32).toString('base64url')
+  const legacyEntries=[
+    {actor:'qa-documentos',sha256:hash(token),scopes:['read','operate-read','operate-write','supervise']},
+    {actor:'qa-restrito',sha256:hash(reader),scopes:['read','operate-write','supervise']}
+  ]
+  const grant={actor:'qa-doc-delegated',sha256:hash(delegated),environment:'hml',
+    scopes:['read','operate-read','delegate'],delegation:{id:'qa-documents',operations:['operacoes.listar','documentos.buscar','documentos.entrega']}}
+  const save=(entries:unknown[])=>writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify(entries),{mode:0o600})
+  save([...legacyEntries,grant])
   const f=commercialFixture(db)
   f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'QAZ1B23',vehicle:'Veículo sintético'})
   const at=identifyForProduction(db,f.at.id).id
@@ -118,6 +123,17 @@ test('documentos autenticados são localizados e entregues como arquivos origina
     const delivered=await redeem(single.data.path,cookie)
     assert.equal(delivered.status,200)
     assert.deepEqual(Buffer.from(await delivered.arrayBuffer()),b.pdf(at,budget.id))
+    const grantedCatalog=await (await call('operacoes.listar',{},delegated,aiToolsPath)).json()
+    assert.deepEqual(grantedCatalog.data.documents.operations,['documentos.buscar','documentos.entrega'])
+    assert.equal((await call('documentos.buscar',{atendimentoId:at},delegated)).status,200)
+    assert.equal((await call('documentos.baixar',{ref:refs[0]},delegated)).status,403)
+    assert.equal((await call('documentos.zip',{refs},delegated)).status,403)
+    const delegatedDelivery=await (await call('documentos.entrega',format,delegated)).json()
+    assert.equal(delegatedDelivery.ok,true)
+    assert.equal((await redeem(delegatedDelivery.data.path,cookie)).status,200)
+    save([...legacyEntries,{...grant,delegation:{...grant.delegation,operations:['operacoes.listar','documentos.buscar']}}])
+    assert.equal((await call('documentos.entrega',format,delegated)).status,403)
+    assert.equal((await redeem(delegatedDelivery.data.path,cookie)).status,403)
     const bundled=await redeem(bundle.data.path,cookie)
     assert.equal(bundled.status,200)
     const deliveredZip=Buffer.from(await bundled.arrayBuffer())

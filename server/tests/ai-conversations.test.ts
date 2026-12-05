@@ -19,8 +19,8 @@ for(const mode of ['hml','production-supervised'] as const) test('Operador IA pa
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
   const prod=mode==='production-supervised', origin=prod?'https://app.funix.com.br':aiToolsHmlOrigin
   writeFileSync(join(dir,prod?'ai-tools.production.credentials.json':'ai-tools.credentials.json'),JSON.stringify([
-    {actor:'qa-chat',sha256:hash(token),scopes:prod?['read','operate-read']:['read','operate'],...(prod?{environment:'production'}:{})},
-    {actor:'qa-legacy',sha256:hash(legacy),scopes:prod?['read']:['read','write'],...(prod?{environment:'production'}:{})},
+    {actor:'qa-chat',sha256:hash(token),scopes:['read','operate-read','operate-write','supervise'],...(prod?{environment:'production'}:{})},
+    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','operate-write','supervise'],...(prod?{environment:'production'}:{})},
   ]),{mode:0o600})
   const db=openDatabase(database),repo=new AtendimentoRepository(db)
   const runtime=loadConversationRuntime({FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'},db)!

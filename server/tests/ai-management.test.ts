@@ -24,8 +24,9 @@ test('Operador IA gerencia títulos, compras, materiais e tarefas sem confirmar 
   const token=randomBytes(32).toString('base64url'),legacy=randomBytes(32).toString('base64url')
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
   writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([
-    {actor:'qa-management',sha256:hash(token),scopes:['read','operate']},
-    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','write']},
+    {actor:'qa-management',sha256:hash(token),scopes:['read','operate-read','operate-write','delegate'],
+      delegation:{id:'qa-management',operations:['compras.anotar', 'compras.historico', 'compras.listar', 'compras.previsao.alterar', 'compras.solicitar', 'estoque.materiais.listar', 'estoque.material.criar', 'estoque.material.editar', 'estoque.movimentacoes.listar', 'financeiro.caixa.consultar', 'financeiro.experiencia.consultar', 'financeiro.titulo.criar', 'financeiro.titulos.listar', 'operacoes.listar', 'tarefas.consultar', 'tarefas.criar', 'tarefas.editar', 'tarefas.listar']}},
+    {actor:'qa-legacy',sha256:hash(legacy),scopes:['read','operate-write','supervise']},
   ]),{mode:0o600})
   const db=openDatabase(database),now=()=>Date.parse('2026-11-27T12:00:00Z')
   const f=commercialFixture(db),at=f.at.id,production=new ProductionRepository(db,now)

@@ -1,6 +1,7 @@
 import {createHash,randomBytes} from 'node:crypto'
 import type {DatabaseSync,SQLInputValue,SQLOutputValue} from 'node:sqlite'
-import type {Credential} from './ai-tools.ts'
+import {resolveAiCredential,type Credential} from './ai-tools.ts'
+import {delegatedDocumentOperations,validDelegation} from './ai-delegation.ts'
 import {documentZip} from './document-zip.ts'
 import {ServiceError} from './errors.ts'
 import {workOrderPdfTemplateVersion,type WorkOrderPdfCache} from './os-pdf-cache.ts'
@@ -20,15 +21,23 @@ const missing=():never=>{throw new ServiceError(404,'AI_DOCUMENT_NOT_FOUND','Doc
 const unavailable=():never=>{throw new ServiceError(409,'AI_DOCUMENT_ORIGINAL_UNAVAILABLE','O registro existe, mas o arquivo original não está armazenado.')}
 const pdf='application/pdf'
 
-export function canReadAiDocuments(credential:Credential) {
-  return credential.scopes.includes('read') &&
-    (credential.scopes.includes('operate-read') || credential.environment==='hml'&&credential.scopes.includes('operate'))
+export function canReadAiDocuments(credential:Credential,operation?:unknown) {
+  if(!credential.scopes.includes('read') ||
+     !credential.scopes.includes('operate-read'))return false
+  if(credential.scopes.includes('supervise'))return true
+  if(!credential.scopes.includes('delegate')||!validDelegation(credential.delegation))return false
+  return delegatedDocumentOperations.some(op=>(operation===undefined||operation===op)&&credential.delegation!.operations.includes(op))
 }
 
 export const aiDocumentCatalog = {
   path:'/api/integrations/ai-tools/v1/documentos',
   operations:['documentos.buscar','documentos.baixar','documentos.zip','documentos.entrega'],
   maxFiles,maxBytes,
+}
+
+export function discoverAiDocuments(credential:Credential){
+  const operations=aiDocumentCatalog.operations.filter(operation=>canReadAiDocuments(credential,operation))
+  return operations.length?{...aiDocumentCatalog,operations}:undefined
 }
 
 // Providers expose a common projection and retain their authoritative storage.
@@ -144,8 +153,8 @@ function file(db:DatabaseSync,cache:WorkOrderPdfCache,value:unknown):DocumentFil
 }
 
 export function executeAiDocuments(db:DatabaseSync,cache:WorkOrderPdfCache,credential:Credential,raw:unknown) {
-  if(!canReadAiDocuments(credential))throw new ServiceError(403,'AI_SCOPE_REQUIRED','Credencial sem escopo para documentos.')
   const {operation,arguments:args}=inputObject(raw,['operation','arguments'])
+  if(!canReadAiDocuments(credential,operation))throw new ServiceError(403,'AI_SCOPE_REQUIRED','Credencial sem escopo para documentos.')
   if(operation==='documentos.buscar')return {data:search(db,args)}
   return {archive:documentArchive(db,cache,operation,args)}
 }
@@ -176,11 +185,11 @@ export const documentDeliveryPath='/api/documentos/entrega'
 const deliveryLifetime=15*60*1000
 const maxDeliveries=256
 
-export function documentDeliveries(db:DatabaseSync,cache:WorkOrderPdfCache,now:()=>number) {
-  const pending=new Map<string,{refs:unknown[],format:'arquivo'|'zip',expires:number}>()
+export function documentDeliveries(db:DatabaseSync,cache:WorkOrderPdfCache,now:()=>number,credentials?:()=>unknown) {
+  const pending=new Map<string,{refs:unknown[],format:'arquivo'|'zip',expires:number,delegation?:{sha256:string,actor:string,id:string}}>()
   return {
     prepare(credential:Credential,raw:unknown){
-      if(!canReadAiDocuments(credential))throw new ServiceError(403,'AI_SCOPE_REQUIRED','Credencial sem escopo para documentos.')
+      if(!canReadAiDocuments(credential,'documentos.entrega'))throw new ServiceError(403,'AI_SCOPE_REQUIRED','Credencial sem escopo para documentos.')
       const {format,filters}=inputObject(raw,['format','filters'])
       if(format!=='arquivo'&&format!=='zip')return invalid('Use arquivo ou zip.')
       const query=inputObject(filters,['q','plate','atendimentoId','experienceId','kind','state','from','to'])
@@ -193,7 +202,8 @@ export function documentDeliveries(db:DatabaseSync,cache:WorkOrderPdfCache,now:(
       for(const [key,value] of pending)if(value.expires<=clock)pending.delete(key)
       if(pending.size>=maxDeliveries)throw new ServiceError(503,'AI_DOCUMENT_DELIVERY_LIMIT','Limite temporário de entregas. Tente novamente mais tarde.')
       const ticket=randomBytes(32).toString('base64url'),expires=clock+deliveryLifetime
-      pending.set(ticket,{refs:result.items.map(item=>item.ref),format,expires})
+      pending.set(ticket,{refs:result.items.map(item=>item.ref),format,expires,
+        ...(credential.delegation?{delegation:{sha256:credential.sha256,actor:credential.actor,id:credential.delegation.id}}:{})})
       return {path:documentDeliveryPath+'#'+ticket,count:result.items.length,expiresInSeconds:deliveryLifetime/1000}
     },
     redeem(raw:unknown){
@@ -203,6 +213,15 @@ export function documentDeliveries(db:DatabaseSync,cache:WorkOrderPdfCache,now:(
       if(!delivery||delivery.expires<=now()){
         pending.delete(ticket)
         throw new ServiceError(404,'AI_DOCUMENT_DELIVERY_EXPIRED','Link expirado. Solicite outro no Operador IA.')
+      }
+      if(delivery.delegation){
+        const grant=delivery.delegation
+        let authorized=false
+        try{
+          if(credentials){const current=resolveAiCredential(grant.sha256,credentials)
+            authorized=current.actor===grant.actor&&current.delegation?.id===grant.id&&canReadAiDocuments(current,'documentos.entrega')}
+        }catch{authorized=false}
+        if(!authorized){pending.delete(ticket);throw new ServiceError(403,'AI_SCOPE_REQUIRED','Concessão documental revogada.')}
       }
       return delivery.format==='arquivo'?documentArchive(db,cache,'documentos.baixar',{ref:delivery.refs[0]}):
         documentArchive(db,cache,'documentos.zip',{refs:delivery.refs})

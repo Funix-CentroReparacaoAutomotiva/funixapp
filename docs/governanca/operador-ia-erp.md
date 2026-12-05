@@ -1,5 +1,7 @@
 # FUNIX — Operador IA do ERP
 
+> Registro histórico de governança do Operador IA v1. Consulte a [referência operacional vigente do MCP FUNIX](../integracoes/funixerp-mcp.md).
+
 ## Decisão e limites
 Direção aprovou na conversa do Projeto FUNIX a ampliação da capacidade operacional da IA (01/12/2026). A aprovação permite desenvolver e testar o perfil, não publicar permissões em produção, nem presumir autorizações de clientes, inspeção física, pagamento ou aprovação técnica. Não altera a política vigente de comunicação com parceiros: e-mail somente rascunho; envio humano. Referências conceituais 07, 09 e 10 do Projeto orientam a decisão, mas a release conceitual não está formalmente aprovada no registro vivo.
 

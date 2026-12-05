@@ -1,5 +1,7 @@
 # Vínculos cadastrais pelo Operador IA
 
+> Histórico. A referência operacional vigente é [Integração ChatGPT com o FUNIX ERP](funixerp-mcp.md). Os artefatos retirados estão na revisão `6136b60`.
+
 Use `cadastro.buscar` com `kind` igual a `entity`, `contact`, `vehicle` ou `payer`, mais `q`. Use `cadastro.consultar` com o ID encontrado. Pagador é uma entidade vinculada à ficha, com classificação própria. As duas leituras exigem o envelope cifrado da integração.
 
 `cadastro.salvar` grava um cadastro compartilhado pelos serviços atuais do ERP. Edições exigem a revisão do cadastro. Se a entidade, o número ou a placa já existirem, pesquise e selecione o cadastro correto. Contatos vinculados a um titular e contatos protegidos por histórico seguem as regras do ERP.
