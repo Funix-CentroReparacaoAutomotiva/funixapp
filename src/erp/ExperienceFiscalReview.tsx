@@ -72,6 +72,21 @@ export default function ExperienceFiscalReview({experienceId,atendimentoId,onAut
           <p>{context.commercialScope?.status==='requires-consolidation'?'O escopo exige consolidação da OS.':context.commercialScope?.status==='no-authorized-order'?'Nenhuma OS autorizada encontrada.':'Valores do escopo ainda não conferidos.'}</p>
           {context.scopeCandidates.map(b=><article className="experience-budget" key={b.id}><div className="experience-section-heading"><strong>{b.label}</strong><strong>{money(b.commercialTotal)}</strong></div><small>Valor comercial candidato, não base fiscal</small></article>)}
         </>}
+        <h3>Histórico fiscal</h3>
+        <small>Conciliação pendente. Uma referência financeira não comprova autorização nem cancelamento da NFS-e.</small>
+        {context.fiscalHistory?.financialReferences.length?<details>
+          <summary>Referências nas baixas financeiras ({context.fiscalHistory.financialReferences.length})</summary>
+          {context.fiscalHistory.financialReferences.map(ref=><article className="experience-budget" key={ref.number}>
+            <strong>{ref.number}</strong>
+            <p>{ref.settlementCount} baixa(s) vinculada(s){ref.hasReversedSettlement?' · Inclui estorno financeiro':''}</p>
+            <small>Nota a conferir</small>
+          </article>)}
+        </details>:<p>Nenhuma referência financeira disponível nesta consulta. Isso não confirma ausência de notas anteriores.</p>}
+        {context.fiscalHistory?.candidates.map((doc,index)=><article className="experience-budget" key={doc.environment+':'+index}>
+          <strong>Documento final {doc.keySuffix}</strong>
+          <p>{doc.environment===2?'Homologação':'Produção (ambiente informado)'} · Pendente de verificação</p>
+        </article>)}
+        <small>Nenhum desses registros libera saldo fiscal ou autoriza emissão.</small>
         <p role="status">A emissão permanece bloqueada até a conferência de serviços, tomador e documentos fiscais anteriores.</p>
       </>}
       <button type="button" className="experience-secondary" disabled={!context&&!error} onClick={reload}>Atualizar conferência</button>
