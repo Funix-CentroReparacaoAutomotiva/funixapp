@@ -103,5 +103,56 @@ process.stdout.write(draftDps(p,{recipientIsTomador:true,profile:{revision:'p1',
         value=bytearray(base64.b64decode(sig.text));value[0]^=1;sig.text=b64(value)
         with self.assertRaises(Exception):
             v.verify_candidate(self.draft,ET.tostring(note),KEY,XSD)
+    def inspect(self,note,key=KEY,issuer='00000000000000'):
+        return v.inspect_restricted_candidate(sign(note,self.key,self.cert),key,issuer,XSD)
+    def test_historical_candidate_extracts_variable_gross_and_net_without_authorizing(self):
+        note=self.note()
+        note[0].find('n:DPS/n:infDPS/n:valores/n:vServPrest/n:vServ',v.NS).text='783.25'
+        note[0].find('n:valores/n:vLiq',v.NS).text='783.25'
+        signed=sign(note,self.key,self.cert)
+        result=v.inspect_restricted_candidate(signed,KEY,'00000000000000',XSD)
+        self.assertEqual(result['grossServiceCents'],78325)
+        self.assertEqual(result['netCents'],78325)
+        self.assertEqual(result['officialNumber'],'1')
+        self.assertEqual(result['xmlSha256'],hashlib.sha256(signed).hexdigest())
+        self.assertEqual(result['environment'],2)
+        for flag in ('chainVerified','currentStatusVerified','experienceAssociationVerified','authorizationRecorded','retryAllowed'):
+            self.assertFalse(result[flag])
+        # The old guarded first-trial path must not accept the changed amount.
+        with self.assertRaises(Exception):
+            v.verify_candidate(self.draft,signed,KEY,XSD)
+    def test_historical_candidate_gross_is_distinct_from_net(self):
+        note=self.note()
+        note[0].find('n:valores/n:vLiq',v.NS).text='98.00'
+        result=self.inspect(note)
+        self.assertEqual(result['grossServiceCents'],10000)
+        self.assertEqual(result['netCents'],9800)
+    def test_historical_candidate_rejects_other_issuer_environment_and_key(self):
+        with self.assertRaises(ValueError):
+            self.inspect(self.note(),issuer='11111111111111')
+        with self.assertRaises(ValueError):
+            self.inspect(self.note(),key='2'*50)
+        note=self.note()
+        note[0].find('n:DPS/n:infDPS/n:tpAmb',v.NS).text='1'
+        with self.assertRaises(Exception):
+            self.inspect(note)
+    def test_historical_candidate_rejects_unconfirmed_status_and_net_above_gross(self):
+        for path,value in [('n:cStat','101'),('n:valores/n:vLiq','100.01')]:
+            note=self.note()
+            note[0].find(path,v.NS).text=value
+            with self.assertRaises(Exception):
+                self.inspect(note)
+    def test_historical_candidate_rejects_tampering(self):
+        signed=sign(self.note(),self.key,self.cert)
+        with self.assertRaises(Exception):
+            v.inspect_restricted_candidate(signed.replace(b'<vLiq>100.00</vLiq>',b'<vLiq>99.00</vLiq>'),KEY,'00000000000000',XSD)
+    def test_candidate_amount_exact_cents_and_invalid_values(self):
+        self.assertEqual(v.candidate_amount_cents('0.01',positive=True),1)
+        self.assertEqual(v.candidate_amount_cents('0'),0)
+        for value in ('-1','1.001','1e2','NaN','90071992547410.00',None):
+            with self.assertRaises(ValueError):
+                v.candidate_amount_cents(value)
+        with self.assertRaises(ValueError):
+            v.candidate_amount_cents('0',positive=True)
 if __name__=='__main__':
     unittest.main(verbosity=2)
