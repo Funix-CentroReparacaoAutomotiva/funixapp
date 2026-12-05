@@ -59,7 +59,7 @@ def download(url):
     try:return x509.load_der_x509_crl(r.stdout)
     except ValueError:return x509.load_pem_x509_crl(r.stdout)
 
-def online(data,roots):
+def collect_chain_crls(data,roots):
     require(set(data)=={'leaf','extra'} and isinstance(data['extra'],list) and len(data['extra'])<=12,'PUBLIC_INPUT')
     cert=x509.load_pem_x509_certificate(data['leaf'].encode())
     extra=[x509.load_pem_x509_certificate(c.encode()) for c in data['extra']]
@@ -85,7 +85,12 @@ def online(data,roots):
         try:crls.append(download(url))
         except Exception:continue
     require(crls,'CRL_UNAVAILABLE')
-    return verify_crls(cert,chain[1:-1],[chain[-1]],crls)
+    return cert,chain[1:-1],chain[-1],crls
+
+def online(data,roots):
+    # Preserve the original diagnostic's revoked/inconclusive distinction.
+    cert,extra,root,crls=collect_chain_crls(data,roots)
+    return verify_crls(cert,extra,[root],crls)
 
 def self_test():
     now=dt.datetime.now(dt.timezone.utc)
