@@ -38,7 +38,7 @@ function input(db:DatabaseSync,n=1,amount=30000,available=90000,xp='xp'):Input{
 const reserve=(db:DatabaseSync,i:Input)=>reserveFiscalExperience(db,i,()=>current(db,i.experienceId),()=>0)
 const count=(db:DatabaseSync)=>Number(db.prepare('SELECT count(*) AS n FROM fiscal_experience_reservations').get()?.n)
 test('explicit provisioning, durable local reservation and integration with evidence balance',t=>{
- const db=setup(t,false)
+ const db=setup(t,':memory:',false)
  assert.equal(readFiscalReservations(db,'xp',2),null)
  assert.throws(()=>reserve(db,input(db)),/NOT_PROVISIONED/)
  createFiscalReservationSchema(db)
@@ -90,11 +90,11 @@ test('snapshot integrity and reservation immutability enforced',t=>{
 })
 test('writer lock prevents competing connection and subsequent stale reservation',t=>{
  const dir=mkdtempSync(join(tmpdir(),'funix-fiscal-test-'))
- t.after(()=>rmSync(dir,{recursive:true,force:true}))
  const filename=join(dir,'fixture.sqlite')
  const db=setup(t,filename)
  const other=new DatabaseSync(filename)
  t.after(()=>other.close())
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
  other.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=0')
  const competing=input(other,2,50000)
  reserveFiscalExperience(db,input(db),()=>{
