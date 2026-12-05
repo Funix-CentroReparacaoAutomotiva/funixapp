@@ -5,7 +5,7 @@ import { jsonExchange } from './nfse-json-exchange.mjs';
 import { createSecureContext } from 'node:tls';
 import { HML, consultationUrl, decodeXml, matchesDpsResponse } from './nfse-poc.mjs';
 
-const isKey = value => typeof value === 'string' && /^[0-9]{50}$/.test(value);
+const isKey = value => typeof value === 'string' && value.length===50 && /^[0-9]{50}$/.test(value);
 const isId = value => typeof value === 'string' && /^DPS[0-9]{42}$/.test(value);
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const unavailable = (reason, status = null) => Object.freeze({kind:'reconciliation_required', reason, status, retryAllowed:false});
@@ -13,6 +13,13 @@ const unavailable = (reason, status = null) => Object.freeze({kind:'reconciliati
 export function nfseConsultationUrl(key) {
   if (!isKey(key)) throw new Error('INVALID_NFSE_KEY');
   return new URL('nfse/' + key, HML);
+}
+
+// Official contributors manual v1.0, 17/03/2025, section 1.5.2(b).
+// The route is documented; the restricted response contract is not yet observed.
+export function nfseEventsUrl(key) {
+  if (!isKey(key)) throw new Error('INVALID_NFSE_KEY');
+  return new URL('nfse/' + key + '/eventos', HML);
 }
 
 // Caller supplies authorized credentials through a secure server-side process.
@@ -27,6 +34,7 @@ export function createReadOnlySefin({pfx, passphrase, timeoutMs=10000} = {}) {
   return Object.freeze({
     getDps(id){return get(consultationUrl(id));},
     getNfse(key){return get(nfseConsultationUrl(key));},
+    getEvents(key){return get(nfseEventsUrl(key));},
   });
 }
 
@@ -53,4 +61,31 @@ export async function recoverNfseCandidate(client,id) {
     if(!xml.trim())return unavailable('nfse_empty_xml');
     return Object.freeze({kind:'unverified_candidate',dpsId:id,chaveAcesso:key,xml,compressedOriginal:body.nfseXmlGZipB64,retryAllowed:false});
   } catch {return unavailable('lookup_failure');}
+}
+
+// Read-only candidate retrieval. No event type mapping, XML verification or
+// fiscal status inference until the official restricted response contract is
+// verified. A 200, empty list, not-found or any error cannot release a balance.
+// Do not expose the raw parsed payload outside the protected fiscal process.
+export async function retrieveNfseEventCandidate(client,key) {
+  if(!isKey(key))throw new Error('INVALID_NFSE_KEY');
+  try {
+    const result=await client.getEvents(key);
+    if(result?.kind!=='http')return unavailable('events_transport');
+    if(result.status!==200)return unavailable('events_http',result.status);
+    if(!isObject(result.body)&&!Array.isArray(result.body))return unavailable('events_response_shape');
+    // Body is bounded and decoded by jsonExchange in the real adapter.
+    // Neither request context nor unverified response metadata proves identity.
+    return Object.freeze({
+      kind:'unverified_events_candidate',
+      requestedKey:key,
+      requestedEnvironment:2,
+      parsedResponse:result.body,
+      currentStatusVerified:false,
+      historyComplete:false,
+      authorizationRecorded:false,
+      cancellationVerified:false,
+      retryAllowed:false,
+    });
+  } catch {return unavailable('events_lookup_failure');}
 }
