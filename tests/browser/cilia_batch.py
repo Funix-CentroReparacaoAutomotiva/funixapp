@@ -83,7 +83,12 @@ db.close()
         await editor.get_by_role("button", name="Simular composição FUNIX").click()
         simulation = editor.get_by_role("region", name="Simulação financeira FUNIX")
         await expect(simulation.get_by_text("Total simulado", exact=True).locator("..").get_by_text("R$ 200,10", exact=True)).to_be_visible()
-        await expect(simulation.locator(".cilia-priced")).to_have_count(2)
+        # Native lines are direct articles; the commercial reference is a
+        # separate nested summary and not an additional priced service.
+        lines = simulation.locator(":scope > article.cilia-priced")
+        await expect(lines).to_have_count(2)
+        await expect(lines.filter(has_text="Pintura QA")).to_have_count(2)
+        await expect(lines.filter(has_text="R$ 100,05")).to_have_count(2)
         create = editor.get_by_role("region", name="Criar cenário Cilia")
         button = create.get_by_role("button", name="Criar cenário Cilia")
         await expect(button).to_be_disabled()
