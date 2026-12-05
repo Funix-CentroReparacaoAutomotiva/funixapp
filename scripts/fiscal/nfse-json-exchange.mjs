@@ -3,7 +3,7 @@
 import { request } from 'node:https';
 const LIMIT = 2 * 1024 * 1024 + 65536;
 
-export function jsonExchange(url,{method,secureContext,timeoutMs,body,successStatus}) {
+export function jsonExchange(url,{method,secureContext,timeoutMs,body,successStatus,additionalJsonStatuses=[]}) {
   return new Promise(resolve=>{
     let timer,req,settled=false;
     const finish=result=>{
@@ -21,7 +21,7 @@ export function jsonExchange(url,{method,secureContext,timeoutMs,body,successSta
         res.on('error',()=>stop('response_error'));
         res.on('aborted',()=>stop('response_aborted'));
         const status=res.statusCode;
-        if(status!==successStatus){finish({kind:'http',status,body:null});res.destroy();return}
+        if(status!==successStatus&&!additionalJsonStatuses.includes(status)){finish({kind:'http',status,body:null});res.destroy();return}
         const contentType=String(res.headers['content-type']??'').split(';')[0].trim().toLowerCase();
         if(contentType!=='application/json'){stop('unexpected_content_type');return}
         let size=0;const chunks=[];
