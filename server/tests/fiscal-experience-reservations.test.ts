@@ -188,3 +188,37 @@ test('uncertainty marker is durable, non-repeating and blocks new reservations',
  assert.throws(()=>db.exec("DELETE FROM fiscal_experience_uncertain_attempts"),/immutable/)
  assert.equal(count(db),1)
 })
+
+test('integrated restricted lifecycle across SQLite connections and synthetic reconciliation',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'funix-fiscal-lifecycle-'))
+ const filename=join(dir,'fixture.sqlite')
+ const db=setup(t,filename)
+ const first=input(db,1,30000,90000)
+ reserve(db,first)
+ const balance=(connection:DatabaseSync,review:Parameters<typeof balanceFromFiscalEvidence>[5])=>balanceFromFiscalEvidence(connection,'xp','rev1',2,scope,review)
+ const local=()=>({...current(db).review,attempts:readFiscalReservations(db,'xp',2)!})
+ assert.equal(balance(db,local()).availableCents,60000)
+ recordFiscalAttemptUncertainty(db,{requestId:first.requestId,experienceId:first.experienceId,dpsId:first.dpsId,draftDigest:first.expectedDraftDigest},()=>0)
+ assert.equal(balance(db,local()).status,'blocked')
+ const other=new DatabaseSync(filename)
+ t.after(()=>other.close())
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ other.exec('PRAGMA foreign_keys=ON')
+ assert.equal(readFiscalReservations(other,'xp',2)?.[0]?.state,'reconciliation_required')
+ const officialKey='1'.repeat(50)
+ // Synthetic bytes and synthetic trusted review; NOT official authentication.
+ recordFiscalCandidate(other,{environment:2,officialKey,experienceId:'xp',xml:Buffer.from('<synthetic-note/>')},()=>0)
+ const inventory=readFiscalEvidenceInventory(other,'xp',2)!
+ const base=current(other)
+ const attempts=readFiscalReservations(other,'xp',2)!
+ assert.equal(balance(other,{...base.review,attempts}).status,'blocked')
+ const note={environment:2 as const,experienceId:'xp',officialKey,dpsId:first.dpsId,grossServiceCents:30000,status:'authorized' as const,officialNumber:'1',xmlSha256:inventory.documents[0]!.xmlSha256}
+ const reviewed={...base,review:{...base.review,notes:[note]}}
+ assert.equal(balance(other,{...reviewed.review,attempts}).availableCents,60000)
+ assert.equal(balance(other,{...reviewed.review,notes:[{...note,grossServiceCents:29999}],attempts}).status,'blocked')
+ const second=input(other,2,10000,60000)
+ reserveFiscalExperience(other,second,()=>reviewed,()=>0)
+ assert.equal(balance(other,{...reviewed.review,attempts:readFiscalReservations(other,'xp',2)!}).availableCents,50000)
+ assert.equal(count(other),2)
+ assert.equal(readFiscalReservations(other,'xp',1)?.length,0)
+})
