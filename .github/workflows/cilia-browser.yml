@@ -1,0 +1,35 @@
+name: Cilia synthetic Chromium
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  cilia-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - run: python -m pip install playwright==1.56.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Cilia preview, simulation and dictionary (write flag OFF)
+        run: |
+          export CHROMIUM_EXECUTABLE="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          FUNIX_CILIA_APPLY_ENABLED=false python tests/browser/cilia_preview.py
+      - name: Cilia complete and reviewed partial creation (synthetic)
+        run: python tests/browser/cilia_apply.py
+      - name: Cilia batch review and native creation (synthetic)
+        run: python tests/browser/cilia_batch.py

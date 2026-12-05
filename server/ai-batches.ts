@@ -4,6 +4,7 @@ import {canBatchWrite, canonical, resolveAiCredential, type Credential} from './
 import {yardBudgetEmission} from './ai-yard.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject, transaction} from './scenarios.ts'
+import {businessReview} from './ai-batch-business-review.ts'
 
 type Action = {
   id: string
@@ -132,7 +133,8 @@ export class AiBatches {
     if(args.action==='consultar'){
       const offset=args.offset??0
       if(args.digest!==undefined||!Number.isSafeInteger(offset)||Number(offset)<0||Number(offset)>1000)return invalid('Página inválida.')
-      return {...this.view(credential,id,Number(offset)),actor:credential.actor}
+      const plan=this.view(credential,id,Number(offset))
+      return {...plan,actor:credential.actor,actions:plan.actions.map(action=>({...action,review:businessReview(this.db,{...action,operation:String(action.operation)})}))}
     }
     if(args.action!=='aprovar'||args.offset!==undefined||! /^[a-f0-9]{64}$/.test(sessionDigest))return invalid('Ação de aprovação inválida.')
     return this.approve(credential,id,args.digest,{sessionDigest,requestId})
@@ -147,6 +149,16 @@ export class AiBatches {
       if (batch.state==='draft') {
         const operations = this.db.prepare('SELECT DISTINCT operation FROM ai_batch_actions WHERE batch_id=?').all(id)
         if (operations.some(row=>!canBatchWrite(credential,String(row.operation)))) forbidden()
+        // An independent emission must be reviewable now, not only when the
+        // worker later attempts it. Composite plans retain dependency semantics.
+        if(operations.length===1&&operations[0]?.operation===yardBudgetEmission){
+          const rows=this.db.prepare('SELECT action_json FROM ai_batch_actions WHERE batch_id=? LIMIT 2').all(id)
+          if(rows.length===1){
+            const action=JSON.parse(String(rows[0]!.action_json)) as Action
+            if(!businessReview(this.db,action).complete)
+              throw new ServiceError(409,'AI_BUDGET_REVIEW_REQUIRED','A prévia do orçamento está desatualizada ou incompleta. Solicite um novo plano antes de aprovar.')
+          }
+        }
         const approvedAt=this.now()
         this.db.prepare('UPDATE ai_batch_human_approvals SET session_digest=?,approved_at=?,request_id=? WHERE batch_id=?').run(human.sessionDigest,approvedAt,human.requestId,id)
         this.db.prepare("UPDATE ai_batches SET state='queued',approved_at=? WHERE id=?").run(approvedAt,id)

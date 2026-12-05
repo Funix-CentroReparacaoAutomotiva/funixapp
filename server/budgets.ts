@@ -29,6 +29,9 @@ export function budgetFilename(plate:string,serial:number){
 }
 function record(row:Record<string,SQLOutputValue>):BudgetVersion{return {id:String(row.id),atendimentoId:String(row.atendimento_id),sequence:Number(row.sequence),label:String(row.label),createdAt:String(row.created_at),...(row.serial!=null?{documentNumber:commercialNumber(Number(row.serial)),filename:String(row.filename)}:{}),snapshot:JSON.parse(String(row.snapshot)),...(row.cancelled_at==null?{}:{cancellation:{cancelledAt:String(row.cancelled_at),reason:String(row.cancellation_reason)}})}}
 export interface BudgetOptions{render?:(version:BudgetVersion)=>Promise<Buffer>;now?:()=>number;leaseMs?:number}
+// Called only within the existing short reservation/finalization transactions.
+// An integration can revalidate authority and persist its receipt atomically.
+export interface BudgetEmissionHooks{authorize:(preview:BudgetPreview)=>void;onIssued:(version:BudgetVersion)=>void}
 export class BudgetRepository {
  readonly db:DatabaseSync
  readonly options:BudgetOptions
@@ -67,11 +70,11 @@ export class BudgetRepository {
   if(calculation.total!==null)snapshot.installments=installmentSnapshot(calculation.total,new InstallmentRepository(this.db).get())
   return {snapshot,token:hash(snapshot),canEmit:budgetBlockingErrors(snapshot).length===0 && calculation.total!==null && snapshot.executionDeadline.effectiveDays!==null}
  }
- preview(at:string,input:unknown):BudgetPreview{
+ preview(at:string,input:unknown,participate=false):BudgetPreview{
   const data=inputObject(input,['scenarioId','negotiation'])
   if(typeof data.scenarioId!=='string')invalid('Escolha um cenário para a prévia.')
   const id=data.scenarioId,deal=this.requestDeal(data.negotiation)
-  return transaction(this.db,()=>this.build(at,id,deal))
+  return transaction(this.db,()=>this.build(at,id,deal),participate)
  }
  // Transient renderer call: no reservation, INSERT, UPDATE or stored document.
  async previewPdf(at:string,input:unknown):Promise<Buffer>{
@@ -88,7 +91,7 @@ export class BudgetRepository {
   if(this.preview(at,{scenarioId:data.scenarioId,negotiation:data.negotiation}).token!==preview.token)conflict()
   return pdf
  }
- async emit(at:string,input:unknown):Promise<BudgetVersion>{
+ async emit(at:string,input:unknown,hooks?:BudgetEmissionHooks):Promise<BudgetVersion>{
   const data=inputObject(input,['scenarioId','negotiation','previewToken','idempotencyKey'])
   if(typeof data.scenarioId!=='string'||typeof data.previewToken!=='string'||!/^[a-f0-9]{64}$/.test(data.previewToken)||typeof data.idempotencyKey!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(data.idempotencyKey))invalid('Emissão exige cenário, prévia e chave de requisição válidos.')
   const scenarioId=data.scenarioId,deal=this.requestDeal(data.negotiation),token=data.previewToken,key=data.idempotencyKey,requestHash=hash({scenarioId,deal,token}),now=this.options.now??Date.now,lease=randomUUID()
@@ -108,6 +111,7 @@ export class BudgetRepository {
    if(attempt&&attempt.request_hash!==requestHash)throw new ServiceError(409,'IDEMPOTENCY_CONFLICT','Esta chave já foi usada para outra emissão.')
    if(attempt&&attempt.state==='rendering'&&Number(attempt.lease_expires)>now())throw new ServiceError(409,'PDF_RENDER_IN_PROGRESS','Esta emissão está sendo processada. Aguarde e tente novamente com a mesma solicitação.')
    const preview=checkedPreview()
+   hooks?.authorize(preview)
    if(!attempt){
     const createdAt=new Date(now()).toISOString(),id=randomUUID()
     const result=this.db.prepare("INSERT INTO budget_emission_attempts(atendimento_id,idempotency_key,request_hash,version_id,created_at,snapshot,state,lease_token,lease_expires)VALUES(?,?,?,?,?,?,'rendering',?,?)").run(at,key,requestHash,id,createdAt,JSON.stringify({...preview.snapshot,issuedAt:createdAt}),lease,now()+(this.options.leaseMs??30000))
@@ -130,12 +134,13 @@ export class BudgetRepository {
    return transaction(this.db,()=>{
     const attempt=this.db.prepare('SELECT state,lease_token,lease_expires FROM budget_emission_attempts WHERE serial=?').get(serial)!
     if(attempt.state!=='rendering'||attempt.lease_token!==lease||Number(attempt.lease_expires)<=now())throw new ServiceError(409,'PDF_LEASE_EXPIRED','A tentativa de emissão expirou. Confira e repita a mesma solicitação.')
-    checkedPreview()
+    hooks ? hooks.authorize(checkedPreview()) : checkedPreview()
     const sequence=Number(this.db.prepare('SELECT COALESCE(MAX(sequence),0)+1 AS sequence FROM budget_versions WHERE atendimento_id=?').get(at)!.sequence)
     const issued={...version,sequence,label:versionLabel(sequence)}
     this.db.prepare('INSERT INTO budget_versions(id,atendimento_id,sequence,label,created_at,snapshot,pdf,idempotency_key,request_hash)VALUES(?,?,?,?,?,?,?,?,?)').run(issued.id,at,sequence,issued.label,issued.createdAt,JSON.stringify(issued.snapshot),pdf,key,requestHash)
     this.db.prepare('INSERT INTO budget_document_identity(serial,budget_version_id,filename)VALUES(?,?,?)').run(serial,issued.id,issued.filename!)
     this.db.prepare("UPDATE budget_emission_attempts SET state='issued',lease_expires=0 WHERE serial=? AND lease_token=?").run(serial,lease)
+    hooks?.onIssued(issued)
     return issued
    })
   }catch(error){

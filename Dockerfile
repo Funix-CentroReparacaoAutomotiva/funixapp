@@ -44,6 +44,8 @@ USER 101:101
 FROM node:24.19.0-bookworm-slim AS api
 ENV NODE_ENV=production FUNIX_API_HOST=0.0.0.0 FUNIX_API_PORT=8787
 WORKDIR /app
+# Native PDF extraction for the opt-in read-only Cilia preview. Runs as node below.
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
 # Node 24 runs the erasable TypeScript directly; no runtime npm dependencies.
 COPY --chown=node:node package.json ./
 COPY --chown=node:node server/*.ts ./server/
