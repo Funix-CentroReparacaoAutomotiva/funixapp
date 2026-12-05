@@ -8,6 +8,11 @@ import {openDatabase} from '../database.ts'
 import {CustomerRepository} from '../customers.ts'
 import {readEntityRegistration} from '../entity-registry.ts'
 import {migrate} from '../migrations.ts'
+import {verifyV19Copy} from '../../scripts/verify-v19-copy.ts'
+import {commercialFixture} from './fixtures/commercial.ts'
+import {BudgetRepository} from './fixtures/budget-renderer.ts'
+import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
+import {randomUUID} from 'node:crypto'
 import {removeV38FixtureSchema} from './fixtures/pre-v38.ts'
 
 test('V38 preserves V37 records and can be rerun and restored from a synthetic backup',async()=>{
@@ -17,10 +22,27 @@ test('V38 preserves V37 records and can be rerun and restored from a synthetic b
     removeV38FixtureSchema(db)
     const customers=new CustomerRepository(db)
     const owner=customers.save({kind:'entity',text:'Cadastro sintético',contacts:[{text:'+5531999994321'}]})
+    const f=commercialFixture(db)
+    const budgets=new BudgetRepository(db)
+    const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
+    const preview=budgets.preview(f.at.id,input)
+    const emission=await budgets.emit(f.at.id,{...input,previewToken:preview.token,idempotencyKey:randomUUID()})
+    const pdf=budgets.pdf(f.at.id,emission.id)
+    const chat=loadConversationRuntime({FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'},db)!
+    chat.store.ingest(JSON.stringify({
+      schemaVersion:2,instance:'funix_comercial',eventId:'v38-fixture',displayName:'Cadastro sintético',type:'message.upsert',occurredAt:'2026-01-01T00:00:00.000Z',
+      message:{remoteJid:'5531999994321@s.whatsapp.net',remoteJidAlt:null,messageId:'v38-fixture',timestamp:1767225600,
+        fromMe:false,kind:'text',text:'Histórico sintético',media:null,statuses:[]}
+    }))
     const before=db.prepare('SELECT * FROM customer_records ORDER BY id').all()
     await backup(db,join(dir,'v37.sqlite'))
     migrate(db)
     migrate(db)
+    const evidence=verifyV19Copy(join(dir,'v37.sqlite'),join(dir,'trial.sqlite'))
+    assert.equal(evidence.afterVersion,38)
+    assert.ok(evidence.tables.some(row=>row.table==='chat_messages'&&row.beforeRows===1&&row.preserved))
+    assert.ok(evidence.tables.some(row=>row.table==='budget_versions'&&row.beforeRows===1&&row.preserved))
+    assert.deepEqual(budgets.pdf(f.at.id,emission.id),pdf)
     assert.deepEqual(db.prepare('SELECT * FROM customer_records ORDER BY id').all(),before)
     assert.deepEqual(readEntityRegistration(db,owner.id),{personType:null,taxId:null,roles:[]})
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])

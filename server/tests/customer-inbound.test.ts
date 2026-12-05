@@ -696,3 +696,40 @@ test('aliases discovered after closure cannot extend the historical scope and le
   assert.deepEqual(f.runtime.store.page(PN,1,undefined,ceiling).items,[])
  }finally{f.db.close()}
 })
+
+test('returning a number to its first owner retains the original history and creates a third Contact',()=>{
+ const f=fixture()
+ try{
+  const firstReceipt=f.ingest()
+  const originalAt=f.at.get(f.at.list().items[0]!.id,true)
+  const first=f.customers.record(originalAt.references!.contact[0]!.id!)
+  const owner=f.customers.record(first.entityId!)
+  const second=f.customers.save({kind:'entity',text:'Segundo titular sintético'})
+  const transfer=(contact:typeof first,to:typeof owner)=>f.customers.save({
+   text:to.text,revision:to.revision,contacts:[{
+    id:contact.id,text:contact.text,revision:contact.revision,transferFrom:contact.entityId!,
+   }],
+  },to.id)
+  transfer(first,second)
+  const middle=f.customers.contacts(second.id)[0]!
+  const delayed=event('delayed-between-owners')
+  const delayedReceipt=f.ingest(delayed)
+  assert.deepEqual(f.ingest(delayed),delayedReceipt)
+  transfer(middle,f.customers.record(owner.id))
+  const current=f.customers.contacts(owner.id)[0]!
+  assert.equal(new Set([first.id,middle.id,current.id]).size,3)
+  assert.equal(current.conversationId,null)
+  assert.equal(f.customers.contactOwnershipEnded(first.id),true)
+  assert.equal(f.customers.contactOwnershipEnded(middle.id),true)
+  assert.equal(f.customers.contactNeedsTransferReview(current.id),true)
+  assert.throws(()=>transfer(middle,f.customers.record(owner.id)))
+  assert.deepEqual(f.ingest(),firstReceipt)
+  const authority=f.runtime.authority!
+  const ceiling=authority.ownershipHistoryCeiling(PN)!
+  assert.equal(authority.linkedHistoryJid(originalAt.id,first.conversationId!),PN)
+  assert.equal(authority.canonicalChannelSendAllowed(PN),false)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'first',ceiling),true)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'delayed-between-owners',ceiling),false)
+  assert.equal(f.at.list().total,1)
+ }finally{f.db.close()}
+})

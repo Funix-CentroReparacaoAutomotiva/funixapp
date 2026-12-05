@@ -68,6 +68,13 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
     requireCheck(!after.prepare('SELECT 1 FROM atendimentos WHERE delivery_date IS NOT NULL LIMIT 1').get(),'V19_COPY_UNEXPECTED_DELIVERY_BACKFILL')
     for(const table of ['atendimento_delivery_date_history','work_order_revisions','work_order_revision_pdf_cache'])requireCheck(after.prepare(`SELECT COUNT(*) n FROM ${quote(table)}`).get()!.n===0,'V19_COPY_UNEXPECTED_V21_BACKFILL:'+table)
    }
+   if(afterVersion>=38&&beforeVersion<38){
+    requireCheck(!after.prepare(`SELECT 1 FROM customer_records c LEFT JOIN entity_registry e ON e.id=c.id
+      WHERE c.kind='entity' AND e.id IS NULL LIMIT 1`).get(),'V19_COPY_MISSING_V38_ENTITY')
+    requireCheck(!after.prepare(`SELECT 1 FROM entity_registry e JOIN customer_records c ON c.id=e.id
+      WHERE c.kind<>'entity' OR e.person_type IS NOT NULL OR e.tax_id IS NOT NULL LIMIT 1`).get(),'V19_COPY_UNEXPECTED_V38_REGISTRATION')
+    requireCheck(!after.prepare('SELECT 1 FROM entity_roles LIMIT 1').get(),'V19_COPY_UNEXPECTED_V38_ROLE')
+   }
    return {readOnly:true,beforeVersion,afterVersion,integrity:true,foreignKeys:true,tables:results,limitation:'Comparação de preservação; vínculos promovidos, ambiguidades e contratos externos exigem os casos do roteiro.'}
   }finally{after.close()}
  }finally{before.close()}
