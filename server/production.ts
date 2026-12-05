@@ -10,6 +10,8 @@ import {parseDeliveryDate, writeDeliveryDate} from './delivery-date.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject, transaction} from './scenarios.ts'
 import {authorizedOrderSources,currentOrder} from './erp/current-order.ts'
+import {fiscalCommercialScope} from './fiscal-commercial-scope.ts'
+import {fiscalHistoryOverview} from './fiscal-history.ts'
 import {capturePlansForAtendimento} from './erp/delivery-plan.ts'
 import {requestCommercialReview,requirePhysicalEntry} from './erp/technical-request.ts'
 import {assertBudgetIdentity,WorkOrderRepository} from './work-orders.ts'
@@ -100,6 +102,8 @@ export class ProductionRepository {
     return {
       experience: row ? experienceFrom(row,deliveryDate) : null,
       atendimentoRevision: record.revision, deliveryDate, references: {person,vehicle,payer},
+      ...(active?{fiscalCommercialScope:fiscalCommercialScope(active,at)}:{}),
+      ...(row?{fiscalHistory:fiscalHistoryOverview(this.db,String(row.id))}:{}),
       budgets: this.budgets.list(at).map(item=>{
         const id=String(item.id), events=history.get(id)??[]
         return {
