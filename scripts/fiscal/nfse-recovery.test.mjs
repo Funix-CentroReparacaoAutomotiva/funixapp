@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { dpsId,HML } from './nfse-poc.mjs';
-import { createReadOnlySefin,nfseConsultationUrl,recoverNfseCandidate } from './nfse-recovery.mjs';
+import { createReadOnlySefin,nfseConsultationUrl,recoverNfseCandidate,nfseEventsUrl,retrieveNfseEventCandidate } from './nfse-recovery.mjs';
 
 const id=dpsId({municipality:'3118601',registrationType:'2',registration:'00000000000000',series:'123',number:'1'});
 const key='0'.repeat(50);
@@ -53,4 +53,44 @@ test('transport failures and absent note never trigger retransmission',async()=>
   const bad={async getDps(){throw new Error('internal error')}};
   assert.equal((await recoverNfseCandidate(bad,id)).reason,'lookup_failure');
   await assert.rejects(recoverNfseCandidate(fake(),'bad'),/INVALID_DPS_ID/);
+});
+
+test('event lookup uses the fixed restricted route and rejects invalid keys',async()=>{
+  assert.equal(nfseEventsUrl(key).href,HML+'nfse/'+key+'/eventos');
+  for(const bad of [key+'\n',key+'/eventos',key+'?x=1','https://example.com',123]){
+    assert.throws(()=>nfseEventsUrl(bad),/INVALID_NFSE_KEY/);
+    await assert.rejects(retrieveNfseEventCandidate({getEvents(){assert.fail('unexpected call')}},bad),/INVALID_NFSE_KEY/);
+  }
+});
+test('event payload remains unverified even when it claims successful cancellation',async()=>{
+  for(const body of [[],{},[{tipoEvento:'101101'}],{tipoAmbiente:1,authorized:true,cancelled:true}]){
+    let count=0;
+    const out=await retrieveNfseEventCandidate({async getEvents(k){count++;assert.equal(k,key);return ok(body)}},key);
+    assert.equal(count,1);
+    assert.equal(out.kind,'unverified_events_candidate');
+    assert.equal(out.requestedKey,key);
+    assert.equal(out.requestedEnvironment,2);
+    assert.deepEqual(out.parsedResponse,body);
+    for(const flag of ['currentStatusVerified','historyComplete','authorizationRecorded','cancellationVerified','retryAllowed'])assert.equal(out[flag],false);
+  }
+});
+test('non-success HTTP statuses and transport errors never release reconciliation',async()=>{
+  for(const status of [201,204,301,400,401,403,404,429,500,503]){
+    let count=0;
+    const out=await retrieveNfseEventCandidate({async getEvents(){count++;return {kind:'http',status,body:[]}}},key);
+    assert.equal(count,1);
+    assert.deepEqual(out,{kind:'reconciliation_required',reason:'events_http',status,retryAllowed:false});
+  }
+  const out=await retrieveNfseEventCandidate({async getEvents(){return {kind:'transport_failure'}}},key);
+  assert.equal(out.reason,'events_transport');
+  assert.equal(out.retryAllowed,false);
+});
+test('invalid event response or exception remains blocked with no raw error exposure',async()=>{
+  for(const body of [null,undefined,42,true,'<evt/>']){
+    const out=await retrieveNfseEventCandidate({async getEvents(){return ok(body)}},key);
+    assert.equal(out.reason,'events_response_shape');
+    assert.equal(out.retryAllowed,false);
+  }
+  const out=await retrieveNfseEventCandidate({async getEvents(){throw Error('synthetic sensitive detail')}},key);
+  assert.deepEqual(out,{kind:'reconciliation_required',reason:'events_lookup_failure',status:null,retryAllowed:false});
 });
