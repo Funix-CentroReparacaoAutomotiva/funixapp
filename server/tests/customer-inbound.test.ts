@@ -770,6 +770,9 @@ test('post-transfer text stays in triage until an idempotent operator decision',
   assert.deepEqual(approve(),approve())
   assert.deepEqual(channels.pendingPeriodMessages(contact.id),[])
   assert.deepEqual((await channels.messages(contact.id,period.conversationId,1)).items.map(item=>item.messageId),['ambiguous'])
+  f.db.prepare('UPDATE chat_messages SET text=? WHERE sequence=?').run('Edição tardia sintética',candidate!.sequence!)
+  assert.deepEqual((await channels.messages(contact.id,period.conversationId,1)).items,[])
+  assert.deepEqual(approve(),{conversationId:period.conversationId,sequence:candidate!.sequence})
   assert.equal(f.runtime.store.hasMessageThrough(PN,'ambiguous',f.runtime.authority!.ownershipHistoryCeiling(PN)!),false)
  }finally{f.db.close()}
 })
