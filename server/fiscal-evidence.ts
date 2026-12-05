@@ -15,7 +15,8 @@ const blocked=()=>({status:'blocked' as const,reason:'history-unverified' as con
 // binds the inventory, not the authenticity or completeness of fiscal evidence.
 export function readFiscalEvidenceInventory(db:DatabaseSync,experienceId:string,environment:1|2){
   if(![1,2].includes(environment)||!experienceId.trim())return null
-  db.exec('BEGIN')
+  // Savepoint also works inside the reservation writer's BEGIN IMMEDIATE.
+  db.exec('SAVEPOINT fiscal_evidence_inventory')
   try{
     if(!hasFiscalHistorySchema(db)||!db.prepare('SELECT 1 FROM production_experiences WHERE id=?').get(experienceId))return null
     const references=fiscalHistoryOverview(db,experienceId).financialReferences
@@ -28,7 +29,7 @@ export function readFiscalEvidenceInventory(db:DatabaseSync,experienceId:string,
     }
     const inventory={experienceId,environment,references,documents}
     return {...inventory,digest:hash(JSON.stringify(inventory))}
-  }finally{db.exec('ROLLBACK')}
+  }finally{db.exec('RELEASE fiscal_evidence_inventory')}
 }
 
 // Internal future evidence-provider boundary only. The review must come from
