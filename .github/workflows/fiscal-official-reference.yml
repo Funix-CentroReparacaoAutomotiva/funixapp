@@ -163,6 +163,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           . scripts/fiscal/nfse-windows-submit.ps1
+          $disabled=$false
+          try { Invoke-FunixRestrictedTrial 'unused' } catch { $disabled=($_.Exception.Message -eq 'LEGACY_SUBMISSION_DISABLED') }
+          if (-not $disabled) { throw 'Legacy trial entry point not disabled' }
+          $disabled=$false
+          try { Invoke-FunixTrialHttp $null 'submit' ('DPS'+('0'*42)) '{}' } catch { $disabled=($_.Exception.Message -eq 'LEGACY_SUBMISSION_DISABLED') }
+          if (-not $disabled) { throw 'Legacy direct POST not disabled' }
           $fixture = Get-Content -Raw -Encoding UTF8 (Join-Path $env:RUNNER_TEMP 'funix-signed-fixture.json') | ConvertFrom-Json
           $xsd = Join-Path $env:RUNNER_TEMP 'funix-xsd'
           Assert-FunixTrialXsd $fixture.draft $xsd
