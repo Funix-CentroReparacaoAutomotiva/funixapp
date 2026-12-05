@@ -8,11 +8,16 @@ import {DatabaseSync} from 'node:sqlite'
 import {createFiscalHistorySchema,recordFiscalCandidate} from '../fiscal-history-schema.ts'
 import {readFiscalEvidenceInventory,balanceFromFiscalEvidence} from '../fiscal-evidence.ts'
 import {createFiscalReservationSchema,readFiscalReservations,reserveFiscalExperience} from '../fiscal-experience-reservations.ts'
+import {prepareConfirmation} from '../../scripts/fiscal/nfse-confirmation.mjs'
+import {draftDps} from '../../scripts/fiscal/nfse-dps-draft.mjs'
+import type {DpsDraftOptions} from '../../scripts/fiscal/nfse-dps-draft.mjs'
 import type {FiscalCommercialScope} from '../../shared/production.ts'
 
 const scope:FiscalCommercialScope={status:'verified-commercial-scope',sources:[],serviceNet:'1000',componentSubtotal:'300',commercialTotal:'1300'}
 type Input=Parameters<typeof reserveFiscalExperience>[1]
-const dps=(n:number)=>'DPS'+String(n).padStart(42,'0')
+const dps=(n:number)=>'DPS'+'3118601'+'2'+'00000000000000'+'00123'+String(n).padStart(15,'0')
+const draftOptions:Omit<DpsDraftOptions,'number'>={profile:{revision:'p1',cnpj:'00000000000000',totalTaxBps:600,nbs:null,federalGroup:'none'},address:{municipality:'3118601',cep:'00000000',street:'Fixture',number:'1',district:'Teste'},series:'123',issuedAt:'2026-12-04T12:00:00-03:00',recipientIsTomador:true}
+const hash=(value:string)=>createHash('sha256').update(value,'utf8').digest('hex')
 function setup(t:TestContext,filename=':memory:',provision=true){
  const db=new DatabaseSync(filename)
  t.after(()=>db.close())
@@ -29,11 +34,13 @@ function setup(t:TestContext,filename=':memory:',provision=true){
 }
 function current(db:DatabaseSync,xp='xp'){
  const inventory=readFiscalEvidenceInventory(db,xp,2)!
- return {scope,review:{experienceId:xp,environment:2 as const,scopeRevision:'rev1',historyComplete:true,reviewedServiceCents:90000,inventoryDigest:inventory.digest,notes:[]}}
+ return {scope,draftOptions,review:{experienceId:xp,environment:2 as const,scopeRevision:'rev1',historyComplete:true,reviewedServiceCents:90000,inventoryDigest:inventory.digest,notes:[]}}
 }
 function input(db:DatabaseSync,n=1,amount=30000,available=90000,xp='xp'):Input{
- const confirmationJson=JSON.stringify({experienceId:xp,sourceRevision:'rev1',serviceCents:amount,availableCents:available})
- return {requestId:'request-'+n,experienceId:xp,dpsId:dps(n),scopeRevision:'rev1',inventoryDigest:current(db,xp).review.inventoryDigest,confirmationJson,confirmationDigest:createHash('sha256').update(confirmationJson).digest('hex'),grossServiceCents:amount}
+ const prepared=prepareConfirmation({experienceId:xp,sourceRevision:'rev1',profileRevision:'p1',availableCents:available},{competence:'2026-12-04',tomador:{kind:'CPF',document:'00000000000',name:'Fixture'},description:'Reparo e pintura - teste',serviceCents:amount,issRetention:'not_retained',issRateBps:null})
+ const confirmationJson=JSON.stringify(prepared.snapshot)
+ const expectedDraftDigest=hash(draftDps(prepared,{...draftOptions,number:String(n)}))
+ return {requestId:'request-'+n,experienceId:xp,dpsId:dps(n),scopeRevision:'rev1',inventoryDigest:current(db,xp).review.inventoryDigest,confirmationJson,confirmationDigest:prepared.digest,expectedDraftDigest,grossServiceCents:amount}
 }
 const reserve=(db:DatabaseSync,i:Input)=>reserveFiscalExperience(db,i,()=>current(db,i.experienceId),()=>0)
 const count=(db:DatabaseSync)=>Number(db.prepare('SELECT count(*) AS n FROM fiscal_experience_reservations').get()?.n)
@@ -65,15 +72,15 @@ test('partial reservations consume balance atomically and stale confirmation can
  const stale=input(db,2,50000)
  reserve(db,input(db))
  assert.throws(()=>reserve(db,stale),/REVIEW_STALE/)
- assert.throws(()=>reserve(db,input(db,3,60001,60000)),/BALANCE_INSUFFICIENT/)
+ assert.throws(()=>reserve(db,input(db,3,60001,60001)),/BALANCE_INSUFFICIENT/)
  reserve(db,input(db,2,60000,60000))
- assert.throws(()=>reserve(db,input(db,4,1,0)),/BALANCE_INSUFFICIENT/)
+ assert.throws(()=>reserve(db,input(db,4,1,1)),/BALANCE_INSUFFICIENT/)
  assert.equal(count(db),2)
 })
 test('missing, incomplete or stale evidence never creates a reservation',t=>{
  const db=setup(t),i=input(db)
  assert.throws(()=>reserveFiscalExperience(db,i,()=>null),/REVIEW_STALE/)
- assert.throws(()=>reserveFiscalExperience(db,i,()=>({scope,review:{...current(db).review,historyComplete:false}})),/BALANCE_BLOCKED/)
+ assert.throws(()=>reserveFiscalExperience(db,i,()=>({...current(db),review:{...current(db).review,historyComplete:false}})),/BALANCE_BLOCKED/)
  recordFiscalCandidate(db,{environment:2,officialKey:'1'.repeat(50),experienceId:'xp',xml:Buffer.from('<fixture/>')})
  assert.throws(()=>reserve(db,i),/REVIEW_STALE/)
  assert.throws(()=>reserve(db,input(db)),/BALANCE_BLOCKED/)
@@ -110,4 +117,32 @@ test('failed transaction rolls back; a fresh valid request can be persisted',t=>
  assert.equal(count(db),0)
  reserve(db,i)
  assert.equal(count(db),1)
+})
+
+test('exact unsigned DPS is persisted with the confirmed snapshot, never signed or dispatched',t=>{
+ const db=setup(t),i=input(db)
+ reserve(db,i)
+ const row=db.prepare('SELECT draft_xml,draft_sha256,confirmation_json,state FROM fiscal_experience_reservations').get()!
+ assert.equal(row.draft_sha256,i.expectedDraftDigest)
+ assert.equal(hash(String(row.draft_xml)),i.expectedDraftDigest)
+ assert.equal(row.confirmation_json,i.confirmationJson)
+ assert.ok(String(row.draft_xml).includes('<infDPS Id="'+i.dpsId+'">'))
+ assert.ok(String(row.draft_xml).includes('<tpAmb>2</tpAmb>'))
+ assert.ok(!String(row.draft_xml).includes('<Signature'))
+ assert.equal(row.state,'reserved')
+})
+test('rehashed forged derived values and incomplete confirmation reject',t=>{
+ const db=setup(t),i=input(db)
+ for(const confirmationJson of [JSON.stringify({...JSON.parse(i.confirmationJson),netAfterIssCents:1}),JSON.stringify({experienceId:'xp',sourceRevision:'rev1',serviceCents:30000,availableCents:90000})]){
+   assert.throws(()=>reserve(db,{...i,confirmationJson,confirmationDigest:hash(confirmationJson)}),/CONFIRMATION_MISMATCH/)
+ }
+ assert.equal(count(db),0)
+})
+test('changed fiscal profile, address or unsigned draft digest blocks reservation',t=>{
+ const db=setup(t),i=input(db)
+ assert.throws(()=>reserveFiscalExperience(db,i,()=>({...current(db),draftOptions:{...draftOptions,profile:{...draftOptions.profile,revision:'p2'}}})),/profile/)
+ assert.throws(()=>reserveFiscalExperience(db,i,()=>({...current(db),draftOptions:{...draftOptions,address:{...draftOptions.address,street:'Changed'}}})),/DRAFT_MISMATCH/)
+ assert.throws(()=>reserve(db,{...i,expectedDraftDigest:'0'.repeat(64)}),/DRAFT_MISMATCH/)
+ assert.throws(()=>reserve(db,{...i,dpsId:dps(2)}),/DRAFT_MISMATCH/)
+ assert.equal(count(db),0)
 })
