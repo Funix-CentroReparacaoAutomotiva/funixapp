@@ -134,9 +134,48 @@ db.close()
                         await page.screenshot(path=str(evidence / f"{path.strip('/').replace('/', '-')}-{width}.png"))
                 harness.mark("Rotas ERP e layout adaptável", width=width, height=height)
 
+            # The authorized synthetic repair supports a direct receipt before a receivable is issued.
+            finance_vehicle = next(v for v in yard["vehicles"] if not v["plate"].startswith("QAQ1A"))
+            xp = finance_vehicle["experienceId"]
+            at_id = finance_vehicle["atendimentoId"]
+            endpoint = ORIGIN + "/api/atendimentos/" + at_id + "/experiencia/financeiro"
+            initial = await (await context.request.get(endpoint)).json()
+            assert initial["untitledCents"] > 100
+            assert initial["titledCents"] == 0
+            for width in [320, 390, 1366]:
+                await page.set_viewport_size({"width": width, "height": 844})
+                await page.goto(ORIGIN + "/vendas/experiencias/" + xp + "?aba=dados")
+                tabs = page.get_by_role("navigation", name="Abas da experiência")
+                await expect(tabs.get_by_role("button", name="Financeiro", exact=True)).to_be_visible()
+                await tabs.get_by_role("button", name="Financeiro", exact=True).click()
+                panel = page.get_by_role("region", name="Financeiro da Experiência")
+                await expect(panel.get_by_role("heading", name="Financeiro da Experiência")).to_be_visible()
+                await expect(panel.get_by_role("button", name="Registrar recebimento")).to_be_enabled()
+                assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth + 1")
+                assert await tabs.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                if width == 390:
+                    await panel.get_by_role("button", name="Registrar recebimento").click()
+                    await panel.get_by_label("Valor que o cliente pagou").fill("1,00")
+                    await panel.get_by_label("Forma de pagamento").select_option("pix")
+                    await panel.get_by_role("button", name="Confirmar lançamento").click()
+                    await expect(panel.get_by_text("Lançamento confirmado.")).to_be_visible()
+                    result = await (await context.request.get(endpoint)).json()
+                    assert result["paidCents"] == initial["paidCents"] + 100
+                    assert result["untitledCents"] == initial["untitledCents"] - 100
+                    assert result["titledCents"] == 0
+                    assert len(result["receipts"]) == len(initial["receipts"]) + 1
+                    await page.reload()
+                    await expect(panel.get_by_text("Recebido R$ 1,00", exact=False)).to_be_visible()
+                if evidence:
+                    await page.screenshot(path=str(evidence / f"experiencia-financeiro-{width}.png"))
+            await page.goto(ORIGIN + "/oficina/experiencias/" + xp + "?aba=dados")
+            await expect(page.get_by_role("navigation", name="Abas da experiência")).to_be_visible()
+            await expect(page.get_by_role("button", name="Financeiro", exact=True)).to_have_count(0)
+            harness.mark("Financeiro da Experiência: adiantamento, persistência e abas de Vendas/Oficina")
+
             await page.goto(ORIGIN + "/atendimentos/" + vehicle["atendimentoId"])
             await page.get_by_role("button", name="Dados", exact=True).click()
-            await expect(page.get_by_role("heading", name="Comentários", exact=True)).to_be_visible()
+            await expect(page.get_by_role("heading", name="Anotações", exact=True)).to_be_visible()
             await expect(page.get_by_role("button", name="Diário", exact=True)).to_have_count(0)
             await expect(page.locator(".sales-comments")).not_to_contain_text("Impedimento sintético")
             assert not errors, errors
