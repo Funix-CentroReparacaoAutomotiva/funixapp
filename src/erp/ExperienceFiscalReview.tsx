@@ -1,16 +1,17 @@
 import {useEffect,useState} from 'react'
 import type {ProductionOverview} from '../../shared/production'
-import {fiscalExperienceContext} from '../../shared/fiscal-experience'
+import {fiscalExperienceContext,fiscalRecipientSuggestion,fiscalRecipientDocument,type FiscalRecipientChoice} from '../../shared/fiscal-experience'
 import {api,type RequestFailure} from '../api'
 import {money} from '../money'
 
 type Context=ReturnType<typeof fiscalExperienceContext>
+type Recipient=ReturnType<typeof fiscalRecipientSuggestion>
 
-// A read-only review of the existing XP. No fiscal draft, credential,
-// personal tax document, mutation, or transmission leaves this component.
+// Existing XP read-only; local recipient draft is never persisted or transmitted.
 export default function ExperienceFiscalReview({experienceId,atendimentoId,onAuthRequired}:{experienceId:string;atendimentoId:string;onAuthRequired:()=>void}){
   const [open,setOpen]=useState(false),[version,setVersion]=useState(0)
   const [context,setContext]=useState<Context|null>(null),[error,setError]=useState('')
+  const [recipient,setRecipient]=useState<Recipient|null>(null)
   useEffect(()=>{
     if(!open)return
     const ctrl=new AbortController()
@@ -22,10 +23,10 @@ export default function ExperienceFiscalReview({experienceId,atendimentoId,onAut
     return()=>ctrl.abort()
   },[open,version,atendimentoId,experienceId,onAuthRequired])
   function toggle(){
-    setContext(null);setError('');setOpen(value=>!value)
+    setContext(null);setRecipient(null);setError('');setOpen(value=>!value)
   }
   function reload(){
-    setContext(null);setError('');setVersion(value=>value+1)
+    setContext(null);setRecipient(null);setError('');setVersion(value=>value+1)
   }
   return <section className="experience-section" aria-label="Conferência fiscal da experiência">
     <div className="experience-section-heading"><h2>Faturamento fiscal</h2><button type="button" className="experience-secondary" aria-expanded={open} onClick={toggle}>{open?'Fechar conferência':'Conferir dados'}</button></div>
@@ -37,9 +38,28 @@ export default function ExperienceFiscalReview({experienceId,atendimentoId,onAut
         <dl className="experience-fields">
           <div><dt>Cliente</dt><dd>{context.customer.text||'Não informado'}</dd></div>
           <div><dt>Pagador</dt><dd>{context.payer.text||'Não informado'}{context.payer.payerType?' · '+context.payer.payerType:''}</dd></div>
-          <div><dt>Tomador fiscal</dt><dd>A confirmar</dd></div>
           <div><dt>Valor disponível para NFS-e</dt><dd>A apurar</dd></div>
         </dl>
+        <h3>Tomador fiscal</h3>
+        <div className="experience-form">
+          <label>Em nome de quem será emitida a NFS-e?
+            <select value={recipient?.choice??''} onChange={event=>{
+              const choice=event.target.value
+              setRecipient(choice==='customer'||choice==='payer'||choice==='other'?fiscalRecipientSuggestion(context,choice as FiscalRecipientChoice):null)
+            }}>
+              <option value="">Selecione o tomador</option>
+              <option value="customer">Cliente</option>
+              <option value="payer">Pagador</option>
+              <option value="other">Outra pessoa ou empresa</option>
+            </select>
+          </label>
+          {recipient&&<>
+            <label>Nome / razão social<input maxLength={300} value={recipient.name} onChange={event=>setRecipient({...recipient,name:event.target.value})}/></label>
+            <label>CPF / CNPJ<input inputMode="numeric" autoComplete="off" maxLength={24} value={recipient.document} onChange={event=>setRecipient({...recipient,document:event.target.value})}/></label>
+            {recipient.document&&<small role="status">{fiscalRecipientDocument(recipient.document)?'Dígitos consistentes; confirme a titularidade.':'Confira os dígitos do documento.'}</small>}
+            <small>Dados apenas nesta conferência, ainda não salvos nem enviados. Não alteram o cadastro.</small>
+          </>}
+        </div>
         <h3>Escopo comercial autorizado</h3>
         {context.commercialScope?.status==='verified-commercial-scope'?<>
           <dl className="experience-fields">
