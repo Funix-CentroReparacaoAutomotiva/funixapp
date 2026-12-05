@@ -42,7 +42,10 @@ export function loadReviewedTrial(ledger) {
  require(row&&evidence,'REVIEW_REQUIRED');
  require(row.state==='reserved'&&row.dispatch_started_at===null,'RECONCILIATION_REQUIRED');
  const review=normalizeTrialReview(JSON.parse(evidence.review_json));
- require(evidence.reservation_digest===row.digest&&evidence.draft_hash===hash(row.draft_xml)&&evidence.review_digest===trialReviewDigest(row.digest,review),'REVIEW_INTEGRITY');
+ // This first-trial review is for DPS number 1. Its exact preview must equal the
+ // reserved XML, so the original reservation digest can be reconstructed.
+ require(row.number===1&&row.experience_id==='XP-FIRST-RESTRICTED-TRIAL'&&row.service_cents===10000,'INVALID_REVIEWED_TRIAL');
+ require(row.digest===hash(JSON.stringify([hash(row.snapshot_json),row.draft_xml]))&&evidence.reservation_digest===row.digest&&evidence.draft_hash===hash(row.draft_xml)&&evidence.review_digest===trialReviewDigest(row.digest,review),'REVIEW_INTEGRITY');
  return Object.freeze({row,review,draftHash:evidence.draft_hash,reviewDigest:evidence.review_digest,transmissionAuthorized:false});
 }
 
@@ -52,6 +55,7 @@ export function loadReviewedTrial(ledger) {
 export function assertCanonicalStorage(path=LINUX_TRIAL_LEDGER) {
  require(process.platform==='linux'&&typeof process.getuid==='function','LINUX_REQUIRED');
  require(path===LINUX_TRIAL_LEDGER,'CANONICAL_LEDGER_REQUIRED');
+ require(process.getuid()===994&&process.getgid()===984,'FISCAL_ACCOUNT_REQUIRED');
  const parent=dirname(path), dir=lstatSync(parent);
  require(dir.isDirectory()&&!dir.isSymbolicLink()&&realpathSync(parent)===parent,'UNSAFE_LEDGER_DIRECTORY');
  require(dir.uid===994&&dir.gid===984&&(dir.mode&0o777)===0o700,'UNSAFE_LEDGER_DIRECTORY');
