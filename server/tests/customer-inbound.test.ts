@@ -787,34 +787,46 @@ test('reviewed period media requires the original bytes and keeps original chron
   f.customers.save({text:next.text,revision:next.revision,contacts:[{
    id:old.id,text:old.text,revision:old.revision,transferFrom:old.entityId!
   }]},next.id)
-  const contact=f.customers.contacts(next.id)[0]!,base64='/9j/AA=='
-  const sha256=createHash('sha256').update(Buffer.from(base64,'base64')).digest('hex')
-  let actual=base64
+  const contact=f.customers.contacts(next.id)[0]!
+  const attachments=[
+   {id:'period-image',kind:'image',mimeType:'image/jpeg',base64:'/9j/AA=='},
+   {id:'period-audio',kind:'audio',mimeType:'audio/ogg',base64:Buffer.from('OggSsynthetic').toString('base64')},
+   {id:'period-video',kind:'video',mimeType:'video/mp4',base64:Buffer.from('0000ftypsynthetic').toString('base64')},
+   {id:'period-doc',kind:'document',mimeType:'application/octet-stream',base64:Buffer.from('Anexo sintético').toString('base64')},
+  ] as const
+  let tamper=false
   const channels=new ContactChannels(f.db,{
    checkNumber:async()=> 'available',
    findMessages:async()=>{throw Error('provider history is out of scope')},
-   findMediaEnvelope:async(_jid,id)=>({envelope:{key:{id,remoteJid:PN,fromMe:false},messageTimestamp:1767225601},kind:'image',bytes:4}),
+   findMediaEnvelope:async(_jid,id)=>{
+    const index=attachments.findIndex(item=>item.id===id)
+    const item=attachments[index]!
+    return {envelope:{key:{id,remoteJid:PN,fromMe:false},messageTimestamp:1767225601+index},
+     kind:item.kind,bytes:Buffer.from(item.base64,'base64').length}
+   },
   },'synthetic',undefined,Date.now,{
    send:async()=>{throw Error('send out of scope')},
-   get:async()=>({kind:'image',mimeType:'image/jpeg',base64:actual}),
+   get:async(envelope,kind)=>{
+    const id=(envelope.key as {id:string}).id
+    const item=attachments.find(candidate=>candidate.id===id)!
+    return {kind,mimeType:item.mimeType,base64:tamper?'/9j/AQ==':item.base64}
+   },
   },f.runtime)
   const period=await channels.reactivate(contact.id,contact.revision,'Confirmação sintética',()=>{})
-  const photo=event('period-image')
-  f.ingest({...photo,occurredAt:'2026-01-01T00:00:01.000Z',message:{...photo.message,timestamp:1767225601,
-   kind:'image',media:{mimeType:'image/jpeg',bytes:4,sha256}}})
-  const text=event('period-text')
-  f.ingest({...text,occurredAt:'2026-01-01T00:00:02.000Z',message:{...text.message,timestamp:1767225602}})
-  await assert.rejects(()=>channels.readMedia(contact.id,period.conversationId,'period-image',1))
-  const candidates=channels.pendingPeriodMessages(contact.id)
-  const approve=(candidate:typeof candidates[number])=>channels.reviewPeriodMessage(contact.id,Number(candidate.sequence),
-   candidate.content_digest,'Evidência sintética confirmada',randomUUID())
-  approve(candidates.find(item=>item.message_id==='period-text')!)
-  approve(candidates.find(item=>item.message_id==='period-image')!)
+  for(const [index,item] of attachments.entries()){
+   const incoming=event(item.id),timestamp=1767225601+index,bytes=Buffer.from(item.base64,'base64')
+   f.ingest({...incoming,occurredAt:new Date(timestamp*1000).toISOString(),message:{...incoming.message,timestamp,
+    kind:item.kind,media:{mimeType:item.mimeType,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}}})
+  }
+  await assert.rejects(()=>channels.readMedia(contact.id,period.conversationId,attachments[0].id,1))
+  for(const candidate of channels.pendingPeriodMessages(contact.id))
+   channels.reviewPeriodMessage(contact.id,Number(candidate.sequence),candidate.content_digest,'Evidência sintética confirmada',randomUUID())
   const history=await channels.messages(contact.id,period.conversationId,1)
-  assert.deepEqual(history.items.map(item=>item.messageId),['period-text','period-image'])
-  assert.equal((await channels.readMedia(contact.id,period.conversationId,'period-image',1)).base64,base64)
-  actual='/9j/AQ=='
-  await assert.rejects(()=>channels.readMedia(contact.id,period.conversationId,'period-image',1))
-  await assert.rejects(()=>channels.readMedia(old.id,period.conversationId,'period-image',1))
+  assert.deepEqual(history.items.map(item=>item.messageId),attachments.map(item=>item.id))
+  for(const {id,...expected} of attachments)
+   assert.deepEqual(await channels.readMedia(contact.id,period.conversationId,id,1),expected)
+  tamper=true
+  await assert.rejects(()=>channels.readMedia(contact.id,period.conversationId,attachments[0].id,1))
+  await assert.rejects(()=>channels.readMedia(old.id,period.conversationId,attachments[0].id,1))
  }finally{f.db.close()}
 })

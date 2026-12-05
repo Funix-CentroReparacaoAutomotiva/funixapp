@@ -166,49 +166,60 @@ export class ContactChannels {
       return {conversationId:period.conversationId,sequence}
     })
   }
+  private periodSelection(conversationId:string) {
+    const reviewed=this.local?.read?`UNION ALL
+      SELECT r.message_id,r.request_id,m.kind,m.text,0,r.timestamp,m.occurred_at
+      FROM contact_conversation_messages a
+      JOIN contact_period_reviews r ON r.message_sequence=a.message_sequence AND r.contact_conversation_id=a.contact_conversation_id
+      JOIN chat_messages m ON m.sequence=a.message_sequence
+      LEFT JOIN chat_message_state st ON st.conversation_id=m.conversation_id AND st.message_id=m.message_id
+      LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
+      WHERE a.contact_conversation_id=? AND coalesce(st.deleted,0)=0 AND m.content_digest=r.content_digest
+        AND coalesce(m.text,'')=r.text AND coalesce(u.revision,0)=r.mutation_revision`:''
+    return {args:reviewed?[conversationId,conversationId]:[conversationId],sql:`WITH entries AS (
+      SELECT o.message_id,o.request_id,s.kind,s.text,1 AS outgoing,
+        cast(strftime('%s',o.updated_at) AS INTEGER) AS timestamp,o.updated_at AS chronology
+      FROM contact_period_sends s JOIN chat_send_operations o ON o.request_id=s.request_id
+      WHERE s.contact_conversation_id=? AND o.state='accepted'
+      ${reviewed}
+    ), consistent AS (
+      SELECT message_id FROM entries GROUP BY message_id
+      HAVING count(DISTINCT json_array(kind,text,outgoing))=1
+    ), ranked AS (
+      SELECT e.*,row_number() OVER(PARTITION BY e.message_id ORDER BY chronology,request_id) AS ordinal
+      FROM entries e JOIN consistent USING(message_id)
+    ), visible AS (SELECT * FROM ranked WHERE ordinal=1)`}
+  }
+  private periodItem(row:{message_id?:unknown;timestamp?:unknown;outgoing?:unknown;kind?:unknown;text?:unknown}) {
+    const item={
+      messageId:String(row.message_id),timestamp:Number(row.timestamp),
+      fromMe:row.outgoing===1,origin:'external' as const,kind:row.kind as 'text'|'image'|'audio'|'video'|'document'|'unsupported',
+      text:typeof row.text==='string'?row.text:null,media:null,statuses:[],
+    }
+    return {...item,version:createHash('sha256').update(JSON.stringify(item)).digest('hex')}
+  }
   private periodHistory(conversationId:string,page:number,cursor?:string) {
-    let boundary:{time:number;requestId:string}|undefined
+    let boundary:{time:string;requestId:string}|undefined
     if(cursor){
       try{
         const [period,time,requestId]=JSON.parse(Buffer.from(cursor,'base64url').toString('utf8'))
-        if(period!==conversationId||!Number.isSafeInteger(time)||time<0||
+        if(period!==conversationId||typeof time!=='string'||!Number.isFinite(Date.parse(time))||
           typeof requestId!=='string'||!/^[a-f0-9-]{36}$/.test(requestId))throw Error()
         boundary={time,requestId}
       }catch{throw new ServiceError(400,'CHAT_INVALID_QUERY','Cursor inválido.')}
     }else if(page!==1)throw new ServiceError(400,'CHAT_INVALID_QUERY','Cursor inválido.')
-    const filter=boundary?'WHERE (timestamp,request_id)<(?,?)':''
-    const reviewed=this.local?.read?`      UNION ALL
-      SELECT r.message_id,m.occurred_at,r.request_id,m.kind,m.text,0,r.timestamp
-      FROM contact_period_reviews r JOIN chat_messages m ON m.sequence=r.message_sequence
-      LEFT JOIN chat_message_state st ON st.conversation_id=m.conversation_id AND st.message_id=m.message_id
-      LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
-      WHERE r.contact_conversation_id=? AND coalesce(st.deleted,0)=0 AND m.content_digest=r.content_digest AND coalesce(m.text,'')=r.text AND coalesce(u.revision,0)=r.mutation_revision
-`:''
-    const rows=this.db.prepare(`SELECT * FROM (
-      SELECT o.message_id,o.updated_at,o.request_id,s.kind,s.text,1 AS outgoing,
-        cast(strftime('%s',o.updated_at) AS INTEGER) AS timestamp FROM contact_period_sends s
-      JOIN chat_send_operations o ON o.request_id=s.request_id
-      WHERE s.contact_conversation_id=? AND o.state='accepted'
-      ${reviewed}
-      ) ${filter} ORDER BY timestamp DESC,request_id DESC LIMIT 51`)
-      .all(conversationId,...(reviewed?[conversationId]:[]),...(boundary?[boundary.time,boundary.requestId]:[]))
+    const filter=boundary?'WHERE (chronology,request_id)<(?,?)':''
+    const scope=this.periodSelection(conversationId)
+    const rows=this.db.prepare(`${scope.sql} SELECT * FROM visible ${filter}
+      ORDER BY chronology DESC,request_id DESC LIMIT 51`)
+      .all(...scope.args,...(boundary?[boundary.time,boundary.requestId]:[]))
     const last=rows[49]
     const nextCursor=rows.length>50&&last
-      ?Buffer.from(JSON.stringify([conversationId,last.timestamp,last.request_id])).toString('base64url'):null
-    const total=Number(this.db.prepare(`SELECT count(*) AS n FROM contact_period_sends s
-      JOIN chat_send_operations o ON o.request_id=s.request_id
-      WHERE s.contact_conversation_id=? AND o.state='accepted'`).get(conversationId)?.n??0)
-      +(reviewed?Number(this.db.prepare(`SELECT count(*) AS n FROM contact_period_reviews r
-        JOIN chat_messages m ON m.sequence=r.message_sequence
-        LEFT JOIN chat_message_state st ON st.conversation_id=m.conversation_id AND st.message_id=m.message_id
-      LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
-        WHERE r.contact_conversation_id=? AND coalesce(st.deleted,0)=0 AND m.content_digest=r.content_digest AND coalesce(m.text,'')=r.text AND coalesce(u.revision,0)=r.mutation_revision`).get(conversationId)?.n??0):0)
-    return {conversationId,items:rows.slice(0,50).map(row=>({
-      messageId:String(row.message_id),timestamp:Number(row.timestamp),
-      fromMe:row.outgoing===1,origin:'external' as const,kind:row.kind as 'text'|'image'|'audio'|'video'|'document',
-      text:typeof row.text==='string'?row.text:null,media:null,statuses:[],
-    })),page,nextPage:nextCursor?page+1:null,nextCursor,reportedTotal:total,reportedPages:Math.ceil(total/50),
-      source:'local' as const,historyComplete:'unknown' as const,consistency:'local-keyset' as const}
+      ?Buffer.from(JSON.stringify([conversationId,last.chronology,last.request_id])).toString('base64url'):null
+    const total=Number(this.db.prepare(`${scope.sql} SELECT count(*) AS n FROM visible`).get(...scope.args)?.n??0)
+    return {conversationId,items:rows.slice(0,50).reverse().map(row=>this.periodItem(row)),
+      page,nextPage:nextCursor?page+1:null,nextCursor,reportedTotal:total,reportedPages:Math.ceil(total/50),
+      periodScoped:true,source:'local' as const,historyComplete:'unknown' as const,consistency:'local-keyset' as const}
   }
   status(id:string):ContactAvailability {
     const c=this.contact(id),phone=normalizePhone(c.text)
@@ -388,9 +399,9 @@ export class ContactChannels {
     const period=this.reactivated(id)
     if(period?.conversationId===conversationId)
       return {...this.periodHistory(conversationId,page,cursor),contextToken:period.token,
-        sendTextAvailable:!!this.sender,mediaSendAvailable:!!this.media,mediaReadAvailable:this.canReadPeriodMedia()}
+        sendTextAvailable:!!this.sender,mediaSendAvailable:!!this.media,mediaReadAvailable:this.canReadPeriodMedia(),documentReadAvailable:this.canReadPeriodMedia()}
     if(this.previouslyApprovedConversation(id)===conversationId)
-      return {...this.periodHistory(conversationId,page,cursor),sendTextAvailable:false,mediaSendAvailable:false,mediaReadAvailable:this.canReadPeriodMedia()}
+      return {...this.periodHistory(conversationId,page,cursor),sendTextAvailable:false,mediaSendAvailable:false,mediaReadAvailable:this.canReadPeriodMedia(),documentReadAvailable:this.canReadPeriodMedia()}
     const status=this.status(id)
     if(status.historyIsolated){
       if(status.conversationId!==conversationId)return conflict()
@@ -419,10 +430,18 @@ export class ContactChannels {
       consistency:'offset-not-snapshot',historyComplete:'unknown',source:'evolution'}
   }
   states(id:string,conversationId:string,messages:Array<{messageId:string;version?:string}>) {
-    if(!this.local?.read)throw new ServiceError(404,'CHAT_STATES_UNAVAILABLE','Histórico local indisponível.')
-    if(this.reactivated(id)?.conversationId===conversationId)
-      return {conversationId,items:[],page:1,nextPage:null,nextCursor:null,reportedTotal:0,reportedPages:0,
+    if(this.previouslyApprovedConversation(id)===conversationId){
+      const scope=this.periodSelection(conversationId)
+      const find=this.db.prepare(`${scope.sql} SELECT * FROM visible WHERE message_id=?`)
+      const items=messages.flatMap(message=>{
+        const row=find.get(...scope.args,message.messageId)
+        const item=this.periodItem(row??{message_id:message.messageId,timestamp:0,kind:'unsupported'})
+        return item.version===message.version?[]:[item]
+      })
+      return {conversationId,items,page:1,nextPage:null,nextCursor:null,reportedTotal:items.length,reportedPages:items.length?1:0,
         source:'local',consistency:'local-keyset',historyComplete:'unknown'}
+    }
+    if(!this.local?.read)throw new ServiceError(404,'CHAT_STATES_UNAVAILABLE','Histórico local indisponível.')
     const before=this.context(id,conversationId),items=this.local.store.states(before.jid,messages)
     return {conversationId,items,page:1,nextPage:null,nextCursor:null,reportedTotal:items.length,reportedPages:items.length?1:0,source:'local',consistency:'local-keyset',historyComplete:'unknown'}
   }
@@ -442,16 +461,18 @@ export class ContactChannels {
   }
   private reviewedMedia(id:string,conversationId:string,messageId:string) {
     if(!this.canReadPeriodMedia()||this.previouslyApprovedConversation(id)!==conversationId)return null
-    return this.db.prepare(`SELECT m.sequence,m.kind,m.occurred_at,m.from_me,c.remote_jid,p.sha256,u.revision
+    const scope=this.periodSelection(conversationId)
+    return this.db.prepare(`${scope.sql} SELECT m.sequence,m.kind,m.occurred_at,m.from_me,c.remote_jid,p.sha256,u.revision
       FROM contact_period_reviews r JOIN chat_messages m ON m.sequence=r.message_sequence
       JOIN chat_conversations c ON c.id=m.conversation_id
       JOIN chat_media_proofs p ON p.message_sequence=m.sequence
       LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
       LEFT JOIN chat_message_state st ON st.conversation_id=m.conversation_id AND st.message_id=m.message_id
-      WHERE r.contact_conversation_id=? AND r.message_id=? AND c.instance='funix_comercial'
-        AND m.kind IN ('image','video','audio') AND coalesce(st.deleted,0)=0
+      WHERE r.contact_conversation_id=? AND r.message_id=?
+        AND EXISTS(SELECT 1 FROM visible v WHERE v.message_id=r.message_id AND v.request_id=r.request_id) AND c.instance='funix_comercial'
+        AND m.kind IN ('image','video','audio','document') AND coalesce(st.deleted,0)=0
         AND m.content_digest=r.content_digest AND coalesce(u.revision,0)=r.mutation_revision
-        AND p.mutation_revision=r.mutation_revision`).get(conversationId,messageId)??null
+        AND p.mutation_revision=r.mutation_revision`).get(...scope.args,conversationId,messageId)??null
   }
   private async readPeriodMedia(id:string,conversationId:string,messageId:string,page:number) {
     const before=this.reviewedMedia(id,conversationId,messageId)
@@ -482,7 +503,7 @@ export class ContactChannels {
     if(expected===null)throw new ServiceError(404,'CHAT_MEDIA_NOT_FOUND','Mídia não disponível.')
     const item=await this.provider.findMediaEnvelope(before.members[0]!,messageId,page)
     if(this.context(id,conversationId).identityToken!==before.identityToken)return conflict()
-    if(!item)throw new ServiceError(404,'CHAT_MEDIA_NOT_FOUND','Mídia não encontrada nesta conversa.')
+    if(!item||item.kind==='document')throw new ServiceError(404,'CHAT_MEDIA_NOT_FOUND','Mídia não encontrada nesta conversa.')
     const key=item.envelope.key as {remoteJid:string;remoteJidAlt?:string}
     this.identities.rememberProviderAliases([{remoteJid:key.remoteJid,remoteJidAlt:key.remoteJidAlt}],false,'findMessages')
     if(this.context(id,conversationId).identityToken!==before.identityToken)return conflict()

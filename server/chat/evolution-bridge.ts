@@ -377,7 +377,7 @@ export function createEvolutionChatBridge(
       if (expectedMedia === null) return null
       // Fetch the full envelope on the server only. Never return raw provider data.
       const item = await provider.findMediaEnvelope?.(historyJid(jid), messageId, page)
-      if (!item) return null
+      if (!item || item.kind==='document') return null
       const key = item.envelope.key as { remoteJid?: unknown; remoteJidAlt?: unknown } | undefined
       if (typeof key?.remoteJid === 'string')
         codaSync.rememberProviderAliases([

@@ -271,7 +271,7 @@ export class EvolutionReadPoc {
    * Returned data is strictly server-to-server; NEVER serialize it to the browser.
    */
   async findMediaEnvelope(remoteJid:string,messageId:string,page:number):Promise<{
-    envelope:Record<string,unknown>;kind:'image'|'video'|'audio';bytes:number|null
+    envelope:Record<string,unknown>;kind:'image'|'video'|'audio'|'document';bytes:number|null
   }|null>{
     const requested=input(()=>jid(remoteJid))
     input(()=>integer(page,1,1000))
@@ -284,9 +284,9 @@ export class EvolutionReadPoc {
     for(const value of messages.records){
       const parsed=this.message(value,requested)
       if(parsed.messageId!==messageId)continue
-      if(!['image','video','audio'].includes(parsed.kind)||!parsed.media)return null
+      if(!['image','video','audio','document'].includes(parsed.kind)||!parsed.media)return null
       const row=object(value)
-      return {envelope:row,kind:parsed.kind as 'image'|'video'|'audio',bytes:parsed.media.bytes}
+      return {envelope:row,kind:parsed.kind as 'image'|'video'|'audio'|'document',bytes:parsed.media.bytes}
     }
     return null
   }
