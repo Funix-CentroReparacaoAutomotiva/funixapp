@@ -5,7 +5,7 @@ import {existsSync,readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {isAbsolute} from 'node:path';
 import {prepareConfirmation} from './nfse-confirmation.mjs';
-import {prepareReservation,openReservationLedger,simulationIdentity} from './nfse-reservation.mjs';
+import {prepareReservation,openReservationLedger,simulationIdentity,trialReviewDigest} from './nfse-reservation.mjs';
 import {openTrialDispatch} from './nfse-local-dispatch.mjs';
 import {decodeXml,encodeDps} from './nfse-poc.mjs';
 
@@ -22,8 +22,10 @@ function prepare(){
  const db=openReservationLedger(file);
  try{
   const digest=prepareReservation(p,options).digest;
-  const row=db.reserve(id,p,options,digest);
-  assert.deepEqual(db.reserve(id,p,options,digest),row);
+  const review={contract:'restricted-xsd-20261124-v1.01',approvedByRef:'fixture-operator',taxProfileRef:'fixture-profile',recipientPermissionRef:'fixture-consent',unusedSeriesRef:'fixture-series',reviewedAt:'2026-12-05T15:00:00.000Z',scope:'prepare_only'};
+  const evidence={review,digest:trialReviewDigest(digest,review)};
+  const row=db.reserve(id,p,options,digest,evidence);
+  assert.deepEqual(db.reserve(id,p,options,digest,evidence),row);
   assert.throws(()=>db.reserve('second-request',p,options,digest),/EXPERIENCE_ALREADY_RESERVED/);
   const identity=simulationIdentity(row);
   openTrialDispatch(file).close();
