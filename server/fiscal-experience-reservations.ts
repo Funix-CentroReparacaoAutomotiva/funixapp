@@ -1,11 +1,15 @@
 import {createHash} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {balanceFromFiscalEvidence} from './fiscal-evidence.ts'
+import {prepareConfirmation,confirmationMatches} from '../scripts/fiscal/nfse-confirmation.mjs'
+import type {ConfirmationSnapshot,PreparedConfirmation} from '../scripts/fiscal/nfse-confirmation.mjs'
+import {draftDps} from '../scripts/fiscal/nfse-dps-draft.mjs'
+import type {DpsDraftOptions} from '../scripts/fiscal/nfse-dps-draft.mjs'
 
 type Scope=Parameters<typeof balanceFromFiscalEvidence>[4]
 type Review=NonNullable<Parameters<typeof balanceFromFiscalEvidence>[5]>
 type Attempt=Review['attempts'][number]
-type Current={scope:Scope;review:Omit<Review,'attempts'>}
+type Current={scope:Scope;review:Omit<Review,'attempts'>;draftOptions:Omit<DpsDraftOptions,'number'>}
 type Reservation={
   requestId:string
   experienceId:string
@@ -14,6 +18,7 @@ type Reservation={
   inventoryDigest:string
   confirmationJson:string
   confirmationDigest:string
+  expectedDraftDigest:string
   grossServiceCents:number
 }
 const sha=(s:string)=>createHash('sha256').update(s,'utf8').digest('hex')
@@ -47,6 +52,8 @@ export function createFiscalReservationSchema(db:DatabaseSync){
       inventory_digest TEXT NOT NULL CHECK(length(inventory_digest)=64),
       confirmation_json TEXT NOT NULL CHECK(length(confirmation_json) BETWEEN 1 AND 65536),
       confirmation_digest TEXT NOT NULL CHECK(length(confirmation_digest)=64),
+      draft_xml TEXT NOT NULL CHECK(length(draft_xml) BETWEEN 1 AND 65536),
+      draft_sha256 TEXT NOT NULL CHECK(length(draft_sha256)=64),
       gross_service_cents INTEGER NOT NULL CHECK(gross_service_cents BETWEEN 1 AND 9007199254740991),
       state TEXT NOT NULL CHECK(state IN ('reserved','reconciliation_required')),
       created_at TEXT NOT NULL,
@@ -78,14 +85,19 @@ export function readFiscalReservations(db:DatabaseSync,experienceId:string,envir
 export function reserveFiscalExperience(db:DatabaseSync,input:Reservation,loadCurrent:()=>Current|null,now:()=>number=Date.now){
   requireForeignKeys(db)
   if(!hasFiscalReservationSchema(db))fail('FISCAL_RESERVATIONS_NOT_PROVISIONED')
-  if(!id(input.requestId,100)||!id(input.experienceId,200)||!id(input.scopeRevision,200)||typeof input.dpsId!=='string'||input.dpsId.length!==45||!/^DPS[0-9]{42}$/.test(input.dpsId)||!digest(input.inventoryDigest)||!digest(input.confirmationDigest)||typeof input.confirmationJson!=='string'||Buffer.byteLength(input.confirmationJson)>65536||sha(input.confirmationJson)!==input.confirmationDigest||!positive(input.grossServiceCents))fail('INVALID_FISCAL_RESERVATION')
-  let confirmation:Record<string,unknown>
-  try{confirmation=JSON.parse(input.confirmationJson)}catch{throw Error('INVALID_FISCAL_CONFIRMATION')}
-  if(!confirmation||typeof confirmation!=='object'||Array.isArray(confirmation)||confirmation.experienceId!==input.experienceId||confirmation.sourceRevision!==input.scopeRevision||confirmation.serviceCents!==input.grossServiceCents)fail('FISCAL_CONFIRMATION_MISMATCH')
+  if(!id(input.requestId,100)||!id(input.experienceId,200)||!id(input.scopeRevision,200)||typeof input.dpsId!=='string'||input.dpsId.length!==45||!/^DPS[0-9]{42}$/.test(input.dpsId)||!digest(input.inventoryDigest)||!digest(input.confirmationDigest)||!digest(input.expectedDraftDigest)||typeof input.confirmationJson!=='string'||Buffer.byteLength(input.confirmationJson)>65536||sha(input.confirmationJson)!==input.confirmationDigest||!positive(input.grossServiceCents))fail('INVALID_FISCAL_RESERVATION')
+  let prepared:PreparedConfirmation
+  try{
+    const s=JSON.parse(input.confirmationJson) as ConfirmationSnapshot
+    prepared=prepareConfirmation({experienceId:s.experienceId,sourceRevision:s.sourceRevision,profileRevision:s.profileRevision,availableCents:s.availableCents},{competence:s.competence,tomador:s.tomador,description:s.description,serviceCents:s.serviceCents,issRetention:s.issRetention,issRateBps:s.issRateBps})
+    if(!confirmationMatches(prepared,input.confirmationDigest)||JSON.stringify(prepared.snapshot)!==input.confirmationJson)fail('FISCAL_CONFIRMATION_MISMATCH')
+  }catch{throw Error('FISCAL_CONFIRMATION_MISMATCH')}
+  const confirmation=prepared.snapshot
+  if(confirmation.experienceId!==input.experienceId||confirmation.sourceRevision!==input.scopeRevision||confirmation.serviceCents!==input.grossServiceCents)fail('FISCAL_CONFIRMATION_MISMATCH')
   return transaction(db,()=>{
     const previous=db.prepare('SELECT * FROM fiscal_experience_reservations WHERE environment=2 AND request_id=?').get(input.requestId)
     if(previous){
-      if(previous.experience_id!==input.experienceId||previous.dps_id!==input.dpsId||previous.scope_revision!==input.scopeRevision||previous.inventory_digest!==input.inventoryDigest||previous.confirmation_json!==input.confirmationJson||previous.confirmation_digest!==input.confirmationDigest||previous.gross_service_cents!==input.grossServiceCents)fail('FISCAL_IDEMPOTENCY_CONFLICT')
+      if(previous.experience_id!==input.experienceId||previous.dps_id!==input.dpsId||previous.scope_revision!==input.scopeRevision||previous.inventory_digest!==input.inventoryDigest||previous.confirmation_json!==input.confirmationJson||previous.confirmation_digest!==input.confirmationDigest||previous.draft_sha256!==input.expectedDraftDigest||sha(String(previous.draft_xml))!==input.expectedDraftDigest||previous.gross_service_cents!==input.grossServiceCents)fail('FISCAL_IDEMPOTENCY_CONFLICT')
       return {status:'reserved' as const,replayed:true,dpsId:input.dpsId}
     }
     if(db.prepare('SELECT 1 FROM fiscal_experience_reservations WHERE environment=2 AND dps_id=?').get(input.dpsId))fail('FISCAL_DPS_CONFLICT')
@@ -100,7 +112,13 @@ export function reserveFiscalExperience(db:DatabaseSync,input:Reservation,loadCu
     if(current.review.notes.some(note=>note.dpsId===input.dpsId))fail('FISCAL_DPS_CONFLICT')
     if(input.grossServiceCents>balance.availableCents)fail('FISCAL_BALANCE_INSUFFICIENT')
     if(confirmation.availableCents!==balance.availableCents)fail('FISCAL_REVIEW_STALE')
-    db.prepare("INSERT INTO fiscal_experience_reservations(environment,request_id,experience_id,dps_id,scope_revision,inventory_digest,confirmation_json,confirmation_digest,gross_service_cents,state,created_at) VALUES(2,?,?,?,?,?,?,?,?,'reserved',?)").run(input.requestId,input.experienceId,input.dpsId,input.scopeRevision,input.inventoryDigest,input.confirmationJson,input.confirmationDigest,input.grossServiceCents,new Date(now()).toISOString())
+    // Generate the exact XML again from the confirmed snapshot and current
+    // server-side profile/address/identity. Never persist a caller-supplied XML.
+    // Numbering is still supplied by the future authenticated allocator.
+    const number=BigInt(input.dpsId.slice(-15)).toString()
+    const xml=draftDps(prepared,{...current.draftOptions,number})
+    if(!xml.includes('<infDPS Id="'+input.dpsId+'">')||sha(xml)!==input.expectedDraftDigest||Buffer.byteLength(xml)>65536)fail('FISCAL_DRAFT_MISMATCH')
+    db.prepare("INSERT INTO fiscal_experience_reservations(environment,request_id,experience_id,dps_id,scope_revision,inventory_digest,confirmation_json,confirmation_digest,draft_xml,draft_sha256,gross_service_cents,state,created_at) VALUES(2,?,?,?,?,?,?,?,?,?,?,'reserved',?)").run(input.requestId,input.experienceId,input.dpsId,input.scopeRevision,input.inventoryDigest,input.confirmationJson,input.confirmationDigest,xml,input.expectedDraftDigest,input.grossServiceCents,new Date(now()).toISOString())
     return {status:'reserved' as const,replayed:false,dpsId:input.dpsId}
   })
 }
