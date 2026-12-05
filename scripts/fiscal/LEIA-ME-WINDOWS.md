@@ -1,6 +1,6 @@
 # FUNIX — pacote local de homologação, candidato v1.01
 
-**Não é emissor de produção.** Validade do caminho de emissão bloqueada a partir de 07/12/2026, até revisão do contrato oficial. Não alterar o bloqueio. Não usar o pacote de uma execução fiscal incompleta ou reprovada.
+**Não é emissor de produção.** Caminho de emissão Windows desativado. O leiaute v1.01 permanece referência histórica do ensaio, não autorização para emitir. Não alterar o bloqueio. Não usar o pacote de uma execução fiscal incompleta ou reprovada.
 
 ## Primeiro: diagnóstico sem emissão
 
@@ -12,9 +12,11 @@ Somente depois de confirmar autorização do tomador, perfil fiscal e série ded
 
 Em Windows PowerShell, a partir da pasta extraída, executar nfse-windows-prepare.ps1. A rotina coleta CPF/endereço e dados fiscais localmente, fixa R$100, Contagem e não retenção de ISS, usa o motor existente e reserva a primeira DPS. Não repetir ou apagar uma reserva após tentativa de envio.
 
-## Emissão e recuperação — bloqueadas operacionalmente até liberação específica
+## Emissão Windows desativada — somente recuperação por GET
 
-nfse-windows-submit.ps1 define funções, não transmite automaticamente. Não invocar Invoke-FunixRestrictedTrial sem autorização específica e revisão do contrato, perfil da assinatura, identidade do A1, pasta protegida e série, e confirmação dos parâmetros pela contabilidade. Os esquemas incluídos são referência oficial de 24/11/2026; hashes fixados. A rotina consulta a DPS antes de transmitir, persiste a tentativa e bloqueia reenvio. Após qualquer tentativa, conservar o banco local. Recuperação usa somente GET.
+A partir da etapa 38, Invoke-FunixRestrictedTrial e o modo submit de Invoke-FunixTrialHttp lançam LEGACY_SUBMISSION_DISABLED antes de qualquer acesso à rede. Não utilizar versões antigas para emitir nem tentar reabilitar o POST. O CLI claim do diário também está desativado. O futuro fluxo de emissão é Linux e permanece bloqueado.
+
+Se houver uma tentativa previamente registrada, conservar o banco original. A recuperação de documentos utiliza somente GET; não repetir transmissão, não apagar a reserva e não restaurar um backup antigo diretamente sobre o diário.
 
 nfse-verify-return.py verifica o candidato no diário em modo somente leitura. Resultado cryptographically_consistent_candidate não é autorização oficial: ainda requer identidade do assinante e cadeia confiável. Não confundir certificado do XML com certificado TLS da SEFIN, nem com A1 do prestador.
 
