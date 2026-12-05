@@ -112,6 +112,7 @@ export function openReservationLedger(filename) {
         // This reviewed contract is a preparation-only snapshot, not issuance authority.
         if(Date.parse(options.issuedAt)!==Date.parse(review.reviewedAt))fail('REVIEW_TIME_MISMATCH');
         if(Date.parse(review.reviewedAt)>=Date.parse('2026-12-07T00:00:00-03:00'))fail('REVALIDATE_OFFICIAL_CONTRACT');
+        if(key!=='first-restricted-trial'||prepared.snapshot.experienceId!=='XP-FIRST-RESTRICTED-TRIAL'||prepared.snapshot.serviceCents!==10000)fail('INVALID_REVIEWED_TRIAL');
         evidence={digest,reviewJson:JSON.stringify(review)};
       }
       return transact(() => {
@@ -129,6 +130,7 @@ export function openReservationLedger(filename) {
         const series = options.series;
         const number = (seq.get(issuer, series)?.last_number ?? 0) + 1;
         if (!Number.isSafeInteger(number) || number > MAX_NUMBER) fail('DPS_SEQUENCE_EXHAUSTED');
+        if(evidence&&number!==1)fail('TEST_SERIES_ALREADY_USED');
         const id = dpsId({municipality:SERVICE_MUNICIPALITY, registrationType:'2', registration:issuer, series, number:String(number)});
         const xml = draftDps(prepared, { ...options, number:String(number) });
         setSeq.run(issuer, series, number);
