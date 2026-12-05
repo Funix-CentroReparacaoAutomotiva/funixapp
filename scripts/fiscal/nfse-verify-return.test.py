@@ -154,5 +154,67 @@ process.stdout.write(draftDps(p,{recipientIsTomador:true,profile:{revision:'p1',
                 v.candidate_amount_cents(value)
         with self.assertRaises(ValueError):
             v.candidate_amount_cents('0',positive=True)
+    def event(self,code='101101',inner_signature=True,change=None):
+        root=ET.Element('{'+v.N+'}evento',nsmap={None:v.N},versao='1.01')
+        info=element(root,'infEvento',Id='EVT'+KEY+code+'001')
+        for k,value in [('verAplic','Fixture'),('ambGer','2'),('nSeqEvento','001'),('dhProc','2026-12-04T12:01:01-03:00'),('nDFSe','1')]:
+            element(info,k,value)
+        request=ET.Element('{'+v.N+'}pedRegEvento',nsmap={None:v.N},versao='1.01')
+        data=element(request,'infPedReg',Id='PRE'+KEY+code)
+        for k,value in [('tpAmb','2'),('verAplic','Fixture'),('dhEvento','2026-12-04T12:01:00-03:00'),('CNPJAutor','00000000000000'),('chNFSe',KEY)]:
+            element(data,k,value)
+        specific=element(data,'e'+code)
+        if code=='101101':
+            element(specific,'xDesc','Cancelamento de NFS-e')
+            element(specific,'cMotivo','1')
+            element(specific,'xMotivo','Motivo ficticio para teste offline')
+        elif code=='101103':
+            element(specific,'xDesc','Solicitação de Análise Fiscal para Cancelamento de NFS-e')
+            element(specific,'cMotivo','1')
+            element(specific,'xMotivo','Motivo ficticio para teste offline')
+        elif code=='105102':
+            element(specific,'xDesc','Cancelamento de NFS-e por Substituição')
+            element(specific,'cMotivo','99')
+            element(specific,'chSubstituta',KEY[:-1]+'2')
+        if change:
+            change(info,data,specific)
+        if inner_signature:
+            request=v.parse(sign(request,self.key,self.cert))
+        info.append(request)
+        return sign(root,self.key,self.cert)
+    def inspect_event(self,event,key=KEY,issuer='00000000000000'):
+        return v.inspect_restricted_event(event,key,issuer,XSD)
+    def test_registered_cancellation_candidate_is_not_verified_cancellation(self):
+        xml=self.event()
+        out=self.inspect_event(xml)
+        self.assertEqual(out['eventCode'],'101101')
+        self.assertEqual(out['eventCategory'],'cancellation_record')
+        self.assertEqual(out['xmlSha256'],hashlib.sha256(xml).hexdigest())
+        for flag in ('chainVerified','currentStatusVerified','historyComplete','cancellationVerified','authorizationRecorded','retryAllowed'):
+            self.assertFalse(out[flag])
+    def test_analysis_request_is_distinct_from_cancellation(self):
+        out=self.inspect_event(self.event('101103'))
+        self.assertEqual(out['eventCategory'],'cancellation_analysis_request')
+        self.assertFalse(out['cancellationVerified'])
+    def test_substitution_keeps_replacement_identity_and_cannot_release_balance(self):
+        out=self.inspect_event(self.event('105102',inner_signature=False))
+        self.assertEqual(out['replacementKey'],KEY[:-1]+'2')
+        self.assertEqual(out['eventCategory'],'substitution_record')
+        self.assertFalse(out['cancellationVerified'])
+    def test_event_rejects_unsigned_request_wrong_key_author_and_environment(self):
+        with self.assertRaises(Exception):
+            self.inspect_event(self.event(inner_signature=False))
+        with self.assertRaises(Exception):
+            self.inspect_event(self.event(),key=KEY[:-1]+'2')
+        with self.assertRaises(Exception):
+            self.inspect_event(self.event(),issuer='11111111111111')
+        with self.assertRaises(Exception):
+            self.inspect_event(self.event(change=lambda i,d,s:setattr(d.find('n:tpAmb',v.NS),'text','1')))
+    def test_event_rejects_tampering_and_mismatched_identity(self):
+        xml=self.event()
+        with self.assertRaises(Exception):
+            self.inspect_event(xml.replace(b'Motivo ficticio',b'Motivo alterado'))
+        with self.assertRaises(Exception):
+            self.inspect_event(self.event(change=lambda i,d,s:i.set('Id','EVT'+KEY+'101101002')))
 if __name__=='__main__':
     unittest.main(verbosity=2)
