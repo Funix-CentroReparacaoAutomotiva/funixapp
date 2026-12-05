@@ -7,6 +7,9 @@ export type CustomerReference = {
   text: string
   entityId?: string|null
   email?: string
+  /** Explicit selection for commercial documents on this Atendimento. */
+  commercialRecipient?: true
+  ownershipEndedAt?: string
   /** Stable grouping key for a participant draft; never an ownership credential. */
   participantKey?: string
   brand?: string
@@ -35,10 +38,15 @@ export type ContactAvailability = {
   checkedAt: string | null
   conversationId: string | null
   observedPhone?: string
+  historyIsolated?: boolean
 }
 export type EntityContact = CustomerRecord & {whatsapp: ContactAvailability}
 export type EntityRecord = CustomerRecord & {contacts: EntityContact[]}
-export type EntityContactInput = {id?: string; text: string; revision?: number}
+export type EntityContactInput = {
+  id?: string; text: string; revision?: number
+  /** Source owner the operator explicitly confirmed for an unused telephone. */
+  transferFrom?: string
+}
 export type NamePart = { name: string; entityId: string | null }
 export type CommercialConversation = {
   contactId?: string

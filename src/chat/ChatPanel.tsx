@@ -124,7 +124,7 @@ function LegacyChatPanel({ atendimentoId, onUnauthorized, children }: { atendime
 export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnauthorized, contactId, contactLinksEnabled, drafts, draftKey, onSendBusy, readOnly, linkedHistory, onTechnicalHistory }: {
   atendimentoId: string; conversationId: string; onUnauthorized: () => void; children: ReactNode; contactId?:string; contactLinksEnabled?:boolean; readOnly?:boolean; linkedHistory?:boolean; drafts?:Map<string,string>; draftKey?:string; onSendBusy?:(busy:boolean)=>void; onTechnicalHistory?:(available:boolean)=>void
 }) {
-  const apiBase=readOnly?'/api/chat/conversations/'+encodeURIComponent(conversationId):contactId?`/api/customer-records/${encodeURIComponent(contactId)}/chat/${encodeURIComponent(conversationId)}`:`/api/atendimentos/${encodeURIComponent(atendimentoId)}/evolution-conversations/${encodeURIComponent(conversationId)}`
+  const apiBase=contactId?`/api/customer-records/${encodeURIComponent(contactId)}/chat/${encodeURIComponent(conversationId)}`:readOnly?'/api/chat/conversations/'+encodeURIComponent(conversationId):`/api/atendimentos/${encodeURIComponent(atendimentoId)}/evolution-conversations/${encodeURIComponent(conversationId)}`
   const [items, setItems] = useState<ReadUiMessage[]>([])
   const [nextPage, setNextPage] = useState<number | null>(null)
   const [busy, setBusy] = useState(true)
@@ -202,7 +202,7 @@ export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnau
     lastCheckedAt.current = Date.now()
     if (!silent) { autoPaused.current = false; setAutoError(false); setBusy(true); setFailure('') }
     try {
-      const raw = await api<unknown>(`${apiBase}/messages?page=${page}${linkedHistory?'&scope=linked':readOnly?'&scope=technical':''}${cursors.current.has(page)?'&cursor='+encodeURIComponent(cursors.current.get(page)!):''}`, { signal: controller.signal })
+      const raw = await api<unknown>(`${apiBase}/messages?page=${page}${linkedHistory?'&scope=linked':readOnly&&!contactId?'&scope=technical':''}${cursors.current.has(page)?'&cursor='+encodeURIComponent(cursors.current.get(page)!):''}`, { signal: controller.signal })
       const result = parseConversationMessages(raw, conversationId)
       if (controller.signal.aborted) return
       if(readOnly&&page===1)onTechnicalHistory?.(result.items.length>0)

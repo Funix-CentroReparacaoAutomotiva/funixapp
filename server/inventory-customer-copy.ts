@@ -10,7 +10,7 @@ const db=new DatabaseSync(source,{readOnly:true})
 try{
   db.exec('BEGIN')
   const version=Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v)
-  if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36].includes(version))throw Error('O inventário requer uma cópia V23 a V36.')
+  if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37].includes(version))throw Error('O inventário requer uma cópia V23 a V37.')
   if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)
     throw Error('A cópia tem falhas de integridade.')
   const inventory=customerInventory(db)
@@ -18,10 +18,11 @@ try{
   const dialing=dialingPrefixInventory(db)
   const dialingCounts=Object.fromEntries(Object.entries(dialing).map(([key,ids])=>[key,ids.length]))
   const participantCounts=Object.fromEntries(Object.entries(participants).map(([key,ids])=>[key,ids.length]))
-  const contacts=db.prepare("SELECT id,entity_id,conversation_id,phone_normalized,data FROM customer_records WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL").all()
-  const nullKeysWithPhone=contacts.filter(row=>row.phone_normalized===null&&normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.id)
-  const differingKeys=contacts.filter(row=>row.phone_normalized!==null&&row.phone_normalized!==normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.id)
-  const missingOwners=contacts.filter(row=>!row.entity_id).map(row=>row.id)
+  const contacts=db.prepare("SELECT id,entity_id,conversation_id,phone_normalized,data FROM customer_records WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL").all()
+  const activeContacts=contacts.filter(row=>!JSON.parse(String(row.data)).ownershipEndedAt)
+  const nullKeysWithPhone=activeContacts.filter(row=>row.phone_normalized===null&&normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.id)
+  const differingKeys=activeContacts.filter(row=>row.phone_normalized!==null&&row.phone_normalized!==normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.id)
+  const missingOwners=activeContacts.filter(row=>!row.entity_id).map(row=>row.id)
   const links=db.prepare(`SELECT l.id,l.conversation_id,v.remote_jid,v.instance FROM v20_associations l
     JOIN v20_conversations v ON v.id=l.conversation_id WHERE l.unlinked_at IS NULL ORDER BY l.id`).all()
   const handles=db.prepare('SELECT id,instance,remote_jid FROM chat_provider_conversations').all()
@@ -59,14 +60,14 @@ try{
     SELECT id AS atendimento_id,json_object('text',phone) AS data FROM atendimentos a
     WHERE NOT EXISTS(SELECT 1 FROM atendimento_references r WHERE r.atendimento_id=a.id AND r.kind='contact')`).all()
   const unresolvedIdentifiedPhones=[...new Set(textual.filter(row=>normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.atendimento_id))]
-  const details={unresolvedIdentifiedPhones,duplicateGroups:inventory.duplicateGroups,nullKeysWithPhone,differingKeys,missingOwners,missingChannelContacts,channelConflicts,shortNumbersPending}
+  const details={unresolvedIdentifiedPhones,duplicateGroups:inventory.duplicateGroups,nullKeysWithPhone,differingKeys,missingOwners,missingChannelContacts,channelConflicts,shortNumbersPending,transferChannelReview:inventory.transferChannelReview}
   if(privateReport){
     const fd=openSync(privateReport,'wx',0o600)
-    try{chmodSync(privateReport,0o600);writeFileSync(fd,JSON.stringify({version,...details,participants,dialing},null,2)+'\n')}
+    try{chmodSync(privateReport,0o600);writeFileSync(fd,JSON.stringify({version,...details,retiredContacts:inventory.retiredContacts,regularizedContacts:inventory.regularizedContacts,participants,dialing},null,2)+'\n')}
     finally{closeSync(fd)}
   }
   const counts=Object.fromEntries(Object.entries(details).map(([key,rows])=>[key,rows.length]))
   const needsReview=Object.values(counts).some(count=>count>0)||participants.groupingCandidates.length>0||participants.ownerMissingFromCase.length>0||participants.unresolvedPhones.length>0||participants.ownerConflicts.length>0||Object.values(dialingCounts).some(count=>count>0)
-  process.stdout.write(JSON.stringify({version,...counts,reviewedHistoryLinks,unresolvedReferences:inventory.partialReferences,participants:participantCounts,dialing:dialingCounts,needsReview})+'\n')
+  process.stdout.write(JSON.stringify({version,...counts,retiredContacts:inventory.retiredContacts.length,regularizedContacts:inventory.regularizedContacts.length,reviewedHistoryLinks,unresolvedReferences:inventory.partialReferences,participants:participantCounts,dialing:dialingCounts,needsReview})+'\n')
   if(needsReview)process.exitCode=2
 }finally{db.close()}

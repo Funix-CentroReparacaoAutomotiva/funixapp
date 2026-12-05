@@ -8,6 +8,7 @@ import {spawn} from 'node:child_process'
 import {openDatabase,backupDatabase} from '../database.ts'
 import {BudgetRepository,versionLabel} from './fixtures/budget-renderer.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
+import {CustomerRepository} from '../customers.ts'
 
 test('new budget snapshots use numeric scenario order without renaming legacy data or emitted version letters',async ()=>{
  const db=openDatabase(':memory:')
@@ -141,5 +142,53 @@ test('real PDF paginates long accented observations without dropping the final d
   assert(count&&Number(count[1])>=2)
   assert.match(pdf.subarray(-30).toString(),/%%EOF/)
   assert.equal(v.snapshot.calculation.lines[0]!.notes,notes)
+ }finally{db.close()}
+})
+
+test('new budgets capture the selected telephone of the first participant and prior PDFs stay frozen',async()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const f=commercialFixture(db),repo=new BudgetRepository(db)
+  const customers=new CustomerRepository(db)
+  const a=customers.save({kind:'entity',text:'Pessoa Alfa',contacts:[{text:'+5531999991001'},{text:'+5531999991002'}]})
+  const b=customers.save({kind:'entity',text:'Pessoa Beta',contacts:[{text:'+5531999992001'}]})
+  const [first,next]=customers.contacts(a.id)
+  const [other]=customers.contacts(b.id)
+  const references={person:[{id:a.id,text:a.text,participantKey:'a'},{id:b.id,text:b.text,participantKey:'b'}],
+    contact:[{id:other!.id,text:'',participantKey:'b'},{id:first!.id,text:'',participantKey:'a'}],vehicle:[],payer:[]}
+  const initial=f.atendimentos.update(f.at.id,{revision:f.at.revision,references},true,true)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
+  assert.throws(()=>repo.preview(f.at.id,input),/Selecione o destinatário/)
+  references.contact[1]={...references.contact[1]!,commercialRecipient:true} as typeof references.contact[number]
+  const selected=f.atendimentos.update(f.at.id,{revision:initial.revision,references},true,true)
+  const preview=repo.preview(f.at.id,input)
+  assert.equal(preview.snapshot.atendimento.phone,first!.text)
+  const issued=await repo.emit(f.at.id,{...input,previewToken:preview.token,idempotencyKey:randomUUID()})
+  const bytes=repo.pdf(f.at.id,issued.id)
+  references.contact[1]={id:next!.id,text:'',participantKey:'a',commercialRecipient:true} as typeof references.contact[number]
+  f.atendimentos.update(f.at.id,{revision:selected.revision,references},true,true)
+  assert.equal(repo.preview(f.at.id,input).snapshot.atendimento.phone,next!.text)
+  assert.deepEqual(repo.get(f.at.id,issued.id),issued)
+  assert.deepEqual(repo.pdf(f.at.id,issued.id),bytes)
+  const current=f.atendimentos.get(f.at.id,true)
+  const explicit=current.references!
+  explicit.contact=explicit.contact.map(({commercialRecipient:_,...c})=>c.id===other!.id?{...c,commercialRecipient:true}:c)
+  f.atendimentos.update(f.at.id,{revision:current.revision,references:explicit},true,true)
+  const after=repo.preview(f.at.id,input).snapshot.atendimento
+  assert.equal(after.phone,other!.text)
+  assert.equal(after.name,b.text)
+  assert.deepEqual(repo.pdf(f.at.id,issued.id),bytes)
+ }finally{db.close()}
+})
+
+test('new budget asks for a recipient instead of taking the first name in ambiguous legacy references',()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const f=commercialFixture(db),repo=new BudgetRepository(db)
+  f.atendimentos.update(f.at.id,{revision:f.at.revision,references:{
+   person:[{id:null,text:'Cliente A'},{id:null,text:'Cliente B'}],
+   contact:[],vehicle:[],payer:[],
+  }},true,true)
+  assert.throws(()=>repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode:'none'}}),/Selecione o destinatário/)
  }finally{db.close()}
 })

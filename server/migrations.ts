@@ -1,6 +1,6 @@
 import {migrateAcquisition,migrateAcquisitionWorkflow,migrateComponentPayers} from './erp/acquisition.ts'
 import { migrateOperationalErp } from './erp/index.ts'
-import {createCustomerIdentitySchema,createShortNumberReviewSchema,registerCustomerPhoneFunction} from './customer-identity-schema.ts'
+import {createContactLifecycleSchema,createCustomerIdentitySchema,createShortNumberReviewSchema,registerCustomerPhoneFunction} from './customer-identity-schema.ts'
 import {addCommercialWorkOrders,addExperienceOperation,createProductionSchema} from './production-schema.ts'
 import {createFinanceSchema} from './finance-schema.ts'
 import {createContactChannelSchema} from './contact-channel-schema.ts'
@@ -396,6 +396,7 @@ const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
   {version:34,apply:addCommercialWorkOrders},
   {version:35,apply:migrateAcquisitionWorkflow},
   {version:36,apply:migrateComponentPayers},
+  {version:37,apply:createContactLifecycleSchema},
 ]
 
 export function migrate(db: DatabaseSync) {
@@ -411,6 +412,8 @@ export function migrate(db: DatabaseSync) {
       applied = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => Number(row.version))
       if (applied.some(version => version > migrations.length)) throw new Error('Banco de versão mais recente; restaure o aplicativo compatível.')
       if (!applied.length || applied.some((version, index) => version !== index + 1)) throw new Error('Histórico de migrações inconsistente; banco preservado.')
+      if(applied.includes(37)&&!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_ended_contact_immutable'").get())
+        throw Error('A versão 37 deste banco pertence a outra trilha de migrações. Use uma revisão compatível.')
       if(applied.includes(25)&&!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_contact_owner_transfer'").get())
         throw Error('Cópia V25 de uma revisão preliminar. Refaça o ensaio a partir da cópia V23/V24 preservada.')
     }

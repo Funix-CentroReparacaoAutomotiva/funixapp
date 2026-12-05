@@ -10,8 +10,9 @@ if(!sourceArg||extra.length)throw Error('Uso: node server/group-participants-cop
 const source=resolve(sourceArg),target=targetArg?resolve(targetArg):null
 if(!lstatSync(source).isFile()||target&&(target===source||existsSync(target)))throw Error('Use uma origem regular e um destino novo e diferente.')
 function verify(db:DatabaseSync){
- if(Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v)!==25)
-   throw Error('Requer cópia V25, sem migração automática.')
+ const version=Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v)
+ if(!Number.isInteger(version)||version<25||version>37)
+   throw Error('Requer cópia V25 a V37, sem migração automática.')
  if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)
    throw Error('Cópia com falhas de integridade.')
 }

@@ -13,10 +13,13 @@ import {V20AssociationRepository} from '../chat/v20-associations.ts'
 import {CustomerRepository} from '../customers.ts'
 import {conversationNames} from '../../shared/customer.ts'
 import {funnelProjection} from '../funnel.ts'
+import {commercialFixture} from './fixtures/commercial.ts'
+import {ContactChannels} from '../chat/contact-channels.ts'
+import {BudgetRepository} from './fixtures/budget-renderer.ts'
 const PN='5531999990101@s.whatsapp.net',LID='synthetic-origin@lid'
 const env={FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'}
 function event(mid='first',jid=PN,alt:string|null=null,name='Maria') {return {schemaVersion:2,instance:'funix_comercial',eventId:'event-'+mid,type:'message.upsert',occurredAt:'2026-01-01T00:00:00.000Z',displayName:name,message:{remoteJid:jid,remoteJidAlt:alt,messageId:mid,timestamp:1767225600,fromMe:false,kind:'text',text:'Mensagem sintética',media:null,statuses:[]}}}
-function fixture(){const db=openDatabase(':memory:'),runtime=loadConversationRuntime(env,db)!;return {db,runtime,at:new AtendimentoRepository(db),links:new V20AssociationRepository(db),customers:new CustomerRepository(db),ingest:(value=event())=>runtime.store.ingest(JSON.stringify(value))}}
+function fixture(){const db=openDatabase(':memory:'),runtime=loadConversationRuntime(env,db)!;return {db,runtime,at:new AtendimentoRepository(db),links:new V20AssociationRepository(db),customers:new CustomerRepository(db),ingest:(value:unknown=event())=>runtime.store.ingest(JSON.stringify(value))}}
 
 test('autonomous inbound creates once, snapshots once, preserves manual changes and survives repeats',()=>{
  const f=fixture();try{
@@ -503,5 +506,193 @@ test('Atendimento references resolve equivalent phone through the explicitly sel
   assert.throws(()=>f.at.create({references:{...references,person:[{id:other.id,text:other.text}]}}),/titular/)
   assert.equal(f.at.list().total,2)
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM v20_associations').get()!.n,0)
+ }finally{f.db.close()}
+})
+
+test('a transferred number preserves newly received messages in technical history pending ownership review',()=>{
+ const f=fixture()
+ try{
+  const source=f.customers.save({kind:'entity',text:'Titular anterior',contacts:[{text:'+5531999990101'}]})
+  const destination=f.customers.save({kind:'entity',text:'Titular atual'})
+  const [old]=f.customers.contacts(source.id)
+  f.customers.save({text:destination.text,revision:destination.revision,
+    contacts:[{id:old!.id,text:old!.text,revision:old!.revision,transferFrom:source.id}]},destination.id)
+  f.ingest()
+  const [current]=f.customers.contacts(destination.id)
+  assert.equal(current!.conversationId,null)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM chat_messages').get()!.n,1)
+  assert.equal(f.at.list().total,0)
+  assert.equal(f.runtime.authority!.interaction(PN).blocked,true)
+  assert.notEqual(f.runtime.authority!.projection(PN).contactId,current!.id)
+ }finally{f.db.close()}
+})
+
+test('transferring a PN with an existing commercial link keeps old history and blocks the new epoch from it',()=>{
+ const f=fixture()
+ try{
+  f.ingest()
+  const at=f.at.get(f.at.list().items[0]!.id,true)
+  const old=f.customers.record(at.references!.contact[0]!.id!)
+  const cid=old.conversationId!
+  const destination=f.customers.save({kind:'entity',text:'Novo titular sintético'})
+  const authority=f.runtime.authority!
+  const token=authority.contextToken(PN)
+  f.customers.save({text:destination.text,revision:destination.revision,contacts:[{
+    id:old.id,text:old.text,revision:old.revision,transferFrom:old.entityId!,
+  }]},destination.id)
+  const [current]=f.customers.contacts(destination.id)
+  assert.equal(current!.conversationId,null)
+  assert.equal(f.customers.phoneMatches(old.text)[0]!.id,current!.id)
+  assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,old.id)
+  assert.equal(authority.linkedHistoryJid(at.id,cid),PN)
+  assert.notEqual(authority.contextToken(PN),token)
+  assert.equal(authority.canonicalChannelSendAllowed(PN),false)
+  f.ingest(event('after-transfer'))
+  assert.equal(f.at.list().total,1)
+  assert.equal(f.runtime.store.page(PN,1).items.length,2)
+  const ceiling=authority.ownershipHistoryCeiling(PN)!
+  assert.equal(f.runtime.store.page(PN,1,undefined,ceiling).items.length,1)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'first',ceiling),true)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'after-transfer',ceiling),false)
+  const projection=authority.projection(PN)
+  assert.equal(projection.contactId,undefined)
+  assert.deepEqual(projection.names,[{name:'Canal em revisão',entityId:null}])
+  assert.equal(projection.preview,null)
+ }finally{f.db.close()}
+})
+
+test('an observed WhatsApp number is regularized on the same Contact and reaches preview and PDF',async()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const runtime=loadConversationRuntime({...env,FUNIX_CHAT_AUTONOMOUS_ENABLED:'true'},db)!
+  const short='553188888888@s.whatsapp.net'
+  runtime.store.ingest(JSON.stringify(event('short-to-pdf',short,null,'Titular sintético')))
+  const at=new AtendimentoRepository(db)
+  const ficha=at.get(at.list().items[0]!.id,true)
+  const f=commercialFixture(db,true,ficha.id),repo=new BudgetRepository(db)
+  const customers=new CustomerRepository(db)
+  const id=ficha.references!.contact[0]!.id!,contact=customers.record(id)
+  const owner=customers.record(contact.entityId!)
+  assert.equal(contact.text,'')
+  const phone='+5531999990909'
+  customers.save({text:owner.text,revision:owner.revision,contacts:[{id,revision:contact.revision,text:phone}]},owner.id)
+  assert.deepEqual(customers.contacts(owner.id).map(record=>record.id),[id])
+  assert.equal(at.get(ficha.id,true).phone,phone)
+  assert.equal(runtime.authority!.canonicalChannelSendAllowed(short),false)
+  assert.equal(runtime.authority!.linkedHistoryJid(ficha.id,contact.conversationId!),short)
+  runtime.store.ingest(JSON.stringify(event('short-after-regularization',short,null,'Titular sintético')))
+  const ceiling=runtime.authority!.ownershipHistoryCeiling(short)!
+  assert.ok(ceiling>0)
+  assert.equal(runtime.store.page(short,1).items.length,2)
+  assert.deepEqual(runtime.store.page(short,1,undefined,ceiling).items.map(message=>message.messageId),['short-to-pdf'])
+  assert.equal(runtime.store.hasMessageThrough(short,'short-after-regularization',ceiling),false)
+  // Simulate a V37 regularization written before the sequence was persisted.
+  db.prepare("UPDATE customer_records SET data=json_remove(data,'$.civilHistoryCeiling') WHERE id=?").run(id)
+  db.prepare("UPDATE chat_messages SET received_at=CASE WHEN message_id=? THEN ? ELSE ? END")
+   .run('short-to-pdf','2020-01-01T00:00:00.000Z','2099-01-01T00:00:00.000Z')
+  assert.equal(runtime.authority!.ownershipHistoryCeiling(short),ceiling)
+  const provider={checkNumber:async()=>{throw Error('Provedor não deve ser consultado')},
+    findMessages:async()=>{throw Error('Histórico técnico do provedor não tem recorte')}}
+  const channels=new ContactChannels(db,provider,'funix_comercial',undefined,Date.now,undefined,runtime)
+  assert.equal(channels.status(id).observedPhone,'+553188888888')
+  const history=await channels.messages(id,contact.conversationId!,1)
+  assert.equal(history.sendTextAvailable,false)
+  assert.deepEqual(history.items.map(message=>message.messageId),['short-to-pdf'])
+  const providerOnly=new ContactChannels(db,provider,'funix_comercial')
+  await assert.rejects(providerOnly.messages(id,contact.conversationId!,1),/exige o histórico local/)
+
+
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
+  const preview=repo.preview(ficha.id,input)
+  assert.equal(preview.snapshot.atendimento.phone,phone)
+  const emitted=await repo.emit(ficha.id,{...input,previewToken:preview.token,idempotencyKey:randomUUID()})
+  assert.equal(emitted.snapshot.atendimento.phone,phone)
+  assert.ok(repo.pdf(ficha.id,emitted.id)?.length)
+ }finally{db.close()}
+})
+
+test('a repeated message ID across ownership periods does not cross the state or media boundary',()=>{
+ const f=fixture()
+ try{
+  f.ingest()
+  const authority=f.runtime.authority!
+  const original=f.runtime.store.page(PN,1).items[0]!
+  const ceiling=Number(f.db.prepare('SELECT max(sequence) AS n FROM chat_messages').get()?.n)
+  authority.rememberProviderAliases([{remoteJid:PN,remoteJidAlt:LID}],false,'webhook')
+  f.db.prepare("INSERT OR IGNORE INTO chat_conversations(id,instance,remote_jid) VALUES(?,?,?)")
+   .run(randomUUID(),'funix_comercial',LID)
+  const row=f.db.prepare('SELECT id FROM chat_conversations WHERE remote_jid=?').get(LID)!
+  f.db.prepare(`INSERT INTO chat_messages(conversation_id,message_id,content_digest,occurred_at,received_at,from_me,origin,kind,text,media,link_id)
+    SELECT ?,message_id,'synthetic-second-period',occurred_at,received_at,from_me,origin,kind,'Conteúdo de outro período',media,NULL
+    FROM chat_messages WHERE message_id=?`).run(row.id!,original.messageId)
+  assert.deepEqual(f.runtime.store.states(PN,[{messageId:original.messageId}],ceiling).map(item=>item.text),[original.text])
+  assert.equal(f.runtime.store.hasMessageThrough(PN,original.messageId,ceiling),false)
+ }finally{f.db.close()}
+})
+
+test('historical pages and refresh withhold post-transfer mutations, while technical history keeps edits and deletions',()=>{
+ const f=fixture()
+ try{
+  const originals=['edit','status','delete','snapshot','untouched']
+  for(let i=0;i<55;i++)f.ingest(event(originals[i]??'page-'+i))
+  const authority=f.runtime.authority!
+  const at=f.at.get(f.at.list().items[0]!.id,true)
+  const old=f.customers.record(at.references!.contact[0]!.id!)
+  const successor=f.customers.save({kind:'entity',text:'Titular novo'})
+  f.customers.save({text:successor.text,revision:successor.revision,contacts:[{
+    id:old.id,text:old.text,revision:old.revision,transferFrom:old.entityId!,
+  }]},successor.id)
+  const ceiling=authority.ownershipHistoryCeiling(PN)!
+  const snapshot=f.runtime.store.page(PN,1,undefined,ceiling)
+  assert.ok(snapshot.nextCursor)
+  const changedAt='2026-01-02T00:00:00.000Z'
+  const edited={...event('edit'),eventId:'edit-after',type:'message.edit',occurredAt:changedAt,
+    message:{...event('edit').message,text:'Edição posterior'}}
+  f.ingest(edited)
+  const generation=f.db.prepare("SELECT seq FROM sqlite_sequence WHERE name='chat_message_mutations'").get()?.seq
+  f.ingest(edited)
+  assert.equal(f.db.prepare("SELECT seq FROM sqlite_sequence WHERE name='chat_message_mutations'").get()?.seq,generation)
+  f.ingest({...edited,eventId:'older-edit',occurredAt:'2026-01-01T00:01:00.000Z',
+    message:{...edited.message,text:'Evento fora de ordem'}})
+  f.ingest({...event('status'),eventId:'late-status',type:'message.status',occurredAt:changedAt,
+    message:{remoteJid:PN,remoteJidAlt:null,messageId:'status',statuses:['READ']}})
+  f.ingest({...event('delete'),eventId:'late-delete',type:'message.delete',occurredAt:changedAt,message:{remoteJid:PN,remoteJidAlt:null,messageId:'delete'}})
+  f.runtime.store.observePage(PN,[{messageId:'snapshot',recordId:'snapshot',instanceId:'funix_comercial',remoteJid:PN,remoteJidAlt:null,timestamp:1767312000,fromMe:false,kind:'text',
+    text:'Edição importada',media:null,statuses:['EDITED'],origin:'unknown'}],1)
+  f.ingest(event('received-after'))
+  const next=f.runtime.store.page(PN,2,snapshot.nextCursor!,ceiling)
+  assert.equal(next.reportedTotal,55)
+  const ids=originals.map(messageId=>({messageId}))
+  const historical=f.runtime.store.states(PN,ids,ceiling)
+  assert.equal(historical.find(row=>row.messageId==='untouched')?.text,'Mensagem sintética')
+  assert.equal(historical.filter(row=>row.text===null).length,4)
+  assert.ok(historical.every(row=>row.statuses.length===0&&row.media===null))
+  const live=f.runtime.store.states(PN,ids)
+  assert.equal(live.find(row=>row.messageId==='edit')?.text,'Edição posterior')
+  assert.equal(live.find(row=>row.messageId==='snapshot')?.text,'Edição importada')
+  assert.equal(live.find(row=>row.messageId==='delete')?.text,null)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'edit',ceiling),false)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'untouched',ceiling),true)
+ }finally{f.db.close()}
+})
+
+test('aliases discovered after closure cannot extend the historical scope and legacy closures cannot be re-certified',()=>{
+ const f=fixture()
+ try{
+  f.ingest(event('original-pn'))
+  f.ingest(event('unknown-lid-history',LID))
+  const old=f.customers.record(f.at.get(f.at.list({q:PN.split('@')[0]}).items[0]!.id,true).references!.contact[0]!.id!)
+  const owner=f.customers.record(old.entityId!)
+  f.customers.save({text:owner.text,revision:owner.revision,retireContacts:[{id:old.id,revision:old.revision}]},owner.id)
+  const authority=f.runtime.authority!
+  authority.rememberProviderAliases([{remoteJid:PN,remoteJidAlt:LID}],false,'webhook')
+  const ceiling=authority.ownershipHistoryCeiling(PN)!
+  assert.deepEqual(f.runtime.store.page(PN,1,undefined,ceiling).items.map(x=>x.messageId),['original-pn'])
+  const state={remoteJid:LID,remoteJidAlt:PN,messageId:'original-pn'}
+  f.ingest({...event(),eventId:'erasure-through-alias',type:'message.delete',occurredAt:'2026-01-02T00:00:00.000Z',message:state})
+  assert.equal(f.runtime.store.states(PN,[{messageId:'original-pn'}],ceiling)[0]?.text,null)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'original-pn',ceiling),false)
+  f.db.prepare("UPDATE customer_records SET data=json_remove(data,'$.commercialHistoryBoundary') WHERE id=?").run(old.id)
+  assert.deepEqual(f.runtime.store.page(PN,1,undefined,ceiling).items,[])
  }finally{f.db.close()}
 })
