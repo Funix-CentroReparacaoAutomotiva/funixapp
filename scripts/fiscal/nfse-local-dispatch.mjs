@@ -1,5 +1,6 @@
 // One-shot local restricted dispatch journal. No network or real certificate access here.
-// The Windows caller verifies the signature, XSD and certificate before claiming.
+// Legacy claim is restricted to all-zero synthetic reservations. Real claims are disabled
+// until the independently verified Linux path and revised official contract are approved.
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
@@ -26,6 +27,7 @@ export function openTrialDispatch(filename){
    return tx(()=>{
     const row=get();
     if(row.state!=='reserved'||read.get(key))fail('RECONCILIATION_REQUIRED');
+    if(row.issuer!=='00000000000000'||JSON.parse(row.snapshot_json).tomador?.document!=='00000000000')fail('REAL_DISPATCH_DISABLED');
     if(draftHash!==hash(row.draft_xml)||typeof signedXml!=='string'||Buffer.byteLength(signedXml)>1048576||!signedXml.trim())fail('STALE_OR_INVALID_SIGNED_DRAFT');
     const body=JSON.stringify(encodeDps(signedXml));
     db.prepare('INSERT INTO fiscal_local_dispatch(request_id,dps_id,signed_hash,signed_xml,request_json) VALUES(?,?,?,?,?)').run(key,row.dps_id,hash(signedXml),signedXml,body);
@@ -87,6 +89,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   const [op,filename]=process.argv.slice(2);
   if(process.argv.length!==4||!isAbsolute(filename)||!['read','claim','record','recoveryState','recordRecovery'].includes(op))fail('USAGE');
+  if(op==='claim')fail('LEGACY_CLI_CLAIM_DISABLED');
   ledger=openTrialDispatch(filename);
   let output;
   if(op==='read'){const row=ledger.read();output={draft:row.draft_xml,issuer:row.issuer,dpsId:row.dps_id,state:row.state,draftHash:hash(row.draft_xml)}}
