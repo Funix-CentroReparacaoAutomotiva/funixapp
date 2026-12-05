@@ -360,9 +360,34 @@ export class CustomerRepository {
     return {...refs,person,contact}
   }
 
+  writeReference(at:string,kind:ReferenceKind,position:number,recordId:string|null,data:string) {
+    if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()){
+      this.db.prepare(`WITH input(id,kind) AS (VALUES(?,?)),
+        typed AS (
+          SELECT id,kind,
+            (SELECT id FROM entity_registry e WHERE e.id=input.id AND kind IN ('person','payer')) AS entity_id,
+            (SELECT id FROM contacts c WHERE c.id=input.id AND input.kind='contact') AS contact_id,
+            (SELECT id FROM vehicles v WHERE v.id=input.id AND input.kind='vehicle') AS vehicle_id FROM input
+        )
+        INSERT INTO atendimento_reference_links(atendimento_id,kind,position,entity_id,contact_id,vehicle_id,unresolved_id,data)
+        SELECT ?,kind,?,entity_id,contact_id,vehicle_id,
+          CASE WHEN coalesce(entity_id,contact_id,vehicle_id) IS NULL THEN id END,?
+        FROM typed WHERE true
+        ON CONFLICT(atendimento_id,kind,position) DO UPDATE SET entity_id=excluded.entity_id,
+          contact_id=excluded.contact_id,vehicle_id=excluded.vehicle_id,unresolved_id=excluded.unresolved_id,data=excluded.data`)
+        .run(recordId,kind,at,position,data)
+      return
+    }
+    this.db.prepare(`INSERT INTO atendimento_references VALUES(?,?,?,?,?)
+      ON CONFLICT(atendimento_id,kind,position) DO UPDATE SET record_id=excluded.record_id,data=excluded.data`)
+      .run(at,kind,position,recordId,data)
+  }
+
   saveReferences(at:string,refs:CustomerReferences,previous=this.references(at).contact) {
     this.invalidateContactContexts(at,previous,refs.contact)
-    this.db.prepare('DELETE FROM atendimento_references WHERE atendimento_id=?').run(at)
+    const table=this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()
+      ?'atendimento_reference_links':'atendimento_references'
+    this.db.prepare(`DELETE FROM ${table} WHERE atendimento_id=?`).run(at)
     for(const kind of kinds)refs[kind].forEach((r,i)=>{
       const prior=kind==='contact'?previous.find(item=>r.id?item.id===r.id:!item.id&&item.text===r.text&&item.participantKey===r.participantKey):undefined
       if(kind==='contact'&&r.id&&!prior&&this.contactOwnershipEnded(r.id))
@@ -371,7 +396,7 @@ export class CustomerRepository {
       delete data.replaceVehicle;delete data.replaceEntity
       // With a linked Contact the owner and closed period come from its record.
       if(kind==='contact'&&r.id){delete data.entityId;delete data.ownershipEndedAt}
-      this.db.prepare('INSERT INTO atendimento_references VALUES(?,?,?,?,?)').run(at,kind,i,r.id,JSON.stringify(data))
+      this.writeReference(at,kind,i,r.id,JSON.stringify(data))
       // Selecting a known channel Contact is explicit; a textual phone match never reaches here.
       const cid=kind==='contact'&&r.id?this.record(r.id).conversationId:null
       if(cid&&!this.contactOwnershipEnded(r.id!)&&!this.hasConversationReference(cid,at)&&!this.wasConversationRevoked(cid,at)){
@@ -412,7 +437,11 @@ export class CustomerRepository {
     const row=this.db.prepare('SELECT * FROM atendimentos WHERE id=?').get(at)!
     const refs:CustomerReferences={person:[{id:null,text:String(row.name)}],contact:[{id:null,text:String(row.phone)}],vehicle:[{id:null,text:String(row.vehicle),plate:String(row.plate),fabricationYear:row.fabrication_year as string|null,modelYear:row.model_year as string|null}],payer:[]}
     const hasTypedTargets=!!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_catalog_targets'").get()
-    const stored=hasTypedTargets
+    const hasCanonicalLinks=!!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()
+    const stored=hasCanonicalLinks
+      ?this.db.prepare(`SELECT kind,data,coalesce(entity_id,contact_id,vehicle_id) AS record_id
+        FROM atendimento_reference_links WHERE atendimento_id=? ORDER BY position`).all(at)
+      :hasTypedTargets
       ?this.db.prepare(`SELECT r.kind,r.data,coalesce(t.entity_id,t.contact_id,t.vehicle_id) AS record_id
         FROM atendimento_references r LEFT JOIN atendimento_catalog_targets t USING(atendimento_id,kind,position)
         WHERE r.atendimento_id=? ORDER BY r.position`).all(at)
@@ -799,11 +828,7 @@ export class CustomerRepository {
     const write=(kind:'person'|'contact',index:number,record:CustomerRecord)=>{
       const previous=refs[kind][index]
       const ref={id:record.id,text:record.text,...(kind==='person'&&previous?.participantKey?{participantKey:previous.participantKey}:{})}
-      const exists=this.db.prepare('SELECT 1 FROM atendimento_references WHERE atendimento_id=? AND kind=? AND position=?')
-        .get(at,kind,index)
-      if(exists)this.db.prepare('UPDATE atendimento_references SET record_id=?,data=? WHERE atendimento_id=? AND kind=? AND position=?')
-        .run(ref.id,JSON.stringify(ref),at,kind,index)
-      else this.db.prepare('INSERT INTO atendimento_references VALUES(?,?,?,?,?)').run(at,kind,index,ref.id,JSON.stringify(ref))
+      this.writeReference(at,kind,index,ref.id,JSON.stringify(ref))
       refs[kind][index]=ref
       changed=true
     }

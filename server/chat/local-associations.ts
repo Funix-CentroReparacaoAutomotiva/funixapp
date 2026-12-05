@@ -392,27 +392,24 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     if(!this.db.prepare("SELECT 1 FROM atendimento_references WHERE atendimento_id=? AND kind='contact' AND record_id=?").get(at,contactId)){
       const old=this.db.prepare('SELECT phone FROM atendimentos WHERE id=?').get(at)!
       const position=Number(this.db.prepare("SELECT COALESCE(MAX(position),-1)+1 AS n FROM atendimento_references WHERE atendimento_id=? AND kind='contact'").get(at)!.n)
-      const add=this.db.prepare("INSERT INTO atendimento_references(atendimento_id,kind,position,record_id,data) VALUES(?,'contact',?,?,?)")
       const keepPrevious=position===0&&!created&&old.phone&&String(old.phone)!==phone&&(!phone||normalizeCustomerPhone(String(old.phone))!==phone)
-      if(keepPrevious)add.run(at,0,null,JSON.stringify({id:null,text:String(old.phone)}))
-      add.run(at,keepPrevious?1:position,contactId,JSON.stringify({id:contactId,text:phone}))
+      if(keepPrevious)customers.writeReference(at,'contact',0,null,JSON.stringify({id:null,text:String(old.phone)}))
+      customers.writeReference(at,'contact',keepPrevious?1:position,contactId,JSON.stringify({id:contactId,text:phone}))
       referencesChanged=true
     }
     if(owner&&(this.unifiedCustomers||!customers.channelOwnerIsProvisional(String(owner.id))||reason==='confirmed_contact_send')&&!this.db.prepare("SELECT 1 FROM atendimento_references WHERE atendimento_id=? AND kind='person' AND record_id=?").get(at,owner.id!)){
       const people=this.db.prepare("SELECT position,record_id,data FROM atendimento_references WHERE atendimento_id=? AND kind='person' ORDER BY position").all(at)
       const ref=JSON.stringify({id:String(owner.id),text:ownerName??''})
-      const add=this.db.prepare("INSERT INTO atendimento_references(atendimento_id,kind,position,record_id,data) VALUES(?,'person',?,?,?)")
       // Do not overwrite existing people or infer that a free-text name denotes the same Entity.
       // A sole empty placeholder has no participant to preserve.
       if(people.length===1&&people[0]!.record_id===null&&!String(JSON.parse(String(people[0]!.data)).text??'').trim()){
-        this.db.prepare("UPDATE atendimento_references SET record_id=?,data=? WHERE atendimento_id=? AND kind='person' AND position=?")
-          .run(owner.id!,ref,at,people[0]!.position!)
+        customers.writeReference(at,'person',Number(people[0]!.position),String(owner.id),ref)
       }else{
         const previousName=String(this.db.prepare('SELECT name FROM atendimentos WHERE id=?').get(at)!.name??'')
         const keepPrevious=!created&&!people.length&&!!previousName.trim()
-        if(keepPrevious)add.run(at,0,null,JSON.stringify({id:null,text:previousName}))
+        if(keepPrevious)customers.writeReference(at,'person',0,null,JSON.stringify({id:null,text:previousName}))
         const position=people.length?Number(people.at(-1)!.position)+1:keepPrevious?1:0
-        add.run(at,position,owner.id!,ref)
+        customers.writeReference(at,'person',position,String(owner.id),ref)
       }
       referencesChanged=true
     }

@@ -579,7 +579,7 @@ test('signed first outgoing message reuses manual owner and opens one Atendiment
   const quote=await budgets.emit(original.id,{...input,previewToken:budgets.preview(original.id,input).token,idempotencyKey:randomUUID()})
   issueProductionOrder(f.db,original.id,quote.id)
   const snapshot=()=>['atendimentos','atendimento_references','scenarios','budget_versions','budget_document_identity','work_orders','production_experiences']
-    .map(table=>f.db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())
+    .map(table=>f.db.prepare('SELECT * FROM '+table+' ORDER BY '+(table==='atendimento_references'?'atendimento_id,kind,position':'rowid')).all())
   const before=snapshot()
   assert.equal(repo.list().total,1)
   const first=raw('5531999990555','synthetic-outgoing')
