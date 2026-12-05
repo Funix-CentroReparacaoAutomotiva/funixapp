@@ -7,7 +7,7 @@ import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {createFiscalHistorySchema,recordFiscalCandidate} from '../fiscal-history-schema.ts'
 import {readFiscalEvidenceInventory,balanceFromFiscalEvidence} from '../fiscal-evidence.ts'
-import {createFiscalReservationSchema,readFiscalReservations,reserveFiscalExperience} from '../fiscal-experience-reservations.ts'
+import {createFiscalReservationSchema,readFiscalReservations,reserveFiscalExperience,registerRestrictedFiscalSeries,recordFiscalAttemptUncertainty} from '../fiscal-experience-reservations.ts'
 import {prepareConfirmation} from '../../scripts/fiscal/nfse-confirmation.mjs'
 import {draftDps} from '../../scripts/fiscal/nfse-dps-draft.mjs'
 import type {DpsDraftOptions} from '../../scripts/fiscal/nfse-dps-draft.mjs'
@@ -17,6 +17,7 @@ const scope:FiscalCommercialScope={status:'verified-commercial-scope',sources:[]
 type Input=Parameters<typeof reserveFiscalExperience>[1]
 const dps=(n:number)=>'DPS'+'3118601'+'2'+'00000000000000'+'00123'+String(n).padStart(15,'0')
 const draftOptions:Omit<DpsDraftOptions,'number'>={profile:{revision:'p1',cnpj:'00000000000000',totalTaxBps:600,nbs:null,federalGroup:'none'},address:{municipality:'3118601',cep:'00000000',street:'Fixture',number:'1',district:'Teste'},series:'123',issuedAt:'2026-12-04T12:00:00-03:00',recipientIsTomador:true}
+const seriesReview={issuer:'00000000000000',series:'123',lastNumber:0,reviewRef:'synthetic-series-review'}
 const hash=(value:string)=>createHash('sha256').update(value,'utf8').digest('hex')
 function setup(t:TestContext,filename=':memory:',provision=true){
  const db=new DatabaseSync(filename)
@@ -29,7 +30,7 @@ function setup(t:TestContext,filename=':memory:',provision=true){
  CREATE TABLE financial_settlements(id TEXT PRIMARY KEY,title_id TEXT,invoice_number TEXT,reversed_at TEXT);
  `)
  createFiscalHistorySchema(db)
- if(provision)createFiscalReservationSchema(db)
+ if(provision){createFiscalReservationSchema(db);registerRestrictedFiscalSeries(db,seriesReview)}
  return db
 }
 function current(db:DatabaseSync,xp='xp'){
@@ -50,6 +51,7 @@ test('explicit provisioning, durable local reservation and integration with evid
  assert.throws(()=>reserve(db,input(db)),/NOT_PROVISIONED/)
  createFiscalReservationSchema(db)
  createFiscalReservationSchema(db)
+ registerRestrictedFiscalSeries(db,seriesReview)
  const i=input(db)
  assert.deepEqual(reserve(db,i),{status:'reserved',replayed:false,dpsId:dps(1)})
  const attempts=readFiscalReservations(db,'xp',2)!
@@ -145,4 +147,44 @@ test('changed fiscal profile, address or unsigned draft digest blocks reservatio
  assert.throws(()=>reserve(db,{...i,expectedDraftDigest:'0'.repeat(64)}),/DRAFT_MISMATCH/)
  assert.throws(()=>reserve(db,{...i,dpsId:dps(2)}),/DRAFT_MISMATCH/)
  assert.equal(count(db),0)
+})
+
+test('series must be explicitly reviewed; numbers cannot be skipped or reset',t=>{
+ const db=setup(t,':memory:',false)
+ createFiscalReservationSchema(db)
+ assert.throws(()=>reserve(db,input(db)),/SERIES_NOT_REVIEWED/)
+ registerRestrictedFiscalSeries(db,seriesReview)
+ registerRestrictedFiscalSeries(db,seriesReview)
+ assert.throws(()=>registerRestrictedFiscalSeries(db,{...seriesReview,lastNumber:1}),/SERIES_CONFLICT/)
+ assert.throws(()=>reserve(db,input(db,2)),/SEQUENCE_STALE/)
+ reserve(db,input(db,1))
+ reserve(db,input(db,2,10000,90000,'other'))
+ assert.equal(count(db),2)
+ assert.throws(()=>db.exec("UPDATE fiscal_experience_series SET initial_last_number=0"),/immutable/)
+})
+test('reviewed nonzero baseline is respected and sequence exhaustion blocks',t=>{
+ const db=setup(t,':memory:',false)
+ createFiscalReservationSchema(db)
+ registerRestrictedFiscalSeries(db,{...seriesReview,lastNumber:20})
+ assert.throws(()=>reserve(db,input(db,1)),/SEQUENCE_STALE/)
+ reserve(db,input(db,21))
+ const other=setup(t,':memory:',false)
+ createFiscalReservationSchema(other)
+ registerRestrictedFiscalSeries(other,{...seriesReview,lastNumber:999999999999999})
+ assert.throws(()=>reserve(other,input(other)),/SEQUENCE_EXHAUSTED/)
+ assert.equal(count(other),0)
+})
+test('uncertainty marker is durable, non-repeating and blocks new reservations',t=>{
+ const db=setup(t),i=input(db)
+ reserve(db,i)
+ const marker={requestId:i.requestId,experienceId:i.experienceId,dpsId:i.dpsId,draftDigest:i.expectedDraftDigest}
+ assert.throws(()=>recordFiscalAttemptUncertainty(db,{...marker,draftDigest:'0'.repeat(64)}),/ATTEMPT_MISMATCH/)
+ assert.throws(()=>recordFiscalAttemptUncertainty(db,{...marker,experienceId:'other'}),/ATTEMPT_MISMATCH/)
+ assert.deepEqual(recordFiscalAttemptUncertainty(db,marker,()=>0),{status:'reconciliation_required',retryAllowed:false,transmissionEnabled:false})
+ assert.equal(readFiscalReservations(db,'xp',2)?.[0]?.state,'reconciliation_required')
+ assert.throws(()=>recordFiscalAttemptUncertainty(db,marker),/ATTEMPT_ALREADY_RECORDED/)
+ assert.throws(()=>reserve(db,i),/ATTEMPT_ALREADY_RECORDED/)
+ assert.throws(()=>reserve(db,input(db,2,10000,60000)),/BALANCE_BLOCKED/)
+ assert.throws(()=>db.exec("DELETE FROM fiscal_experience_uncertain_attempts"),/immutable/)
+ assert.equal(count(db),1)
 })
