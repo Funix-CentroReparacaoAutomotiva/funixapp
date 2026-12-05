@@ -8,6 +8,7 @@ import datetime as dt
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import sqlite3
@@ -86,6 +87,38 @@ def guarded_claim(path,signed,expected_hash,certificate,root,crls,xsd,clock):
             raise
     return {'kind':'synthetic_verified_claim','signedHash':signed_hash,'retryAllowed':False,'transmitted':False}
 
+def backup_synthetic_journal(source,destination):
+    """Consistent SQLite copy for the rehearsal only. Never restore in place.
+
+    Source and destination must be in the disposable, trusted test directory.
+    Do not use as a production backup tool; live backup retention and recovery
+    authorization remain separate. No certificate or password is in this DB.
+    """
+    source=Path(source).resolve(strict=True)
+    destination=Path(destination)
+    require(destination.is_absolute() and destination.parent.resolve(strict=True)==source.parent and destination!=source,'BACKUP_PATH')
+    with closing(sqlite3.connect(source.as_uri()+'?mode=ro',uri=True,timeout=5)) as src:
+        src.execute('PRAGMA query_only=ON')
+        record=src.execute('SELECT issuer,snapshot_json FROM fiscal_poc_reservations').fetchall()
+        require(len(record)==1 and record[0][0]==FIXTURE and json.loads(record[0][1])['tomador']['document']=='00000000000','SYNTHETIC_ONLY')
+        # O_EXCL prevents accidentally replacing the only previous copy.
+        fd=os.open(destination,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
+        os.close(fd)
+        try:
+            with closing(sqlite3.connect(destination.as_uri()+'?mode=rw',uri=True,timeout=5)) as dst:
+                src.backup(dst)
+                require(dst.execute('PRAGMA integrity_check').fetchall()==[('ok',)],'BACKUP_INTEGRITY')
+                require(not dst.execute('PRAGMA foreign_key_check').fetchall(),'BACKUP_REFERENCES')
+            fd=os.open(destination,os.O_RDONLY|os.O_NOFOLLOW)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+            fd=os.open(destination.parent,os.O_RDONLY|os.O_DIRECTORY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+        except BaseException:
+            destination.unlink(missing_ok=True)
+            raise
+
 def self_test(path,xsd_path):
     xsd=P['schema'](xsd_path)
     with closing(connect(path)) as db:
@@ -151,6 +184,9 @@ def self_test(path,xsd_path):
     unchanged()
     with closing(connect(path)) as db:
         db.execute('DROP TRIGGER test_evidence_failure')
+    before=Path(path).resolve().with_name('before-claim.sqlite')
+    after=Path(path).resolve().with_name('after-claim.sqlite')
+    backup_synthetic_journal(path,before)
     result=attempt()
     require(result['signedHash']==sha(signed),'SIGNED_HASH')
     with closing(connect(path)) as db:
@@ -164,7 +200,32 @@ def self_test(path,xsd_path):
     try:attempt()
     except ValueError as exc:rejected=str(exc)=='RECONCILIATION_REQUIRED'
     require(rejected,'DUPLICATE_TEST')
-    return {'kind':'synthetic_guarded_journal_verified','negativeTests':len(tests),'rollbackVerified':True,'duplicateBlocked':True,'exactPayloadVerified':True,'realClaimEnabled':False,'transmitted':False}
+    backup_synthetic_journal(path,after)
+    try:
+        # Read the restored candidate from a separate file. Never overwrite source.
+        with closing(connect(after)) as db:
+            stored_copy=db.execute('SELECT * FROM fiscal_local_dispatch WHERE request_id=?',(KEY,)).fetchone()
+            evidence_copy=db.execute('SELECT * FROM fiscal_linux_verified_claims WHERE request_id=?',(KEY,)).fetchone()
+            require(dict(stored_copy)==dict(stored) and dict(evidence_copy)==dict(evidence),'BACKUP_PAYLOAD')
+            require(db.execute('SELECT state FROM fiscal_poc_reservations WHERE request_id=?',(KEY,)).fetchone()[0]=='reconciliation_required','BACKUP_STATE')
+            rejected=False
+            try:reservation(db)
+            except ValueError as exc:rejected=str(exc)=='RECONCILIATION_REQUIRED'
+            require(rejected,'BACKUP_DUPLICATE_GATE')
+        # An older, intact backup is not evidence that a DPS was never sent.
+        with closing(connect(before)) as db:
+            require(reservation(db)['state']=='reserved','BACKUP_BEFORE_STATE')
+            require(db.execute('SELECT COUNT(*) FROM fiscal_local_dispatch').fetchone()[0]==0,'BACKUP_BEFORE_PAYLOAD')
+        rejected=False
+        try:backup_synthetic_journal(path,after)
+        except FileExistsError:rejected=True
+        require(rejected,'BACKUP_OVERWRITE')
+        with closing(connect(path)) as db:
+            require(db.execute('SELECT state FROM fiscal_poc_reservations WHERE request_id=?',(KEY,)).fetchone()[0]=='reconciliation_required','ORIGINAL_STATE')
+    finally:
+        before.unlink(missing_ok=True)
+        after.unlink(missing_ok=True)
+    return {'kind':'synthetic_guarded_journal_verified','negativeTests':len(tests),'rollbackVerified':True,'duplicateBlocked':True,'exactPayloadVerified':True,'backupVerified':True,'backupPreservesBlockedState':True,'olderBackupNotProofOfNoDispatch':True,'backupOverwriteBlocked':True,'realClaimEnabled':False,'transmitted':False}
 
 if __name__=='__main__':
     try:
