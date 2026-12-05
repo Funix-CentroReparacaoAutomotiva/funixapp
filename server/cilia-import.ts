@@ -1,3 +1,4 @@
+import {ciliaOriginNote} from '../shared/cilia-validation.ts'
 import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import type {CiliaPreview} from '../shared/cilia-preview.ts'
@@ -109,16 +110,33 @@ export class CiliaImportRepository{
     else this.db.prepare('UPDATE diagnosis_items SET revision=revision+1,updated_at=? WHERE id=?').run(now,id)
     this.db.prepare('UPDATE scenario_piece_flags SET enabled=1 WHERE scenario_id=? AND piece_id=?').run(scenario.id,id)
    }
+   const sourceOps=new Map<string,string[]>()
+   for(const {g} of groups)for(const operationId of g.operationIds){
+    const rowId=ops.get(operationId)!,ids=sourceOps.get(rowId)??[]
+    ids.push(operationId)
+    sourceOps.set(rowId,ids)
+   }
+   const originNotes=format==='pdf'?[...new Set([...sourceOps.keys(),...parts.map(p=>p.row.id)])]
+    .map(rowId=>ciliaOriginNote(evidence,rows.get(rowId)!,sourceOps.get(rowId)??[])):undefined
+   const noteByRow=new Map(originNotes?.map(note=>[note.rowId,note]))
+   const originText=(rowIds:string[])=>{
+    if(!originNotes)return ''
+    const descriptions=[...new Set(rowIds)].map(id=>{
+     const note=noteByRow.get(id)!
+     return [note.description,note.code,note.page===null?null:`página ${note.page}, linha ${note.line}`].filter(Boolean).join(' · ')
+    }).join('\n')
+    return (`Origem Cilia · SHA-256 ${evidence}\n${descriptions}`).slice(0,8000)
+   }
    const serviceLinks:CiliaImportAudit['serviceLinks']=[],componentLinks:CiliaImportAudit['componentLinks']=[]
    for(const {g,pieceId,simId} of groups){
     const id=randomUUID(),parent=native.get(pieceId)!
-    this.db.prepare('INSERT INTO diagnosis_services(id,diagnosis_item_id,service_id,dimension_id,quantity,enabled) VALUES(?,?,?,?,?,1)').run(id,parent,g.serviceId,g.dimensionId,g.quantity)
+    this.db.prepare('INSERT INTO diagnosis_services(id,diagnosis_item_id,service_id,dimension_id,quantity,enabled,notes) VALUES(?,?,?,?,?,1,?)').run(id,parent,g.serviceId,g.dimensionId,g.quantity,originText(g.operationIds.map(id=>ops.get(id)!)))
     this.db.prepare('UPDATE scenario_service_flags SET enabled=1 WHERE scenario_id=? AND service_id=?').run(scenario.id,id)
     serviceLinks.push({operationIds:g.operationIds,nativeServiceLineId:id});simToNative.set(simId,id)
    }
    for(const {c,pieceId,row,simId} of parts){
     const id=randomUUID(),parent=native.get(pieceId)!
-    this.db.prepare('INSERT INTO component_items(id,atendimento_id,piece_id,name,quantity,manual_price,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(id,at,parent,row.name.trim(),c.quantity,c.manualCost,now,now)
+    this.db.prepare('INSERT INTO component_items(id,atendimento_id,piece_id,name,quantity,manual_price,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id,at,parent,row.name.trim(),c.quantity,c.manualCost,originText([row.id]),now,now)
     this.db.prepare('UPDATE scenario_component_flags SET enabled=1 WHERE scenario_id=? AND component_id=?').run(scenario.id,id)
     componentLinks.push({rowId:c.rowId,nativeComponentId:id});simToNative.set(simId,id)
    }
@@ -128,7 +146,7 @@ export class CiliaImportRepository{
    const expected=comparison.calculation,actualLines=new Map(saved.lines.filter(l=>l.included).map(l=>[l.id,l]))
    if(saved.errors.length||actualLines.size!==simToNative.size||(['total','serviceSubtotal','componentSubtotal','energy','days','discount'] as const).some(k=>saved[k]!==expected[k])||expected.lines.filter(l=>l.included).some(l=>{const other=actualLines.get(simToNative.get(l.id)!);return !other||financialLine(l)!==financialLine(other)}))return conflict('Composição persistida diverge da simulação. Importação revertida integralmente.')
    const usedRows=new Set([...groups.flatMap(({g})=>g.operationIds.map(id=>ops.get(id)!)),...parts.map(({c})=>c.rowId)])
-   const audit:CiliaImportAudit={review:request.review,exclusions:request.exclusions,externalServicesReviewed:request.externalServicesReviewed,pieceLinks:request.review.assignments.flatMap(a=>usedRows.has(a.rowId)?[{rowId:a.rowId,nativePieceId:native.get(a.pieceId)!}]:[]),serviceLinks,componentLinks,thirdPartyRows:comparison.thirdParty.map(r=>r.rowId),technicalEvidence:ciliaTechnicalEvidence(preview,request.review,serviceLinks,catalog,steering,scope==='complete',request.independentGroupAnchors)}
+   const audit:CiliaImportAudit={review:request.review,exclusions:request.exclusions,externalServicesReviewed:request.externalServicesReviewed,pieceLinks:request.review.assignments.flatMap(a=>usedRows.has(a.rowId)?[{rowId:a.rowId,nativePieceId:native.get(a.pieceId)!}]:[]),serviceLinks,componentLinks,thirdPartyRows:comparison.thirdParty.map(r=>r.rowId),originNotes,technicalEvidence:ciliaTechnicalEvidence(preview,request.review,serviceLinks,catalog,steering,scope==='complete',request.independentGroupAnchors)}
    audit.commercialEvidence=ciliaCommercialEvidence(comparison.commercial,partner,request.review,request.independentGroupAnchors)
    const id=randomUUID()
    this.db.prepare('INSERT INTO cilia_import_receipts(id,atendimento_id,scenario_id,scenario_name,format,evidence_sha,identity_sha,request_sha,scope,created_at,original_total,service_count,component_count,excluded_count,audit_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,at,scenario.id,scenario.name,format,evidence,identity,requestSha,scope,now,expected.total!,serviceLinks.length,componentLinks.length,pending.length,JSON.stringify(audit))

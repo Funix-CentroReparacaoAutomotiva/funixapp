@@ -63,8 +63,15 @@ test('PDF reviewed partial excludes exactly every pending operation/component an
  const db=openDatabase(':memory:');try{const f=setup(db),bytes=pdf(pdfLines().map(l=>l.startsWith('P 0,80')?'T 0,50 P 0,80'.padEnd(30)+l.slice(30):l)),p=await prepared(f,'pdf',bytes)
   const before=snapshot(db),c=compareCiliaScope(p.preview,p.raw.review,p.catalog,p.configuration,p.state);assert.equal(c.scope,'partial');assert.equal(c.pending.operationIds.length,1);assert.equal(c.pending.componentRowIds.length,1)
   assert.throws(()=>f.imports.apply(p.preview,p.request()),{code:'CILIA_APPLY_INVALID'});assert.deepEqual(snapshot(db),before)
+  db.prepare('UPDATE diagnosis_items SET notes=? WHERE id=?').run('Observação técnica prévia QA',f.item.id)
   p.raw.exclusions=[{kind:'operation',id:c.pending.operationIds[0]!,reason:'Reparo fora da composição QA'},{kind:'component',id:c.pending.componentRowIds[0]!,reason:'Aquisição pendente QA'}]
   const a=f.imports.apply(p.preview,p.request());assert.equal(a.receipt.scope,'reviewed-partial');assert.equal(a.receipt.excludedCount,2);assert.equal(a.receipt.componentCount,0);assert.equal(a.receipt.originalTotal,'100.05');assert.equal(db.prepare('SELECT COUNT(*) n FROM component_items').get()!.n,0)
+  const saved=f.commercial.list(f.at.id,a.receipt.scenarioId)[0]!
+  assert.equal(saved.notes,'Observação técnica prévia QA')
+  assert.match(saved.services.find(line=>line.enabled)!.notes!,/Origem Cilia · SHA-256 [0-9a-f]{64}\nCAPÔ/)
+  const audit=JSON.parse(String(db.prepare('SELECT audit_json FROM cilia_import_receipts').get()!.audit_json))
+  assert.deepEqual(audit.originNotes[0].operationIds,p.raw.review.groups[0]!.operationIds)
+  assert.equal(audit.originNotes[0].evidenceSha256,p.preview.evidenceSha256)
  }finally{db.close()}
 })
 test('reviewed workshop component uses explicitly supplied native cost and quantity, with scenario flags isolated', {skip:!hasPoppler},async()=>{
