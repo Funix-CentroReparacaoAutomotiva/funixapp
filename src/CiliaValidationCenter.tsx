@@ -10,7 +10,6 @@ import {CILIA_HOURLY_NATIVE_SERVICES} from '../shared/cilia-hourly'
 import {ciliaOperationLabels} from '../shared/cilia-review-batch'
 import {api} from './api'
 import type {RequestFailure} from './api'
-import {Issues} from './CiliaPreviewPanel'
 import {money} from './money'
 import './cilia-validation.css'
 
@@ -140,7 +139,7 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
   {capability?.enabled&&<>
    <div className="cv-upload cilia-panel">
     <label>Adicionar PDFs Cilia<input type="file" accept=".pdf,application/pdf" multiple onChange={enqueue} disabled={working||documents.length>=CILIA_VALIDATION_MAX_FILES}/></label>
-    <small>Até {CILIA_VALIDATION_MAX_FILES} PDFs de 512 KiB. Arquivos ficam em memória nesta página. Decisões e vínculos corrigidos ficam nesta aba e reaparecem ao reenviar o mesmo PDF.</small>
+    <small>Até {CILIA_VALIDATION_MAX_FILES} PDFs · 512 KiB por arquivo.</small>
    </div>
    {notice&&<p role="status">{notice}</p>}
    {!documents.length&&Object.keys(readRecords()).length>0&&<button type="button" className="fh-filter" onClick={()=>{if(window.confirm('Remover as decisões guardadas nesta aba?'))clear()}}>Limpar decisões desta aba</button>}
@@ -186,26 +185,20 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
  onSave:(r:CiliaValidation,review:Review)=>void;onAdvance:()=>void;onRefresh:()=>void
 }){
  const corrections=doc.review?.corrections??emptyCorrections
- const [editing,setEditing]=useState(false),[draft,setDraft]=useState(corrections),[correctionReason,setCorrectionReason]=useState('')
+ const editing=false,[draft,setDraft]=useState(corrections)
  const [dimensionDraft,setDimensionDraft]=useState<CiliaValidationDimensions>(doc.review?.dimensions??{})
  const [simulation,setSimulation]=useState<CiliaValidation|null>(null)
  const [residual,setResidual]=useState(false),[reason,setReason]=useState(''),[error,setError]=useState(''),[stale,setStale]=useState(false)
  const view=simulation??result,decision=doc.review?.decision
  const review:Review=doc.review??{catalogDigest:result.context.catalogDigest,corrections,correctionReason:''}
  function updateDraft(kind:keyof CiliaValidationCorrections,id:string,value:string){
-  setDraft(previous=>({...previous,[kind]:{...previous[kind],[id]:value}}))
+  const next={...draft,[kind]:{...draft[kind],[id]:value}}
+  setDraft(next)
+  void (async()=>{try{setError('');const projected=await onProject(next);onSave(projected,{catalogDigest:projected.context.catalogDigest,corrections:next,correctionReason:'Ajuste do operador'});setDimensionDraft({});setSimulation(null);setResidual(false)}catch(cause){setDraft(draft);failed(cause)}})()
  }
  function failed(cause:unknown){
   setError((cause as Error).message)
   if((cause as RequestFailure).status===409){setStale(true);setSimulation(null)}
- }
- async function correct(){
-  setError('')
-  try{
-   const next=await onProject(draft)
-   onSave(next,{catalogDigest:next.context.catalogDigest,corrections:draft,correctionReason:correctionReason.trim()})
-   setEditing(false);setDimensionDraft({});setSimulation(null);setResidual(false);setReason('')
-  }catch(cause){failed(cause)}
  }
  async function simulate(nextDraft=dimensionDraft){
   setError('')
@@ -218,7 +211,7 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
   const approved=state==='approved'
   if(approved&&result.needsResidualAcceptance&&!residual||!approved&&!reason.trim())return
   try{
-   const current=approved?await onProject(corrections,dimensionDraft):result
+   const current=approved?await onProject(corrections,dimensionDraft):view
    if(approved&&current.needsResidualAcceptance&&!residual){
     onSave(current,review)
     setSimulation(null)
@@ -229,22 +222,28 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
   }catch(cause){failed(cause)}
  }
  return <>
-  <p className="cv-subtitle">Revisão de vínculos DE/PARA. Aprovação técnica e comercial do orçamento permanecem pendentes em seus fluxos próprios.</p>
-  <div className="cv-overview"><strong>Mão de obra por operação</strong><Investments source={view.source} native={view.native}/></div>
-  <small>Cilia apresenta o bruto conhecido das operações. Valores líquidos explícitos, peças e totais do PDF aparecem separadamente.</small>
-  {view.financial&&<details className="cv-financial">
-   <summary>Valores, componentes e ajustes informados no PDF</summary>
-   <p className="cilia-muted">{view.financial.state==='summary-verified'?'Resumo do PDF conciliado.':'Resumo do PDF pendente de conciliação.'} {view.financial.adjustmentKind&&adjustmentLabels[view.financial.adjustmentKind]}</p>
-   {view.labor&&<small>Mão de obra atribuída · {view.labor.pricedCount}/{view.labor.operationCount} operações com valor horário.</small>}
-   <dl>{Object.entries(view.financial.values).map(([key,value])=><div key={key}><dt>{financeLabels[key as keyof typeof financeLabels]}</dt><dd>{display(value)}</dd></div>)}</dl>
-  </details>}
-  <Issues issues={result.issues}/>
-  {result.unresolved.length>0&&<details className="cilia-unresolved"><summary>Trechos não atribuídos ({result.unresolved.length})</summary>
-   {result.unresolved.map((block,index)=><div key={index}><strong>Página {block.page} · linha {block.line}</strong><pre>{block.rawLines.join('\n')}</pre></div>)}
-  </details>}
-  {result.duplicateCount>0&&<p className="cilia-warning">{result.duplicateCount} ocorrência(s) repetida(s) do mesmo ID de operação ficaram fora da soma.</p>}
+  <div className="cv-overview cv-summary">
+   <div><small>Cilia · mão de obra</small><strong>{display(view.negotiation.target)}</strong></div>
+   <div><small>FUNIX · tabela</small><strong>{display(view.negotiation.original)}</strong></div>
+   <div><small>Cilia / FUNIX</small><strong>{view.negotiation.percent===null?'—':Number(view.negotiation.percent).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%'}</strong></div>
+   <div><small>{view.negotiation.mode==='discount'?'Desconto':view.negotiation.mode==='increase'?'Aumento':'Ajuste'}</small><strong>{display(view.negotiation.adjustment)}</strong></div>
+   <div className="cv-final"><small>FUNIX · final ajustado</small><strong>{display(view.negotiation.final)}</strong></div>
+   {view.negotiation.state!=='estimated'&&<small className="cv-finance-warning">Comparação provisória: confira itens pendentes e o resumo Cilia.</small>}
+   {view.negotiation.residual!==null&&Number(view.negotiation.residual)!==0&&<small className="cv-finance-warning">Diferença restante: {display(view.negotiation.residual)}</small>}
+   {view.negotiation.message&&<small className="cv-finance-warning">{view.negotiation.message}</small>}
+  </div>
+  <details className="cv-financial">
+   <summary>Detalhes do PDF e pendências {view.issues.length+view.unresolved.length+view.duplicateCount||''}</summary>
+   <p>Simulação de mão de obra. Peças e fornecimentos não integram o ajuste. Aprovação técnica e comercial permanecem em seus fluxos próprios.</p>
+   <p>{view.tableName?'Tabela: '+view.tableName:'Tabela indisponível'}</p>
+   {view.financial&&<dl>{Object.entries(view.financial.values).map(([key,value])=><div key={key}><dt>{financeLabels[key as keyof typeof financeLabels]}</dt><dd>{display(value)}</dd></div>)}</dl>}
+   {view.financial?.adjustmentKind&&<p>{adjustmentLabels[view.financial.adjustmentKind]}</p>}
+   {[...view.issues,...(view.pricingAssumptions??[]),...view.pricingErrors].map((item,index)=><p key={index}>{item}</p>)}
+   {view.duplicateCount>0&&<p>Operações repetidas excluídas: {view.duplicateCount}</p>}
+   {view.unresolved.map((block,index)=><pre key={index}>{block.rawLines.join('\n')}</pre>)}
+  </details>
   <div className="cv-tree">
-   {view.pieces.map(piece=><details key={piece.key} className="cv-piece" open={editing||undefined}>
+   {view.pieces.map(piece=><details key={piece.key} className="cv-piece" open>
     <summary><span><strong>{piece.name}</strong>{piece.residual&&<small className="cv-residual">Vínculo residual</small>}</span><Investments source={piece.source} native={piece.native}/></summary>
     {piece.services.map(service=><Service key={service.key} service={service} result={result} pieceId={piece.residual?'':piece.pieceId??''}
      editing={editing} busy={busy} draft={draft} update={updateDraft} dimension={dimensionDraft[service.key]??service.selection}
@@ -254,21 +253,9 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
   {!result.pieces.length&&<p>Nenhum vínculo identificado neste PDF.</p>}
   {error&&<p className="form-error" role="alert">{error}</p>}
   {stale&&<button type="button" className="fh-filter" disabled={busy} onClick={onRefresh}>Reler PDF</button>}
-  {editing?<div className="cv-actions">
-   <label>Motivo da correção<input maxLength={300} value={correctionReason} disabled={busy} onChange={e=>setCorrectionReason(e.target.value)}/></label>
-   <div className="cilia-batch-actions">
-    <button type="button" disabled={busy||stale||draft===corrections||!correctionReason.trim()} onClick={()=>void correct()}>Registrar correção</button>
-    <button type="button" disabled={busy} onClick={()=>{setEditing(false);setError('')}}>Cancelar correção</button>
-   </div>
-  </div>:<>
+  <>
    <div className="cv-actions">
-    <p className="cilia-muted">{result.tableName?`Simulação FUNIX com parâmetros padrão configurados · tabela ${result.tableName}.`:'Simulação FUNIX indisponível sem tabela padrão configurada.'} Dimensões e quantidades sugeridas automaticamente; ajuste as exceções.</p>
-    {view.pricingAssumptions?.length? <ul>{view.pricingAssumptions.map(item=><li key={item}>{item}</li>)}</ul>:null}
-    {view.pricingErrors.length>0&&<ul>{view.pricingErrors.map((item,index)=><li key={index}>{item}</li>)}</ul>}
-    <div className="cilia-batch-actions">
-     <button type="button" disabled={busy||stale||!Object.values(dimensionDraft).some(d=>d.dimensionId&&d.quantity.trim())} onClick={()=>void simulate()}>Simular investimento FUNIX</button>
-     <button type="button" disabled={busy||stale} onClick={()=>{setDraft(corrections);setCorrectionReason('');setEditing(true);setError('')}}>Corrigir vínculos</button>
-    </div>
+     <button type="button" disabled={busy||stale||!Object.keys(dimensionDraft).length} onClick={()=>void simulate()}>Recalcular</button>
    </div>
    <div className="cv-actions">
     {review.correctionReason&&<p>Correção registrada · {review.correctionReason}</p>}
@@ -283,7 +270,7 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
      </div>
     </>}
    </div>
-  </>}
+  </>
  </>
 }
 const colorClass=(id:string|null)=>id===CILIA_HOURLY_NATIVE_SERVICES.assembly?'vb-sector-assembly':
@@ -294,24 +281,23 @@ function Service({service,result,pieceId,editing,busy,draft,update,dimension,onD
  dimension?:{dimensionId:string;quantity:string};onDimension:(value:{dimensionId:string;quantity:string},commit?:boolean)=>void;onCommit:()=>void
 }){
  const dimensions=result.catalog.services.find(s=>s.id===service.serviceId)?.dimensions??[]
- return <details open={editing||undefined} className={`cv-service ${colorClass(service.serviceId)}`}>
-  <summary><strong>{service.name}{service.selection&&<small> · {dimensions.find(d=>d.id===service.selection?.dimensionId)?.name} × {service.selection.quantity} · {service.selection.origin==='estimated'?'Estimado':'Ajustado'}</small>}</strong><Investments source={service.source} native={service.native}/></summary>
-  {!editing&&service.dimensionable&&<div className="cv-dimensions">
+ return <details open className={`cv-service ${colorClass(service.serviceId)}`}>
+  <summary><strong>{service.name}</strong><Investments source={service.source} native={service.native}/></summary>
+  {service.dimensionable&&<div className="cv-dimensions">
    <label>Dimensão · {service.name}<select disabled={busy} value={dimension?.dimensionId??''} onChange={e=>onDimension({dimensionId:e.target.value,quantity:dimension?.quantity??'1'},true)}>
     <option value="">Selecionar dimensão</option>{dimensions.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
    </select></label>
    <label>Quantidade nativa<input disabled={busy} inputMode="decimal" value={dimension?.quantity??''} onChange={e=>onDimension({dimensionId:dimension?.dimensionId??'',quantity:e.target.value})} onBlur={()=>{if(dimension?.dimensionId&&dimension.quantity.trim()&&Number(dimension.quantity.replace(',','.'))>0)onCommit()}}/></label>
-   {service.selection&&<small>{service.selection.reason}</small>}
+   
   </div>}
   {service.rows.map(row=><details className="cv-origin" open={editing||undefined} key={row.note.rowId}>
-   <summary>{row.note.description}{row.operations.length>0&&<small> · {row.operations.map(op=>ciliaOperationLabels[op.kind]).join(', ')}</small>}</summary>
-   <Origin row={row}/>
-   {editing&&<label>Peça FUNIX · {row.note.description}<select disabled={busy} value={draft.pieces[row.note.rowId]??pieceId} onChange={e=>update('pieces',row.note.rowId,e.target.value)}>
+   <summary>{editing?row.note.description:"Origem / alterar vínculo"}</summary>
+   <details><summary>Dados técnicos de origem</summary><Origin row={row}/>{row.operations.map(op=><div className="cv-operation" key={op.id}><Operation op={op}/></div>)}</details>
+   {<label>Peça FUNIX · {row.note.description}<select disabled={busy} value={draft.pieces[row.note.rowId]??pieceId} onChange={e=>update('pieces',row.note.rowId,e.target.value)}>
     <option value="">Vínculo residual</option>{result.catalog.pieces.map(p=><option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}
    </select></label>}
    {row.operations.map(op=><div key={op.id} className="cv-operation">
-    <Operation op={op}/>
-    {editing&&<label>Serviço FUNIX · {ciliaOperationLabels[op.kind]}<select disabled={busy} value={draft.services[op.id]??service.serviceId??''} onChange={e=>update('services',op.id,e.target.value)}>
+    {<label>Serviço FUNIX · {ciliaOperationLabels[op.kind]}<select disabled={busy} value={draft.services[op.id]??service.serviceId??''} onChange={e=>update('services',op.id,e.target.value)}>
      <option value="">Não atribuído</option>{result.catalog.services.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
     </select></label>}
    </div>)}

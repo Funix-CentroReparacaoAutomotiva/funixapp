@@ -37,6 +37,12 @@ test('Central projects independently priced Cilia scope and automatically estima
  assert.equal(group.selection?.dimensionId,f.dimension)
  assert.equal(group.selection?.quantity,'1')
  assert.equal(group.selection?.origin,'estimated')
+ assert.equal(result.negotiation.target,'40.00')
+ assert.equal(result.negotiation.original,'100.05')
+ assert.equal(result.negotiation.mode,'discount')
+ assert.equal(result.negotiation.final,'40')
+ assert.equal(result.negotiation.residual,'0')
+ assert.equal(result.negotiation.percent,'39.98')
  assert.equal(result.financial?.values.netTotal,'140.00')
  assert.equal(result.labor?.reportedLabor,'40.00')
  const dimensions={[group.key]:{dimensionId:f.dimension,quantity:'2'}}

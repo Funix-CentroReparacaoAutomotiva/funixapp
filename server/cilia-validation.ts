@@ -1,10 +1,10 @@
 import type {CatalogItem} from '../shared/commercial.ts'
-import type {PricingConfiguration,PricingSettings} from '../shared/pricing.ts'
+import type {PricingConfiguration,PricingSettings,Negotiation} from '../shared/pricing.ts'
 import type {CiliaPreview,CiliaPreviewRow} from '../shared/cilia-preview.ts'
 import type {CiliaScopeReview} from '../shared/cilia-comparison.ts'
 import {
  CILIA_WHOLE_VEHICLE,ciliaOriginNote,type CiliaValidation,type CiliaValidationAmount,type CiliaValidationCorrections,
- type CiliaValidationDimensions,type CiliaValidationOperation,type CiliaValidationPiece,type CiliaValidationRow,type CiliaValidationService,
+ type CiliaValidationDimensions,type CiliaValidationOperation,type CiliaValidationPiece,type CiliaValidationRow,type CiliaValidationService,type CiliaValidationNegotiation,
 } from '../shared/cilia-validation.ts'
 import {initialCiliaHourlyPieces,summarizeCiliaHourlyReference,CILIA_HOURLY_NATIVE_SERVICES} from '../shared/cilia-hourly.ts'
 import {ciliaInitialOperations,ciliaOperationClass} from '../shared/cilia-review-batch.ts'
@@ -197,7 +197,24 @@ export function projectCiliaValidation(
  const unresolved=preview.unresolved,issues=preview.issues
  const extraPending=!!(unresolved.length||issues.length||duplicateCount)
  const needsResidualAcceptance=extraPending||[...pieces.values()].some(p=>p.residual||p.services.some(s=>!s.serviceId))
- return {context,evidenceSha256:preview.evidenceSha256,catalog:reviewCatalog,pieces:[...pieces.values()],
+ const original=comparison?.calculation.originalServiceSubtotal??null
+ const target=preview.pdfFinancial?.values.labor??null
+ const percent=original!==null&&target!==null&&exact(original).n>0n?new Q(exact(target).div(exact(original)).mul(new Q(10000n)).add(new Q(1n,2n)).floor(),100n).toString():null
+ const pending=needsResidualAcceptance||!comparison||!!comparison.pending.operationIds.length||!!comparison.pending.unclassifiedRowIds.length||[...pieces.values()].some(p=>p.services.some(s=>s.native.amount===null))
+ const negotiation:CiliaValidationNegotiation={target,original,percent,adjustment:null,final:original,residual:null,state:pending?'partial':'unavailable',mode:'none'}
+ if(comparison&&target!==null&&original!==null&&exact(original).n>0n&&/^\d{1,12}(?:\.\d{1,6})?$/.test(target)){
+  const gap=exact(target).sub(exact(original))
+  const deal:Negotiation=gap.n<0n?{mode:'discount',value:gap.abs().toString(),acknowledgeResidual:false}:gap.n>0n?{mode:'adjust',value:target,acknowledgeResidual:false}:{mode:'none'}
+  const adjusted=compareCiliaScope(preview,review,catalog,configuration,{revision:0,settings},deal).calculation
+  negotiation.mode=gap.n<0n?'discount':gap.n>0n?'increase':'none'
+  negotiation.adjustment=adjusted.adjustment??null
+  negotiation.final=adjusted.serviceNet??null
+  negotiation.residual=negotiation.final===null?null:exact(target).sub(exact(negotiation.final)).toString()
+  negotiation.state=pending||preview.pdfFinancial?.state!=='summary-verified'?'partial':'estimated'
+  const additional=adjusted.errors.filter(e=>!comparison.calculation.errors.includes(e))
+  if(additional.length)negotiation.message=additional.join(' ')
+ }
+ return {context,evidenceSha256:preview.evidenceSha256,catalog:reviewCatalog,pieces:[...pieces.values()],negotiation,
   source:sourceSubtotal(allSourceRows,extraPending),native:subtotal([...pieces.values()].flatMap(p=>p.services.map(s=>s.native.amount)),extraPending||[...pieces.values()].some(p=>p.native.partial)),
   financial:preview.pdfFinancial,labor:preview.pdfLabor,comparison:needsResidualAcceptance?undefined:comparison?.commercial,unresolved,issues,duplicateCount,
   needsResidualAcceptance,tableName:table?.name??null,pricingErrors:comparison?.calculation.errors??[],pricingAssumptions}
