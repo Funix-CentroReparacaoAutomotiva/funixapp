@@ -63,7 +63,15 @@ export type FiscalHistoryOverview = {
   archiveProvisioned:boolean
 }
 
+/** Local preparation records only; no assertion of official status or fiscal balance. */
+export type FiscalReservationOverview = {
+  environment:2
+  reservedCount:number
+  uncertaintyMarkedCount:number
+}
+
 export type ProductionOverview = {
+  fiscalReservations?:FiscalReservationOverview
   fiscalHistory?:FiscalHistoryOverview
   fiscalCommercialScope?: FiscalCommercialScope
   experience: Experience | null
