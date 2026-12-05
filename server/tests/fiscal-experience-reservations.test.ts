@@ -1,0 +1,113 @@
+import {test,type TestContext} from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {DatabaseSync} from 'node:sqlite'
+import {createFiscalHistorySchema,recordFiscalCandidate} from '../fiscal-history-schema.ts'
+import {readFiscalEvidenceInventory,balanceFromFiscalEvidence} from '../fiscal-evidence.ts'
+import {createFiscalReservationSchema,readFiscalReservations,reserveFiscalExperience} from '../fiscal-experience-reservations.ts'
+import type {FiscalCommercialScope} from '../../shared/production.ts'
+
+const scope:FiscalCommercialScope={status:'verified-commercial-scope',sources:[],serviceNet:'1000',componentSubtotal:'300',commercialTotal:'1300'}
+type Input=Parameters<typeof reserveFiscalExperience>[1]
+const dps=(n:number)=>'DPS'+String(n).padStart(42,'0')
+function setup(t:TestContext,filename=':memory:',provision=true){
+ const db=new DatabaseSync(filename)
+ t.after(()=>db.close())
+ db.exec(`
+ PRAGMA foreign_keys=ON;
+ CREATE TABLE production_experiences(id TEXT PRIMARY KEY);
+ INSERT INTO production_experiences VALUES('xp'),('other');
+ CREATE TABLE financial_titles(id TEXT PRIMARY KEY,experience_id TEXT,kind TEXT);
+ CREATE TABLE financial_settlements(id TEXT PRIMARY KEY,title_id TEXT,invoice_number TEXT,reversed_at TEXT);
+ `)
+ createFiscalHistorySchema(db)
+ if(provision)createFiscalReservationSchema(db)
+ return db
+}
+function current(db:DatabaseSync,xp='xp'){
+ const inventory=readFiscalEvidenceInventory(db,xp,2)!
+ return {scope,review:{experienceId:xp,environment:2 as const,scopeRevision:'rev1',historyComplete:true,reviewedServiceCents:90000,inventoryDigest:inventory.digest,notes:[]}}
+}
+function input(db:DatabaseSync,n=1,amount=30000,available=90000,xp='xp'):Input{
+ const confirmationJson=JSON.stringify({experienceId:xp,sourceRevision:'rev1',serviceCents:amount,availableCents:available})
+ return {requestId:'request-'+n,experienceId:xp,dpsId:dps(n),scopeRevision:'rev1',inventoryDigest:current(db,xp).review.inventoryDigest,confirmationJson,confirmationDigest:createHash('sha256').update(confirmationJson).digest('hex'),grossServiceCents:amount}
+}
+const reserve=(db:DatabaseSync,i:Input)=>reserveFiscalExperience(db,i,()=>current(db,i.experienceId),()=>0)
+const count=(db:DatabaseSync)=>Number(db.prepare('SELECT count(*) AS n FROM fiscal_experience_reservations').get()?.n)
+test('explicit provisioning, durable local reservation and integration with evidence balance',t=>{
+ const db=setup(t,false)
+ assert.equal(readFiscalReservations(db,'xp',2),null)
+ assert.throws(()=>reserve(db,input(db)),/NOT_PROVISIONED/)
+ createFiscalReservationSchema(db)
+ createFiscalReservationSchema(db)
+ const i=input(db)
+ assert.deepEqual(reserve(db,i),{status:'reserved',replayed:false,dpsId:dps(1)})
+ const attempts=readFiscalReservations(db,'xp',2)!
+ assert.deepEqual(attempts,[{experienceId:'xp',environment:2,dpsId:dps(1),grossServiceCents:30000,state:'reserved'}])
+ assert.equal(balanceFromFiscalEvidence(db,'xp','rev1',2,scope,{...current(db).review,attempts}).availableCents,60000)
+ assert.deepEqual(readFiscalReservations(db,'xp',1),[])
+ assert.deepEqual(readFiscalReservations(db,'other',2),[])
+})
+test('exact replay does not reserve twice; conflicting identity and snapshot reject',t=>{
+ const db=setup(t),i=input(db)
+ reserve(db,i)
+ assert.deepEqual(reserveFiscalExperience(db,i,()=>{throw Error('not called')}),{status:'reserved',replayed:true,dpsId:dps(1)})
+ assert.throws(()=>reserve(db,{...i,dpsId:dps(2)}),/IDEMPOTENCY_CONFLICT/)
+ assert.throws(()=>reserve(db,{...input(db,2,10000,60000),dpsId:i.dpsId}),/DPS_CONFLICT/)
+ assert.throws(()=>reserve(db,{...input(db,3,10000,90000,'other'),dpsId:i.dpsId}),/DPS_CONFLICT/)
+ assert.equal(count(db),1)
+})
+test('partial reservations consume balance atomically and stale confirmation cannot proceed',t=>{
+ const db=setup(t)
+ const stale=input(db,2,50000)
+ reserve(db,input(db))
+ assert.throws(()=>reserve(db,stale),/REVIEW_STALE/)
+ assert.throws(()=>reserve(db,input(db,3,60001,60000)),/BALANCE_INSUFFICIENT/)
+ reserve(db,input(db,2,60000,60000))
+ assert.throws(()=>reserve(db,input(db,4,1,0)),/BALANCE_INSUFFICIENT/)
+ assert.equal(count(db),2)
+})
+test('missing, incomplete or stale evidence never creates a reservation',t=>{
+ const db=setup(t),i=input(db)
+ assert.throws(()=>reserveFiscalExperience(db,i,()=>null),/REVIEW_STALE/)
+ assert.throws(()=>reserveFiscalExperience(db,i,()=>({scope,review:{...current(db).review,historyComplete:false}})),/BALANCE_BLOCKED/)
+ recordFiscalCandidate(db,{environment:2,officialKey:'1'.repeat(50),experienceId:'xp',xml:Buffer.from('<fixture/>')})
+ assert.throws(()=>reserve(db,i),/REVIEW_STALE/)
+ assert.throws(()=>reserve(db,input(db)),/BALANCE_BLOCKED/)
+ assert.equal(count(db),0)
+})
+test('snapshot integrity and reservation immutability enforced',t=>{
+ const db=setup(t),i=input(db)
+ assert.throws(()=>reserve(db,{...i,confirmationDigest:'0'.repeat(64)}),/INVALID_FISCAL_RESERVATION/)
+ assert.throws(()=>reserve(db,{...i,grossServiceCents:1}),/CONFIRMATION_MISMATCH/)
+ reserve(db,i)
+ assert.throws(()=>db.exec("UPDATE fiscal_experience_reservations SET gross_service_cents=1"),/immutable/)
+ assert.throws(()=>db.exec("DELETE FROM fiscal_experience_reservations"),/immutable/)
+ assert.equal(count(db),1)
+})
+test('writer lock prevents competing connection and subsequent stale reservation',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'funix-fiscal-test-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const filename=join(dir,'fixture.sqlite')
+ const db=setup(t,filename)
+ const other=new DatabaseSync(filename)
+ t.after(()=>other.close())
+ other.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=0')
+ const competing=input(other,2,50000)
+ reserveFiscalExperience(db,input(db),()=>{
+   assert.throws(()=>reserve(other,competing),/locked|busy/i)
+   return current(db)
+ })
+ assert.throws(()=>reserve(other,competing),/REVIEW_STALE/)
+ assert.equal(count(other),1)
+})
+test('failed transaction rolls back; a fresh valid request can be persisted',t=>{
+ const db=setup(t),i=input(db)
+ assert.throws(()=>reserveFiscalExperience(db,i,()=>{throw Error('synthetic loader failure')}),/synthetic loader failure/)
+ assert.equal(count(db),0)
+ reserve(db,i)
+ assert.equal(count(db),1)
+})
