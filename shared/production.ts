@@ -50,7 +50,13 @@ export type ProductionBudget = {
   history: BudgetTransition[]
 }
 
+/** Commercial evidence only, not an approved tax base or available fiscal balance. */
+export type FiscalCommercialScope =
+  | {status:'no-authorized-order'|'requires-consolidation'|'incomplete'; sources:[]}
+  | {status:'verified-commercial-scope'; sources:{budgetId:string;serviceNet:string;componentSubtotal:string;commercialTotal:string}[];serviceNet:string;componentSubtotal:string;commercialTotal:string}
+
 export type ProductionOverview = {
+  fiscalCommercialScope?: FiscalCommercialScope
   experience: Experience | null
   atendimentoRevision: number
   deliveryDate: string | null
