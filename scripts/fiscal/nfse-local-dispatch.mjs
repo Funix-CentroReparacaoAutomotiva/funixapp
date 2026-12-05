@@ -15,6 +15,8 @@ export function openTrialDispatch(filename){
  db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;');
  db.exec('CREATE TABLE IF NOT EXISTS fiscal_local_dispatch (request_id TEXT PRIMARY KEY, dps_id TEXT NOT NULL UNIQUE, signed_hash TEXT NOT NULL, signed_xml TEXT NOT NULL, request_json TEXT NOT NULL, status INTEGER, response_json TEXT, started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
  db.exec('CREATE TABLE IF NOT EXISTS fiscal_local_recovery (request_id TEXT PRIMARY KEY, dps_id TEXT NOT NULL UNIQUE, chave_acesso TEXT NOT NULL, lookup_json TEXT NOT NULL, note_json TEXT NOT NULL, xml_hash TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
+ // Experimental evidence table. Only the guarded Linux path may insert evidence.
+ db.exec('CREATE TABLE IF NOT EXISTS fiscal_linux_verified_claims (request_id TEXT PRIMARY KEY REFERENCES fiscal_local_dispatch(request_id), dps_id TEXT NOT NULL UNIQUE, draft_hash TEXT NOT NULL, signed_hash TEXT NOT NULL, certificate_sha256 TEXT NOT NULL, contract TEXT NOT NULL, trust_mode TEXT NOT NULL CHECK(trust_mode IN (\'synthetic_only\')), verified_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
  const reservation=db.prepare('SELECT * FROM fiscal_poc_reservations WHERE request_id=?');
  const read=db.prepare('SELECT * FROM fiscal_local_dispatch WHERE request_id=?');
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v}catch(e){db.exec('ROLLBACK');throw e}}
