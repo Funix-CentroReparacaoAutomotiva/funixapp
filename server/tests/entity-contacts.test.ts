@@ -580,5 +580,19 @@ test('explicit reactivation verifies the new owner period and isolates ambiguous
   await assert.rejects(()=>f.channels.send(current.id,conversationId,'Expirado',{...command,requestId:randomUUID()},()=>{}),
     code('CONTACT_CHANNEL_CONFLICT'))
   assert.equal(f.sends(),1)
+  const previousOwner=f.customers.record(first.id)
+  f.customers.save({text:previousOwner.text,revision:previousOwner.revision,contacts:[{
+   id:current.id,text:current.text,revision:current.revision,transferFrom:second.id
+  }]},previousOwner.id)
+  const [returning]=f.customers.contacts(previousOwner.id)
+  assert.ok(returning)
+  const next=await f.channels.reactivate(returning.id,returning.revision,'Retorno confirmado',()=>{})
+  assert.notEqual(next.conversationId,conversationId)
+  assert.deepEqual((await f.channels.messages(returning.id,next.conversationId,1)).items,[])
+  assert.deepEqual((await f.channels.messages(current.id,conversationId,1)).items.map(item=>item.messageId),[receipt.messageId])
+  await assert.rejects(()=>f.channels.send(current.id,conversationId,'Outro titular',{...command,requestId:randomUUID()},()=>{}),
+    code('CONTACT_CHANNEL_CONFLICT'))
+  assert.equal(f.sends(),1)
+
  }finally{f.db.close()}
 })
