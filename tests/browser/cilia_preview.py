@@ -19,12 +19,24 @@ import {openDatabase} from './server/database.ts'
 import {commercialFixture} from './server/tests/fixtures/commercial.ts'
 import {xml,pdf} from './server/tests/fixtures/cilia-preview.ts'
 import {writeFileSync} from 'node:fs'
+import {CILIA_HOURLY_NATIVE_SERVICES,ciliaHourlyLabels} from './shared/cilia-hourly.ts'
 const db=openDatabase(process.argv[1])
 const f=commercialFixture(db)
 f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'ZZZ0Z00'})
+// Commercial adherence is certified only for the three actual service identities.
+// Keep the generic fixture line as an unrelated sentinel; add native synthetic prices.
+const config=f.pricing.get().config,dimensions={}
+for(const key of ['assembly','paint']){
+ const id=CILIA_HOURLY_NATIVE_SERVICES[key]
+ db.prepare("INSERT INTO catalog_items(id,kind,code,name,status,source,suggestion,side,service_id,active,revision,created_at,updated_at) SELECT ?,kind,code,?,status,source,suggestion,side,service_id,active,revision,created_at,updated_at FROM catalog_items WHERE id=?").run(id,ciliaHourlyLabels[key],f.service.id)
+ const dimension=f.commercial.saveCatalog({kind:'dimensao',name:'Dimensão Cilia QA '+key,serviceId:id,status:'validado'})
+ dimensions[key]=dimension.id
+ const copy=structuredClone(config.services[0]);copy.serviceId=id;copy.dimensions[0].dimensionId=dimension.id;config.services.push(copy)
+}
+f.pricing.save({revision:f.pricing.get().revision,config})
 writeFileSync(process.argv[2],xml())
 writeFileSync(process.argv[3],pdf())
-console.log(JSON.stringify({at:f.at.id,service:f.service.id,dimension:f.dimension.id}))
+console.log(JSON.stringify({at:f.at.id,service:CILIA_HOURLY_NATIVE_SERVICES.assembly,dimension:dimensions.assembly,paintService:CILIA_HOURLY_NATIVE_SERVICES.paint,paintDimension:dimensions.paint,genericService:f.service.id,genericDimension:f.dimension.id}))
 db.close()
 """
         xml_file, pdf_file = h.folder / "qa-cilia.xml", h.folder / "qa-cilia.pdf"
@@ -70,16 +82,20 @@ db.close()
                         editor = panel.get_by_role("region", name="Revisão técnica Cilia")
                         await editor.get_by_label("Conferi o veículo e o arquivo para esta simulação").check()
                         await editor.get_by_label("Simular esta operação").check()
-                        await editor.get_by_label("Serviço FUNIX", exact=False).select_option(data["service"])
-                        await editor.get_by_label("Dimensão FUNIX", exact=False).select_option(data["dimension"])
+                        await editor.get_by_label("Serviço FUNIX", exact=False).select_option(data["genericService" if comparable else "paintService"])
+                        await editor.get_by_label("Dimensão FUNIX", exact=False).select_option(data["genericDimension" if comparable else "paintDimension"])
                         await editor.get_by_label("Quantidade nativa").fill(quantity)
                         await editor.get_by_label("Justificativa técnica", exact=False).fill("Revisão técnica sintética")
                         await editor.get_by_role("button", name="Simular composição FUNIX").click()
                         simulation = editor.get_by_role("region", name="Simulação financeira FUNIX").first
                         await expect(simulation.get_by_text("Total simulado", exact=True).locator("..").get_by_text(expected, exact=True)).to_be_visible()
                         if comparable:
-                            await expect(simulation.get_by_text("Aderência da mão de obra Cilia ao FUNIX")).to_be_visible()
-                            await expect(simulation.get_by_text("79,96%", exact=True)).to_be_visible()
+                            adherence = simulation.get_by_text("Aderência da mão de obra Cilia ao FUNIX", exact=True).locator("..")
+                            await expect(adherence.get_by_text("Indisponível", exact=True)).to_be_visible()
+                            await editor.get_by_label("Serviço FUNIX", exact=False).select_option(data["service"])
+                            await editor.get_by_label("Dimensão FUNIX", exact=False).select_option(data["dimension"])
+                            await editor.get_by_role("button", name="Simular composição FUNIX").click()
+                            await expect(adherence.get_by_text("79,96%", exact=True)).to_be_visible()
                             await expect(editor.get_by_role("region", name="Otimização de alternativas técnicas")).to_have_count(0)
                             remember = editor.get_by_role("region", name="Memorizar equivalências")
                             await remember.get_by_role("checkbox").first.check()
