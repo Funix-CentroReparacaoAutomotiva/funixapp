@@ -40,6 +40,8 @@ test('V38 preserves V37 records and can be rerun and restored from a synthetic b
     migrate(db)
     const evidence=verifyV19Copy(join(dir,'v37.sqlite'),join(dir,'trial.sqlite'))
     assert.equal(evidence.afterVersion,44)
+    assert.equal(evidence.attribution?.technicalMessages,1)
+    assert.equal(Number(evidence.attribution?.attributedMessages)+Number(evidence.attribution?.unattributedMessages),1)
     assert.ok(evidence.tables.some(row=>row.table==='chat_messages'&&row.beforeRows===1&&row.preserved))
     assert.ok(evidence.tables.some(row=>row.table==='budget_versions'&&row.beforeRows===1&&row.preserved))
     assert.deepEqual(budgets.pdf(f.at.id,emission.id),pdf)

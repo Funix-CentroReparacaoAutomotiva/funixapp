@@ -125,6 +125,8 @@ O cadastro pode abrir pelo ID canônico. O Chat global usa esse ID no modo de Co
 
 O leitor local usa as atribuições canônicas quando a cobertura coincide com todas as linhas elegíveis no escopo já autorizado. O limite histórico continua considerando sequência, mutações e aliases congelados. O leitor por período inclui atribuições automáticas, revisões humanas e recibos aceitos. A equivalência incompleta conserva a leitura V37 somente no escopo previamente autorizado. Eventos ambíguos após transferência continuam em triagem.
 
+O verificador offline `scripts/verify-v19-copy.ts` compara as linhas preservadas e informa contagens de períodos, mensagens atribuídas e sem atribuição, revisões humanas, vínculos fixados e desvinculados e evidências PN/LID em conflito. O relatório usa contagens agregadas e mantém os dois arquivos somente para leitura.
+
 ### Matriz de aceitação desta revisão
 
 | Critério | Estado e evidência |

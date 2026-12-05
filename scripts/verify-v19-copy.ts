@@ -75,7 +75,21 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
       WHERE c.kind<>'entity' OR e.person_type IS NOT NULL OR e.tax_id IS NOT NULL LIMIT 1`).get(),'V19_COPY_UNEXPECTED_V38_REGISTRATION')
     requireCheck(!after.prepare('SELECT 1 FROM entity_roles LIMIT 1').get(),'V19_COPY_UNEXPECTED_V38_ROLE')
    }
-   return {readOnly:true,beforeVersion,afterVersion,integrity:true,foreignKeys:true,tables:results,limitation:'Comparação de preservação; vínculos promovidos, ambiguidades e contratos externos exigem os casos do roteiro.'}
+   const attribution=afterVersion>=44?after.prepare(`SELECT
+     (SELECT count(*) FROM contact_conversations) AS periods,
+     (SELECT count(*) FROM chat_messages) AS technicalMessages,
+     (SELECT count(*) FROM contact_conversation_messages) AS attributedMessages,
+     (SELECT count(*) FROM chat_messages m WHERE NOT EXISTS(
+       SELECT 1 FROM contact_conversation_messages a WHERE a.message_sequence=m.sequence)) AS unattributedMessages,
+     (SELECT count(*) FROM contact_period_reviews) AS reviewedMessages,
+     (SELECT count(*) FROM v20_associations) AS commercialLinks,
+     (SELECT count(*) FROM contact_conversation_links) AS pinnedLinks,
+     (SELECT count(*) FROM contact_conversation_links p JOIN v20_associations l ON l.id=p.association_id
+       WHERE l.unlinked_at IS NOT NULL) AS pinnedUnlinked,
+     (SELECT count(*) FROM chat_provider_alias_evidence a WHERE EXISTS(
+       SELECT 1 FROM chat_provider_alias_evidence x WHERE x.instance=a.instance
+         AND ((x.pn=a.pn AND x.lid<>a.lid) OR (x.lid=a.lid AND x.pn<>a.pn)))) AS conflictingAliasEdges`).get():undefined
+   return {readOnly:true,beforeVersion,afterVersion,integrity:true,foreignKeys:true,tables:results,...(attribution?{attribution}:{}),limitation:'Comparação de preservação; vínculos promovidos, ambiguidades e contratos externos exigem os casos do roteiro.'}
   }finally{after.close()}
  }finally{before.close()}
 }
