@@ -1,3 +1,4 @@
+import {customerCatalog} from './customer-catalog.ts'
 import {createHash} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {participantInventory} from './customer-inventory.ts'
@@ -18,7 +19,7 @@ export function planParticipantGrouping(db:DatabaseSync):ParticipantGroupingPlan
  const inventory=participantInventory(db)
  const mismatch=new Set(inventory.primaryMismatch)
  const entries:Entry[]=[]
- const read=db.prepare("SELECT r.kind,r.position,r.record_id,r.data,c.kind AS registered_kind,c.entity_id,c.data AS registered_data FROM atendimento_references r LEFT JOIN customer_records c ON c.id=r.record_id WHERE r.atendimento_id=? AND r.kind IN ('person','contact') ORDER BY r.kind,r.position")
+ const read=db.prepare("SELECT r.kind,r.position,r.record_id,r.data,c.kind AS registered_kind,c.entity_id,c.data AS registered_data FROM atendimento_references r LEFT JOIN "+customerCatalog(db)+" c ON c.id=r.record_id WHERE r.atendimento_id=? AND r.kind IN ('person','contact') ORDER BY r.kind,r.position")
  for(const atendimentoId of inventory.groupingCandidates){
    if(mismatch.has(atendimentoId))continue
    const rows=read.all(atendimentoId)

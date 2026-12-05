@@ -21,7 +21,7 @@ try{
   if(!applying)db.exec('PRAGMA query_only=ON;')
   db.exec('BEGIN')
   const version=db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v
-  if(version!==25&&version!==26&&version!==27&&version!==28&&version!==29&&version!==30&&version!==31&&version!==32&&version!==33&&version!==34&&version!==35&&version!==36&&version!==37&&version!==38&&version!==39)throw Error('A recuperação exige um banco V25 a V39.')
+  if(version!==25&&version!==26&&version!==27&&version!==28&&version!==29&&version!==30&&version!==31&&version!==32&&version!==33&&version!==34&&version!==35&&version!==36&&version!==37&&version!==38&&version!==39&&version!==40)throw Error('A recuperação exige um banco V25 a V40.')
   const {digest,counts}=planShortNumberRecovery(db,cutoff)
   db.exec('COMMIT')
   if(!applying){

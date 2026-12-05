@@ -1,3 +1,4 @@
+import {customerCatalog} from './customer-catalog.ts'
 import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
 import {withConfirmedOwnerChange} from './customer-identity-schema.ts'
@@ -36,7 +37,7 @@ export class CustomerRepository {
     return canonical
   }
   private readRecord(id:string):CustomerRecord&{canonicalContactId?:string;channelProvisional?:number;retiredContact?:unknown;transferChannelReview?:number;ownershipEndedAt?:string;civilPhone?:string} {
-    const r=this.db.prepare('SELECT * FROM customer_records WHERE id=?').get(id)
+    const r=this.db.prepare(`SELECT * FROM ${customerCatalog(this.db)} WHERE id=?`).get(id)
     if(!r)throw new ServiceError(404,'NOT_FOUND','Cadastro não encontrado.')
     const data=JSON.parse(String(r.data))
     return {...data,text:data.civilPhone??data.text,id:String(r.id),kind:r.kind,revision:Number(r.revision),conversationId:r.conversation_id,entityId:r.entity_id}
@@ -53,7 +54,7 @@ export class CustomerRepository {
         AND instr(coalesce(json_extract(data,'$.civilPhone'),phone_normalized),?)>0
         ORDER BY id LIMIT 20`).all(digits).map(r=>this.record(String(r.id)))
     }
-    return this.db.prepare("SELECT id FROM customer_records WHERE kind=? AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL AND data LIKE ? ESCAPE '\\' ORDER BY id LIMIT 20").all(kind,'%'+q.replace(/[\\%_]/g,'\\$&')+'%').map(r=>this.record(String(r.id)))
+    return this.db.prepare("SELECT id FROM "+customerCatalog(this.db)+" WHERE kind=? AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL AND data LIKE ? ESCAPE '\\' ORDER BY id LIMIT 20").all(kind,'%'+q.replace(/[\\%_]/g,'\\$&')+'%').map(r=>this.record(String(r.id)))
   }
   validateReference(raw:unknown,kind:ReferenceKind):CustomerReference {
     const r=inputObject(raw,['id','text','brand','model','plate','fabricationYear','modelYear','entityId','participantKey','payerType','email','commercialRecipient','ownershipEndedAt','vehicleRevision','editVehicle','replaceVehicle','replaceEntity'])
@@ -111,7 +112,7 @@ export class CustomerRepository {
     return result
   }
   vehiclesByPlate(plate:string) {
-    return this.db.prepare("SELECT id FROM customer_records WHERE kind='vehicle' AND upper(replace(replace(trim(coalesce(json_extract(data,'$.plate'),'')),'-',''),' ',''))=?").all(plate)
+    return this.db.prepare("SELECT id FROM "+customerCatalog(this.db)+" WHERE kind='vehicle' AND upper(replace(replace(trim(coalesce(json_extract(data,'$.plate'),'')),'-',''),' ',''))=?").all(plate)
       .map(row=>this.record(String(row.id)))
   }
 
@@ -499,7 +500,7 @@ export class CustomerRepository {
               .run(transferred.id)
             this.db.prepare(`UPDATE customer_records SET data=json_set(data,'$.transferredToContactId',?,
               '$.transferredToEntityId',?) WHERE id=?`).run(transferred.id,saved.id,old.id)
-            this.db.prepare('UPDATE customer_records SET revision=revision+1 WHERE id=?').run(c.transferFrom)
+            this.db.prepare(`UPDATE ${this.entityWriteTable()} SET revision=revision+1 WHERE id=?`).run(c.transferFrom)
             continue
           }
           if(!old&&typeof c.text==='string'){
@@ -618,17 +619,17 @@ export class CustomerRepository {
 
   private provisionalChannelOwner(name:string) {
     const owner=this.saveRecord({kind:'entity',text:name.trim()||'Sem nome'})
-    this.db.prepare("UPDATE customer_records SET data=json_set(data,'$.channelProvisional',1) WHERE id=?").run(owner.id)
+    this.db.prepare(`UPDATE ${this.entityWriteTable()} SET data=json_set(data,'$.channelProvisional',1) WHERE id=?`).run(owner.id)
     return this.record(owner.id)
   }
 
   channelOwnerIsProvisional(id:string) {
-    return this.db.prepare("SELECT json_extract(data,'$.channelProvisional') AS pending FROM customer_records WHERE id=?").get(id)?.pending===1
+    return this.db.prepare(`SELECT json_extract(data,'$.channelProvisional') AS pending FROM ${this.entityWriteTable()} WHERE id=?`).get(id)?.pending===1
   }
 
   confirmChannelOwnerLabel(id:string) {
-    this.db.prepare(`UPDATE customer_records SET data=json_remove(data,'$.channelProvisional'),revision=revision+1
-      WHERE id=? AND kind='entity' AND json_extract(data,'$.channelProvisional')=1`).run(id)
+    this.db.prepare(`UPDATE ${this.entityWriteTable()} SET data=json_remove(data,'$.channelProvisional'),revision=revision+1
+      WHERE id=? AND json_extract(data,'$.channelProvisional')=1`).run(id)
   }
 
   canReplaceProvisionalOwner(id:string) {
@@ -825,6 +826,10 @@ export class CustomerRepository {
     this.db.prepare('UPDATE atendimentos SET search_text=? WHERE id=?').run(search,at)
   }
 
+  private entityWriteTable() {
+    return customerCatalog(this.db)==='customer_catalog'?'entity_registry':'customer_records'
+  }
+
   private saveRecord(raw:unknown,id?:string) {
     const source=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId'])
     const old=id?this.readRecord(id):null,kind=old?.kind??source.kind
@@ -858,7 +863,16 @@ export class CustomerRepository {
     }
     {
       const key=id??randomUUID(),data=JSON.stringify({...ref,...(old?.channelProvisional===1&&!(kind==='entity'&&ref.text!==old.text&&ref.text!=='Sem nome')?{channelProvisional:1}:{}),nickname:source.nickname??(old as CustomerRecord&{nickname?:string})?.nickname??'',channelState:old?.channelState??'informed',...(old?.transferChannelReview===1?{transferChannelReview:1}:{})})
-      if(old){if(source.revision!==old.revision)throw new ServiceError(409,'VERSION_CONFLICT','Cadastro alterado em outra edição.');const changed=this.db.prepare('UPDATE customer_records SET data=?,entity_id=?,phone_normalized=?,revision=revision+1 WHERE id=? AND revision=?').run(data,entityId as string|null,phone,key,old.revision);if(!changed.changes)invalid()}
+      const separate=kind!=='contact'&&customerCatalog(this.db)==='customer_catalog'
+      if(separate){
+        const table=kind==='entity'?'entity_registry':'vehicles'
+        if(old){
+          if(source.revision!==old.revision)throw new ServiceError(409,'VERSION_CONFLICT','Cadastro alterado em outra edição.')
+          const changed=this.db.prepare(`UPDATE ${table} SET data=?,revision=revision+1 WHERE id=? AND revision=?`)
+            .run(data,key,old.revision)
+          if(!changed.changes)invalid()
+        }else this.db.prepare(`INSERT INTO ${table}(id,data) VALUES(?,?)`).run(key,data)
+      }else if(old){if(source.revision!==old.revision)throw new ServiceError(409,'VERSION_CONFLICT','Cadastro alterado em outra edição.');const changed=this.db.prepare('UPDATE customer_records SET data=?,entity_id=?,phone_normalized=?,revision=revision+1 WHERE id=? AND revision=?').run(data,entityId as string|null,phone,key,old.revision);if(!changed.changes)invalid()}
       else this.db.prepare('INSERT INTO customer_records(id,kind,data,entity_id,phone_normalized) VALUES(?,?,?,?,?)').run(key,String(kind),data,entityId as string|null,phone)
       for(const affected of this.db.prepare('SELECT DISTINCT atendimento_id FROM atendimento_references WHERE record_id=?').all(key))
         this.updateSearch(String(affected.atendimento_id))

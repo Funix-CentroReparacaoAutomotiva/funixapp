@@ -1,3 +1,4 @@
+import {separateEntityAndVehicleCatalogs} from './customer-catalog.ts'
 import {createEntityRegistry,createEntityRoleCatalog} from './entity-registry.ts'
 import {migrateAcquisition,migrateAcquisitionWorkflow,migrateComponentPayers} from './erp/acquisition.ts'
 import { migrateOperationalErp } from './erp/index.ts'
@@ -400,6 +401,7 @@ const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
   {version:37,apply:createContactLifecycleSchema},
   {version:38,apply:createEntityRegistry},
   {version:39,apply:createEntityRoleCatalog},
+  {version:40,apply:separateEntityAndVehicleCatalogs},
 ]
 
 export function migrate(db: DatabaseSync) {

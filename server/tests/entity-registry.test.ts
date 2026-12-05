@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {backup,DatabaseSync} from 'node:sqlite'
 import {openDatabase} from '../database.ts'
 import {CustomerRepository} from '../customers.ts'
-import {addEntityRole,createEntityRegistry,readEntityRegistration} from '../entity-registry.ts'
+import {addEntityRole,createEntityRegistry,createEntityRoleCatalog,readEntityRegistration} from '../entity-registry.ts'
 import {migrate} from '../migrations.ts'
 import {verifyV19Copy} from '../../scripts/verify-v19-copy.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
@@ -39,11 +39,11 @@ test('V38 preserves V37 records and can be rerun and restored from a synthetic b
     migrate(db)
     migrate(db)
     const evidence=verifyV19Copy(join(dir,'v37.sqlite'),join(dir,'trial.sqlite'))
-    assert.equal(evidence.afterVersion,39)
+    assert.equal(evidence.afterVersion,40)
     assert.ok(evidence.tables.some(row=>row.table==='chat_messages'&&row.beforeRows===1&&row.preserved))
     assert.ok(evidence.tables.some(row=>row.table==='budget_versions'&&row.beforeRows===1&&row.preserved))
     assert.deepEqual(budgets.pdf(f.at.id,emission.id),pdf)
-    assert.deepEqual(db.prepare('SELECT * FROM customer_records ORDER BY id').all(),before)
+    assert.deepEqual(db.prepare('SELECT * FROM customer_catalog ORDER BY id').all(),before)
     assert.deepEqual(readEntityRegistration(db,owner.id),{personType:null,taxId:null,roles:[]})
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
     assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
@@ -109,6 +109,37 @@ test('V39 preserves assignments and accepts new roles through the independent ca
     }},owner.id)
     assert.deepEqual(readEntityRegistration(db,owner.id)?.roles,['cliente','vistoriador'])
     assert.throws(()=>db.prepare("DELETE FROM roles WHERE code='vistoriador'").run(),/FOREIGN KEY/)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+    assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+  }finally{db.close()}
+})
+
+test('V40 moves entity and vehicle data while preserving existing reference keys',()=>{
+  const db=openDatabase(':memory:')
+  try{
+    removeV38FixtureSchema(db)
+    createEntityRegistry(db)
+    createEntityRoleCatalog(db)
+    db.exec("INSERT INTO schema_migrations(version,applied_at) VALUES(38,'synthetic'),(39,'synthetic')")
+    const customers=new CustomerRepository(db)
+    const entity=customers.save({kind:'entity',text:'Titular sintético',registration:{
+      personType:'PF',taxId:null,roles:['cliente']
+    },contacts:[{text:'+5531999995321'}]})
+    const vehicle=customers.save({kind:'vehicle',text:'Veículo sintético',plate:'ABC1D23'})
+    const initial=db.prepare('SELECT * FROM customer_records ORDER BY id').all()
+    migrate(db)
+    migrate(db)
+    assert.deepEqual(db.prepare('SELECT * FROM customer_catalog ORDER BY id').all(),initial)
+    assert.deepEqual(db.prepare('SELECT data,revision FROM customer_records WHERE id IN (?,?) ORDER BY id').all(entity.id,vehicle.id)
+      .map(row=>({data:row.data,revision:row.revision})),[{data:'{}',revision:1},{data:'{}',revision:1}])
+    assert(!db.prepare('PRAGMA foreign_key_list(entity_registry)').all().length)
+    assert.equal(customers.vehiclesByPlate('ABC1D23')[0]?.id,vehicle.id)
+    assert.deepEqual(readEntityRegistration(db,entity.id)?.roles,['cliente'])
+    const updated=customers.save({text:'Nome atualizado',revision:entity.revision},entity.id)
+    assert.equal(updated.revision,entity.revision+1)
+    assert.equal(customers.search('entity','Nome atualizado')[0]?.id,entity.id)
+    assert.throws(()=>db.prepare("UPDATE customer_records SET data=? WHERE id=?").run(JSON.stringify({text:'duplicado'}),entity.id),
+      /belongs to its own catalog/)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
     assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
   }finally{db.close()}

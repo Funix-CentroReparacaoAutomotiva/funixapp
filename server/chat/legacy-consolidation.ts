@@ -1,3 +1,4 @@
+import {customerCatalog} from '../customer-catalog.ts'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {CustomerRepository} from '../customers.ts'
@@ -21,8 +22,8 @@ export function consolidateLegacyCustomers(db:DatabaseSync,apply=false) {
   db.exec('BEGIN IMMEDIATE')
   try {
     const version=Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v)
-    if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39].includes(version))
-      throw Error('Requer cópia do banco V23 a V39.')
+    if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40].includes(version))
+      throw Error('Requer cópia do banco V23 a V40.')
     if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Banco com referências inválidas.')
     if(table('coda_sync_conversation_links')){
       const rows=db.prepare(`SELECT l.remote_jid,l.first_seen_at,a.atendimento_id
@@ -133,7 +134,7 @@ export function consolidateLegacyCustomers(db:DatabaseSync,apply=false) {
         person=owner
       }
       // A name alone does not identify an unrelated existing Entity.
-      if(!person&&db.prepare("SELECT 1 FROM customer_records WHERE kind='entity' AND trim(json_extract(data,'$.text'))=?").get(list[0]!.name)){
+      if(!person&&db.prepare("SELECT 1 FROM "+customerCatalog(db)+" WHERE kind='entity' AND trim(json_extract(data,'$.text'))=?").get(list[0]!.name)){
         pending('same_name_existing_entity',list.length);continue
       }
       const saved=customers.confirmChannelContact(person,list[0]!.name,contact,phone,channel)

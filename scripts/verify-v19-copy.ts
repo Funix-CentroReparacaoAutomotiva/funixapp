@@ -34,7 +34,7 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
   try{
    before.exec('BEGIN');after.exec('BEGIN')
    const beforeVersion=healthy(before),afterVersion=healthy(after)
-   requireCheck([18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39].includes(beforeVersion)&&[19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39].includes(afterVersion)&&afterVersion>=beforeVersion,'V19_COPY_EXPECTED_SUPPORTED_VERSION')
+   requireCheck([18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40].includes(beforeVersion)&&[19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40].includes(afterVersion)&&afterVersion>=beforeVersion,'V19_COPY_EXPECTED_SUPPORTED_VERSION')
    const growing=new Set(['schema_migrations','chat_provider_conversations','v20_conversations','v20_associations'])
    const tables=before.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
    const results=[]
@@ -45,7 +45,7 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
     requireCheck(oldColumns.every(c=>newColumns.includes(c)),'V19_COPY_MISSING_COLUMN:'+table)
     // V19 increments this revision only when promoting a previously explicit historical link.
     const columns=oldColumns.filter(c=>!(beforeVersion===18&&table==='v20_conversations'&&c==='revision')&&!(beforeVersion<25&&afterVersion>=25&&table==='customer_records'&&c==='phone_normalized'))
-    const oldRows=fingerprints(before,table,columns),newRows=fingerprints(after,table,columns)
+    const oldRows=fingerprints(before,table==='customer_records'&&beforeVersion>=40?'customer_catalog':table,columns),newRows=fingerprints(after,table==='customer_records'&&afterVersion>=40?'customer_catalog':table,columns)
     for(const [hash,count]of oldRows)requireCheck((newRows.get(hash)??0)>=count,'V19_COPY_DATA_CHANGED:'+table)
     const oldCount=[...oldRows.values()].reduce((a,b)=>a+b,0),newCount=[...newRows.values()].reduce((a,b)=>a+b,0)
     requireCheck((table==='schema_migrations'||beforeVersion===18&&growing.has(table))?newCount>=oldCount:newCount===oldCount,'V19_COPY_UNEXPECTED_ROWS:'+table)

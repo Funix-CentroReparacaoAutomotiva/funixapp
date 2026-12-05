@@ -1,3 +1,4 @@
+import {customerCatalog} from '../customer-catalog.ts'
 import { recordConfirmedSalesContact } from '../erp/sales-events.ts'
 import {atendimentoDisplayPhone} from './conversation-phones.ts'
 import { randomUUID, createHash } from 'node:crypto'
@@ -209,7 +210,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     if(!phone||this.contextHeld(jid)||new CustomerRepository(this.db).channelHasEndedOwnership(phone))return false
     const scope=this.handles(jid)
     const contacts=this.db.prepare(`SELECT c.id,c.phone_normalized FROM customer_records c
-      JOIN customer_records e ON e.id=c.entity_id AND e.kind='entity'
+      JOIN ${customerCatalog(this.db)} e ON e.id=c.entity_id AND e.kind='entity'
       WHERE c.kind='contact' AND c.conversation_id IN (${scope.map(()=>'?').join(',')})`).all(...scope)
     return contacts.length===1&&contacts[0]!.phone_normalized===phone&&
       new CustomerRepository(this.db).phoneMatches(phone).every(contact=>contact.id===contacts[0]!.id)
@@ -370,7 +371,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const created=!at
     // Only the explicitly assigned Entity participates; provider names and phone text are not identity evidence.
     const owner=this.db.prepare(`SELECT e.id,e.data FROM customer_records c
-      JOIN customer_records e ON e.id=c.entity_id AND e.kind='entity'
+      JOIN ${customerCatalog(this.db)} e ON e.id=c.entity_id AND e.kind='entity'
       WHERE c.id=? AND c.kind='contact'`).get(contactId)
     const ownerName=owner?String(JSON.parse(String(owner.data)).text??''):null
     at??=new AtendimentoRepository(this.db).create({phone,name:ownerName??name,purpose:'unclassified',...(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_experience_origin'").get()?{channel:'WhatsApp'}:{})},true).id
@@ -548,7 +549,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const links=ids.length?this.db.prepare(`SELECT l.conversation_id,l.atendimento_id,a.name,r.data,c.data AS record,c.kind,c.id AS record_id
       FROM v20_associations l JOIN atendimentos a ON a.id=l.atendimento_id
       LEFT JOIN atendimento_references r ON r.atendimento_id=a.id AND r.kind='person' AND r.position=0
-      LEFT JOIN customer_records c ON c.id=r.record_id
+      LEFT JOIN ${customerCatalog(this.db)} c ON c.id=r.record_id
       WHERE l.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL ORDER BY l.linked_at,l.id`).all(...ids):[]
     const pairs=scopes.flatMap(s=>(s.members??[]).map(jid=>[s.id,jid]))
     const messages=pairs.length?this.db.prepare(`WITH scope(handle,jid) AS (VALUES ${pairs.map(()=>'(?,?)').join(',')}), ranked AS (
