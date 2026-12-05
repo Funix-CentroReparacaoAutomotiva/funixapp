@@ -6,6 +6,8 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {writeLocalTrial} from './nfse-local-trial.mjs';
+import {prepareConfirmation} from './nfse-confirmation.mjs';
+import {openReservationLedger,prepareReservation} from './nfse-reservation.mjs';
 import {openTrialDispatch} from './nfse-local-dispatch.mjs';
 import {decodeXml,encodeDps} from './nfse-poc.mjs';
 const now=new Date('2026-12-04T15:00:00Z');
@@ -13,8 +15,11 @@ const input={confirmedRestrictedTest:true,confirmedTaxProfile:true,confirmedReci
 function setup(t){
  const root=mkdtempSync(join(tmpdir(),'funix-dispatch-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
- const dir=join(root,'trial');writeLocalTrial(input,dir,now);
- const path=join(dir,'trial.sqlite');
+ const path=join(root,'trial.sqlite');
+ const prepared=prepareConfirmation({experienceId:'XP-FIRST-RESTRICTED-TRIAL',sourceRevision:'synthetic',profileRevision:'synthetic',availableCents:10000},{competence:'2026-12-04',tomador:{kind:'CPF',document:'00000000000',name:'Fixture'},description:'Teste sintético',serviceCents:10000,issRetention:'not_retained',issRateBps:null});
+ const options={profile:{revision:'synthetic',cnpj:'00000000000000',totalTaxBps:600,nbs:null,federalGroup:'none'},address:input.address,series:'123',issuedAt:'2026-12-04T12:00:00-03:00',recipientIsTomador:true};
+ const reservations=openReservationLedger(path);
+ try{reservations.reserve('first-restricted-trial',prepared,options,prepareReservation(prepared,options).digest)}finally{reservations.close()}
  const ledger=openTrialDispatch(path);
  t.after(()=>ledger.close());
  const row=ledger.read();
@@ -125,4 +130,16 @@ test('recovery cannot replace a previously received POST candidate',t=>{
  ledger.record({status:201,body:JSON.stringify(original)});
  assert.throws(()=>ledger.recordRecovery(recoveryPayload(row,'<NFSe>different</NFSe>')),/CONFLICTING_RECOVERY/);
  assert.equal(ledger.recordRecovery(payload).kind,'unverified_candidate');
+});
+
+test('legacy claim rejects non-fixture taxpayer even when draft hash matches',t=>{
+ const root=mkdtempSync(join(tmpdir(),'funix-real-gate-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const dir=join(root,'trial');writeLocalTrial(input,dir,now);
+ const ledger=openTrialDispatch(join(dir,'trial.sqlite'));
+ try{
+  const row=ledger.read();
+  assert.throws(()=>ledger.claim({draftHash:createHash('sha256').update(row.draft_xml).digest('hex'),signedXml:row.draft_xml},now),/REAL_DISPATCH_DISABLED/);
+  assert.equal(ledger.read().state,'reserved');
+ }finally{ledger.close()}
 });
