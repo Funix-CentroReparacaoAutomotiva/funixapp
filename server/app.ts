@@ -1,3 +1,9 @@
+import {ciliaIssuedScopes} from './cilia-issued-scope.ts'
+import {CiliaDictionaryRepository,readCiliaRememberRequest,readCiliaRevokeRequest} from './cilia-dictionary.ts'
+import {CiliaImportRepository,readCiliaApplyRequest} from './cilia-import.ts'
+import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,readCiliaComparisonRequest,sameCiliaContext} from './cilia-comparison.ts'
+import {consultCiliaPreview,readCiliaPreviewUpload} from './cilia-preview.ts'
+import {CILIA_UPLOAD_MAX_BYTES} from '../shared/cilia-preview.ts'
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
 import {documentPage,documentPagePolicy} from './document-delivery-page.ts'
 import {prepareAiBudgetEmission} from './ai-yard.ts'
@@ -23,6 +29,9 @@ import{createVoiceEndpoint}from'./voice-endpoint.ts'
 import{openAIVoiceProvider}from'./voice-provider.ts'
 import type{VoiceProvider}from'./voice-provider.ts'
 import{applySuggestedServices}from'./apply-recommendations.ts'
+import {ciliaCommercialHistory,ciliaCommercialPartners} from './cilia-commercial-history.ts'
+import {ciliaDimensionHistory} from './cilia-technical-history.ts'
+import {ciliaDimensionReference} from './cilia-dimension-assistance.ts'
 import{recommendations}from'./diagnosis-recommendations.ts'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
@@ -77,6 +86,8 @@ import{readQuoteContext}from'./component-quote-context.ts'
 import{readSavedComponentQuoteContext}from'./component-quote-saved-context.ts'
 
 export interface AppOptions {
+  ciliaPreviewEnabled?:boolean // explicit consultation and dictionary gate
+  ciliaApplyEnabled?:boolean // independent explicit gate for creating a reviewed scenario
   aiToolCredentials?: () => unknown
   gmailAnalysis?: GmailAnalysisService
   conversationRuntime?: ConversationRuntime
@@ -106,6 +117,11 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const contactChannels=options.evolutionChat?.contacts??new ContactChannels(options.atendimentos.db,{checkNumber:async()=>{throw Error('disabled')},findMessages:async()=>{throw Error('disabled')}},'disabled')
   const customerView=(id:string)=>{const r=contactChannels.customers.record(id);return r.kind==='entity'?contactChannels.entity(id):r.kind==='contact'?{...r,whatsapp:contactChannels.status(r.id)}:r}
   const commercial = new CommercialRepository(options.atendimentos.db)
+  const ciliaPreviewEnabled=options.ciliaPreviewEnabled??process.env.FUNIX_CILIA_PREVIEW_ENABLED==='true'
+  const ciliaApplyEnabled=ciliaPreviewEnabled&&(options.ciliaApplyEnabled??process.env.FUNIX_CILIA_APPLY_ENABLED==='true')
+  let ciliaPreviewBusy=false
+  const ciliaDictionary=new CiliaDictionaryRepository(options.atendimentos.db,options.now)
+  const ciliaImport=new CiliaImportRepository(options.atendimentos.db,options.now)
   const chat = new ChatRepository(options.atendimentos.db)
   const updates = new UpdatePackageRepository(options.atendimentos.db)
   const gmailIntake = new GmailIntakeRepository(options.atendimentos.db)
@@ -1122,6 +1138,66 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const body=await readJson(req,1024)
         if ((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a confirmação.')
         return send(201,workOrders.reissue(at,versionId,body))
+      }
+      // Independent gates for consultation/dictionary and explicit scenario creation. Never emits a budget.
+      const ciliaPreviewRoute=/^\/api\/atendimentos\/([^/]{1,100})\/importar-cilia(?:\/(comparar|otimizar|memorizar|dicionario|revogar|aplicar|recibos))?$/.exec(url.pathname)
+      if(ciliaPreviewRoute){
+        if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
+        if(req.method==='GET'&&!ciliaPreviewRoute[2]){
+          options.atendimentos.get(ciliaPreviewRoute[1]!)
+          return send(200,{enabled:ciliaPreviewEnabled,maxBytes:CILIA_UPLOAD_MAX_BYTES,canWrite:false,...(ciliaApplyEnabled?{canApply:true}:{})})
+        }
+        if(ciliaPreviewRoute[2]==='aplicar'||ciliaPreviewRoute[2]==='recibos'){
+          if(!ciliaApplyEnabled)return fail(403,'CILIA_APPLY_DISABLED','A criação de cenários Cilia não está habilitada.')
+          if(req.method==='GET'&&ciliaPreviewRoute[2]==='recibos')return send(200,ciliaImport.list(ciliaPreviewRoute[1]!))
+          if(req.method!=='POST'||ciliaPreviewRoute[2]==='recibos')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
+        }
+        if(req.method==='GET'&&ciliaPreviewRoute[2]==='dicionario'){
+          if(!ciliaPreviewEnabled)return fail(403,'CILIA_PREVIEW_DISABLED','A prévia Cilia não está habilitada.')
+          options.atendimentos.get(ciliaPreviewRoute[1]!)
+          return send(200,ciliaDictionary.snapshot(commercial.catalogs().items))
+        }
+        if(req.method!=='POST'||ciliaPreviewRoute[2]==='dicionario')return fail(405,'METHOD_NOT_ALLOWED','Use GET ou POST para consultar a prévia.')
+        if(!ciliaPreviewEnabled)return fail(403,'CILIA_PREVIEW_DISABLED','A prévia Cilia não está habilitada.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
+        if(ciliaPreviewRoute[2]==='otimizar')return fail(410,'CILIA_OPTIMIZATION_RETIRED','A composição técnica FUNIX não pode ser otimizada pelo preço Cilia. Utilize a comparação e a negociação existente.')
+        if(ciliaPreviewRoute[2]==='revogar'){
+          options.atendimentos.get(ciliaPreviewRoute[1]!)
+          const body=await readJson(req,1024)
+          if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
+          const decision=readCiliaRevokeRequest(body)
+          return send(200,ciliaDictionary.revoke(decision.id,decision.revision))
+        }
+        const body=await readJson(req,4*Math.ceil(CILIA_UPLOAD_MAX_BYTES/3)+(ciliaPreviewRoute[2]?200*1024:1024))
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
+        if(ciliaPreviewBusy)return fail(429,'CILIA_PREVIEW_BUSY','Outra prévia Cilia está em andamento. Tente novamente.')
+        ciliaPreviewBusy=true
+        try{
+          const a=options.atendimentos.get(ciliaPreviewRoute[1]!,true)
+          const remember=ciliaPreviewRoute[2]==='memorizar'?readCiliaRememberRequest(body):null
+          const application=ciliaPreviewRoute[2]==='aplicar'?readCiliaApplyRequest(body):null
+          const request=application??remember??(ciliaPreviewRoute[2]?readCiliaComparisonRequest(body):null)
+          const catalog=commercial.catalogs().items,configuration=pricing.get(),state=pricing.settings(a.id)
+          const context=ciliaReviewContext(catalog,configuration.revision,state.revision)
+          const result=await consultCiliaPreview(request?request.upload:body,catalog,{id:a.id,plate:a.plate,revision:a.revision})
+          if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
+          const current=options.atendimentos.get(a.id,true)
+          if(current.revision!==a.revision||current.plate!==a.plate)return fail(409,'CILIA_ATTENDANCE_CHANGED','O Atendimento mudou durante a consulta. Atualize a prévia.')
+          const currentContext=ciliaReviewContext(commercial.catalogs().items,pricing.get().revision,pricing.settings(a.id).revision)
+          if(!sameCiliaContext(context,currentContext))return fail(409,'CILIA_REVIEW_STALE','Catálogo ou parâmetros alterados durante a consulta. Atualize a prévia.')
+          if(application){const applied=ciliaImport.apply(result,application);return send(applied.created?201:200,applied)}
+          if(remember){
+            const comparison=compareCiliaScope(result,remember.review,catalog,configuration,state)
+            if(comparison.calculation.errors.length)return fail(422,'CILIA_DICTIONARY_INVALID','Corrija a configuração técnica antes de memorizar equivalências.')
+            return send(200,ciliaDictionary.remember(result,readCiliaPreviewUpload(remember.upload).steering,remember.review,remember.operationIds,remember.dictionaryRevision,catalog))
+          }
+          if(request)return send(200,compareCiliaScope(result,request.review,catalog,configuration,state))
+          const reviewCatalog=ciliaReviewCatalog(catalog,configuration.config),steering=readCiliaPreviewUpload(body).steering
+          const reviewPreview={...result,reviewContext:context,reviewCatalog,dimensionReference:ciliaDimensionReference(options.atendimentos.db,catalog,reviewCatalog),dictionary:ciliaDictionary.preview(result,steering,catalog)}
+          const commercialPartners=ciliaCommercialPartners(current.references)
+          return send(200,{...reviewPreview,issuedScopes:ciliaIssuedScopes(options.atendimentos.db,result),dimensionHistory:ciliaDimensionHistory(options.atendimentos.db,reviewPreview,steering),commercialPartners,commercialHistory:ciliaCommercialHistory(options.atendimentos.db,a.id,commercialPartners,state.settings.tableId)})
+        }finally{ciliaPreviewBusy=false}
       }
       const budgetRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos(?:\/([^/]{1,100}))?(\/pdf)?$/.exec(url.pathname)
       if (budgetRoute) {
