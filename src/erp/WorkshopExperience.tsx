@@ -6,6 +6,7 @@ import {taskStatuses,type Task} from '../../shared/erp-tasks'
 import {api,type RequestFailure} from '../api'
 import AcquisitionComponents from './AcquisitionComponents'
 import ExperienceCopilot from './ExperienceCopilot'
+import ExperienceFiscalReview from './ExperienceFiscalReview'
 import {WorkspaceIcon} from './Navigation'
 import {TaskCenter} from './TaskCenter'
 import {Comments,CommercialHandoff,TrackingDetail} from './Sales'
@@ -227,7 +228,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
       {error&&<p role="alert" className="experience-error">{error}</p>}
     </section>
   return <div className="experience-data">
-    {sales?<>{overview}{progress}{commercialActions}</>:<>{progress}{overview}</>}
+    {sales?<>{overview}{progress}{commercialActions}<ExperienceFiscalReview key={vehicle.experienceId} experienceId={vehicle.experienceId} atendimentoId={vehicle.atendimentoId} onAuthRequired={onAuthRequired}/></>:<>{progress}{overview}</>}
     <Comments id={vehicle.atendimentoId} experienceId={sales?undefined:vehicle.experienceId} refresh={notesVersion} onSave={()=>setNotesVersion(v=>v+1)}/>
     <details className="experience-section experience-legacy-control"><summary>Histórico de movimentações</summary>
       {!events.length?<p>Nenhuma movimentação registrada.</p>:<ul className="experience-history">{events.map(item=><li key={item.id}><strong>{actions[item.action as Action]??item.action}{item.action==='observe'?' · '+(details.phases.find(phase=>phase.id===item.phase)?.label??item.phase):''}</strong><small>{item.operator} · {stamp(item.happenedAt)}</small>{item.note&&<p>{item.note}</p>}</li>)}</ul>}
