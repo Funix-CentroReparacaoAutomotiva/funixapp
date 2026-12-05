@@ -82,31 +82,76 @@ jobs:
             FUNIX_FIXTURE_PYTHON="${RUNNER_TEMP}/fiscal-xsd-venv/bin/python" \
             FUNIX_FIXTURE_XSD="$PWD/fiscal-reference/xsd/DPS_v1.01.xsd" \
             node --test scripts/fiscal/nfse-submission-fixture.test.mjs
-      - name: Discover public SEFIN restricted Swagger without credentials
+      - name: Collect public event contract candidates (no credentials)
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           python - <<'PY'
-          import json, subprocess, pathlib, hashlib
-          base = 'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/'
-          for path in ('docs/v1/swagger.json', 'swagger/v1/swagger.json', 'docs/swagger.json'):
-              r = subprocess.run(['curl', '--fail', '--silent', '--show-error', '--proto', '=https', '--max-time', '15', '--max-filesize', '5000000', base+path], capture_output=True)
-              if r.returncode:
-                  continue
-              try:
-                  spec = json.loads(r.stdout)
-                  paths = spec.get('paths', {})
-                  if not isinstance(paths, dict) or not any('/dps/' in p.lower() for p in paths) or not any('/nfse' in p.lower() for p in paths):
+          import json, subprocess, pathlib, hashlib, zipfile, io, xml.etree.ElementTree as ET
+          root = pathlib.Path('fiscal-reference')
+          root.mkdir(exist_ok=True)
+          def fetch(url, limit, redirects=False):
+              args=['curl','--fail','--silent','--show-error','--proto','=https','--max-time','12','--max-filesize',str(limit)]
+              if redirects:
+                  args += ['--location','--max-redirs','3','--proto-redir','=https']
+              r=subprocess.run(args+[url],capture_output=True)
+              return r.stdout if r.returncode==0 and len(r.stdout)<=limit else None
+          def preserve(name,data,url):
+              (root/name).write_bytes(data)
+              digest=hashlib.sha256(data).hexdigest()
+              (root/(name+'.source.txt')).write_text(url+'\n'+digest+'\n')
+              print(name, 'sha256='+digest)
+          url='https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_ii-sefin_adn-pedregevt_evt-snnfse_prodrest-v1-01-20261020.xlsx'
+          data=fetch(url,25000000,redirects=True)
+          try:
+              if data is None:
+                  raise ValueError('unavailable')
+              with zipfile.ZipFile(io.BytesIO(data)) as z:
+                  assert sum(info.file_size for info in z.infolist())<=200_000_000
+                  assert z.getinfo('xl/workbook.xml').file_size<=1_000_000
+                  workbook=ET.fromstring(z.read('xl/workbook.xml'))
+                  ns={'s':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+                  sheets=workbook.findall('s:sheets/s:sheet',ns)
+                  assert sheets
+              preserve('anexo-ii-20261020.xlsx',data,url)
+              # Sheet names are public reference metadata, not adopted rules.
+              names=[s.get('name','')[:100] for s in sheets[:100]]
+              print('Anexo II sheets:',json.dumps(names,ensure_ascii=True))
+          except (ValueError,KeyError,AssertionError,zipfile.BadZipFile,ET.ParseError):
+              print('Anexo II candidate not obtained or invalid')
+          targets={
+              'sefin-restricted':[
+                  'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/docs/v1/swagger.json',
+                  'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/swagger/v1/swagger.json',
+                  'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/docs/swagger.json',
+                  'https://sefin.producaorestrita.nfse.gov.br/SefinNacional/docs/v1/swagger.json',
+              ],
+              'adn-restricted':[
+                  'https://adn.producaorestrita.nfse.gov.br/contribuintes/docs/v1/swagger.json',
+                  'https://adn.producaorestrita.nfse.gov.br/contribuintes/swagger/v1/swagger.json',
+                  'https://adn.producaorestrita.nfse.gov.br/contribuintes/docs/swagger.json',
+              ],
+          }
+          for label,urls in targets.items():
+              for url in urls:
+                  data=fetch(url,5000000)
+                  if data is None:
                       continue
-                  assert 'swagger' in spec or 'openapi' in spec
-              except (ValueError, TypeError, AttributeError, AssertionError):
-                  continue
-              pathlib.Path('fiscal-reference/sefin-restricted-swagger.json').write_bytes(r.stdout)
-              pathlib.Path('fiscal-reference/sefin-restricted-swagger-source.txt').write_text(base+path+'\n'+hashlib.sha256(r.stdout).hexdigest()+'\n')
-              print('Public Swagger candidate obtained; review required')
-              break
-          else:
-              print('Swagger public JSON not obtained; no authenticated request attempted')
+                  try:
+                      spec=json.loads(data)
+                      paths=spec.get('paths',{})
+                      assert isinstance(paths,dict) and ('swagger' in spec or 'openapi' in spec)
+                      assert any('/nfse' in p.lower() for p in paths)
+                      if label=='sefin-restricted':
+                          assert any('/dps/' in p.lower() for p in paths)
+                      event_gets=[p for p,v in paths.items() if 'eventos' in p.lower() and isinstance(v,dict) and 'get' in v]
+                  except (ValueError,TypeError,AttributeError,AssertionError):
+                      continue
+                  preserve(label+'-swagger.json',data,url)
+                  print(label,'event GET routes:',json.dumps(event_gets[:50],ensure_ascii=True))
+                  break
+              else:
+                  print(label,'public Swagger unavailable; no authenticated request attempted')
           PY
       - name: Save public reference files
         if: ${{ !cancelled() }}
