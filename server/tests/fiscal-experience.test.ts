@@ -45,3 +45,13 @@ test('numeric CPF/CNPJ checks are structural only and reject repeated or invalid
   assert.equal(fiscalRecipientDocument('00.000.000/0001-91'),'CNPJ')
   for(const value of ['','00000000000','11111111111111','12345678900','00000000000190','1234567890A','12345678909x'])assert.equal(fiscalRecipientDocument(value),null)
 })
+
+test('XP context exposes local reservation summary without inferring official status or balance',()=>{
+  assert.equal(fiscalExperienceContext(overview,'xp-fixture').fiscalReservations,null)
+  const fiscalReservations={environment:2 as const,reservedCount:1,uncertaintyMarkedCount:2}
+  const context=fiscalExperienceContext({...overview,fiscalReservations},'xp-fixture')
+  assert.deepEqual(context.fiscalReservations,fiscalReservations)
+  assert.equal(context.availableServiceCents,null)
+  assert.equal(context.priorInvoicesVerified,false)
+  assert.equal(context.transmissionEnabled,false)
+})
