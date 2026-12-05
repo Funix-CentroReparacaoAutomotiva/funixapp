@@ -80,3 +80,17 @@ test('historical clues still block even if no note exists in selected environmen
  const inventory=readFiscalEvidenceInventory(db,'xp',1)!
  assert.equal(balanceFromFiscalEvidence(db,'xp','rev1',1,scope,{experienceId:'xp',scopeRevision:'rev1',environment:1,reviewedServiceCents:90000,historyComplete:true,inventoryDigest:inventory.digest,notes:[],attempts:[]}).status,'blocked')
 })
+
+test('inventory-covered replacement is included in balance; missing archived successor blocks',t=>{
+ const db=setup(t),original=review(db)
+ const key='2'.repeat(50)
+ const note=original.notes[0]!
+ const replaced={...note,status:'cancelled' as const,cancellation:{eventCode:'105102' as const,replacementKey:key}}
+ assert.equal(calc(db,{...original,notes:[replaced]}).status,'blocked')
+ recordFiscalCandidate(db,{...fixture,officialKey:key,xml:Buffer.from('<replacement-fixture/>')},()=>1)
+ const inventory=readFiscalEvidenceInventory(db,'xp',2)!
+ const replacement=inventory.documents.find(d=>d.officialKey===key)!
+ const current:Review={...original,inventoryDigest:inventory.digest,notes:[replaced,{...note,officialKey:key,xmlSha256:replacement.xmlSha256,officialNumber:'18',grossServiceCents:35000}]}
+ assert.equal(calc(db,current).availableCents,55000)
+ assert.equal(calc(db,{...current,notes:[replaced]}).status,'blocked')
+})
