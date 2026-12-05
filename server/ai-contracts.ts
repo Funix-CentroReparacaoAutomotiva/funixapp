@@ -382,7 +382,7 @@ const requiredArguments:Record<string,string[]> = {
   'financeiro.recebimento.pendencia':['atendimentoId','amountCents','missing','evidence'],
 }
 const operationNotes:Record<string,string> = {
-  'servico.editar':'fields.id é o ID da linha de serviço existente; id externo é a peça. Não substitui toda a lista de serviços.',
+  'servico.editar':'fields.id é o ID da linha de serviço existente; id externo é a peça. Não substitui toda a lista de serviços. Em delegação, alterações de atributos compartilhados com outro cenário habilitado são bloqueadas; use uma alternativa e flags do cenário.',
   'servico.adicionar':'id externo identifica a peça; fields.serviceId identifica o serviço do catálogo.',
   'componente.adicionar':'Somente composição em elaboração. Preço manual não constitui aprovação do orçamento.',
   'oficina.qualidade.registrar':'Registre somente fato de qualidade informado pelo responsável. Não autoriza liberação ou entrega.',
@@ -461,6 +461,11 @@ export function pilotCapability(name:string) {
 }
 
 export function describeAiOperation(name:string,delegated=false) {
+  if(delegated&&name==='orcamento.emitir')return {
+    arguments:{atendimentoId:recordId,scenarioId:recordId,negotiation:{type:'object',allowedFields:['mode','value','acknowledgeResidual','valueIncludesComponents']},previewToken:{type:'string',pattern:'^[a-f0-9]{64}$'},expectedAtendimentoRevision:{type:'integer',minimum:1},expectedTotal:{type:'string',pattern:'^\\d{1,12}(?:\\.\\d{1,2})?$'}},
+    requiredArguments:['atendimentoId','scenarioId','previewToken','expectedAtendimentoRevision','expectedTotal'],
+    notes:'Emite nova versão interna pelo motor oficial, com valor explicitamente instruído ou calculado pelas regras autorizadas. Use a prévia atual e o total exato; não invente descontos, aceite, OS ou envio. Não modifica versões anteriores. Em replay, releia o documento pelo ID retornado.'
+  }
   if(delegated&&name==='atendimento.editar'){
     const edit=aiPilotCapabilities['atendimento.editar']
     const properties={stage:{...stage,enum:ATENDIMENTO_STAGES.map(s=>s.id).filter(s=>s!=='rejeitados')},
@@ -477,6 +482,16 @@ export function describeAiOperation(name:string,delegated=false) {
   const extra=specific[name]
   const args:Record<string,Parameter>=Object.fromEntries(keys.map(k=>[k,k==='fields'&&editFields[name]?{type:'object',allowedFields:editFields[name]}:{}]))
   const required=extra?.requiredArguments??requiredArguments[name]??[]
-  const notes=extra?.notes??operationNotes[name]
+  const delegatedNotes:Record<string,string>={
+    'patio.atendimento.criar':'Cadastro comercial por placa confirmada; não registra presença física. Duplicidade e substituição de identidade são bloqueadas.',
+    'cadastro.salvar':'Delegação limitada a novo cadastro individual; sem edição de identidade existente ou inclusão em massa de contatos. Use busca e vínculo de registros existentes.',
+    'cadastro.atendimento.completar':'Vincula cadastros existentes sem remover ou substituir vínculos; não altera ficha com Experiência ou OS.',
+    'experiencia.criar':'Agenda após consentimento da versão já registrado; não confirma presença nem cria autorização técnica.',
+    'peca.substituir':'Somente rascunho, revisões explícitas e peça sem uso simultâneo em alternativas.',
+    'componente.editar':'Somente rascunho; não altera atributos de componente compartilhado com outro cenário.',
+    'recomendacoes.aplicar':'Somente regras selecionadas explicitamente no diagnóstico confirmado; não substitui inspeção.',
+    'cenario.consolidar_orcamentos':'Consolida versões existentes e bloqueia divergências; não emite ou altera documentos históricos.',
+    'financeiro.recebimento.pendencia':'Registra tarefa interna de conferência de recebimento informado; não movimenta saldo.'}
+  const notes=(delegated?delegatedNotes[name]:undefined)??extra?.notes??operationNotes[name]
   return {arguments:{...args,...extra?.arguments},requiredArguments:required,...(notes?{notes}:{})}
 }

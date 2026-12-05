@@ -1,6 +1,6 @@
 import {discoverAiDocuments} from './ai-documents.ts'
 import {describeAiInventory} from './ai-inventory.ts'
-import {validDelegation, delegatedInputAllowed, routineWrites, delegatedDocumentOperations, type Delegation} from './ai-delegation.ts'
+import {validDelegation, delegatedInputAllowed, routineWrites, routineBatchWrites, delegatedDocumentOperations, type Delegation} from './ai-delegation.ts'
 import {executeAiYardWrite, reconcileAiYard, yardBatchOperations, yardBudgetEmission} from './ai-yard.ts'
 import {createHash, timingSafeEqual} from 'node:crypto'
 import {closeSync, constants, fstatSync, openSync, readSync} from 'node:fs'
@@ -39,10 +39,20 @@ const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.con
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
 const operatorReadOps = ['operacoes.listar', 'catalogo.consultar', 'composicao.consultar', 'orcamento.listar', 'orcamento.consultar', 'orcamento.previa', 'recomendacoes.consultar', ...operationalReadOps, ...managementReadOps, ...conversationReadOps, ...commercialReads, 'funil.listar', 'oficina.conciliar_patio']
 const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps, ...operationalWriteOps, ...managementWriteOps]
+// Direct expansion must never expand the independent supervisor fallback.
+const directWriteOps = [...new Set([...operatorWriteOps,...routineWrites])]
 export const operationAllowed = (credential: Credential, operation: string) => {
   const {scopes, delegation, environment} = credential
   if (delegation ? !delegation.operations.includes(operation) : !scopes.includes('supervise')) return false
-  if (routineWrites.includes(operation)) return Boolean(delegation) && scopes.includes('operate-write')
+  if (routineWrites.includes(operation)) {
+    if(!delegation||!scopes.includes('operate-write'))return false
+    if(environment==='production'){
+      if(operation==='patio.atendimento.criar'||registryWrites.some(op=>op===operation))return credential.productionRegistryEnabled===true
+      if(['peca.substituir','componente.editar','recomendacoes.aplicar','cenario.consolidar_orcamentos','orcamento.emitir'].includes(operation))return credential.productionCommercialEnabled===true
+      if(operation==='financeiro.recebimento.pendencia')return credential.productionReceiptsEnabled===true
+    }
+    return true
+  }
   if (!scopes.includes('read')) return false
   if (readOps.includes(operation)) return true
   if (!scopes.includes('operate-read') || !operatorReadOps.includes(operation)) return false
@@ -164,7 +174,7 @@ export function canBatchWrite(credential: Credential, operation: string) {
   }
   if(commercialWrites.some(op=>op===operation))return credential.environment==='hml'
   if(operation===yardBudgetEmission || yardBatchOperations.some(op=>op===operation))return true
-  return credential.environment==='production' ? routineWrites.includes(operation) : operatorWriteOps.includes(operation)
+  return credential.environment==='production' ? routineBatchWrites.includes(operation) : operatorWriteOps.includes(operation)
 }
 
 export function executeAiTool(
@@ -172,14 +182,16 @@ export function executeAiTool(
   credential: Credential, body: unknown, requestId: string, now: () => number, participate = false,
 ) {
   const {operation, arguments: raw, idempotencyKey} = inputObject(body, ['operation', 'arguments', 'idempotencyKey'])
-  const yardWrite = participate && yardBatchOperations.some(op=>op===operation)
-  const commercialBatchWrite=participate&&commercialWrites.some(op=>op===operation)
+  // The asynchronous document path has its own atomic receipt and reauthorization.
+  if(operation===yardBudgetEmission)throw new ServiceError(404,'AI_OPERATION_UNKNOWN','Emissão utiliza o executor de documentos.')
+  const yardWrite = (participate||routineWrites.includes(String(operation))) && yardBatchOperations.some(op=>op===operation)
+  const commercialBatchWrite=(participate||routineWrites.includes(String(operation)))&&commercialWrites.some(op=>op===operation)
   const compositionBatchWrite=participate&&productionCommercialBatchWrites.some(op=>op===operation)
   const batchWrite=yardWrite||commercialBatchWrite||compositionBatchWrite
-  if (typeof operation !== 'string' || !batchWrite && ![...readOps, ...operatorReadOps, ...operatorWriteOps].includes(operation)) {
+  if (typeof operation !== 'string' || !batchWrite && ![...readOps, ...operatorReadOps, ...directWriteOps].includes(operation)) {
     throw new ServiceError(404, 'AI_OPERATION_UNKNOWN', 'Operação fora do catálogo de integração.')
   }
-  const write = batchWrite || operatorWriteOps.includes(operation)
+  const write = batchWrite || directWriteOps.includes(operation)
   if (!(participate ? write && canBatchWrite(credential,operation) : operationAllowed(credential,operation))) {
     throw new ServiceError(403, 'AI_SCOPE_REQUIRED', 'Credencial sem escopo para esta operação.')
   }
@@ -196,10 +208,10 @@ export function executeAiTool(
   switch (operation) {
     case 'operacoes.listar': {
       inputObject(raw, [])
-      const operations = [...readOps, ...operatorReadOps, ...operatorWriteOps].filter(op => operationAllowed(credential, op))
+      const operations = [...readOps, ...operatorReadOps, ...directWriteOps].filter(op => operationAllowed(credential, op))
       const batchWrites=[...operatorWriteOps,...yardBatchOperations,yardBudgetEmission,...commercialWrites].filter(op=>canBatchWrite(credential,op))
       const contracts = operations.map(name => {
-        const write = operatorWriteOps.includes(name)
+        const write = directWriteOps.includes(name)
         return {name, mode:write ? 'write' : 'read', requiresIdempotencyKey:write, ...describeAiOperation(name,credential.delegation!==undefined),
           ...(pilotCapability(name) ? {access:{
             environment:credential.environment, direct:true, batch:batchWrites.includes(name),
@@ -210,7 +222,7 @@ export function executeAiTool(
       const documents=discoverAiDocuments(credential)
       const batchAvailable=credential.scopes.includes('supervise')
       const inventory=describeAiInventory(credential.environment,operations,
-        batchWrites,name=>operatorWriteOps.includes(name),documents,credential.delegation!==undefined)
+        batchWrites,name=>directWriteOps.includes(name),documents,credential.delegation!==undefined)
       return response({operations, documents, inventory, batch: batchAvailable ? {path:aiBatchPath, operations:['lote.preparar','lote.consultar'], humanApprovalRequired:true, writes:batchWrites,contracts:batchWrites.flatMap(name=>{const info=describeAiOperation(name);return Object.keys(info).length?[{name,...info}]:[]})} : undefined, contracts})
     }
     case 'oficina.conciliar_patio':
@@ -337,9 +349,9 @@ export function executeAiTool(
       }
       default: {
         const result = yardWrite ? executeAiYardWrite(db,production,operation,raw,credential.actor,now,requestId)
-          : operation==='cenario.consolidar_orcamentos' ? executeCompositionWrite(db,operation,raw)
-          : commercialBatchWrite ? commercialWrite(db,operation,raw,identifier,now,credential.actor)
-          : compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw)
+          : operation==='cenario.consolidar_orcamentos' ? executeCompositionWrite(db,operation,raw,!participate)
+          : commercialBatchWrite ? commercialWrite(db,operation,raw,identifier,now,credential.actor,!participate)
+          : compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw, !participate)
           : operationalWriteOps.some(op => op === operation) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
           : managementWriteOps.some(op => op === operation) ? executeManagementWrite(db, operation, raw, credential.actor, now)
           : (() => {throw new Error('Operação de escrita sem implementação.')})()

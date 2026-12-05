@@ -51,6 +51,11 @@ export function aiHttpResponse(body:unknown,requestId:string,requireEncryption:b
     status=error instanceof ServiceError?error.status:500
     result={error:{code:error instanceof ServiceError?error.code:'INTERNAL_ERROR',message:error instanceof ServiceError?error.message:'Não foi possível concluir a operação.',requestId}}
   }
+  return seal(prepared,operation,requestId,status,result)
+}
+
+
+function seal(prepared:ReturnType<typeof prepare>,operation:string,requestId:string,status:number,result:unknown) {
   const {cipher,iv,wrappedKey,keyId,nonce}=prepared
   const aad=Buffer.from(JSON.stringify([version,algorithm,requestId,operation,status,nonce,keyId]),'utf8')
   cipher.setAAD(aad)
@@ -59,4 +64,25 @@ export function aiHttpResponse(body:unknown,requestId:string,requireEncryption:b
     version,algorithm,nonce,keyId,wrappedKey:wrappedKey.toString('base64url'),iv:iv.toString('base64url'),
     tag:cipher.getAuthTag().toString('base64url'),ciphertext:ciphertext.toString('base64url'),
   }}}
+}
+
+// Asynchronous PDF work retains the same validated reply envelope. Never await
+// a renderer before validating the caller's encryption parameters.
+export async function aiHttpResponseAsync(body:unknown,requestId:string,requireEncryption:boolean,execute:(domainBody:unknown)=>Promise<unknown>) {
+  const envelope=record(body)?body:undefined
+  const operation=envelope?.operation
+  if(envelope?.responseEncryption===undefined){
+    if(requireEncryption)throw new ServiceError(400,'AI_RESPONSE_ENCRYPTION_REQUIRED','Esta operação exige criptografia da resposta.')
+    return {status:200,body:await execute(body)}
+  }
+  if(typeof operation!=='string'||!/^[a-z][a-z0-9_.]{1,79}$/.test(operation))throw invalid()
+  const prepared=prepare(envelope.responseEncryption)
+  const {responseEncryption:discarded,...domainBody}=envelope
+  void discarded
+  let status=200,result:unknown
+  try{result=await execute(domainBody)}catch(error){
+    status=error instanceof ServiceError?error.status:500
+    result={error:{code:error instanceof ServiceError?error.code:'INTERNAL_ERROR',message:error instanceof ServiceError?error.message:'Não foi possível concluir a operação.',requestId}}
+  }
+  return seal(prepared,operation,requestId,status,result)
 }

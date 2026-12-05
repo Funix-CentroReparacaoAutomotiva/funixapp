@@ -10,13 +10,20 @@ import {AtendimentoRepository} from '../atendimentos.ts'
 import {createApp} from '../app.ts'
 import {openDatabase} from '../database.ts'
 import {aiToolsHmlOrigin,aiToolsPath,aiToolsTokenHeader,initAiTools,operationAllowed,canBatchWrite,type Credential} from '../ai-tools.ts'
-import {routineWrites} from '../ai-delegation.ts'
+import {routineWrites,routineBatchWrites,expandedRoutineWrites} from '../ai-delegation.ts'
 
 test('Delegação: matriz de rotinas, escopos e gates existentes, sem lote ou herança',()=>{
   const base:Credential={actor:'qa-delegated',sha256:'0'.repeat(64),environment:'production',
-    scopes:['read','operate-read','operate-write','delegate'],
+    scopes:['read','operate-read','operate-write','delegate'],productionRegistryEnabled:true,productionCommercialEnabled:true,productionReceiptsEnabled:true,
     delegation:{id:'grant-qa',operations:[...routineWrites,'operacoes.listar','oficina.patio']}}
-  assert.equal(routineWrites.length,20)
+  assert.equal(routineBatchWrites.length,20)
+  assert.equal(routineWrites.length,33)
+  const supervisor:Credential={...base,delegation:undefined,scopes:['read','operate-read','operate-write','supervise'],productionCommercialEnabled:true}
+  assert.equal(canBatchWrite(supervisor,'servico.editar'),false)
+  for (const op of ['servico.editar','cenario.criar','cenario.editar',...expandedRoutineWrites,'orcamento.emitir']) {
+    assert.equal(operationAllowed({...base,delegation:{id:'old-grant',operations:[...routineBatchWrites]}},op),false)
+    assert.equal(operationAllowed(supervisor,op),false)
+  }
   for(const op of routineWrites){
     assert.equal(operationAllowed(base,op),true,op)
     assert.equal(canBatchWrite(base,op),false,op)
@@ -24,10 +31,11 @@ test('Delegação: matriz de rotinas, escopos e gates existentes, sem lote ou he
     assert.equal(operationAllowed({...base,delegation:{id:'revoked',operations:[]}},op),false,op)
     assert.equal(operationAllowed({...base,delegation:undefined},op),false,op)
   }
-  for(const op of ['atendimento.criar','cenario.criar','financeiro.recebimento.registrar','os.autorizar_tecnicamente','conversas.enviar','tarefas.excluir','financeiro.pagar']){
+  for(const op of ['atendimento.criar','financeiro.recebimento.registrar','os.autorizar_tecnicamente','conversas.enviar','tarefas.excluir','financeiro.pagar']){
     assert.equal(operationAllowed(base,op),false,op)
     assert.equal(canBatchWrite(base,op),false,op)
   }
+  assert.equal(operationAllowed({...base,productionCommercialEnabled:false},'orcamento.emitir'),false)
   assert.equal(operationAllowed(base,'financeiro.consultar'),false)
 })
 
