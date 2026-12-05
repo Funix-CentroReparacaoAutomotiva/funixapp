@@ -66,20 +66,57 @@ def verify_claim(row,signed,expected_hash,certificate,root,crls,xsd,clock):
     S['verify_reserved'](draft,signed,expected_hash,row['dps_id'],row['issuer'],certificate,xsd)
     return sha(signed),P['fingerprint'](certificate)
 
-def guarded_claim(path,signed,expected_hash,certificate,root,crls,xsd,clock):
+def prepared_record(db):
+    # A prepared document is not a dispatch. Bind the separate confirmation
+    # to its exact bytes and the previously recorded fiscal review.
+    row=reservation(db)
+    reviewed=db.execute('SELECT * FROM fiscal_poc_trial_reviews WHERE request_id=?',(KEY,)).fetchone()
+    prepared=db.execute('SELECT * FROM fiscal_linux_prepared_dps WHERE request_id=?',(KEY,)).fetchone()
+    require(reviewed is not None and prepared is not None,'PREPARATION_REQUIRED')
+    reviewed,prepared=dict(reviewed),dict(prepared)
+    require(prepared['dps_id']==row['dps_id'] and prepared['trust_mode']=='synthetic_only' and prepared['contract']==CONTRACT,'PREPARATION_PROFILE')
+    review=json.loads(reviewed['review_json'])
+    fields=['contract','approvedByRef','taxProfileRef','recipientPermissionRef','unusedSeriesRef','reviewedAt','scope']
+    require(set(review)==set(fields) and review['contract']==CONTRACT and review['scope']=='prepare_only','REVIEW_SCOPE')
+    compact=lambda value:json.dumps(value,ensure_ascii=False,separators=(',',':')).encode()
+    expected=sha(compact([row['digest'],{k:review[k] for k in fields}]))
+    require(row['digest']==sha(compact([sha(row['snapshot_json'].encode()),row['draft_xml']])) and reviewed['reservation_digest']==row['digest'],'REVIEW_INTEGRITY')
+    require(expected==reviewed['review_digest']==prepared['review_digest'],'STALE_REVIEW')
+    require(prepared['draft_hash']==reviewed['draft_hash']==sha(row['draft_xml'].encode()) and prepared['signed_hash']==sha(prepared['signed_xml'].encode()),'PREPARATION_INTEGRITY')
+    return row,reviewed,prepared
+
+def authorization_digest(record):
+    row,reviewed,prepared=record
+    # A hash identifies a confirmation; it does NOT authenticate an operator.
+    # The real host must obtain explicit authorization for this exact digest.
+    return sha(json.dumps(['restricted-test-submit',CONTRACT,row['dps_id'],reviewed['review_digest'],prepared['draft_hash'],prepared['signed_hash'],prepared['certificate_sha256']],separators=(',',':')).encode())
+
+def guarded_claim(path,signed,expected_hash,certificate,root,crls,xsd,clock,approved_digest=None):
     # Only a synthetic database is accepted; no real taxpayer can be claimed.
     # No lock while verifying XML, certificates or CRLs.
     with closing(connect(path)) as db:
-        original=reservation(db)
-    signed_hash,cert_hash=verify_claim(original,signed,expected_hash,certificate,root,crls,xsd,clock)
+        db.execute('BEGIN')
+        original=prepared_record(db)
+        db.execute('COMMIT')
+    row,reviewed,prepared=original
+    require(approved_digest==authorization_digest(original),'TRANSMISSION_CONFIRMATION_REQUIRED')
+    require(signed==prepared['signed_xml'].encode() and expected_hash==prepared['draft_hash'],'PREPARED_PAYLOAD_MISMATCH')
+    signed_hash,cert_hash=verify_claim(row,signed,expected_hash,certificate,root,crls,xsd,clock)
+    require(cert_hash==prepared['certificate_sha256'],'PREPARED_CERTIFICATE_MISMATCH')
     xml=signed.decode('utf-8',errors='strict')
     body=json.dumps({'dpsXmlGZipB64':base64.b64encode(gzip.compress(signed,mtime=0)).decode('ascii')},separators=(',',':'))
     with closing(connect(path)) as db:
         db.execute('BEGIN IMMEDIATE')
         try:
-            require(reservation(db)==original,'RESERVATION_CHANGED')
-            db.execute('INSERT INTO fiscal_local_dispatch(request_id,dps_id,signed_hash,signed_xml,request_json) VALUES(?,?,?,?,?)',(KEY,original['dps_id'],signed_hash,xml,body))
-            db.execute('INSERT INTO fiscal_linux_verified_claims(request_id,dps_id,draft_hash,signed_hash,certificate_sha256,contract,trust_mode) VALUES(?,?,?,?,?,?,?)',(KEY,original['dps_id'],expected_hash,signed_hash,cert_hash,CONTRACT,'synthetic_only'))
+            require(prepared_record(db)==original,'RESERVATION_CHANGED')
+            db.execute('INSERT INTO fiscal_local_dispatch(request_id,dps_id,signed_hash,signed_xml,request_json) VALUES(?,?,?,?,?)',(KEY,row['dps_id'],signed_hash,xml,body))
+            db.execute('INSERT INTO fiscal_linux_verified_claims(request_id,dps_id,draft_hash,signed_hash,certificate_sha256,contract,trust_mode) VALUES(?,?,?,?,?,?,?)',(KEY,row['dps_id'],expected_hash,signed_hash,cert_hash,CONTRACT,'synthetic_only'))
+            db.execute("""CREATE TABLE IF NOT EXISTS fiscal_linux_dispatch_confirmations (
+                request_id TEXT PRIMARY KEY REFERENCES fiscal_local_dispatch(request_id),
+                approval_digest TEXT NOT NULL, review_digest TEXT NOT NULL,
+                signed_hash TEXT NOT NULL, scope TEXT NOT NULL CHECK(scope='synthetic_only'),
+                recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+            db.execute('INSERT INTO fiscal_linux_dispatch_confirmations(request_id,approval_digest,review_digest,signed_hash,scope) VALUES(?,?,?,?,?)',(KEY,approved_digest,reviewed['review_digest'],signed_hash,'synthetic_only'))
             n=db.execute("UPDATE fiscal_poc_reservations SET state='reconciliation_required',dispatch_started_at=CURRENT_TIMESTAMP WHERE request_id=? AND state='reserved'",(KEY,)).rowcount
             require(n==1,'CLAIM_FAILED')
             db.execute('COMMIT')
@@ -186,14 +223,18 @@ def self_test(path,xsd_path):
     require(changed!=draft,'TEST_FIXTURE')
     changed_signed=S['sign_reserved'](changed,sha(changed),args[1],args[2],key,cert,xsd)
     foreign_signed=S['sign_reserved'](draft,*args,otherkey,other,xsd)
-    def attempt(xml=signed,h=digest,c=cert,ca=root,lists=valid,at=clock):
-        return guarded_claim(path,xml,h,c,ca,lists,xsd,at)
+    with closing(connect(path)) as db:
+        authorized=authorization_digest(prepared_record(db))
+    def attempt(xml=signed,h=digest,c=cert,ca=root,lists=valid,at=clock,approval=authorized):
+        return guarded_claim(path,xml,h,c,ca,lists,xsd,at,approval)
     def unchanged():
         with closing(connect(path)) as db:
             require(reservation(db)==row,'FAILED_CLAIM_CHANGED_RESERVATION')
             require(db.execute('SELECT COUNT(*) FROM fiscal_local_dispatch').fetchone()[0]==0,'FAILED_CLAIM_WROTE_PAYLOAD')
             require(db.execute('SELECT COUNT(*) FROM fiscal_linux_verified_claims').fetchone()[0]==0,'FAILED_CLAIM_WROTE_EVIDENCE')
     tests=[
+        lambda:attempt(approval=None),
+        lambda:attempt(approval='0'*64),
         lambda:attempt(xml=draft),
         lambda:attempt(xml=changed_signed),
         lambda:attempt(xml=foreign_signed),
@@ -228,6 +269,8 @@ def self_test(path,xsd_path):
     with closing(connect(path)) as db:
         stored=db.execute('SELECT * FROM fiscal_local_dispatch WHERE request_id=?',(KEY,)).fetchone()
         evidence=db.execute('SELECT * FROM fiscal_linux_verified_claims WHERE request_id=?',(KEY,)).fetchone()
+        confirmation=db.execute('SELECT * FROM fiscal_linux_dispatch_confirmations WHERE request_id=?',(KEY,)).fetchone()
+        require(confirmation['approval_digest']==authorized and confirmation['signed_hash']==sha(signed) and confirmation['review_digest']==approval,'DISPATCH_CONFIRMATION')
         require(stored['signed_xml'].encode()==signed and stored['signed_hash']==sha(signed),'PAYLOAD')
         require(gzip.decompress(base64.b64decode(json.loads(stored['request_json'])['dpsXmlGZipB64']))==signed,'REQUEST')
         require(evidence['draft_hash']==digest and evidence['signed_hash']==sha(signed) and evidence['certificate_sha256']==P['fingerprint'](cert) and evidence['trust_mode']=='synthetic_only','EVIDENCE')
@@ -246,7 +289,8 @@ def self_test(path,xsd_path):
         with closing(connect(after)) as db:
             stored_copy=db.execute('SELECT * FROM fiscal_local_dispatch WHERE request_id=?',(KEY,)).fetchone()
             evidence_copy=db.execute('SELECT * FROM fiscal_linux_verified_claims WHERE request_id=?',(KEY,)).fetchone()
-            require(dict(stored_copy)==dict(stored) and dict(evidence_copy)==dict(evidence),'BACKUP_PAYLOAD')
+            confirmation_copy=db.execute('SELECT * FROM fiscal_linux_dispatch_confirmations WHERE request_id=?',(KEY,)).fetchone()
+            require(dict(stored_copy)==dict(stored) and dict(evidence_copy)==dict(evidence) and dict(confirmation_copy)==dict(confirmation),'BACKUP_PAYLOAD')
             require(db.execute('SELECT state FROM fiscal_poc_reservations WHERE request_id=?',(KEY,)).fetchone()[0]=='reconciliation_required','BACKUP_STATE')
             rejected=False
             try:reservation(db)
@@ -265,7 +309,7 @@ def self_test(path,xsd_path):
     finally:
         before.unlink(missing_ok=True)
         after.unlink(missing_ok=True)
-    return {'kind':'synthetic_guarded_journal_verified','negativeTests':len(tests),'preSigningRevocationRejections':rejected_signing,'preparationRejections':prep_rejected,'preparedWithoutDispatch':True,'preparationIdempotent':True,'preparationAfterClaimBlocked':True,'rollbackVerified':True,'duplicateBlocked':True,'exactPayloadVerified':True,'backupVerified':True,'backupPreservesBlockedState':True,'olderBackupNotProofOfNoDispatch':True,'backupOverwriteBlocked':True,'realClaimEnabled':False,'transmitted':False}
+    return {'kind':'synthetic_guarded_journal_verified','negativeTests':len(tests),'preSigningRevocationRejections':rejected_signing,'preparationRejections':prep_rejected,'preparedWithoutDispatch':True,'exactPreparationClaimed':True,'separateConfirmationBound':True,'preparationIdempotent':True,'preparationAfterClaimBlocked':True,'rollbackVerified':True,'duplicateBlocked':True,'exactPayloadVerified':True,'backupVerified':True,'backupPreservesBlockedState':True,'olderBackupNotProofOfNoDispatch':True,'backupOverwriteBlocked':True,'realClaimEnabled':False,'transmitted':False}
 
 if __name__=='__main__':
     try:
