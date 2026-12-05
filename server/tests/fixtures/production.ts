@@ -8,7 +8,7 @@ import {operationalScope, WorkOrderRepository} from '../../work-orders.ts'
 // This helper only operates on synthetic, empty ERP fixture tables.
 export function removeV30FixtureSchema(db: DatabaseSync) {
   if (!db.prepare('SELECT 1 FROM schema_migrations WHERE version=30').get()) return
-  db.exec('DROP TRIGGER IF EXISTS atendimento_assign_number; DROP TABLE IF EXISTS atendimento_numbers; DROP TABLE commercial_work_orders; DROP TABLE IF EXISTS cilia_import_receipts; DROP TABLE IF EXISTS cilia_dictionary_events; DELETE FROM schema_migrations WHERE version IN (32,33,34,35,36,37,38); DROP TRIGGER erp_sales_stage_activity')
+  db.exec('DROP TRIGGER IF EXISTS atendimento_assign_number; DROP TABLE IF EXISTS atendimento_numbers; DROP TABLE commercial_work_orders; DROP TABLE IF EXISTS cilia_import_receipts; DROP TABLE IF EXISTS cilia_dictionary_events; DELETE FROM schema_migrations WHERE version IN (32,33,34,35,36,37,38,39); DROP TRIGGER erp_sales_stage_activity')
   const tables = db.prepare(`SELECT name FROM sqlite_schema
     WHERE type='table' AND name GLOB 'erp_*' ORDER BY rowid DESC`).all()
   for (const {name} of tables) {
@@ -51,7 +51,7 @@ export function removeV25FixtureSchema(db: DatabaseSync) {
   db.exec(`DROP TRIGGER IF EXISTS chat_short_number_context_insert; DROP TRIGGER IF EXISTS chat_short_number_context_update;
     DROP TRIGGER IF EXISTS chat_short_number_receipt_update; DROP TRIGGER IF EXISTS chat_short_number_receipt_delete;
     DROP TABLE IF EXISTS chat_confirmed_short_numbers;`)
-  db.exec('DROP TRIGGER IF EXISTS customer_contact_owner_transfer; DROP TRIGGER IF EXISTS customer_active_channel_update; DROP TRIGGER IF EXISTS customer_active_channel_delete; DROP TRIGGER IF EXISTS customer_channel_owner_kind; DROP TRIGGER IF EXISTS customer_archived_contact_update; DROP TRIGGER IF EXISTS customer_association_contact_insert; DROP TRIGGER IF EXISTS customer_association_contact_update; DROP VIEW IF EXISTS customer_channel_contacts; DROP TRIGGER IF EXISTS customer_phone_key_insert; DROP TRIGGER IF EXISTS customer_phone_key_update; DROP INDEX IF EXISTS customer_contact_phone_unique; DELETE FROM schema_migrations WHERE version=25;')
+  db.exec('DROP TRIGGER IF EXISTS customer_ended_contact_immutable; DROP TRIGGER IF EXISTS customer_contact_owner_transfer; DROP TRIGGER IF EXISTS customer_active_channel_update; DROP TRIGGER IF EXISTS customer_active_channel_delete; DROP TRIGGER IF EXISTS customer_channel_owner_kind; DROP TRIGGER IF EXISTS customer_archived_contact_update; DROP TRIGGER IF EXISTS customer_association_contact_insert; DROP TRIGGER IF EXISTS customer_association_contact_update; DROP VIEW IF EXISTS customer_channel_contacts; DROP TRIGGER IF EXISTS customer_phone_key_insert; DROP TRIGGER IF EXISTS customer_phone_key_update; DROP INDEX IF EXISTS customer_contact_phone_unique; DELETE FROM schema_migrations WHERE version=25;')
 }
 
 /** Synthetic downgrade for migration fixtures. */

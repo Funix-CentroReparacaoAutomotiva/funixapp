@@ -31,7 +31,7 @@ test('V38 additive; creates isolated scenario, preserves issued budget and prior
  try{
   const f=setup(db),b=new BudgetRepository(db)
   const old=b.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode:'none'}}),issued=await b.emit(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode:'none'},previewToken:old.token,idempotencyKey:'qa-cilia-previous-budget'})
-  const budgetRows=db.prepare('SELECT * FROM budget_versions').all();db.exec('DROP TABLE cilia_import_receipts; DELETE FROM schema_migrations WHERE version=38');migrate(db);migrate(db)
+  const budgetRows=db.prepare('SELECT * FROM budget_versions').all();db.exec('DROP TABLE cilia_import_receipts; DELETE FROM schema_migrations WHERE version IN (38,39)');migrate(db);migrate(db)
   const p=await prepared(f),before=f.scenarios.list(f.at.id)[0]!,lineId=f.item.services[0]!.id
   const a=f.imports.apply(p.preview,p.request());assert.equal(a.created,true);assert.equal(a.receipt.scope,'complete');assert.equal(a.receipt.originalTotal,'100.05')
   const scen=f.scenarios.list(f.at.id),newScen=scen.find(s=>s.id===a.receipt.scenarioId)!,oldScen=scen[0]!

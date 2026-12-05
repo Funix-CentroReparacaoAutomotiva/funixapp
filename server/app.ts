@@ -906,7 +906,11 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(scope!==null&&scope!=='linked')return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
         const [at,conversation,messageId]=mediaReadRoute?[mediaReadRoute[1]!,mediaReadRoute[2]!,mediaReadRoute[3]!]:['',technicalMediaRoute![1]!,technicalMediaRoute![2]!]
         const runtime=options.conversationRuntime
-        const allowsLinkedRead=technicalMediaRoute?(jid:string)=>!!runtime?.read&&runtime.authority?.technicalHistoryJid(conversation)===jid:scope==='linked'?(jid:string)=>!!runtime?.read&&runtime.authority?.linkedHistoryJid(at,conversation)===jid:undefined
+        const allowsLinkedRead=technicalMediaRoute?(jid:string)=>!!runtime?.read&&runtime.authority?.technicalHistoryJid(conversation)===jid:scope==='linked'?(jid:string)=>{
+          if(!runtime?.read||runtime.authority?.linkedHistoryJid(at,conversation)!==jid)return false
+          const ceiling=runtime.authority.ownershipHistoryCeiling(jid)
+          return ceiling===undefined
+        }:undefined
         const page=url.searchParams.get('page')??'1'
         if(!/^[1-9][0-9]{0,3}$/.test(page)||Number(page)>1000)
           return fail(400,'CHAT_INVALID_QUERY','Página inválida.')
@@ -951,16 +955,16 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
               const linked=(jid:string)=>authority.linkedHistoryJid(atendimentoId,conversationId)===jid
               // Use the configured history source while authorizing against the exact
               // historical link before and after any provider request.
-              const history=await options.evolutionChat.messages(conversationId,Number(page),cursor,linked)
+              const history=await options.evolutionChat.messages(conversationId,Number(page),cursor,linked,true)
               if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
               if(!history)return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
-              return send(200,{...history,mediaReadAvailable:history.source==='local'&&options.evolutionChat.supportsMediaRead&&process.env.FUNIX_EVOLUTION_MEDIA_ENABLED==='true'})
+              return send(200,{...history,mediaReadAvailable:history.source==='local'&&(!authority.providerJid(conversationId)||authority.ownershipHistoryCeiling(authority.providerJid(conversationId)!)===undefined)&&options.evolutionChat.supportsMediaRead&&process.env.FUNIX_EVOLUTION_MEDIA_ENABLED==='true'})
             }
             if(options.v20Associations&&!options.codaSync){
               const association=options.v20Associations,bridge=options.evolutionChat
               const scope=bridge.contacts?.identities.associationScope(conversationId)
               const linked=()=>association.listActive(conversationId,scope).items.some(link=>link.atendimentoId===atendimentoId)
-              const history=linked()?await bridge.messages(conversationId,Number(page)):null
+              const history=linked()?await bridge.messages(conversationId,Number(page),undefined,linked,true):null
               if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
               return history&&linked()?send(200,history):fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
             }

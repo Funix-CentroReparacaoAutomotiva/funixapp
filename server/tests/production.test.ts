@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Worker} from 'node:worker_threads'
 import {AtendimentoRepository} from '../atendimentos.ts'
+import {CustomerRepository} from '../customers.ts'
 import {BudgetCancellationRepository} from '../budget-cancellations.ts'
 import {openDatabase} from '../database.ts'
 import {ServiceError} from '../errors.ts'
@@ -63,7 +64,7 @@ test('V25 e V26 migram com Experiência preservada, operação desligada e baixa
       else removeV27FixtureSchema(db)
       assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v,version)
       migrate(db)
-      assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v,38)
+      assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v,39)
       assert.deepEqual(production.get(at).experience,scheduled)
       assert.deepEqual(production.listInOperation(),[])
       assert.equal(production.setInOperation(at,{inOperation:true}).experience?.inOperation,true)
@@ -296,7 +297,10 @@ test('Agendamento rejeita cliente ou placa de outra referência e reverte o lote
   const db=openDatabase(':memory:')
   try{
     const f=commercialFixture(db), at=f.at.id, budgets=new BudgetRepository(db)
-    const who={id:null,text:f.at.name}, other={id:null,text:'Outro cliente sintético'}
+    const customers=new CustomerRepository(db)
+    const customer=customers.save({kind:'entity',text:f.at.name,contacts:[{text:'+5531999990970'}]})
+    const [phone]=customers.contacts(customer.id)
+    const who={id:customer.id,text:customer.text}, other={id:null,text:'Outro cliente sintético'}
     const carA={id:null,text:'Mesmo modelo sintético',plate:'SYN1A01',modelYear:'2023'}
     const carB={...carA,plate:'SYN1B02'}
     const missingPlate={...carA,plate:''}, differentYear={...carA,modelYear:'2024'}
@@ -304,7 +308,7 @@ test('Agendamento rejeita cliente ou placa de outra referência e reverte o lote
     const setReferences=(vehicle:typeof carA[])=>{
       const record=f.atendimentos.get(at,true)
       f.atendimentos.update(at,{revision:record.revision,references:{
-        ...record.references!,person:[who,other],vehicle,payer,
+        ...record.references!,person:[who,other],contact:[{id:phone!.id,text:phone!.text,commercialRecipient:true}],vehicle,payer,
       }})
     }
     setReferences([carA,carB])
