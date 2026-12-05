@@ -112,6 +112,7 @@ export class V20AssociationRepository {
   searchLinkedPhones(query:string) {
     const fragment=phoneSearchFragment(query)
     if(!fragment)return []
+    if(!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='view' AND name='customer_channel_contacts'").get())return []
     return this.db.prepare(`
       SELECT DISTINCT v.remote_jid FROM v20_conversations v
       JOIN customer_channel_contacts c ON c.conversation_id=v.id
