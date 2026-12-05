@@ -675,3 +675,24 @@ test('historical pages and refresh withhold post-transfer mutations, while techn
   assert.equal(f.runtime.store.hasMessageThrough(PN,'untouched',ceiling),true)
  }finally{f.db.close()}
 })
+
+test('aliases discovered after closure cannot extend the historical scope and legacy closures cannot be re-certified',()=>{
+ const f=fixture()
+ try{
+  f.ingest(event('original-pn'))
+  f.ingest(event('unknown-lid-history',LID))
+  const old=f.customers.record(f.at.get(f.at.list({q:PN.split('@')[0]}).items[0]!.id,true).references!.contact[0]!.id!)
+  const owner=f.customers.record(old.entityId!)
+  f.customers.save({text:owner.text,revision:owner.revision,retireContacts:[{id:old.id,revision:old.revision}]},owner.id)
+  const authority=f.runtime.authority!
+  authority.rememberProviderAliases([{remoteJid:PN,remoteJidAlt:LID}],false,'webhook')
+  const ceiling=authority.ownershipHistoryCeiling(PN)!
+  assert.deepEqual(f.runtime.store.page(PN,1,undefined,ceiling).items.map(x=>x.messageId),['original-pn'])
+  const state={remoteJid:LID,remoteJidAlt:PN,messageId:'original-pn'}
+  f.ingest({...event(),eventId:'erasure-through-alias',type:'message.delete',occurredAt:'2026-01-02T00:00:00.000Z',message:state})
+  assert.equal(f.runtime.store.states(PN,[{messageId:'original-pn'}],ceiling)[0]?.text,null)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'original-pn',ceiling),false)
+  f.db.prepare("UPDATE customer_records SET data=json_remove(data,'$.commercialHistoryBoundary') WHERE id=?").run(old.id)
+  assert.deepEqual(f.runtime.store.page(PN,1,undefined,ceiling).items,[])
+ }finally{f.db.close()}
+})
