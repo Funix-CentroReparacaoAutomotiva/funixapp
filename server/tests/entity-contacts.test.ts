@@ -493,3 +493,20 @@ test('replacing a verified number keeps its historical commercial link and verif
   assert.equal(f.links.listActive(previous.conversationId).items.length,1)
  }finally{f.db.close()}
 })
+
+test('phone fragments find linked commercial conversations without linking a standalone Contact',async()=>{
+ const f=entityContactsFixture()
+ try{
+  const owner=f.customers.save({kind:'entity',text:'Pessoa sintética',contacts:[{text:phone1},{text:phone2}]})
+  const [linked,standalone]=(await f.channels.verifyEntity(owner.id)).contacts
+  assert.ok(linked?.conversationId&&standalone?.conversationId)
+  const atendimento=f.at.create({name:'Ficha sintética'})
+  f.links.link({conversationId:linked.conversationId,atendimentoId:atendimento.id,expectedRevision:0,
+    requestId:randomUUID(),reason:'Seleção sintética'})
+  assert.deepEqual(f.links.searchLinkedPhones('0101'),[jid(phone1)])
+  assert.deepEqual(f.links.searchLinkedPhones('0202'),[])
+  assert.deepEqual(f.links.searchLinkedPhones('anotação 0101'),[])
+  assert.equal(f.links.listActive(standalone.conversationId).items.length,0)
+  assert.equal(f.sends(),0)
+ }finally{f.db.close()}
+})

@@ -1,3 +1,4 @@
+import {removeV38FixtureSchema} from './fixtures/pre-v38.ts'
 import {removeV24FixtureSchema} from './fixtures/production.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
@@ -41,7 +42,7 @@ test('V22 inventories duplicates without merging; atomic failed migration, retry
   const corrected=db.prepare('SELECT * FROM customer_records ORDER BY id').all()
   await backup(db,join(dir,'corrected.sqlite'))
   migrate(db)
-  assert.equal(db.prepare('SELECT max(version) n FROM schema_migrations').get()!.n,37)
+  assert.equal(db.prepare('SELECT max(version) n FROM schema_migrations').get()!.n,38)
   assert.deepEqual(db.prepare('SELECT * FROM customer_records ORDER BY id').all().map(({phone_normalized:_,...r})=>({...r})),corrected.map(r=>({...r})))
   assert.deepEqual(db.prepare('SELECT * FROM atendimento_references').all(),refs)
   assert.equal(db.prepare('SELECT count(*) n FROM contact_channel_checks').get()!.n,0)
@@ -49,7 +50,7 @@ test('V22 inventories duplicates without merging; atomic failed migration, retry
   const after=db.prepare('SELECT * FROM customer_records ORDER BY id').all();migrate(db);assert.deepEqual(db.prepare('SELECT * FROM customer_records ORDER BY id').all(),after)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);assert.equal(db.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok')
   db.close();db=new DatabaseSync(path,{readOnly:true});assert.equal(db.prepare('SELECT count(*) n FROM customer_records').get()!.n,3)
-  assert.equal(verifyV19Copy(join(dir,'corrected.sqlite'),path).afterVersion,37)
+  assert.equal(verifyV19Copy(join(dir,'corrected.sqlite'),path).afterVersion,38)
   copyFileSync(back,restore);const restored=new DatabaseSync(restore,{readOnly:true});try{assert.deepEqual(restored.prepare('SELECT * FROM customer_records ORDER BY id').all(),old);assert.deepEqual(restored.prepare('SELECT * FROM atendimento_references').all(),refs);assert.equal(restored.prepare('SELECT max(version) n FROM schema_migrations').get()!.n,21);assert.equal(restored.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok')}finally{restored.close()}
  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -65,7 +66,7 @@ test('V23 upgrades a V22 copy without reclassifying existing Atendimentos',async
   await backup(db,previous)
   migrate(db);migrate(db)
   assert.deepEqual(repo.get(old.id),old)
-  assert.equal(verifyV19Copy(previous,path).afterVersion,37)
+  assert.equal(verifyV19Copy(previous,path).afterVersion,38)
   assert.equal(repo.create({purpose:'unclassified'}).purpose,'unclassified')
  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -125,6 +126,7 @@ test('V37 migration and backup reversal keep customer data and historical refere
  const source=join(folder,'work.sqlite'),saved=join(folder,'v36.sqlite'),restored=join(folder,'restored.sqlite')
  const db=openDatabase(source)
  try{
+  removeV38FixtureSchema(db)
   db.exec(`DROP TRIGGER customer_ended_contact_immutable;
     DROP INDEX customer_contact_phone_unique;
     CREATE UNIQUE INDEX customer_contact_phone_unique ON customer_records(phone_normalized)
@@ -144,7 +146,7 @@ test('V37 migration and backup reversal keep customer data and historical refere
   const versions=db.prepare('SELECT * FROM schema_migrations').all()
   migrate(db)
   assert.deepEqual(db.prepare('SELECT * FROM schema_migrations').all(),versions)
-  assert.equal(versions.at(-1)?.version,37)
+  assert.equal(versions.at(-1)?.version,38)
   assert.deepEqual(db.prepare('SELECT * FROM customer_records ORDER BY id').all(),originals)
   assert.deepEqual(db.prepare('SELECT * FROM atendimento_references').all(),links)
   assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
@@ -170,7 +172,7 @@ test('V37 rejects a different migration lineage even when the version number agr
  }finally{db.close()}
 })
 
-test('local timeline metadata installs repeatedly without changing V37 and reverses by restoring its backup',async()=>{
+test('local timeline metadata installs repeatedly without changing the schema version and reverses by restoring its backup',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'funix-history-424-'))
  const path=join(dir,'trial.sqlite'),saved=join(dir,'before.sqlite'),restored=join(dir,'restored.sqlite')
  const db=openDatabase(path)
@@ -182,7 +184,7 @@ test('local timeline metadata installs repeatedly without changing V37 and rever
   loadConversationRuntime(env,db)
   const database=new DatabaseSync(path,{readOnly:true})
   try{
-   assert.equal(database.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,37)
+   assert.equal(database.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,38)
    assert.equal(database.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name LIKE 'history_boundary_%'").get()?.n,4)
    assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(),[])
    assert.equal(database.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
@@ -190,7 +192,7 @@ test('local timeline metadata installs repeatedly without changing V37 and rever
   copyFileSync(saved,restored)
   const previous=new DatabaseSync(restored,{readOnly:true})
   try{
-   assert.equal(previous.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,37)
+   assert.equal(previous.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,38)
    assert.equal(previous.prepare("SELECT name FROM sqlite_schema WHERE name='chat_message_mutations'").get(),undefined)
   }finally{previous.close()}
  }finally{db.close();rmSync(dir,{recursive:true,force:true})}

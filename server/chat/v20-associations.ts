@@ -1,3 +1,4 @@
+import {phoneSearchFragment} from '../phone.ts'
 import {CustomerRepository} from '../customers.ts'
 import {ConversationIdentities} from './conversation-identities.ts'
 import {atendimentoDisplayPhone} from './conversation-phones.ts'
@@ -106,6 +107,24 @@ export class V20AssociationRepository {
         AND a.atendimento_id IN (SELECT value FROM json_each(?))
       ORDER BY c.remote_jid
     `).all(JSON.stringify(atendimentoIds)).map(row=>String(row.remote_jid))
+  }
+
+  searchLinkedPhones(query:string) {
+    const fragment=phoneSearchFragment(query)
+    if(!fragment)return []
+    return this.db.prepare(`
+      SELECT DISTINCT v.remote_jid FROM v20_conversations v
+      JOIN customer_channel_contacts c ON c.conversation_id=v.id
+      JOIN customer_records r ON r.id=c.contact_id
+      WHERE v.instance='funix_comercial'
+        AND (SELECT count(*) FROM customer_channel_contacts x WHERE x.conversation_id=v.id)=1
+        AND json_extract(r.data,'$.ownershipEndedAt') IS NULL
+        AND json_extract(r.data,'$.transferChannelReview') IS NULL
+        AND json_extract(r.data,'$.civilPhone') IS NULL
+        AND instr(r.phone_normalized,?)>0
+        AND EXISTS(SELECT 1 FROM v20_associations a WHERE a.conversation_id=v.id AND a.unlinked_at IS NULL)
+      ORDER BY v.remote_jid
+    `).all(fragment).map(row=>String(row.remote_jid))
   }
 
   private transaction<T>(run: () => T): T {

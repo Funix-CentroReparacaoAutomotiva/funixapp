@@ -1,3 +1,4 @@
+import {entityRoles} from '../shared/customer'
 import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {ConversationLinksPanel} from './chat/ConversationLinksPanel'
 import {useEffect,useRef,useState,type ReactNode} from 'react'
@@ -33,6 +34,10 @@ export function ContactChatDialog({chat,contacts,onSwitch,onClose,drafts}:{chat:
 export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerRecord;onSaved:(r:EntityRecord,addedContactIds:string[])=>void;onClose:()=>void;onLoaded?:(r:EntityRecord)=>void}) {
  const [entity,setEntity]=useState<EntityRecord>({...record,contacts:[]}),[numbers,setNumbers]=useState<EntityContactInput[]>([]),[busy,setBusy]=useState(!!record.id),[failure,setFailure]=useState(''),[loaded,setLoaded]=useState(!record.id),[retired,setRetired]=useState<Array<{id:string;revision:number}>>([])
  useEffect(()=>{if(!record.id)return;const c=new AbortController();void api<EntityRecord>('/api/customer-records/'+record.id,{signal:c.signal}).then(r=>{if(!c.signal.aborted){setEntity(r);setNumbers(r.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));setLoaded(true);onLoaded?.(r)}}).catch(e=>{if(!c.signal.aborted)setFailure((e as Error).message)}).finally(()=>{if(!c.signal.aborted)setBusy(false)});return()=>c.abort()},[record.id])
+ const registration=entity.registration??{personType:null,taxId:null,roles:[]}
+ const updateRegistration=(changes:Partial<NonNullable<EntityRecord['registration']>>)=>
+   setEntity(previous=>({...previous,registration:{...registration,...changes}}))
+ const roleLabels={cliente:'Cliente',funcionario:'Funcionário',fornecedor:'Fornecedor'}
  async function refresh(){
    if(!entity.id)return
    const refreshed=await api<EntityRecord>('/api/customer-records/'+entity.id)
@@ -46,7 +51,17 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
    }))
  }
 
- return <div className="entity-editor" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><h3>Pessoa ou organização</h3><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label><p>Nome e telefone ficam no mesmo cadastro. Salvar não envia mensagens.</p>
+ return <div className="entity-editor" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><h3>Pessoa ou organização</h3><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label><fieldset disabled={busy||!loaded}>
+   <legend>Dados cadastrais</legend>
+   <label>Tipo de pessoa<select value={registration.personType??''} onChange={event=>{
+     const value=event.target.value
+     updateRegistration({personType:value==='PF'||value==='PJ'?value:null,taxId:null})
+   }}><option value="">Não informado</option><option value="PF">Pessoa física</option><option value="PJ">Pessoa jurídica</option></select></label>
+   {registration.personType&&<label>{registration.personType==='PF'?'CPF':'CNPJ'}<input inputMode={registration.personType==='PF'?'numeric':'text'} maxLength={24}
+     value={registration.taxId??''} onChange={event=>updateRegistration({taxId:event.target.value||null})}/></label>}
+   {entityRoles.map(role=><label key={role}><input type="checkbox" checked={registration.roles.includes(role)}
+     onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{roleLabels[role]}</label>)}
+ </fieldset>
  <div aria-label="Números da Entidade">
  <EntityContacts contacts={entity.contacts.filter(c=>numbers.some(n=>n.id===c.id))}
    onRefresh={()=>void refresh().catch(e=>setFailure((e as Error).message))}
@@ -73,7 +88,7 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
      }}/>)}
  </div>
  <button type="button" disabled={busy||!loaded||numbers.length>=50} onClick={()=>setNumbers([...numbers,{text:''}])}>Adicionar telefone</button>
- {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||!entity.text.trim()} onClick={async()=>{setBusy(true);setFailure('');try{const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,contacts:numbers,...(retired.length?{retireContacts:retired}:{})})});setEntity(saved);setRetired([]);setNumbers(saved.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));onSaved(saved,saved.contacts.filter(c=>!entity.contacts.some(old=>old.id===c.id)).map(c=>c.id))}catch(e){setFailure((e as Error).message)}finally{setBusy(false)}}}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
+ {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||!entity.text.trim()} onClick={async()=>{setBusy(true);setFailure('');try{const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,registration,contacts:numbers,...(retired.length?{retireContacts:retired}:{})})});setEntity(saved);setRetired([]);setNumbers(saved.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));onSaved(saved,saved.contacts.filter(c=>!entity.contacts.some(old=>old.id===c.id)).map(c=>c.id))}catch(e){setFailure((e as Error).message)}finally{setBusy(false)}}}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
 
  </div>
 }

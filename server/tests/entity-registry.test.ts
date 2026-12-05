@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {copyFileSync,mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {backup,DatabaseSync} from 'node:sqlite'
+import {openDatabase} from '../database.ts'
+import {CustomerRepository} from '../customers.ts'
+import {readEntityRegistration} from '../entity-registry.ts'
+import {migrate} from '../migrations.ts'
+import {removeV38FixtureSchema} from './fixtures/pre-v38.ts'
+
+test('V38 preserves V37 records and can be rerun and restored from a synthetic backup',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'funix-v38-'))
+  const db=openDatabase(join(dir,'trial.sqlite'))
+  try{
+    removeV38FixtureSchema(db)
+    const customers=new CustomerRepository(db)
+    const owner=customers.save({kind:'entity',text:'Cadastro sintético',contacts:[{text:'+5531999994321'}]})
+    const before=db.prepare('SELECT * FROM customer_records ORDER BY id').all()
+    await backup(db,join(dir,'v37.sqlite'))
+    migrate(db)
+    migrate(db)
+    assert.deepEqual(db.prepare('SELECT * FROM customer_records ORDER BY id').all(),before)
+    assert.deepEqual(readEntityRegistration(db,owner.id),{personType:null,taxId:null,roles:[]})
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+    assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+    copyFileSync(join(dir,'v37.sqlite'),join(dir,'restored.sqlite'))
+    const restored=new DatabaseSync(join(dir,'restored.sqlite'),{readOnly:true})
+    try{
+      assert.equal(restored.prepare('SELECT max(version) AS version FROM schema_migrations').get()?.version,37)
+      assert.deepEqual(restored.prepare('SELECT * FROM customer_records ORDER BY id').all(),before)
+      assert.equal(restored.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+    }finally{restored.close()}
+  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('entity registration accepts explicit multiple roles and validates documents atomically',()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const customers=new CustomerRepository(db)
+    const record=customers.save({kind:'entity',text:'Pessoa sintética',registration:{
+      personType:'PF',taxId:null,roles:['cliente','funcionario']
+    },contacts:[{text:'+5531999994321'},{text:'+5531999999876'}]})
+    const updated=customers.save({text:record.text,revision:record.revision,registration:{
+      personType:'PF',taxId:'123.456.789-09',roles:['cliente','funcionario']
+    }},record.id)
+    const expected={personType:'PF',taxId:'12345678909',roles:['cliente','funcionario']}
+    assert.deepEqual(readEntityRegistration(db,record.id),expected)
+    assert.throws(()=>customers.save({text:'Mudança inválida',revision:updated.revision,registration:{
+      personType:'PF',taxId:'123.456.789-00',roles:['fornecedor']
+    }},record.id),{code:'INVALID_ENTITY_REGISTRATION'})
+    assert.equal(customers.record(record.id).text,record.text)
+    assert.deepEqual(readEntityRegistration(db,record.id),expected)
+    assert.equal(customers.contacts(record.id).length,2)
+    assert.equal(customers.search('entity',record.text).some(item=>Object.hasOwn(item,'registration')),false)
+    assert.deepEqual(customers.search('contact','4321').map(item=>item.text),['+5531999994321'])
+    assert.deepEqual(customers.phoneMatches('4321'),[])
+    const business=customers.save({kind:'entity',text:'Organização sintética',registration:{
+      personType:'PJ',taxId:'12.ABC.345/01DE-35',roles:['fornecedor']
+    }})
+    assert.deepEqual(readEntityRegistration(db,business.id),{
+      personType:'PJ',taxId:'12ABC34501DE35',roles:['fornecedor']
+    })
+  }finally{db.close()}
+})

@@ -41,7 +41,13 @@ export type ContactAvailability = {
   historyIsolated?: boolean
 }
 export type EntityContact = CustomerRecord & {whatsapp: ContactAvailability}
-export type EntityRecord = CustomerRecord & {contacts: EntityContact[]}
+export const entityRoles = ['cliente','funcionario','fornecedor'] as const
+export type EntityRegistration = {
+  personType: 'PF' | 'PJ' | null
+  taxId: string | null
+  roles: Array<typeof entityRoles[number]>
+}
+export type EntityRecord = CustomerRecord & {contacts: EntityContact[]; registration?: EntityRegistration}
 export type EntityContactInput = {
   id?: string; text: string; revision?: number
   /** Source owner the operator explicitly confirmed for an unused telephone. */

@@ -1,6 +1,7 @@
+import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
 import {withConfirmedOwnerChange} from './customer-identity-schema.ts'
-import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone} from './phone.ts'
+import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone,phoneSearchFragment} from './phone.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
 import type {Atendimento} from '../shared/contracts.ts'
 import {randomUUID} from 'node:crypto'
@@ -44,6 +45,14 @@ export class CustomerRepository {
     if(!['entity','vehicle','contact'].includes(kind)||q.length>150)invalid()
     const phone=kind==='contact'?normalizeCustomerInputPhone(q):null
     if(phone)return this.phoneMatches(phone).slice(0,20)
+    const digits=kind==='contact'?phoneSearchFragment(q):null
+    if(digits){
+      return this.db.prepare(`SELECT id FROM customer_records WHERE kind='contact'
+        AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL
+        AND json_extract(data,'$.ownershipEndedAt') IS NULL
+        AND instr(coalesce(json_extract(data,'$.civilPhone'),phone_normalized),?)>0
+        ORDER BY id LIMIT 20`).all(digits).map(r=>this.record(String(r.id)))
+    }
     return this.db.prepare("SELECT id FROM customer_records WHERE kind=? AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL AND data LIKE ? ESCAPE '\\' ORDER BY id LIMIT 20").all(kind,'%'+q.replace(/[\\%_]/g,'\\$&')+'%').map(r=>this.record(String(r.id)))
   }
   validateReference(raw:unknown,kind:ReferenceKind):CustomerReference {
@@ -456,8 +465,10 @@ export class CustomerRepository {
       .filter(r=>normalizePhone(String(JSON.parse(String(r.data)).text??''))===phone).map(r=>this.record(String(r.id)))
   }
   save(raw:unknown,id?:string,participate=false) {
-    const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts','retireContacts'])
-    const {contacts,retireContacts,...record}=input
+    const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts','retireContacts','registration'])
+    const {contacts,retireContacts,registration,...record}=input
+    if(registration!==undefined&&(id?this.record(id).kind:record.kind)!=='entity')invalid()
+    const enrollment=registration===undefined?undefined:validateEntityRegistration(registration)
     if(contacts!==undefined&&(!Array.isArray(contacts)||contacts.length>50||(id?this.record(id).kind:input.kind)!=='entity'))invalid()
     if(retireContacts!==undefined&&(!id||!Array.isArray(retireContacts)||retireContacts.length>50||this.record(id).kind!=='entity'))invalid()
     return transaction(this.db,()=>{
@@ -466,6 +477,7 @@ export class CustomerRepository {
         if(phone)this.assertNoUnindexedDialingContact(phone,id)
       }
       const saved=this.saveRecord(record,id)
+      if(enrollment)saveEntityRegistration(this.db,saved.id,enrollment)
       for(const entry of (retireContacts??[]) as unknown[]){
         const retired=inputObject(entry,['id','revision'])
         if(typeof retired.id!=='string')return invalid()

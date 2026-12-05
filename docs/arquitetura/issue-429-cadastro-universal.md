@@ -1,0 +1,85 @@
+# Issue #429 · Cadastro universal e titularidade do WhatsApp
+
+A primeira etapa parte da `main` em `3fd3e801502ccc6abc3a2b2ef62566ae91a7d761`, com SQLite V37. A V38 adiciona o registro civil e os papéis cadastrais, com a mesma chave usada pela ficha, e disponibiliza pesquisa comercial por fragmento. A migração de identidade técnica, conversas, mensagens e consumidores depende das etapas abaixo.
+
+## DER atual com a extensão V38
+
+As linhas identificadas como derivadas são junções lógicas. As demais representam vínculos por chave ou extensão da chave existente.
+
+```mermaid
+erDiagram
+    CUSTOMER_RECORDS ||--o{ CUSTOMER_RECORDS : "entity_id do contato"
+    CUSTOMER_RECORDS ||--o| ENTITY_REGISTRY : "id da entidade"
+    ENTITY_REGISTRY ||--o{ ENTITY_ROLES : "entity_id"
+    CUSTOMER_RECORDS o|--o{ ATENDIMENTO_REFERENCES : "record_id"
+    ATENDIMENTOS ||--o{ ATENDIMENTO_REFERENCES : "atendimento_id"
+    CUSTOMER_RECORDS ||--o| CONTACT_CHANNEL_CHECKS : "contact_id"
+    CHAT_PROVIDER_CONVERSATIONS o|--o{ CONTACT_CHANNEL_CHECKS : "conversation_id"
+    CHAT_PROVIDER_CONVERSATIONS o|--o| CUSTOMER_RECORDS : "conversation_id"
+    CHAT_PROVIDER_CONVERSATIONS }o..o{ CHAT_PROVIDER_ALIAS_EVIDENCE : "derivada por instancia e PN/LID"
+    CHAT_PROVIDER_CONVERSATIONS }o..o{ V20_CONVERSATIONS : "derivada por instancia e JID/alias"
+    CHAT_CONVERSATIONS }o..o{ V20_CONVERSATIONS : "derivada por instancia e JID/alias"
+    V20_CONVERSATIONS ||--o{ V20_ASSOCIATIONS : "conversation_id"
+    ATENDIMENTOS ||--o{ V20_ASSOCIATIONS : "atendimento_id"
+    V20_ASSOCIATIONS ||--o| V20_ACTIVE_CONTEXT : "link_id e conversation_id"
+    V20_CONVERSATIONS ||--o| V20_ACTIVE_CONTEXT : "conversation_id"
+    CHAT_INSTANCES ||--o{ CHAT_EVENTS : "instance"
+    CHAT_INSTANCES ||--o{ CHAT_CONVERSATIONS : "instance"
+    CHAT_CONVERSATIONS ||--o{ CHAT_MESSAGES : "conversation_id"
+    CHAT_CONVERSATIONS ||--o{ CHAT_LINKS : "conversation_id"
+    ATENDIMENTOS ||--o{ CHAT_LINKS : "atendimento_id"
+    CHAT_LINKS o|--o{ CHAT_MESSAGES : "link_id"
+    CHAT_CONVERSATIONS ||--o{ CHAT_STATUSES : "conversation_id"
+    CHAT_MESSAGES ||--o| CHAT_MESSAGE_MUTATIONS : "message_sequence"
+    ATENDIMENTOS ||--o{ BUDGET_VERSIONS : "atendimento_id"
+    ATENDIMENTOS ||--o{ WORK_ORDERS : "atendimento_id"
+    BUDGET_VERSIONS ||--o| WORK_ORDERS : "budget_version_id"
+    WORK_ORDERS ||--o{ WORK_ORDER_REVISIONS : "work_order_id"
+```
+
+| Fato | Fonte atual e consumidores |
+|---|---|
+| Nome e identificador cadastral | `customer_records` distingue entidade, contato e veículo. `CustomerRepository`, sugestões e editor de Entidade usam os IDs existentes. |
+| Tipo civil, documento e papéis | `entity_registry.id` é PK/FK para a Entidade. `entity_roles(entity_id, role)` é PK composta. A API autenticada expõe esses dados no detalhe da ficha. Os papéis são declarados na edição. A migração deixa os papéis vazios e o tipo e documento ausentes. |
+| Participação comercial | `atendimento_references(atendimento_id, kind, position)` mantém referências explícitas a pessoa, pagador, contato e veículo. `atendimentos` mantém campos de compatibilidade para os fluxos comerciais e busca. A escolha de destinatário continua no contexto do Atendimento. |
+| Disponibilidade do WhatsApp | `contact_channel_checks.contact_id` mantém resultado, telefone, instância, prazo, lease e handle da consulta. `ContactChannels` decide a disponibilidade exibida. A autorização de envio depende dos controles existentes do contato e do contexto. |
+| Titularidade histórica | A V37 encerra o contato com `ownershipEndedAt`, registra o limite de sequência e congela o conjunto de aliases e a revisão de mutações. A pesquisa usa contatos vigentes e, em Conversas, vínculos comerciais ativos para a busca por fragmento. |
+| Identidade, conversa e eventos | `ConversationIdentities`, `ConversationStore`, associações V20, ingestão, mídia, recuperação de aliases e integrações usam handles por instância e JID. `chat_messages.sequence` é a PK e `(conversation_id,message_id)` identifica a projeção técnica. O vínculo de leitura/autorização passa pelos serviços V37. |
+| Documentos emitidos | Orçamentos e PDFs mantêm snapshots e identidades de emissão. OS e revisões mantêm seus registros e referências operacionais. `BudgetRepository`, renderização de PDF, `WorkOrderRepository`, ERP e MCP são consumidores a reconciliar antes de trocar a fonte cadastral. |
+
+## DER de destino
+
+```mermaid
+erDiagram
+    ENTIDADE ||--o{ ENTIDADE_PAPEL : "entidade_id"
+    PAPEL ||--o{ ENTIDADE_PAPEL : "papel_id"
+    ENTIDADE ||--o{ CONTATO : "entidade_id"
+    CONTATO ||--o{ CONVERSA : "contato_id"
+    CONTATO ||--o{ VERIFICACAO_CANAL : "contato_id"
+    IDENTIDADE_TECNICA ||--o{ EVIDENCIA_ALIAS : "identidade_id"
+    IDENTIDADE_TECNICA ||--o{ CONVERSA : "identidade_id"
+    CONVERSA ||--o{ MENSAGEM : "conversa_id"
+    MENSAGEM ||--o{ MUTACAO_MENSAGEM : "mensagem_id"
+    IDENTIDADE_TECNICA ||--o{ EVENTO_TECNICO : "identidade_id"
+    EVENTO_TECNICO ||--o| TRIAGEM : "evento_id"
+    ATENDIMENTO ||--o{ ATENDIMENTO_ENTIDADE : "atendimento_id"
+    ENTIDADE ||--o{ ATENDIMENTO_ENTIDADE : "entidade_id"
+    ATENDIMENTO ||--o{ ATENDIMENTO_CONTATO : "atendimento_id"
+    CONTATO ||--o{ ATENDIMENTO_CONTATO : "contato_id"
+    ATENDIMENTO ||--o{ ATENDIMENTO_CONVERSA : "atendimento_id"
+    CONVERSA ||--o{ ATENDIMENTO_CONVERSA : "conversa_id"
+    ATENDIMENTO ||--o{ ATENDIMENTO_VEICULO : "atendimento_id"
+    VEICULO ||--o{ ATENDIMENTO_VEICULO : "veiculo_id"
+    ATENDIMENTO ||--o{ DOCUMENTO_EMITIDO : "atendimento_id"
+```
+
+Preservar as chaves de Entidade, Contato, Veículo e Atendimento. Registros técnicos ganham mapeamento explícito por PK de origem, instância e evidência. O par PN/LID só entra quando confirmado sem conflito. Um LID pode identificar canal sem telefone. A conversa canônica tem PK própria e FKs obrigatórias para contato do período e identidade técnica. Índices parciais devem impedir dois titulares ativos para o mesmo telefone e duas conversas ativas para o mesmo contato/canal/instância ou identidade. As associações usam PKs de vínculo e períodos, com contexto selecionado por Atendimento. O contato comercial selecionado permanece explícito. A mensagem deduplica por conversa canônica e ID externo, com mapeamento para o evento e mídia de origem. Uma atribuição consolidada da mensagem permanece imutável.
+
+## Migração, reconciliação e homologação
+
+1. Em cópia sintética representativa, salvar backup SQLite consistente e registrar revisão e contagens por tipo. V38 insere uma ficha por Entidade existente. Comparar IDs e payloads legados, validar a cardinalidade da extensão e executar `PRAGMA foreign_key_check` e `PRAGMA integrity_check`. Reabrir a cópia e restaurar o backup em outro caminho para validar a reversão.
+2. Após a etapa cadastral, introduzir mapeamentos estáveis e conversa por período. Projetar só associações com evidência explícita. Apurar proprietários ausentes ou conflitantes, LIDs sem PN, mensagens e anexos sem atribuição verificável, links revogados e lacunas de sequência. Preservar os registros em triagem com acesso restrito. A titularidade inicial vira desconhecida quando faltar evidência.
+3. Testar a transição A→B→A, confirmação repetida, dois operadores concorrentes e falha no meio da transação. Injetar mensagens tardias, replays, edição, exclusão, aliases contraditórios e mídia. Validar leituras genéricas, globais e por Atendimento, inclusive com cache vazio e reinício. Manter o bloqueio V37 enquanto a fronteira de sequência, revisão de mutações e aliases congelados não tiver equivalência demonstrada.
+4. Migrar UI, busca, APIs, ingestão, ERP/MCP e documentos somente após reconciliar rotas, IDs, contagens, FKs, conteúdo, mídia e histórico. Comparar bytes ou hashes dos PDFs já emitidos e snapshots de orçamento e OS. Validar emissão nova com destinatário, pagador e veículo explícitos. Ensaiar a restauração do backup e anotar as gravações posteriores ao ponto de reversão. Retenção e descarte de triagem dependem de decisão da direção.
+
+A V38 cobre cadastro explícito e pesquisa pelos últimos quatro dígitos em contatos ativos e conversas com vínculo comercial ativo. Ainda faltam separar fisicamente Contatos e Veículos, migrar participantes do Atendimento, introduzir a conversa canônica por período e a FK das mensagens, homologar a reativação segura e reconciliar todos os consumidores com o modelo de destino.

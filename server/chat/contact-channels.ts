@@ -1,3 +1,4 @@
+import {readEntityRegistration} from '../entity-registry.ts'
 import type {ConversationRuntime} from './conversation-runtime.ts'
 import {validateMedia,type MediaGateway,type MediaInput} from './evolution-media.ts'
 import {createHash,randomUUID} from 'node:crypto'
@@ -72,7 +73,7 @@ export class ContactChannels {
   }
   entity(id:string):EntityRecord {
     const entity=this.customers.record(id)
-    return {...entity,contacts:this.customers.contacts(id).map(c=>({...c,whatsapp:this.status(c.id)}))}
+    return {...entity,registration:readEntityRegistration(this.db,id),contacts:this.customers.contacts(id).map(c=>({...c,whatsapp:this.status(c.id)}))}
   }
   async verify(id:string) {
     const c=this.contact(id),phone=normalizePhone(c.text)
