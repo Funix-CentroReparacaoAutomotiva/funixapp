@@ -87,6 +87,54 @@ def verify_reserved(draft,signed,expected_hash,expected_id,issuer,cert,xsd):
     require(P['cnpj_of'](cert)==issuer and isinstance(cert.public_key(),rsa.RSAPublicKey) and cert.public_key().key_size>=2048,'CERT_PROFILE')
     cert.public_key().verify(decode(one(sig,'d:SignatureValue')),canon(si),padding.PKCS1v15(),hashes.SHA256())
 
+def sign_checked_reservation(draft,expected_hash,expected_id,issuer,key,cert,chain,roots,crls,xsd):
+    # Same signing path for real preparation and synthetic tests. This helper
+    # assumes independently selected trust anchors; the real entry below pins them.
+    P['validate_leaf'](key,cert,issuer)
+    P['verify_path'](cert,chain,roots)
+    revocation=runpy.run_path(str(Path(__file__).with_name('nfse-linux-revocation.py')))
+    require(revocation['verify_crls'](cert,chain,roots,crls)=='CRL_VERIFIED','REVOCATION_UNCONFIRMED')
+    signed=sign_reserved(draft,expected_hash,expected_id,issuer,key,cert,xsd)
+    verify_reserved(draft,signed,expected_hash,expected_id,issuer,cert,xsd)
+    return signed
+
+def prepare_reviewed_signature(record,review_digest,p12,password,public_crls,reference_dir):
+    """Offline preparation candidate, not a dispatch entry point.
+    The trusted host must supply a row and its evidence loaded together from
+    the canonical ledger, and the approval digest obtained from the operator.
+    public_crls are DER lists obtained by a separate public-only network worker.
+    No network, write, credential log or XML export is performed here.
+    """
+    # Prevent use of the historical contract after its explicit review cutoff.
+    require(dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-07T00:00:00-03:00'),'REVALIDATE_OFFICIAL_CONTRACT')
+    require(set(record)=={'row','evidence'},'REVIEW_REQUIRED')
+    row,evidence=record['row'],record['evidence']
+    require(row['request_id']==evidence['request_id']=='first-restricted-trial' and row['experience_id']=='XP-FIRST-RESTRICTED-TRIAL' and row['state']=='reserved' and row['dispatch_started_at'] is None and row['number']==1 and row['service_cents']==10000,'INVALID_REVIEWED_TRIAL')
+    draft=row['draft_xml'].encode('utf-8')
+    digest=hashlib.sha256(draft).hexdigest()
+    compact=lambda obj:json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode('utf-8')
+    h=lambda data:hashlib.sha256(data).hexdigest()
+    review=json.loads(evidence['review_json'])
+    fields=['contract','approvedByRef','taxProfileRef','recipientPermissionRef','unusedSeriesRef','reviewedAt','scope']
+    require(set(review)==set(fields) and review['contract']=='restricted-xsd-20261124-v1.01' and review['scope']=='prepare_only','REVIEW_SCOPE')
+    require(all(isinstance(review[k],str) and re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,119}',review[k]) for k in fields[1:5]),'REVIEW_REFERENCE')
+    require(row['digest']==h(compact([h(row['snapshot_json'].encode('utf-8')),row['draft_xml']])) and evidence['reservation_digest']==row['digest'] and evidence['draft_hash']==digest,'REVIEW_INTEGRITY')
+    expected=h(compact([row['digest'],{k:review[k] for k in fields}]))
+    require(review_digest==evidence['review_digest']==expected,'STALE_REVIEW')
+    require(P['valid_cnpj'](row['issuer']),'INVALID_ISSUER')
+    root=Path(reference_dir)
+    roots=P['read_roots'](root/'roots')
+    xsd=P['schema'](root/'xsd')
+    _,info=check_draft(draft,digest,row['dps_id'],row['issuer'],xsd)
+    require(info.findtext('n:valores/n:vServPrest/n:vServ',namespaces=NS)=='100.00' and info.findtext('n:valores/n:trib/n:tribMun/n:tpRetISSQN',namespaces=NS)=='1','PROFILE')
+    # The leaf and chain come from the same P12 used to sign. A CRL result from
+    # a different certificate, or a bare boolean from another worker, is insufficient.
+    key,cert,chain=P['load_p12'](p12,password,row['issuer'])
+    require(isinstance(public_crls,(list,tuple)) and 0<len(public_crls)<=12 and all(isinstance(c,bytes) and 0<len(c)<=32*LIMIT for c in public_crls),'CRL_INPUT')
+    crls=[x509.load_der_x509_crl(c) for c in public_crls]
+    signed=sign_checked_reservation(draft,digest,row['dps_id'],row['issuer'],key,cert,chain,roots,crls,xsd)
+    return {'signedXml':signed,'draftHash':digest,'signedHash':h(signed),'reviewDigest':expected,'certificateSha256':P['fingerprint'](cert),'crlSha256':[h(c) for c in public_crls],'contract':review['contract'],'transmissionAuthorized':False}
+
 def main():
     require(len(sys.argv)==2,'USAGE')
     data=json.loads(sys.stdin.buffer.read(2*LIMIT+16384))
