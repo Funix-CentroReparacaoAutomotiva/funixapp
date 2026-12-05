@@ -14,7 +14,8 @@ import runpy
 import sqlite3
 import sys
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
@@ -145,7 +146,34 @@ def self_test(path,xsd_path):
         if revoked:b=b.add_revoked_certificate(x509.RevokedCertificateBuilder().serial_number(cert.serial_number).revocation_date(now-dt.timedelta(days=1)).build())
         return b.sign(otherkey if wrong else rootkey,hashes.SHA256())
     valid=[crl()]
-    signed=S['sign_checked_reservation'](draft,*args,key,cert,[],[root],valid,xsd)
+    preparation=runpy.run_path(str(HERE/'nfse-linux-prepare-journal.py'))
+    with closing(connect(path)) as db:
+        approval=preparation['load_record'](db)['evidence']['review_digest']
+    password=b'synthetic-only'
+    p12=pkcs12.serialize_key_and_certificates(b'synthetic',key,cert,[root],serialization.BestAvailableEncryption(password))
+    crl_bytes=[c.public_bytes(serialization.Encoding.DER) for c in valid]
+    def prepare(pwd=password,review=approval,lists=crl_bytes,at=clock):
+        return preparation['_prepare'](path,review,p12,pwd,lists,None,([root],xsd,at))
+    prep_rejected=0
+    for bad in (lambda:prepare(pwd=b'wrong'),lambda:prepare(review='0'*64),lambda:prepare(lists=[crl(revoked=True).public_bytes(serialization.Encoding.DER)]),lambda:prepare(at=CUTOFF)):
+        try:bad()
+        except Exception:prep_rejected+=1
+        with closing(connect(path)) as db:
+            require(reservation(db)==row,'PREPARATION_CHANGED_RESERVATION')
+            require(db.execute('SELECT COUNT(*) FROM fiscal_local_dispatch').fetchone()[0]==0,'PREPARATION_WROTE_DISPATCH')
+            require(db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='fiscal_linux_prepared_dps'").fetchone()[0]==0,'REJECTED_PREPARATION_WROTE_EVIDENCE')
+    require(prep_rejected==4,'PREPARATION_REJECTION')
+    prepared=prepare()
+    require(prepared['kind']=='prepared_not_transmitted' and prepared['transmissionAuthorized'] is False and prepared['transmitted'] is False,'PREPARATION_STATE')
+    require(prepare()==prepared,'PREPARATION_IDEMPOTENCE')
+    with closing(connect(path)) as db:
+        saved=db.execute('SELECT * FROM fiscal_linux_prepared_dps WHERE request_id=?',(KEY,)).fetchone()
+        require(saved['review_digest']==approval and saved['signed_hash']==sha(saved['signed_xml'].encode()) and saved['trust_mode']=='synthetic_only','PREPARATION_EVIDENCE')
+        require(saved['certificate_sha256']==P['fingerprint'](cert) and json.loads(saved['crl_hashes_json'])==[sha(c) for c in crl_bytes],'PREPARATION_TRUST')
+        require(reservation(db)==row,'PREPARATION_CHANGED_RESERVATION')
+        require(db.execute('SELECT COUNT(*) FROM fiscal_local_dispatch').fetchone()[0]==0,'PREPARATION_WROTE_DISPATCH')
+    signed=saved['signed_xml'].encode()
+    require(signed==S['sign_checked_reservation'](draft,*args,key,cert,[],[root],valid,xsd),'PREPARATION_SIGNATURE')
     # The actual preparation helper must reject revocation BEFORE signing.
     rejected_signing=0
     for bad in ([crl(revoked=True)],[crl(expired=True)],[crl(wrong=True)]):
@@ -208,6 +236,10 @@ def self_test(path,xsd_path):
     try:attempt()
     except ValueError as exc:rejected=str(exc)=='RECONCILIATION_REQUIRED'
     require(rejected,'DUPLICATE_TEST')
+    rejected=False
+    try:prepare()
+    except ValueError as exc:rejected=str(exc)=='RECONCILIATION_REQUIRED'
+    require(rejected,'PREPARATION_AFTER_CLAIM')
     backup_synthetic_journal(path,after)
     try:
         # Read the restored candidate from a separate file. Never overwrite source.
@@ -233,7 +265,7 @@ def self_test(path,xsd_path):
     finally:
         before.unlink(missing_ok=True)
         after.unlink(missing_ok=True)
-    return {'kind':'synthetic_guarded_journal_verified','negativeTests':len(tests),'preSigningRevocationRejections':rejected_signing,'rollbackVerified':True,'duplicateBlocked':True,'exactPayloadVerified':True,'backupVerified':True,'backupPreservesBlockedState':True,'olderBackupNotProofOfNoDispatch':True,'backupOverwriteBlocked':True,'realClaimEnabled':False,'transmitted':False}
+    return {'kind':'synthetic_guarded_journal_verified','negativeTests':len(tests),'preSigningRevocationRejections':rejected_signing,'preparationRejections':prep_rejected,'preparedWithoutDispatch':True,'preparationIdempotent':True,'preparationAfterClaimBlocked':True,'rollbackVerified':True,'duplicateBlocked':True,'exactPayloadVerified':True,'backupVerified':True,'backupPreservesBlockedState':True,'olderBackupNotProofOfNoDispatch':True,'backupOverwriteBlocked':True,'realClaimEnabled':False,'transmitted':False}
 
 if __name__=='__main__':
     try:
