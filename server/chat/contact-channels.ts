@@ -47,21 +47,23 @@ export class ContactChannels {
     return matches.length===1&&matches[0]!.id===id
   }
   private technical(phone:string) {return this.identities.identityJids(phone.slice(1)+'@s.whatsapp.net')}
-  private reactivated(id:string) {
+  private reactivated(id:string,requireFresh=true) {
     const contact=this.contact(id),phone=normalizePhone(contact.text)
     if(!phone||!contact.entityId||!this.customers.contactNeedsTransferReview(id)||
       this.customers.contactOwnershipEnded(id)||!this.unique(id,phone))return null
-    const row=this.db.prepare(`SELECT c.id,r.contact_revision,r.provider_instance,r.phone,r.aliases,r.valid_until,r.id AS approval_id
+    const row=this.db.prepare(`SELECT c.id,r.contact_revision,r.provider_instance,r.phone,r.aliases,v.valid_until,v.verified_at,r.id AS approval_id,x.approval_id AS revoked
       FROM contact_conversations c JOIN contact_channel_reactivations r ON r.contact_conversation_id=c.id
+      LEFT JOIN contact_technical_verifications v ON v.approval_id=r.id
+      LEFT JOIN contact_channel_revocations x ON x.approval_id=r.id
       WHERE c.contact_id=? AND c.instance='funix_comercial'
       ORDER BY r.rowid DESC LIMIT 1`).get(id)
     const members=this.technical(phone)?.slice().sort()
-    if(!row||!members||row.provider_instance!==this.providerInstance||row.phone!==phone||row.contact_revision!==contact.revision||
-      Number(row.valid_until)<=this.now()||row.aliases!==JSON.stringify(members))return null
+    if(!row||row.revoked||!members||row.provider_instance!==this.providerInstance||row.phone!==phone||row.contact_revision!==contact.revision||
+      (requireFresh&&Number(row.valid_until)<=this.now())||row.aliases!==JSON.stringify(members))return null
     const conversationId=String(row.id),jid=phone.slice(1)+'@s.whatsapp.net'
     const token=createHash('sha256').update(JSON.stringify([conversationId,id,contact.entityId,contact.revision,
-      phone,members,row.approval_id,this.providerInstance])).digest('hex')
-    return {conversationId,phone,jid,token}
+      phone,members,row.approval_id,row.verified_at,this.providerInstance])).digest('hex')
+    return {conversationId,phone,jid,token,approvalId:String(row.approval_id)}
   }
   async reactivate(id:string,revision:number,reason:string,authorize:()=>void) {
     const eligibility=()=>{
@@ -87,20 +89,82 @@ export class ContactChannels {
         this.db.prepare("INSERT INTO contact_conversations VALUES(?,?,?,'funix_comercial')").run(conversationId,id,handle)
       }
       const now=this.now()
+      const approvalId=randomUUID()
       this.db.prepare('INSERT INTO contact_channel_reactivations VALUES(?,?,?,?,?,?,?,?,?)')
-        .run(randomUUID(),conversationId,revision,this.providerInstance,current.phone,JSON.stringify(current.aliases),now,now+86400_000,reason)
+        .run(approvalId,conversationId,revision,this.providerInstance,current.phone,JSON.stringify(current.aliases),now,now+86400_000,reason)
+      this.db.prepare('INSERT INTO contact_technical_verifications VALUES(?,?,?)').run(approvalId,now,now+86400_000)
       return {conversationId}
     })
   }
+  revokePeriod(id:string,reason:string) {
+    const period=this.previouslyApprovedConversation(id)
+    if(!period)return conflict()
+    this.db.prepare(`INSERT OR IGNORE INTO contact_channel_revocations
+      SELECT id,?,? FROM contact_channel_reactivations WHERE contact_conversation_id=?
+      ORDER BY rowid DESC LIMIT 1`).run(this.now(),reason,period)
+    return this.status(id)
+  }
   open(id:string) {
-    const period=this.reactivated(id)
+    const period=this.reactivated(id,false)
     return period?{conversationId:period.conversationId,isolated:true}:{conversationId:this.context(id).conversationId,isolated:false}
   }
-  private endedReactivatedConversation(id:string) {
-    if(!this.customers.contactOwnershipEnded(id))return null
+  private previouslyApprovedConversation(id:string) {
     const row=this.db.prepare(`SELECT c.id FROM contact_conversations c
       JOIN contact_channel_reactivations r ON r.contact_conversation_id=c.id WHERE c.contact_id=?`).get(id)
     return row?String(row.id):null
+  }
+  private reviewCandidates(id:string,sequence?:number) {
+    const period=this.reactivated(id,false)
+    if(!period)return conflict()
+    return this.db.prepare(`SELECT m.sequence,m.message_id,m.occurred_at,m.text,m.content_digest,coalesce(u.revision,0) AS mutation_revision
+      FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+      LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id
+      LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
+      WHERE c.instance='funix_comercial' AND c.remote_jid=? AND m.from_me=0
+        AND m.kind='text' AND m.text IS NOT NULL AND coalesce(s.deleted,0)=0
+        AND (? IS NULL OR m.sequence=?)
+        AND NOT EXISTS(SELECT 1 FROM contacts old
+          WHERE coalesce(json_extract(old.data,'$.civilPhone'),old.phone_normalized)=?
+          AND old.ownership_ended_at IS NOT NULL
+          AND (json_type(old.data,'$.ownershipHistoryCeiling') IS NULL
+            OR json_type(old.data,'$.ownershipHistoryCeiling') NOT IN ('integer','real')
+            OR json_extract(old.data,'$.ownershipHistoryCeiling')<0
+            OR json_extract(old.data,'$.ownershipHistoryCeiling')<>cast(json_extract(old.data,'$.ownershipHistoryCeiling') AS INTEGER)))
+        AND m.sequence>coalesce((
+          SELECT max(json_extract(old.data,'$.ownershipHistoryCeiling')) FROM contacts old
+          WHERE coalesce(json_extract(old.data,'$.civilPhone'),old.phone_normalized)=?
+            AND old.ownership_ended_at IS NOT NULL
+        ),0)
+        AND NOT EXISTS(SELECT 1 FROM contact_period_reviews r WHERE r.message_sequence=m.sequence)
+        AND NOT EXISTS(SELECT 1 FROM contact_conversation_messages a WHERE a.message_sequence=m.sequence)
+      ORDER BY m.sequence DESC LIMIT 50`).all(period.jid,sequence??null,sequence??null,period.phone,period.phone)
+  }
+  private reviewVersion(message:{content_digest?:unknown;mutation_revision?:unknown}) {
+    return createHash('sha256').update(JSON.stringify([message.content_digest,message.mutation_revision])).digest('hex')
+  }
+  pendingPeriodMessages(id:string) {
+    if(!this.local?.read)return conflict()
+    return this.reviewCandidates(id).map(message=>({sequence:message.sequence,message_id:message.message_id,
+      occurred_at:message.occurred_at,text:message.text,content_digest:this.reviewVersion(message)}))
+  }
+  reviewPeriodMessage(id:string,sequence:number,version:string,reason:string,requestId:string) {
+    if(!this.local?.read)return conflict()
+    return transaction(this.db,()=>{
+      const period=this.reactivated(id,false)
+      if(!period)return conflict()
+      const prior=this.db.prepare('SELECT message_sequence,contact_conversation_id,reason FROM contact_period_reviews WHERE request_id=?').get(requestId)
+      if(prior){
+        if(prior.contact_conversation_id!==period.conversationId||prior.message_sequence!==sequence||prior.reason!==reason)return conflict()
+        return {conversationId:period.conversationId,sequence}
+      }
+      const message=this.reviewCandidates(id,sequence)[0]
+      if(!message||this.reviewVersion(message)!==version)return conflict()
+      this.db.prepare('INSERT INTO contact_period_reviews VALUES(?,?,?,?,?,?,?,?,?,?)').run(sequence,period.conversationId,
+        requestId,reason,new Date(this.now()).toISOString(),message.message_id!,
+        Math.floor(Date.parse(String(message.occurred_at))/1000),message.text!,message.mutation_revision!,message.content_digest!)
+      this.db.prepare('INSERT INTO contact_conversation_messages VALUES(?,?)').run(sequence,period.conversationId)
+      return {conversationId:period.conversationId,sequence}
+    })
   }
   private periodHistory(conversationId:string,page:number,cursor?:string) {
     let boundary:{time:string;requestId:string}|undefined
@@ -112,21 +176,36 @@ export class ContactChannels {
         boundary={time,requestId}
       }catch{throw new ServiceError(400,'CHAT_INVALID_QUERY','Cursor inválido.')}
     }else if(page!==1)throw new ServiceError(400,'CHAT_INVALID_QUERY','Cursor inválido.')
-    const filter=boundary?'AND (o.updated_at,o.request_id)<(?,?)':''
-    const rows=this.db.prepare(`SELECT o.message_id,o.updated_at,o.request_id,s.kind,s.text FROM contact_period_sends s
+    const filter=boundary?'WHERE (updated_at,request_id)<(?,?)':''
+    const reviewed=this.local?.read?`      UNION ALL
+      SELECT r.message_id,r.reviewed_at,r.request_id,'text',r.text,0,r.timestamp
+      FROM contact_period_reviews r JOIN chat_messages m ON m.sequence=r.message_sequence
+      LEFT JOIN chat_message_state st ON st.conversation_id=m.conversation_id AND st.message_id=m.message_id
+      LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
+      WHERE r.contact_conversation_id=? AND coalesce(st.deleted,0)=0 AND m.content_digest=r.content_digest AND m.text=r.text AND coalesce(u.revision,0)=r.mutation_revision
+`:''
+    const rows=this.db.prepare(`SELECT * FROM (
+      SELECT o.message_id,o.updated_at,o.request_id,s.kind,s.text,1 AS outgoing,
+        cast(strftime('%s',o.updated_at) AS INTEGER) AS timestamp FROM contact_period_sends s
       JOIN chat_send_operations o ON o.request_id=s.request_id
-      WHERE s.contact_conversation_id=? AND o.state='accepted' ${filter}
-      ORDER BY o.updated_at DESC,o.request_id DESC LIMIT 51`)
-      .all(conversationId,...(boundary?[boundary.time,boundary.requestId]:[]))
+      WHERE s.contact_conversation_id=? AND o.state='accepted'
+      ${reviewed}
+      ) ${filter} ORDER BY updated_at DESC,request_id DESC LIMIT 51`)
+      .all(conversationId,...(reviewed?[conversationId]:[]),...(boundary?[boundary.time,boundary.requestId]:[]))
     const last=rows[49]
     const nextCursor=rows.length>50&&last
       ?Buffer.from(JSON.stringify([conversationId,last.updated_at,last.request_id])).toString('base64url'):null
     const total=Number(this.db.prepare(`SELECT count(*) AS n FROM contact_period_sends s
       JOIN chat_send_operations o ON o.request_id=s.request_id
       WHERE s.contact_conversation_id=? AND o.state='accepted'`).get(conversationId)?.n??0)
+      +(reviewed?Number(this.db.prepare(`SELECT count(*) AS n FROM contact_period_reviews r
+        JOIN chat_messages m ON m.sequence=r.message_sequence
+        LEFT JOIN chat_message_state st ON st.conversation_id=m.conversation_id AND st.message_id=m.message_id
+      LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
+        WHERE r.contact_conversation_id=? AND coalesce(st.deleted,0)=0 AND m.content_digest=r.content_digest AND m.text=r.text AND coalesce(u.revision,0)=r.mutation_revision`).get(conversationId)?.n??0):0)
     return {conversationId,items:rows.slice(0,50).map(row=>({
-      messageId:String(row.message_id),timestamp:Math.floor(Date.parse(String(row.updated_at))/1000),
-      fromMe:true,origin:'external' as const,kind:row.kind as 'text'|'image'|'audio'|'video'|'document',
+      messageId:String(row.message_id),timestamp:Number(row.timestamp),
+      fromMe:row.outgoing===1,origin:'external' as const,kind:row.kind as 'text'|'image'|'audio'|'video'|'document',
       text:typeof row.text==='string'?row.text:null,media:null,statuses:[],
     })),page,nextPage:nextCursor?page+1:null,nextCursor,reportedTotal:total,reportedPages:Math.ceil(total/50),
       source:'local' as const,historyComplete:'unknown' as const,consistency:'local-keyset' as const}
@@ -134,7 +213,7 @@ export class ContactChannels {
   status(id:string):ContactAvailability {
     const c=this.contact(id),phone=normalizePhone(c.text)
     if(this.customers.contactOwnershipEnded(id)||this.customers.contactHasCivilRegularization(id)){
-      const endedPeriod=this.endedReactivatedConversation(id)
+      const endedPeriod=this.previouslyApprovedConversation(id)
       if(endedPeriod)return {state:'history_only',checkedAt:null,conversationId:endedPeriod,historyIsolated:true}
       if(!c.conversationId)return {state:'conflict',checkedAt:null,conversationId:null}
       const jid=this.identities.providerJid(c.conversationId)
@@ -144,7 +223,9 @@ export class ContactChannels {
     }
     if(this.customers.contactNeedsTransferReview(id)||phone&&this.customers.channelHasEndedOwnership(phone)){
       const approved=this.reactivated(id)
-      return approved?{state:'available',checkedAt:null,conversationId:approved.conversationId}:
+      if(approved)return {state:'available',checkedAt:null,conversationId:approved.conversationId,reviewAvailable:!!this.local?.read}
+      const prior=this.previouslyApprovedConversation(id)
+      return prior?{state:'pending',checkedAt:null,conversationId:prior,historyIsolated:true,transferReview:!this.reactivated(id,false)}:
         {state:'conflict',checkedAt:null,conversationId:null,transferReview:this.customers.contactNeedsTransferReview(id)}
     }
     const review=c.conversationId?reviewedNumber(this.db,c.conversationId):null
@@ -166,6 +247,22 @@ export class ContactChannels {
     return {...entity,registration:readEntityRegistration(this.db,id),contacts:this.customers.contacts(id).map(c=>({...c,whatsapp:this.status(c.id)}))}
   }
   async verify(id:string) {
+    const approval=this.reactivated(id,false)
+    if(approval&&!this.reactivated(id)){
+      const checkedAt=this.now()
+      const claimed=this.db.prepare(`UPDATE contact_technical_verifications
+        SET verified_at=?,valid_until=? WHERE approval_id=? AND verified_at<=? AND valid_until<=?`)
+        .run(checkedAt,checkedAt,approval.approvalId,checkedAt-60_000,checkedAt)
+      if(claimed.changes){
+        let available=false
+        try{available=await this.provider.checkNumber(approval.phone)==='available'}catch{/* Retry through verification. */}
+        const current=this.reactivated(id,false)
+        if(available&&current?.approvalId===approval.approvalId)
+          this.db.prepare('UPDATE contact_technical_verifications SET valid_until=? WHERE approval_id=? AND verified_at=?')
+            .run(checkedAt+86400_000,approval.approvalId,checkedAt)
+      }
+      return this.status(id)
+    }
     const c=this.contact(id),phone=normalizePhone(c.text)
     if(this.customers.contactNeedsTransferReview(id)||this.customers.contactOwnershipEnded(id)||
       this.customers.contactHasCivilRegularization(id)||phone&&this.customers.channelHasEndedOwnership(phone))return this.status(id)
@@ -292,7 +389,7 @@ export class ContactChannels {
     if(period?.conversationId===conversationId)
       return {...this.periodHistory(conversationId,page,cursor),contextToken:period.token,
         sendTextAvailable:!!this.sender,mediaSendAvailable:!!this.media,mediaReadAvailable:false}
-    if(this.endedReactivatedConversation(id)===conversationId)
+    if(this.previouslyApprovedConversation(id)===conversationId)
       return {...this.periodHistory(conversationId,page,cursor),sendTextAvailable:false,mediaSendAvailable:false,mediaReadAvailable:false}
     const status=this.status(id)
     if(status.historyIsolated){

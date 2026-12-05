@@ -39,7 +39,7 @@ test('V38 preserves V37 records and can be rerun and restored from a synthetic b
     migrate(db)
     migrate(db)
     const evidence=verifyV19Copy(join(dir,'v37.sqlite'),join(dir,'trial.sqlite'))
-    assert.equal(evidence.afterVersion,41)
+    assert.equal(evidence.afterVersion,42)
     assert.ok(evidence.tables.some(row=>row.table==='chat_messages'&&row.beforeRows===1&&row.preserved))
     assert.ok(evidence.tables.some(row=>row.table==='budget_versions'&&row.beforeRows===1&&row.preserved))
     assert.deepEqual(budgets.pdf(f.at.id,emission.id),pdf)
@@ -142,5 +142,30 @@ test('V40 moves entity and vehicle data while preserving existing reference keys
       /belongs to its own catalog/)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
     assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+  }finally{db.close()}
+})
+
+test('V42 projects typed Atendimento targets without duplicating contextual writes',()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const repo=new CustomerRepository(db)
+    const entity=repo.save({kind:'entity',text:'Titular sintético',contacts:[{text:'+5531999995432'}]})
+    const contact=repo.contacts(entity.id)[0]!
+    const vehicle=repo.save({kind:'vehicle',text:'Veículo sintético',plate:'ABC1D23'})
+    const at=commercialFixture(db).at
+    const refs={
+      person:[{id:entity.id,text:entity.text}],payer:[{id:entity.id,text:entity.text}],
+      contact:[{id:contact.id,text:contact.text,commercialRecipient:true as const}],
+      vehicle:[{id:vehicle.id,text:vehicle.text}],
+    }
+    repo.saveReferences(at.id,refs)
+    const targets=db.prepare('SELECT kind,entity_id,contact_id,vehicle_id FROM atendimento_catalog_targets WHERE atendimento_id=? ORDER BY kind').all(at.id)
+    assert.deepEqual(targets.map(row=>[row.kind,row.entity_id??row.contact_id??row.vehicle_id]),[
+      ['contact',contact.id],['payer',entity.id],['person',entity.id],['vehicle',vehicle.id],
+    ])
+    assert.equal(repo.references(at.id).contact[0]?.commercialRecipient,true)
+    repo.saveReferences(at.id,{...refs,payer:[]})
+    assert.equal(db.prepare("SELECT count(*) n FROM atendimento_catalog_targets WHERE atendimento_id=? AND kind='payer'").get(at.id)?.n,0)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })

@@ -2,7 +2,7 @@
 
 A primeira etapa parte da `main` em `3fd3e801502ccc6abc3a2b2ef62566ae91a7d761`, com SQLite V37. A V38 adiciona o registro civil e os papéis cadastrais, com a mesma chave usada pela ficha, e disponibiliza pesquisa comercial por fragmento. A migração de identidade técnica, conversas, mensagens e consumidores depende das etapas abaixo.
 
-## DER físico vigente na PR · V41
+## DER físico vigente na PR · V42
 
 As linhas identificadas como derivadas são junções lógicas. As demais representam vínculos por chave ou extensão da chave existente.
 
@@ -85,7 +85,20 @@ A V39 preserva as atribuições existentes. A ficha de Entidade carrega as opç�
 
 O vínculo automático de mensagens técnicas exige evento comercial gravado, referência explícita ao Contato e titular, mensagem exata no handle comprovado e ausência de conflito PN/LID. Em períodos encerrados também exige limite de sequência e alias congelado. As consultas históricas V37 continuam aplicando o limite de mutações. O vínculo gravado é imutável por atualização.
 
-A reativação exige confirmação humana com motivo e verificação vigente do canal. A autorização expira em 24 horas e fica vinculada à revisão do Contato, à instância e ao conjunto exato de aliases. A conversa reativada envia apenas pelo endpoint do Contato, usa o recibo idempotente existente e exibe os envios aceitos daquele período. Eventos do provedor que não comprovam a titularidade ficam no histórico técnico em revisão. O envio e o acesso técnico genéricos mantêm os bloqueios existentes. A projeção `atendimento_catalog_references` resolve os alvos por tipo em cada catálogo e preserva `atendimento_references` como fonte de relacionamentos e dados contextuais.
+A reativação exige confirmação humana com motivo e verificação vigente do canal. Na V41, a autorização expirava em 24 horas e fica vinculada à revisão do Contato, à instância e ao conjunto exato de aliases. A conversa reativada envia apenas pelo endpoint do Contato, usa o recibo idempotente existente e exibe os envios aceitos daquele período. Eventos do provedor que não comprovam a titularidade ficam no histórico técnico em revisão. O envio e o acesso técnico genéricos mantêm os bloqueios existentes. A projeção `atendimento_catalog_references` resolve os alvos por tipo em cada catálogo e preserva `atendimento_references` como fonte de relacionamentos e dados contextuais.
+
+### Relacionamentos e revisão V42
+
+| Tabela | Campos e chaves físicas |
+|---|---|
+| `atendimento_catalog_targets` | PK composta `(atendimento_id,kind,position)`, também FK para `atendimento_references`. FKs opcionais `entity_id → entity_registry.id`, `contact_id → contacts.id`, `vehicle_id → vehicles.id`. Cada referência válida tem um alvo tipado. Triggers recalculam esta projeção quando a referência muda. Referências incompletas conservam o registro e os dados contextuais na origem. |
+| `contact_technical_verifications` | PK/FK `approval_id → contact_channel_reactivations.id`, `verified_at`, `valid_until`. Uma autorização pode ter uma verificação vigente, renovável sem nova confirmação humana enquanto o contexto permanecer igual. |
+| `contact_channel_revocations` | PK/FK `approval_id → contact_channel_reactivations.id`, `revoked_at`, `reason`. Uma autorização pode ter uma revogação definitiva. |
+| `contact_period_reviews` | PK/FK `message_sequence → chat_messages.sequence`, FK `contact_conversation_id → contact_conversations.id`, `request_id` único, `reason`, `reviewed_at`, `message_id`, `timestamp`, `text`, `mutation_revision`, `content_digest`. Uma mensagem pode ter uma decisão de atribuição. |
+
+A expiração da verificação técnica e a revogação desabilitam novos envios. Os recibos aceitos e as mensagens confirmadas continuam consultáveis no próprio período. Mudanças de revisão, telefone, instância ou aliases exigem reavaliação da autorização. A triagem aparece junto ao Contato reativado quando o histórico local está habilitado. O operador confirma uma mensagem de texto pelo identificador de versão e registra a evidência. O fluxo aceita reenvio do mesmo pedido sem repetir a atribuição e rejeita uma versão alterada. Edições e exclusões posteriores ocultam a projeção da mensagem revisada. Mensagens de mídia ainda exigem revisão por outro fluxo.
+
+Os relacionamentos têm FKs tipadas na projeção física, com `atendimento_references` como fonte única para vínculos escritos, posição e seleção de destinatário. A leitura cadastral usa o alvo tipado e preserva a representação textual das referências incompletas. Os consumidores de histórico técnico e os vínculos históricos dependem das tabelas de compatibilidade para os casos sem evidência de titularidade consolidada.
 
 ## DER de destino
 

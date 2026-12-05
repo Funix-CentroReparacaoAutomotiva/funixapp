@@ -9,9 +9,40 @@ const unavailable=()=>{}
 const labels={available:'WhatsApp disponível',history_only:'Histórico disponível para leitura',unavailable:'Sem WhatsApp',pending:'Verificação pendente',conflict:'Associação precisa de revisão',incomplete:'Informe o número completo com DDD ou com + e DDI'}
 function readOnlyConversation(contact:EntityContact){
  return contact.whatsapp.state==='history_only'?contact.whatsapp.conversationId:
-   contact.whatsapp.state==='pending'?contact.conversationId:null
+   contact.whatsapp.state==='pending'?(contact.whatsapp.conversationId??contact.conversationId):null
 }
 const contactNumber=(contact:EntityContact)=>contact.text||contact.whatsapp.observedPhone||'Telefone incompleto'
+type PendingMessage={sequence:number;text:string;occurred_at:string;content_digest:string}
+function PeriodReview({contactId}:{contactId:string}){
+ const [items,setItems]=useState<PendingMessage[]|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+ const path='/api/customer-records/'+contactId+'/review-whatsapp'
+ const post=(body:unknown)=>api<{items:PendingMessage[]}>(path,{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+ })
+ async function load(){
+   setBusy(true);setError('')
+   try{setItems((await post({})).items)}catch(e){setError((e as Error).message)}finally{setBusy(false)}
+ }
+ async function review(message:PendingMessage){
+   const reason=window.prompt('Confirme que esta mensagem pertence ao titular atual e informe a evidência.')
+   if(!reason?.trim())return
+   setBusy(true);setError('')
+   try{
+     await post({confirmed:true,sequence:message.sequence,version:message.content_digest,reason:reason.trim(),requestId:crypto.randomUUID()})
+     setItems(previous=>previous?.filter(item=>item.sequence!==message.sequence)??null)
+   }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+ }
+ return <details><summary>Triagem de mensagens</summary>
+   <button type="button" disabled={busy} onClick={()=>void load()}>Consultar pendências</button>
+   {items?.length===0&&<p>Nenhuma mensagem de texto pendente.</p>}
+   {items?.map(message=><div key={message.sequence}>
+     <small>{new Date(message.occurred_at).toLocaleString('pt-BR')}</small>
+     <p>{message.text}</p>
+     <button type="button" disabled={busy} onClick={()=>void review(message)}>Atribuir ao titular atual</button>
+   </div>)}
+   {error&&<p role="alert">{error}</p>}
+ </details>
+}
 export function EntityContacts({contacts,onRefresh,primaryContactId,renderNumber}:{contacts:EntityContact[];onRefresh?:()=>void;primaryContactId?:string|null;renderNumber?:(c:EntityContact)=>ReactNode}) {
  const [chat,setChat]=useState<{contact:EntityContact;conversationId:string;linksEnabled?:boolean;readOnly?:boolean}|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
  const [drafts]=useState(()=>new Map<string,string>())
@@ -33,7 +64,13 @@ export function EntityContacts({contacts,onRefresh,primaryContactId,renderNumber
      onRefresh?.()
    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
  }
- return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<small>{c.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+c.whatsapp.observedPhone:c.whatsapp.state==='pending'&&c.conversationId?'Conversa existente':labels[c.whatsapp.state]}</small></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:c.whatsapp.transferReview?<button type="button" disabled={busy} onClick={()=>void reactivate(c)}>Reativar WhatsApp</button>:null}</div>)}
+ return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<small>{c.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+c.whatsapp.observedPhone:c.whatsapp.state==='pending'&&c.conversationId?'Conversa existente':labels[c.whatsapp.state]}</small></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:c.whatsapp.transferReview?<button type="button" disabled={busy} onClick={()=>void reactivate(c)}>Reativar WhatsApp</button>:null}{c.whatsapp.state==='pending'&&c.whatsapp.historyIsolated&&
+   <button type="button" disabled={busy} onClick={async()=>{
+     if(c.whatsapp.transferReview){await reactivate(c);return}
+     setBusy(true);setError('')
+     try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}
+     catch(e){setError((e as Error).message)}finally{setBusy(false)}
+   }}>{c.whatsapp.transferReview?'Revalidar titularidade':'Verificar WhatsApp'}</button>}{c.whatsapp.reviewAvailable&&<PeriodReview contactId={c.id}/>}</div>)}
  {error&&<p role="alert">{error}</p>}{chat&&<ContactChatDialog chat={chat} contacts={contacts.filter(c=>c.whatsapp.state==='available'||readOnlyConversation(c)||c.id===chat.contact.id)} onSwitch={open} onClose={()=>setChat(null)} drafts={drafts}/>}
  </div>
 }

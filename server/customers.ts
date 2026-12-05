@@ -411,10 +411,15 @@ export class CustomerRepository {
   references(at:string):CustomerReferences {
     const row=this.db.prepare('SELECT * FROM atendimentos WHERE id=?').get(at)!
     const refs:CustomerReferences={person:[{id:null,text:String(row.name)}],contact:[{id:null,text:String(row.phone)}],vehicle:[{id:null,text:String(row.vehicle),plate:String(row.plate),fabricationYear:row.fabrication_year as string|null,modelYear:row.model_year as string|null}],payer:[]}
-    const stored=contactCatalog(this.db)==='contacts'
-      ?this.db.prepare(`SELECT kind,data,coalesce(entity_id,contact_id,vehicle_id) AS record_id
-        FROM atendimento_catalog_references WHERE atendimento_id=? ORDER BY position`).all(at)
-      :this.db.prepare('SELECT kind,data,record_id FROM atendimento_references WHERE atendimento_id=? ORDER BY position').all(at)
+    const hasTypedTargets=!!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_catalog_targets'").get()
+    const stored=hasTypedTargets
+      ?this.db.prepare(`SELECT r.kind,r.data,coalesce(t.entity_id,t.contact_id,t.vehicle_id) AS record_id
+        FROM atendimento_references r LEFT JOIN atendimento_catalog_targets t USING(atendimento_id,kind,position)
+        WHERE r.atendimento_id=? ORDER BY r.position`).all(at)
+      :contactCatalog(this.db)==='contacts'
+        ?this.db.prepare(`SELECT kind,data,coalesce(entity_id,contact_id,vehicle_id) AS record_id
+          FROM atendimento_catalog_references WHERE atendimento_id=? ORDER BY position`).all(at)
+        :this.db.prepare('SELECT kind,data,record_id FROM atendimento_references WHERE atendimento_id=? ORDER BY position').all(at)
     for(const kind of kinds){const rows=stored.filter(r=>r.kind===kind);if(rows.length)refs[kind]=rows.map(r=>{const data=JSON.parse(String(r.data));if(!r.record_id)return data;const found=this.record(String(r.record_id));return {id:found.id,text:found.text,...(data.participantKey?{participantKey:data.participantKey}:{}),...(kind==='payer'&&data.payerType?{payerType:data.payerType}:{}),...(kind==='contact'&&found.entityId?{entityId:found.entityId}:{}),...(kind==='contact'&&data.email?{email:data.email}:{}),...(kind==='contact'&&data.commercialRecipient===true?{commercialRecipient:true as const}:{}),...(kind==='contact'&&found.ownershipEndedAt?{ownershipEndedAt:found.ownershipEndedAt}:{}),...(kind==='vehicle'?{brand:found.brand,model:found.model,plate:found.plate,fabricationYear:found.fabricationYear,modelYear:found.modelYear,vehicleRevision:found.revision}:{})}})}
     return refs
   }

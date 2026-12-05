@@ -741,3 +741,35 @@ test('returning a number to its first owner retains the original history and cre
   assert.equal(f.at.list().total,1)
  }finally{f.db.close()}
 })
+
+test('post-transfer text stays in triage until an idempotent operator decision',async()=>{
+ const f=fixture()
+ try{
+  f.ingest(event('before'))
+  const previous=f.at.get(f.at.list().items[0]!.id,true).references!.contact[0]!
+  const old=f.customers.record(previous.id!)
+  const next=f.customers.save({kind:'entity',text:'Novo titular sintético'})
+  f.customers.save({text:next.text,revision:next.revision,contacts:[{
+   id:old.id,text:old.text,revision:old.revision,transferFrom:old.entityId!
+  }]},next.id)
+  const contact=f.customers.contacts(next.id)[0]!
+  const channels=new ContactChannels(f.db,{
+   checkNumber:async()=> 'available',
+   findMessages:async()=>{throw Error('provider history is out of scope')},
+  },'synthetic',undefined,Date.now,undefined,f.runtime)
+  const period=await channels.reactivate(contact.id,contact.revision,'Confirmação sintética',()=>{})
+  const delivered=event('ambiguous')
+  const receipt=f.ingest(delivered)
+  assert.deepEqual(f.ingest(delivered),receipt)
+  assert.deepEqual((await channels.messages(contact.id,period.conversationId,1)).items,[])
+  const [candidate]=channels.pendingPeriodMessages(contact.id)
+  assert.equal(candidate?.message_id,'ambiguous')
+  const reason='Evidência sintética confirmada',requestId=randomUUID()
+  assert.throws(()=>channels.reviewPeriodMessage(contact.id,Number(candidate?.sequence),'stale',reason,requestId))
+  const approve=()=>channels.reviewPeriodMessage(contact.id,Number(candidate?.sequence),String(candidate?.content_digest),reason,requestId)
+  assert.deepEqual(approve(),approve())
+  assert.deepEqual(channels.pendingPeriodMessages(contact.id),[])
+  assert.deepEqual((await channels.messages(contact.id,period.conversationId,1)).items.map(item=>item.messageId),['ambiguous'])
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'ambiguous',f.runtime.authority!.ownershipHistoryCeiling(PN)!),false)
+ }finally{f.db.close()}
+})

@@ -3,6 +3,14 @@ import {registerCustomerPhoneFunction} from '../../customer-identity-schema.ts'
 
 /** Only for synthetic upgrade fixtures. Operational rollback restores a backup. */
 export function removeV38FixtureSchema(db:DatabaseSync) {
+  db.exec(`DROP TRIGGER IF EXISTS atendimento_catalog_target_insert;
+    DROP TRIGGER IF EXISTS atendimento_catalog_target_update;
+    DROP TRIGGER IF EXISTS atendimento_catalog_target_delete;
+    DROP TABLE IF EXISTS atendimento_catalog_targets;
+    DROP TABLE IF EXISTS contact_period_reviews;
+    DROP TABLE IF EXISTS contact_channel_revocations;
+    DROP TABLE IF EXISTS contact_technical_verifications;
+    DELETE FROM schema_migrations WHERE version=42;`)
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='customer_catalog'").get()){
     registerCustomerPhoneFunction(db)
     if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contacts'").get()){

@@ -59,9 +59,9 @@ async def run():
             assert (await admin.request.get(ORIGIN+'/api/atendimentos')).status==200
             assert not h.page_errors and not h.external
             with sqlite3.connect(h.folder/'atendimentos.sqlite') as db:
-                assert db.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0]==41
+                assert db.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0]==42
                 assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
-            h.mark('TV01: isolated activation, clean URL, revocation, reboot, two viewport sizes, V41')
+            h.mark('TV01: isolated activation, clean URL, revocation, reboot, two viewport sizes, V42')
             await browser.close()
     finally:
         h.cleanup()

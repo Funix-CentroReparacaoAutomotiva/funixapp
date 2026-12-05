@@ -40,6 +40,7 @@ export type ContactAvailability = {
   observedPhone?: string
   historyIsolated?: boolean
   transferReview?: boolean
+  reviewAvailable?: boolean
 }
 export type EntityContact = CustomerRecord & {whatsapp: ContactAvailability}
 export type EntityRole = {code:string;label:string}

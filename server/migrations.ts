@@ -1,3 +1,4 @@
+import {addTypedContactCutover} from './contact-cutover.ts'
 import {createContactHistorySchema} from './chat/contact-history-schema.ts'
 import {separateEntityAndVehicleCatalogs,separateContactCatalog} from './customer-catalog.ts'
 import {createEntityRegistry,createEntityRoleCatalog} from './entity-registry.ts'
@@ -404,6 +405,7 @@ const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
   {version:39,apply:createEntityRoleCatalog},
   {version:40,apply:separateEntityAndVehicleCatalogs},
   {version:41,apply:db=>{separateContactCatalog(db);createContactHistorySchema(db)}},
+  {version:42,apply:addTypedContactCutover},
 ]
 
 export function migrate(db: DatabaseSync) {

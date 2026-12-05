@@ -634,7 +634,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,result)
         }catch(e){if(e instanceof ServiceError)throw e;return fail(503,'CHAT_MEDIA_UNAVAILABLE','Não foi possível recuperar a mídia.')}
       }
-      const contactChannelRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/(verify-whatsapp|reactivate-whatsapp|open-chat|chat)(?:\/([a-f0-9-]{36})\/(messages|send-text|send-media|message-states))?$/.exec(url.pathname)
+      const contactChannelRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/(verify-whatsapp|reactivate-whatsapp|review-whatsapp|revoke-whatsapp|open-chat|chat)(?:\/([a-f0-9-]{36})\/(messages|send-text|send-media|message-states))?$/.exec(url.pathname)
       if(contactChannelRoute){
         const [,contactId,action,conversationId,operation]=contactChannelRoute
         if(req.method==='GET'&&action==='chat'&&conversationId&&operation==='messages'){
@@ -659,6 +659,22 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,contactChannels.states(contactId!,conversationId,input.messages))
         }
         if(action==='verify-whatsapp'&&!conversationId&&Object.keys(input).length===0){const result=await contactChannels.verify(contactId!);if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.');return send(200,result)}
+        if(action==='review-whatsapp'&&!conversationId){
+          if(Object.keys(input).length===0)return send(200,{items:contactChannels.pendingPeriodMessages(contactId!)})
+          if(Object.keys(input).some(k=>!['confirmed','sequence','version','reason','requestId'].includes(k))||
+            input.confirmed!==true||typeof input.sequence!=='number'||!Number.isSafeInteger(input.sequence)||input.sequence<1||
+            typeof input.version!=='string'||!/^[a-f0-9]{64}$/.test(input.version)||
+            typeof input.reason!=='string'||input.reason.trim().length<5||input.reason.trim().length>500||
+            typeof input.requestId!=='string'||!/^[a-f0-9-]{36}$/.test(input.requestId))
+            return fail(400,'INVALID_CONTACT','Confirme a atribuição e informe o motivo.')
+          return send(200,contactChannels.reviewPeriodMessage(contactId!,input.sequence,input.version,input.reason.trim(),input.requestId))
+        }
+        if(action==='revoke-whatsapp'&&!conversationId){
+          if(Object.keys(input).some(k=>!['confirmed','reason'].includes(k))||input.confirmed!==true||
+            typeof input.reason!=='string'||input.reason.trim().length<5||input.reason.trim().length>500)
+            return fail(400,'INVALID_CONTACT','Confirme a revogação e informe o motivo.')
+          return send(200,contactChannels.revokePeriod(contactId!,input.reason.trim()))
+        }
         if(action==='reactivate-whatsapp'&&!conversationId){
           if(Object.keys(input).some(k=>!['confirmed','revision','reason'].includes(k))||
             input.confirmed!==true||typeof input.revision!=='number'||!Number.isSafeInteger(input.revision)||

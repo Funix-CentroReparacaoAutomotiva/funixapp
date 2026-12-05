@@ -580,6 +580,13 @@ test('explicit reactivation verifies the new owner period and isolates ambiguous
   await assert.rejects(()=>f.channels.send(current.id,conversationId,'Expirado',{...command,requestId:randomUUID()},()=>{}),
     code('CONTACT_CHANNEL_CONFLICT'))
   assert.equal(f.sends(),1)
+  assert.equal((await f.channels.messages(current.id,conversationId,1)).items[0]?.messageId,receipt.messageId)
+  assert.equal((await f.channels.verify(current.id)).state,'available')
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM contact_channel_reactivations').get()?.n,1)
+  const refreshed=await f.channels.messages(current.id,conversationId,1)
+  assert.notEqual(refreshed.contextToken,command.contextToken)
+  assert.equal(f.channels.revokePeriod(current.id,'Revogação sintética').state,'pending')
+  assert.equal((await f.channels.messages(current.id,conversationId,1)).sendTextAvailable,false)
   const previousOwner=f.customers.record(first.id)
   f.customers.save({text:previousOwner.text,revision:previousOwner.revision,contacts:[{
    id:current.id,text:current.text,revision:current.revision,transferFrom:second.id
