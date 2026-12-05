@@ -6,7 +6,7 @@ import {
  CILIA_WHOLE_VEHICLE,ciliaOriginNote,type CiliaValidation,type CiliaValidationAmount,type CiliaValidationCorrections,
  type CiliaValidationDimensions,type CiliaValidationOperation,type CiliaValidationPiece,type CiliaValidationRow,type CiliaValidationService,
 } from '../shared/cilia-validation.ts'
-import {initialCiliaHourlyPieces,summarizeCiliaHourlyReference} from '../shared/cilia-hourly.ts'
+import {initialCiliaHourlyPieces,summarizeCiliaHourlyReference,CILIA_HOURLY_NATIVE_SERVICES} from '../shared/cilia-hourly.ts'
 import {ciliaInitialOperations,ciliaOperationClass} from '../shared/cilia-review-batch.ts'
 import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,sameCiliaContext} from './cilia-comparison.ts'
 import {readCiliaPreviewUpload} from './cilia-preview.ts'
@@ -65,6 +65,32 @@ function originRow(hash:string,row:CiliaPreviewRow,operations:CiliaValidationOpe
   prices:row.typeKind==='part'?{gross:row.grossPrice,net:row.netPrice,discount:row.discount}:null,operations}
 }
 
+// MVP estimates only: never change the official configuration or infer a confirmed technical scope.
+const normalized=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
+type DimensionOption={id:string;name:string;configurationIssue?:string}
+function estimateDimension(piece:CiliaValidationPiece,service:CiliaValidationService,options:DimensionOption[],configuration:PricingConfiguration):{dimensionId:string;quantity:string;reason:string;origin:'estimated'}|undefined{
+ if(!options.length)return undefined
+ const op=service.rows.flatMap(r=>r.operations),hours=op.reduce((n,o)=>n+(o.hours&&Number(o.hours)>0?Number(o.hours):0),0)
+ const sourceQuantity=service.rows.map(r=>r.quantity).filter(quantity).sort((a,b)=>Number(b)-Number(a))[0]??'1'
+ const find=(name:string)=>options.find(d=>normalized(d.name)===normalized(name))
+ const desc=normalized([piece.name,...service.rows.map(r=>r.note.description)].join(' '))
+ const pricing=configuration.config.services.find(s=>s.serviceId===service.serviceId)
+ const ranked=[...options].sort((a,b)=>Number(pricing?.dimensions.find(d=>d.dimensionId===a.id)?.fd??1)-Number(pricing?.dimensions.find(d=>d.dimensionId===b.id)?.fd??1)||a.id.localeCompare(b.id))
+ let selected:DimensionOption|undefined,reason='Dimensão intermediária do catálogo (estimativa inicial)',qty=sourceQuantity
+ if(service.serviceId===CILIA_HOURLY_NATIVE_SERVICES.paint){
+  const target=/\b(parcial|retoque)\b/.test(desc)?'Parcial':/\b(pincelada)\b/.test(desc)?'Pincelada':/\b(capo|teto)\b/.test(desc)?'Peça Grande':/\b(retrovisor|macaneta|moldura|friso|acabamento)\b/.test(desc)?'Acessórios':'Completa'
+  selected=find(target)??find('Completa');reason='Pintura: tipo e porte da peça / indicação no PDF (estimativa)'
+ }else if(service.serviceId===CILIA_HOURLY_NATIVE_SERVICES.repair||service.serviceId===CILIA_HOURLY_NATIVE_SERVICES.assembly){
+  const assembly=service.serviceId===CILIA_HOURLY_NATIVE_SERVICES.assembly
+  const target=hours<=0?'M':assembly?(hours<=1?'P':hours<=2?'M':hours<=4?'G':'GG'):(hours<=0.5?'PP':hours<=1.5?'P':hours<=3?'M':hours<=5?'G':'GG')
+  selected=find(target)??find(target==='PP'?'P':target==='GG'?'G':'M');reason=hours>0?'Faixa provisória de horas Cilia (a calibrar)':'Dimensão intermediária sem horas conhecidas'
+ }
+ if(!selected&&options.length===1){selected=options[0];reason='Única dimensão disponível'}
+ selected??=find('M')??find('Completa')??ranked[Math.floor((ranked.length-1)/2)]!
+ if(normalized(selected.name)==='(hh)'&&hours>0){qty=Number(hours.toFixed(6)).toString();reason='Serviço por hora: horas Cilia estimadas como quantidade'}
+ return {dimensionId:selected.id,quantity:qty,reason,origin:'estimated'}
+}
+
 export function projectCiliaValidation(
  preview:CiliaPreview,catalog:CatalogItem[],configuration:PricingConfiguration,dictionary:Parameters<typeof initialCiliaHourlyPieces>[0]['dictionary'],
  corrections:CiliaValidationCorrections,dimensions:CiliaValidationDimensions,
@@ -88,7 +114,7 @@ export function projectCiliaValidation(
  const assignments=new Map<string,string>()
  let duplicateCount=0
  for(const row of preview.rows){
-  const selected=nativePieces.get(own(corrections.pieces,row.id)??suggestedPieces[row.id]??'')
+  const selected=nativePieces.get(own(corrections.pieces,row.id)??(suggestedPieces[row.id]||row.piece.candidates.find(p=>nativePieces.has(p.pieceId))?.pieceId||''))
   const piece=selected??nativePieces.get(CILIA_WHOLE_VEHICLE)
   const residual=!selected
   const key=residual?'residual':`piece:${selected.id}`
@@ -102,7 +128,8 @@ export function projectCiliaValidation(
   for(const op of row.operations){
    if(seen.has(op.sourceId)){duplicateCount++;repeated.add(op.sourceId);continue}
    seen.add(op.sourceId)
-   const proposed=own(corrections.services,op.sourceId)??suggestedOperations[op.sourceId]?.serviceId??''
+   const family=op.kind==='T'||op.kind==='RI'?'assembly':op.kind==='R'?'repair':op.kind==='P'?'paint':null
+   const proposed=own(corrections.services,op.sourceId)??(suggestedOperations[op.sourceId]?.serviceId||op.candidates.find(c=>nativeServices.has(c.serviceId))?.serviceId||(family?CILIA_HOURLY_NATIVE_SERVICES[family]:''))
    const id=nativeServices.has(proposed)?proposed:''
    const referenceLine=hourly.get(JSON.stringify([row.id,op.sourceId]))!
    const amount=op.amount??referenceLine.sourceAmount
@@ -121,8 +148,15 @@ export function projectCiliaValidation(
    group.rows.push(sourceRow);groups.set(id,group);allSourceRows.push(sourceRow)
   }
  }
- const table=configuration.config.tables.find(candidate=>candidate.id===configuration.config.defaults?.tableId&&candidate.factor!==null)
- const settings:PricingSettings=configuration.config.defaults??{tableId:null,colorId:null,riskId:null,mrPercent:null}
+ const defaults=configuration.config.defaults,pricingAssumptions:string[]=[]
+ const choose=(options:PricingConfiguration['config']['tables'],id:string|null|undefined,label:string)=>{
+  const valid=options.filter(o=>o.factor!==null&&Number(o.factor)>0),configured=valid.find(o=>o.id===id)
+  const option=configured??[...valid].sort((a,b)=>Math.abs(Number(a.factor)-1)-Math.abs(Number(b.factor)-1)||a.id.localeCompare(b.id))[0]
+  if(option&&!configured)pricingAssumptions.push(`${label}: ${option.name} (referência provisória, padrão não configurado)`)
+  return option
+ }
+ const table=choose(configuration.config.tables,defaults?.tableId,'Tabela'),color=choose(configuration.config.colors,defaults?.colorId,'Cor'),risk=choose(configuration.config.risks,defaults?.riskId,'Risco')
+ const settings:PricingSettings={tableId:table?.id??null,colorId:color?.id??null,riskId:risk?.id??null,mrPercent:defaults?.mrPercent??null}
  const review:CiliaScopeReview={evidenceSha256:preview.evidenceSha256,attendanceRevision:preview.attendance.revision,context,vehicleReviewed:true,assignments:[],groups:[],components:[]}
  const simulated:CiliaValidationService[]=[]
  const validKeys=new Set<string>()
@@ -132,16 +166,20 @@ export function projectCiliaValidation(
   for(const service of piece.services){
    const operations=service.rows.flatMap(row=>row.operations)
    service.source=sourceSubtotal(service.rows)
-   service.dimensionable=!!table&&!piece.residual&&!!service.serviceId&&operations.length>0&&
+   const options=nativeServices.get(service.serviceId??'')?.dimensions??[]
+   service.dimensionable=!piece.residual&&!!service.serviceId&&operations.length>0&&
     operations.every(op=>!repeated.has(op.id))&&
     new Set(operations.map(op=>ciliaOperationClass(op.kind))).size===1&&
     (operations.length===1||operations.every(op=>op.kind!=='manual'))&&
-    !!nativeServices.get(service.serviceId)?.dimensions.some(d=>!d.configurationIssue)
+    options.length>0
    validKeys.add(service.key)
-   const d=Object.hasOwn(dimensions,service.key)?dimensions[service.key]:undefined
+   const override=Object.hasOwn(dimensions,service.key)?dimensions[service.key]:undefined
+   if(override&&(!service.dimensionable||!options.some(dim=>dim.id===override.dimensionId)))return invalid()
+   const d=override?{...override,reason:'Ajuste do operador',origin:'operator' as const}:service.dimensionable?estimateDimension(piece,service,options,configuration):undefined
    if(!d)continue
-   if(!service.dimensionable||!nativeServices.get(service.serviceId!)?.dimensions.some(dim=>dim.id===d.dimensionId&&!dim.configurationIssue))return invalid()
-   review.groups.push({operationIds:operations.map(op=>op.id),serviceId:service.serviceId!,dimensionId:d.dimensionId,quantity:d.quantity,reason:'Simulação independente da revisão DE/PARA.'})
+   service.selection=d
+   if(!table)continue
+   review.groups.push({operationIds:operations.map(op=>op.id),serviceId:service.serviceId!,dimensionId:d.dimensionId,quantity:d.quantity,reason:d.reason})
    simulated.push(service)
   }
   piece.source=sourceSubtotal(piece.services.flatMap(s=>s.rows))
@@ -162,5 +200,5 @@ export function projectCiliaValidation(
  return {context,evidenceSha256:preview.evidenceSha256,catalog:reviewCatalog,pieces:[...pieces.values()],
   source:sourceSubtotal(allSourceRows,extraPending),native:subtotal([...pieces.values()].flatMap(p=>p.services.map(s=>s.native.amount)),extraPending||[...pieces.values()].some(p=>p.native.partial)),
   financial:preview.pdfFinancial,labor:preview.pdfLabor,comparison:needsResidualAcceptance?undefined:comparison?.commercial,unresolved,issues,duplicateCount,
-  needsResidualAcceptance,tableName:table?.name??null,pricingErrors:comparison?.calculation.errors??[]}
+  needsResidualAcceptance,tableName:table?.name??null,pricingErrors:comparison?.calculation.errors??[],pricingAssumptions}
 }

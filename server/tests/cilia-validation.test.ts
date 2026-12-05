@@ -20,7 +20,7 @@ async function fixture(){
   return {preview,configuration,catalog,hood,fallback,dictionary,dimension:f.batchDimension,service:f.batchService}
  }finally{db.close()}
 }
-test('Central projects independently priced Cilia scope and requires explicit native inputs',async()=>{
+test('Central projects independently priced Cilia scope and automatically estimates native inputs',async()=>{
  const f=await fixture(),{preview,catalog,configuration,dictionary}=f
  const result=projectCiliaValidation(preview,catalog,configuration,dictionary,noEdits,{})
  const group=result.pieces[0]!.services[0]!,row=group.rows[0]!,op=row.operations[0]!
@@ -33,18 +33,25 @@ test('Central projects independently priced Cilia scope and requires explicit na
  assert.deepEqual(result.source,{amount:'40',priced:1,count:1,partial:false})
  assert.equal(op.method,'hourly')
  assert.equal(op.rate,'50.00')
- assert.equal(result.native.amount,null)
+ assert.equal(result.native.amount,'100.05')
+ assert.equal(group.selection?.dimensionId,f.dimension)
+ assert.equal(group.selection?.quantity,'1')
+ assert.equal(group.selection?.origin,'estimated')
  assert.equal(result.financial?.values.netTotal,'140.00')
  assert.equal(result.labor?.reportedLabor,'40.00')
  const dimensions={[group.key]:{dimensionId:f.dimension,quantity:'2'}}
  const simulated=projectCiliaValidation(preview,catalog,configuration,dictionary,noEdits,dimensions)
  assert.equal(simulated.pieces[0]!.services[0]!.native.amount,'200.1')
  assert.equal(simulated.native.amount,'200.1')
+ assert.equal(simulated.pieces[0]!.services[0]!.selection?.origin,'operator')
  assert.equal(simulated.comparison?.laborPercent,null)
  assert.throws(()=>projectCiliaValidation(preview,catalog,configuration,dictionary,noEdits,dimensions,{evidenceSha256:'0'.repeat(64),context:result.context}),{code:'CILIA_REVIEW_STALE'})
  assert.throws(()=>projectCiliaValidation(preview,catalog,configuration,dictionary,noEdits,{[group.key]:{dimensionId:f.service,quantity:'2'}}),{code:'CILIA_VALIDATION_INVALID'})
  const noConfiguration={...configuration,config:{...configuration.config,defaults:undefined}}
- assert.equal(projectCiliaValidation(preview,catalog,noConfiguration,dictionary,noEdits,{}).pieces[0]!.services[0]!.dimensionable,false)
+ const fallbackPricing=projectCiliaValidation(preview,catalog,noConfiguration,dictionary,noEdits,{})
+ assert.equal(fallbackPricing.pieces[0]!.services[0]!.dimensionable,true)
+ assert.equal(fallbackPricing.native.amount,'100.05')
+ assert.equal(fallbackPricing.pricingAssumptions?.length,3)
 })
 test('Central isolates residual fallback from legitimate whole-vehicle assignment and blocks its pricing',async()=>{
  const f=await fixture(),{preview,catalog,configuration,dictionary,fallback}=f
