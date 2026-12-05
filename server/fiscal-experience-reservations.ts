@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
+import type {FiscalReservationOverview} from '../shared/production.ts'
 import {balanceFromFiscalEvidence} from './fiscal-evidence.ts'
 import {prepareConfirmation,confirmationMatches} from '../scripts/fiscal/nfse-confirmation.mjs'
 import type {ConfirmationSnapshot,PreparedConfirmation} from '../scripts/fiscal/nfse-confirmation.mjs'
@@ -191,4 +192,15 @@ export function reserveFiscalExperience(db:DatabaseSync,input:Reservation,loadCu
     db.prepare("INSERT INTO fiscal_experience_reservations(environment,request_id,experience_id,dps_id,scope_revision,inventory_digest,confirmation_json,confirmation_digest,draft_xml,draft_sha256,gross_service_cents,state,created_at) VALUES(2,?,?,?,?,?,?,?,?,?,?,'reserved',?)").run(input.requestId,input.experienceId,input.dpsId,input.scopeRevision,input.inventoryDigest,input.confirmationJson,input.confirmationDigest,xml,input.expectedDraftDigest,input.grossServiceCents,new Date(now()).toISOString())
     return {status:'reserved' as const,replayed:false,dpsId:input.dpsId}
   })
+}
+
+/** A minimal projection of the restricted ledger, within the caller's XP read
+ * snapshot. An uncertainty marker is permanent, not a current official status.
+ * No identity, tax snapshot, XML, digest or fiscal availability is returned.
+ */
+export function fiscalReservationOverview(db:DatabaseSync,experienceId:string):FiscalReservationOverview|undefined{
+  const attempts=readFiscalReservations(db,experienceId,2)
+  if(attempts===null)return undefined
+  return {environment:2,reservedCount:attempts.filter(a=>a.state==='reserved').length,
+    uncertaintyMarkedCount:attempts.filter(a=>a.state==='reconciliation_required').length}
 }
