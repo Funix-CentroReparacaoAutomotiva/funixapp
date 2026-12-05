@@ -1145,3 +1145,22 @@ test('a textual candidate and a ficha of another owner never resolve silently',a
   assert.equal(f.sends,0)
  }finally{f.db.close()}
 })
+
+test('webhook normalization retains only a canonical media byte proof',async()=>{
+ const before=Buffer.alloc(32,7)
+ const request={
+  event:'messages.upsert',instance:'funix_comercial',
+  data:syntheticMessage(1,{
+   messageType:'documentMessage',
+   message:{documentMessage:{mimetype:'application/pdf',fileLength:8,fileSha256:before.toString('base64'),url:'https://private.invalid'}},
+  }),
+ }
+ const expected={instance:'funix_comercial',instanceId:request.data.instanceId}
+ const normalized=await normalizeEvolutionUpsert(request,expected)
+ assert.equal(normalized.message.media?.sha256,before.toString('hex'))
+ assert(!JSON.stringify(normalized).includes('private.invalid'))
+ const invalid={...request,data:{...request.data,message:{documentMessage:{
+  ...request.data.message.documentMessage,fileSha256:'not-a-digest',
+ }}}}
+ assert.equal((await normalizeEvolutionUpsert(invalid,expected)).message.media?.sha256,undefined)
+})
