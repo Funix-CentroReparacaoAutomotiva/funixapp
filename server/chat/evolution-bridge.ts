@@ -89,6 +89,10 @@ export function createEvolutionChatBridge(
       const value=await profilePhoto(pn.split('@')[0]!)
       return jid&&sendTarget(jid)===pn?value:null
     },
+    searchVerifiedPhones(query:string) {
+      const jids=contacts?.searchVerifiedPhones(query)??[]
+      return codaSync?jids.filter(jid=>!!canonicalFor(jid)):jids
+    },
     async list(skip: number, linkedJids?: string[]): Promise<{
       items: Array<{
         conversationId: string

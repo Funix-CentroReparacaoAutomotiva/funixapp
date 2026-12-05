@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {backup,DatabaseSync} from 'node:sqlite'
 import {openDatabase} from '../database.ts'
 import {CustomerRepository} from '../customers.ts'
-import {readEntityRegistration} from '../entity-registry.ts'
+import {addEntityRole,createEntityRegistry,readEntityRegistration} from '../entity-registry.ts'
 import {migrate} from '../migrations.ts'
 import {verifyV19Copy} from '../../scripts/verify-v19-copy.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
@@ -39,7 +39,7 @@ test('V38 preserves V37 records and can be rerun and restored from a synthetic b
     migrate(db)
     migrate(db)
     const evidence=verifyV19Copy(join(dir,'v37.sqlite'),join(dir,'trial.sqlite'))
-    assert.equal(evidence.afterVersion,38)
+    assert.equal(evidence.afterVersion,39)
     assert.ok(evidence.tables.some(row=>row.table==='chat_messages'&&row.beforeRows===1&&row.preserved))
     assert.ok(evidence.tables.some(row=>row.table==='budget_versions'&&row.beforeRows===1&&row.preserved))
     assert.deepEqual(budgets.pdf(f.at.id,emission.id),pdf)
@@ -84,5 +84,32 @@ test('entity registration accepts explicit multiple roles and validates document
     assert.deepEqual(readEntityRegistration(db,business.id),{
       personType:'PJ',taxId:'12ABC34501DE35',roles:['fornecedor']
     })
+  }finally{db.close()}
+})
+
+test('V39 preserves assignments and accepts new roles through the independent catalog',()=>{
+  const db=openDatabase(':memory:')
+  try{
+    removeV38FixtureSchema(db)
+    createEntityRegistry(db)
+    db.prepare("INSERT INTO schema_migrations(version,applied_at) VALUES(38,'synthetic')").run()
+    const customers=new CustomerRepository(db)
+    const owner=customers.save({kind:'entity',text:'Cadastro sintético'})
+    db.prepare("INSERT INTO entity_roles(entity_id,role) VALUES(?,'cliente')").run(owner.id)
+    migrate(db)
+    migrate(db)
+    assert.deepEqual(readEntityRegistration(db,owner.id)?.roles,['cliente'])
+    assert.throws(()=>customers.save({text:owner.text,revision:owner.revision,registration:{
+      personType:null,taxId:null,roles:['vistoriador']
+    }},owner.id),{code:'INVALID_ENTITY_REGISTRATION'})
+    assert.deepEqual(addEntityRole(db,{code:'vistoriador',label:'Vistoriador'}),{code:'vistoriador',label:'Vistoriador'})
+    assert.throws(()=>addEntityRole(db,{code:'vistoriador',label:'Outro'}),{code:'ENTITY_ROLE_EXISTS'})
+    customers.save({text:owner.text,revision:owner.revision,registration:{
+      personType:null,taxId:null,roles:['cliente','vistoriador']
+    }},owner.id)
+    assert.deepEqual(readEntityRegistration(db,owner.id)?.roles,['cliente','vistoriador'])
+    assert.throws(()=>db.prepare("DELETE FROM roles WHERE code='vistoriador'").run(),/FOREIGN KEY/)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+    assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
   }finally{db.close()}
 })

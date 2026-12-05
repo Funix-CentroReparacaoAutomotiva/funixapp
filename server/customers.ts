@@ -468,7 +468,7 @@ export class CustomerRepository {
     const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts','retireContacts','registration'])
     const {contacts,retireContacts,registration,...record}=input
     if(registration!==undefined&&(id?this.record(id).kind:record.kind)!=='entity')invalid()
-    const enrollment=registration===undefined?undefined:validateEntityRegistration(registration)
+    const enrollment=registration===undefined?undefined:validateEntityRegistration(this.db,registration)
     if(contacts!==undefined&&(!Array.isArray(contacts)||contacts.length>50||(id?this.record(id).kind:input.kind)!=='entity'))invalid()
     if(retireContacts!==undefined&&(!id||!Array.isArray(retireContacts)||retireContacts.length>50||this.record(id).kind!=='entity'))invalid()
     return transaction(this.db,()=>{

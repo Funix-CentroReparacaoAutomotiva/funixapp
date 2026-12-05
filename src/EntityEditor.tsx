@@ -1,9 +1,8 @@
-import {entityRoles} from '../shared/customer'
 import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {ConversationLinksPanel} from './chat/ConversationLinksPanel'
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {api} from './api'
-import type {CustomerRecord,EntityRecord,EntityContact,EntityContactInput} from '../shared/customer'
+import type {CustomerRecord,EntityRecord,EntityContact,EntityContactInput,EntityRole} from '../shared/customer'
 import {EvolutionAtendimentoChat} from './chat/ChatPanel'
 import './customer-lines.css'
 const unavailable=()=>{}
@@ -37,7 +36,14 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
  const registration=entity.registration??{personType:null,taxId:null,roles:[]}
  const updateRegistration=(changes:Partial<NonNullable<EntityRecord['registration']>>)=>
    setEntity(previous=>({...previous,registration:{...registration,...changes}}))
- const roleLabels={cliente:'Cliente',funcionario:'Funcionário',fornecedor:'Fornecedor'}
+ const [roleOptions,setRoleOptions]=useState<EntityRole[]>([])
+ useEffect(()=>{
+   const controller=new AbortController()
+   void api<{items:EntityRole[]}>('/api/entity-roles',{signal:controller.signal}).then(result=>{
+     if(!controller.signal.aborted)setRoleOptions(result.items)
+   }).catch(error=>{if(!controller.signal.aborted)setFailure((error as Error).message)})
+   return ()=>controller.abort()
+ },[])
  async function refresh(){
    if(!entity.id)return
    const refreshed=await api<EntityRecord>('/api/customer-records/'+entity.id)
@@ -59,8 +65,8 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
    }}><option value="">Não informado</option><option value="PF">Pessoa física</option><option value="PJ">Pessoa jurídica</option></select></label>
    {registration.personType&&<label>{registration.personType==='PF'?'CPF':'CNPJ'}<input inputMode={registration.personType==='PF'?'numeric':'text'} maxLength={24}
      value={registration.taxId??''} onChange={event=>updateRegistration({taxId:event.target.value||null})}/></label>}
-   {entityRoles.map(role=><label key={role}><input type="checkbox" checked={registration.roles.includes(role)}
-     onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{roleLabels[role]}</label>)}
+   {roleOptions.map(({code:role,label})=><label key={role}><input type="checkbox" checked={registration.roles.includes(role)}
+     onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{label}</label>)}
  </fieldset>
  <div aria-label="Números da Entidade">
  <EntityContacts contacts={entity.contacts.filter(c=>numbers.some(n=>n.id===c.id))}

@@ -1,5 +1,5 @@
 import type {DatabaseSync} from 'node:sqlite'
-import {entityRoles, type EntityRegistration} from '../shared/customer.ts'
+import type {EntityRegistration,EntityRole} from '../shared/customer.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
 
@@ -31,6 +31,43 @@ export function createEntityRegistry(db:DatabaseSync) {
   `)
 }
 
+/** V39. Role definitions are independent of memberships and permissions. */
+export function createEntityRoleCatalog(db:DatabaseSync) {
+  db.exec(`
+    CREATE TABLE roles (
+      code TEXT NOT NULL PRIMARY KEY CHECK(length(code) BETWEEN 1 AND 64
+        AND code GLOB '[a-z]*' AND code NOT GLOB '*[^a-z0-9_-]*'),
+      label TEXT NOT NULL CHECK(length(trim(label)) BETWEEN 1 AND 100)
+    );
+    INSERT INTO roles(code,label) VALUES
+      ('cliente','Cliente'),('funcionario','Funcionário'),('fornecedor','Fornecedor');
+    ALTER TABLE entity_roles RENAME TO entity_roles_v38;
+    CREATE TABLE entity_roles (
+      entity_id TEXT NOT NULL REFERENCES entity_registry(id) ON DELETE RESTRICT,
+      role TEXT NOT NULL REFERENCES roles(code) ON DELETE RESTRICT,
+      PRIMARY KEY(entity_id,role)
+    );
+    INSERT INTO entity_roles SELECT entity_id,role FROM entity_roles_v38;
+    DROP TABLE entity_roles_v38;
+  `)
+}
+
+export function listEntityRoles(db:DatabaseSync):EntityRole[] {
+  return db.prepare('SELECT code,label FROM roles ORDER BY label,code').all()
+    .map(row=>({code:String(row.code),label:String(row.label)}))
+}
+
+export function addEntityRole(db:DatabaseSync,raw:unknown):EntityRole {
+  const {code,label}=inputObject(raw,['code','label'])
+  if(typeof code!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/.test(code)||
+    typeof label!=='string'||!label.trim()||label.trim().length>100)
+    throw new ServiceError(400,'INVALID_ENTITY_ROLE','Informe código e nome válidos para o papel cadastral.')
+  const clean=label.trim()
+  const result=db.prepare('INSERT INTO roles(code,label) VALUES(?,?) ON CONFLICT(code) DO NOTHING').run(code,clean)
+  if(!result.changes)throw new ServiceError(409,'ENTITY_ROLE_EXISTS','Este código de papel já existe.')
+  return {code,label:clean}
+}
+
 function validTaxId(taxId:string,personType:'PF'|'PJ') {
   const pattern=personType==='PF'?/^\d{11}$/:/^[A-Z0-9]{12}\d{2}$/
   if(!pattern.test(taxId))return false
@@ -45,13 +82,14 @@ function validTaxId(taxId:string,personType:'PF'|'PJ') {
   return check(first)&&check(second)
 }
 
-export function validateEntityRegistration(raw:unknown):EntityRegistration {
+export function validateEntityRegistration(db:DatabaseSync,raw:unknown):EntityRegistration {
   const {personType,taxId,roles}=inputObject(raw,['personType','taxId','roles'])
   const normalized=typeof taxId==='string'&&/^[A-Za-z\d.\/\s-]{1,32}$/.test(taxId)
     ?taxId.toUpperCase().replace(/[.\/\s-]/g,''):null
+  const roleExists=db.prepare('SELECT 1 FROM roles WHERE code=?')
   if((personType!==null&&personType!=='PF'&&personType!=='PJ')||
     (taxId!==null&&(!normalized||personType===null||!validTaxId(normalized,personType)))||
-    !Array.isArray(roles)||!roles.every(role=>entityRoles.includes(role))||new Set(roles).size!==roles.length)
+    !Array.isArray(roles)||!roles.every(role=>typeof role==='string'&&!!roleExists.get(role))||new Set(roles).size!==roles.length)
     throw new ServiceError(400,'INVALID_ENTITY_REGISTRATION','Informe um tipo de pessoa, documento válido e papéis cadastrais válidos.')
   return {personType,taxId:normalized,roles}
 }

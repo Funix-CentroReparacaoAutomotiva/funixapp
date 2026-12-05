@@ -263,11 +263,26 @@ test('authenticated entity HTTP save persists before provider checks, gates writ
   assert.equal((await fetch(base+'/api/customer-records?kind=entity')).status,401)
   const login=await fetch(base+'/api/session',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({password:'synthetic-only'})}),cookie=login.headers.get('set-cookie')!.split(';')[0]!
   const write=(path:string,body:unknown,customOrigin=origin)=>fetch(base+path,{method:'POST',headers:{Cookie:cookie,Origin:customOrigin,'Content-Type':'application/json'},body:JSON.stringify(body)})
+  assert.equal((await fetch(base+'/api/entity-roles')).status,401)
+  assert.equal((await write('/api/entity-roles',{code:'perito',label:'Perito'},'https://wrong.invalid')).status,403)
+  assert.equal((await write('/api/entity-roles',{code:'perito',label:'Perito'})).status,201)
+  const roles=await fetch(base+'/api/entity-roles',{headers:{Cookie:cookie}})
+  assert((await roles.json() as {items:{code:string}[]}).items.some(role=>role.code==='perito'))
   const input={kind:'entity',text:'Pessoa HTTP',contacts:[{text:phone1},{text:phone2}]}
   assert.equal((await write('/api/customer-records',input,'https://wrong.invalid')).status,403)
   const response=await write('/api/customer-records',input);assert.equal(response.status,201)
   const saved=await response.json() as {id:string;contacts:{id:string;whatsapp:{state:string;conversationId:string}}[]}
   assert.equal(saved.contacts.length,2);assert(saved.contacts.every(c=>c.whatsapp.state==='available'))
+  const query='/api/chat/conversations?q=0202&skip=0'
+  assert.equal((await fetch(base+query)).status,401)
+  const search=await fetch(base+query,{headers:{Cookie:cookie}})
+  assert.equal(search.status,200)
+  assert.deepEqual((await search.json() as {items:{conversationId:string}[]}).items.map(item=>item.conversationId),
+   [saved.contacts[1]!.whatsapp.conversationId])
+  assert.deepEqual(f.links.listActive(saved.contacts[1]!.whatsapp.conversationId).items,[])
+  f.advance(8*86400_000)
+  assert.deepEqual(f.channels.searchVerifiedPhones('0202'),[])
+  f.advance(-8*86400_000)
   const c=saved.contacts[0]!,path='/api/customer-records/'+c.id
   assert.equal((await write(path+'/open-chat',{recipient:phone2})).status,400)
   const opened=await(await write(path+'/open-chat',{})).json()as {conversationId:string};assert.equal(opened.conversationId,c.whatsapp.conversationId)
@@ -507,6 +522,23 @@ test('phone fragments find linked commercial conversations without linking a sta
   assert.deepEqual(f.links.searchLinkedPhones('0202'),[])
   assert.deepEqual(f.links.searchLinkedPhones('anotação 0101'),[])
   assert.equal(f.links.listActive(standalone.conversationId).items.length,0)
+  assert.equal(f.sends(),0)
+ }finally{f.db.close()}
+})
+
+test('standalone search excludes a transferred channel even with an unexpired verification',async()=>{
+ const f=entityContactsFixture()
+ try{
+  const source=f.customers.save({kind:'entity',text:'Titular anterior',contacts:[{text:phone1}]})
+  const destination=f.customers.save({kind:'entity',text:'Novo titular'})
+  const [old]=(await f.channels.verifyEntity(source.id)).contacts
+  assert.ok(old?.conversationId)
+  assert.deepEqual(f.channels.searchVerifiedPhones('0101'),[jid(phone1)])
+  f.customers.save({text:destination.text,revision:destination.revision,contacts:[{
+   id:old.id,text:old.text,revision:old.revision,transferFrom:source.id
+  }]},destination.id)
+  assert.deepEqual(f.channels.searchVerifiedPhones('0101'),[])
+  assert.equal(f.customers.contacts(destination.id)[0]?.conversationId,null)
   assert.equal(f.sends(),0)
  }finally{f.db.close()}
 })

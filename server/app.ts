@@ -1,3 +1,4 @@
+import {addEntityRole,listEntityRoles} from './entity-registry.ts'
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
 import {documentPage,documentPagePolicy} from './document-delivery-page.ts'
 import {prepareAiBudgetEmission} from './ai-yard.ts'
@@ -683,6 +684,13 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         }
         return fail(400,'INVALID_CONTACT','Operação inválida.')
       }
+      if(url.pathname==='/api/entity-roles'){
+        if(req.method==='GET')return send(200,{items:listEntityRoles(options.atendimentos.db)})
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
+        return send(201,addEntityRole(options.atendimentos.db,await readJson(req,4096)))
+      }
       const customerRoute=/^\/api\/customer-records(?:\/([a-f0-9-]{36}))?$/.exec(url.pathname)
       if(customerRoute){
         const customers=new CustomerRepository(options.atendimentos.db),id=customerRoute[1]
@@ -974,10 +982,13 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           if(term.length>150)return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
           const linksEnabled=Boolean(options.v20Associations&&(!options.conversationRuntime||options.conversationRuntime.authority))
           try {
-            const jids=term?(linksEnabled?[
-              ...options.v20Associations!.linkedProviderJids(options.atendimentos.matchingIds(term)),
-              ...options.v20Associations!.searchLinkedPhones(term),
-            ]:[]):undefined
+            const jids=term?[
+              ...options.evolutionChat.searchVerifiedPhones(term),
+              ...(linksEnabled?[
+                ...options.v20Associations!.linkedProviderJids(options.atendimentos.matchingIds(term)),
+                ...options.v20Associations!.searchLinkedPhones(term),
+              ]:[]),
+            ]:undefined
             const result = await options.evolutionChat.list(Number(skip),jids)
             if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a consulta.')
             return send(200, linksEnabled ? { ...result, linksEnabled: true } : result)

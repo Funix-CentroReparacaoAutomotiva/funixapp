@@ -4,7 +4,7 @@ import {validateMedia,type MediaGateway,type MediaInput} from './evolution-media
 import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {CustomerRepository,pendingShortNumber} from '../customers.ts'
-import {normalizeCustomerPhone as normalizePhone} from '../phone.ts'
+import {normalizeCustomerPhone as normalizePhone,phoneSearchFragment} from '../phone.ts'
 import {ServiceError} from '../errors.ts'
 import {transaction} from '../scenarios.ts'
 import {LocalConversationAssociations} from './local-associations.ts'
@@ -128,6 +128,30 @@ export class ContactChannels {
     for(let i=0;i<contacts.length;i+=2){const results=await Promise.all(contacts.slice(i,i+2).map(c=>this.verify(c.id)));if(results.some(r=>r.state==='pending'))break}
     return this.entity(id)
   }
+  searchVerifiedPhones(query:string) {
+    const fragment=phoneSearchFragment(query)
+    if(!fragment)return []
+    const rows=this.db.prepare(`SELECT check_row.contact_id FROM contact_channel_checks check_row
+      JOIN customer_records contact ON contact.id=check_row.contact_id
+      WHERE check_row.provider_instance=? AND check_row.state='available'
+        AND check_row.next_check_at>? AND check_row.conversation_id IS NOT NULL
+        AND contact.kind='contact' AND contact.entity_id IS NOT NULL
+        AND json_extract(contact.data,'$.canonicalContactId') IS NULL
+        AND json_extract(contact.data,'$.retiredContact') IS NULL
+        AND instr(check_row.phone,?)>0
+      ORDER BY check_row.phone,check_row.contact_id`).all(this.providerInstance,this.now(),fragment)
+    return rows.flatMap(row=>{
+      try{
+        const contactId=String(row.contact_id)
+        const {jid,conversationId}=this.context(contactId)
+        return this.identities.technicalHistoryJid(conversationId)===jid?[jid]:[]
+      }catch(error){
+        if(error instanceof ServiceError&&error.status===409)return []
+        throw error
+      }
+    })
+  }
+
   presentation(conversationId:string) {
     const jid=this.identities.providerJid(conversationId),members=jid?this.identities.identityJids(jid):null
     if(!members)return null

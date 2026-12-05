@@ -7,5 +7,6 @@ export function removeV38FixtureSchema(db:DatabaseSync) {
     DROP TRIGGER IF EXISTS entity_registry_kind;
     DROP TABLE IF EXISTS entity_roles;
     DROP TABLE IF EXISTS entity_registry;
-    DELETE FROM schema_migrations WHERE version=38;`)
+    DROP TABLE IF EXISTS roles;
+    DELETE FROM schema_migrations WHERE version IN (38,39);`)
 }
