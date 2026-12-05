@@ -14,6 +14,8 @@ export function fiscalExperienceContext(overview:ProductionOverview,experienceId
     scopeCandidates:overview.budgets.filter(b=>!b.legacyOrder&&b.workOrderStatus!=='superseded'&&b.workOrderStatus!=='review-required'&&(b.state==='authorized'||b.state==='executed')).map(b=>({
       id:b.id,label:b.documentNumber??b.label,commercialTotal:b.total,state:b.state,
     })),
+    commercialScope:overview.fiscalCommercialScope??null,
+    sourceLabels:Object.fromEntries(overview.budgets.map(b=>[b.id,b.documentNumber??b.label])),
     // Never derive fiscal availability from financial titles, payments or
     // gross budget totals. Historical invoices and service scope must be reconciled.
     availableServiceCents:null,
