@@ -175,7 +175,7 @@ db.close()
 
             await page.goto(ORIGIN + "/atendimentos/" + vehicle["atendimentoId"])
             await page.get_by_role("button", name="Dados", exact=True).click()
-            await expect(page.get_by_role("heading", name="Comentários", exact=True)).to_be_visible()
+            await expect(page.get_by_role("heading", name="Anotações", exact=True)).to_be_visible()
             await expect(page.get_by_role("button", name="Diário", exact=True)).to_have_count(0)
             await expect(page.locator(".sales-comments")).not_to_contain_text("Impedimento sintético")
             assert not errors, errors
