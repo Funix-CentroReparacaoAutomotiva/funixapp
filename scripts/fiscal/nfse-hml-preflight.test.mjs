@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,writeFileSync,chmodSync,symlinkSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {readPrivateFile,loadProtectedA1,main} from './nfse-hml-preflight.mjs';
+import {readPrivateFile,loadProtectedA1,main,classifyFixtureLookup,FIXTURE_DPS_ID} from './nfse-hml-preflight.mjs';
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'nfse-protected-test-'));
@@ -33,4 +33,26 @@ test('invalid PFX never reaches network; errors contain no private paths or cont
 test('explicit command and valid DPS ID required before accessing files',async()=>{
   await assert.rejects(main(['post','anything'],{}),/INVALID_COMMAND/);
   await assert.rejects(main(['head-hml-read-only','bad'],{}),/Id DPS inválido/);
+});
+
+test('GET uses the same fictitious ID as the confirmed Windows test',()=>{
+  assert.equal(FIXTURE_DPS_ID,'DPS311860120000000000000000123000000000000001');
+});
+test('only the expected 404 E2404 is diagnostic success; never fiscal authority',()=>{
+  for(const tipoAmbiente of [0,2]){
+    const r=classifyFixtureLookup({kind:'http',status:404,body:{tipoAmbiente,erro:{codigo:'E2404'}}});
+    assert.deepEqual(r,{mode:'restricted_fixture_read_only',kind:'expected_not_found',status:404,apiCode:'E2404',retryAllowed:false,authorizationRecorded:false});
+  }
+  for(const r of [
+    {kind:'http',status:403,body:{tipoAmbiente:2,erro:{codigo:'E2404'}}},
+    {kind:'http',status:404,body:{tipoAmbiente:1,erro:{codigo:'E2404'}}},
+    {kind:'http',status:404,body:{tipoAmbiente:2,erro:{codigo:'E2400'}}},
+    {kind:'http',status:404,body:null},
+    {kind:'http',status:200,body:{tipoAmbiente:2}},
+    {kind:'transport_failure'}
+  ])assert.equal(classifyFixtureLookup(r).kind,'inconclusive');
+});
+test('fixture command rejects supplied ID or alternate destination before credential access',async()=>{
+  await assert.rejects(main(['get-hml-fixture-read-only','https://example.com'],{}),/INVALID_COMMAND/);
+  if(typeof process.getuid==='function'&&process.getuid()===0)await assert.rejects(main(['get-hml-fixture-read-only'],{}),/UNPRIVILEGED_PROCESS_REQUIRED/);
 });
