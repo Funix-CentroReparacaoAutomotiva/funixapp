@@ -90,12 +90,14 @@ export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,iden
     repo.vehiclesByPlate(plate).slice(0,20):repo.search(kind==='payer'?'entity':String(kind),q.trim())}
 }
 
-export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string,now:()=>number,actor:string){
+export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string,now:()=>number,actor:string,delegated=false){
   if(operation==='cadastro.atendimento.completar'){
     const a=inputObject(raw,['id','revision','references'])
     const repo=new AtendimentoRepository(db)
     const at=repo.get(identifier(a.id),true)
     if(at.closedAt||at.stage==='rejeitados')return conflict('Atendimento encerrado exige tratamento humano.')
+    if(delegated&&(db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at.id)||db.prepare('SELECT 1 FROM work_orders WHERE atendimento_id=?').get(at.id)))
+      return conflict('Vínculo operacional existente. Não altere a identidade da ficha sem conferir o caso.')
     if(a.revision!==at.revision)return conflict('Confira a revisão atual do Atendimento.')
     const customers=new CustomerRepository(db)
     const before=customers.references(at.id)
@@ -147,7 +149,7 @@ export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,ide
       a.missing.some(field=>!['date','paymentMethod','account','title'].includes(String(field))))
       return invalid('Informe Atendimento, valor comunicado, evidência e dados faltantes.')
     const evidenceHash=createHash('sha256').update(a.evidence.trim()).digest('hex')
-    if(db.prepare("SELECT 1 FROM ai_tool_mutations WHERE operation='financeiro.recebimento.pendencia' AND json_extract(change_json,'$.evidenceHash')=? AND json_extract(change_json,'$.atendimentoId')=?").get(evidenceHash,at.id))
+    if(db.prepare("SELECT 1 FROM ai_tool_mutations WHERE operation='financeiro.recebimento.pendencia' AND COALESCE(json_extract(change_json,'$.change.evidenceHash'),json_extract(change_json,'$.evidenceHash'))=? AND COALESCE(json_extract(change_json,'$.change.atendimentoId'),json_extract(change_json,'$.atendimentoId'))=?").get(evidenceHash,at.id))
       return conflict('Já existe pendência para essa referência no Atendimento.')
     const task=executeManagementWrite(db,'tarefas.criar',{atendimentoId:at.id,fields:{title:'Regularizar recebimento informado',
       description:'Valor informado em centavos: '+a.amountCents+'. Dados a conferir: '+a.missing.join(', ')+'. Referência: '+a.evidence.trim()}},actor,now)

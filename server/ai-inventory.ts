@@ -1,8 +1,9 @@
 import {describeAiOperation, pilotCapability} from './ai-contracts.ts'
+import {protectedRoutineWrites} from './ai-delegation.ts'
 import {protectedCommercialReads, registryReads} from '../shared/ai-commercial-contract.ts'
 
 const protectedReply = (name:string,environment:'hml'|'production') =>
-  registryReads.some(op=>op===name) || environment==='production' &&
+  registryReads.some(op=>op===name) || protectedRoutineWrites.includes(name) || environment==='production' &&
   (Object.hasOwn(protectedCommercialReads,name) || name.startsWith('conversas.'))
 
 export function describeAiInventory(

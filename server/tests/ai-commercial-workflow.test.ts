@@ -94,6 +94,18 @@ for(const environment of ['HML','PROD'] as const) test('contrato da API em HTTP 
     const id=randomUUID()
     const draft=await run('lote.preparar',{id,actions})
     assert.equal(draft.state,'draft')
+    if(actions.length===1&&actions[0]!.operation==='orcamento.emitir'){
+      const review=await fetch(base+'/api/ia/lotes/aprovacao',{method:'POST',headers:{'Content-Type':'application/json',origin,cookie},body:JSON.stringify({action:'consultar',id,offset:0})})
+      assert.equal(review.status,200)
+      const human=(await review.json()).data
+      assert.equal(human.digest,draft.digest)
+      assert.deepEqual(human.actions[0].arguments,actions[0]!.arguments)
+      assert.equal(human.actions[0].review.title,'Emitir novo orçamento')
+      assert.equal(human.actions[0].review.complete,true,JSON.stringify(human.actions[0].review))
+      assert.ok(human.actions[0].review.facts.some((fact:string)=>fact.startsWith('Total à vista: ')))
+      assert.ok(human.actions[0].review.facts.some((fact:string)=>fact.startsWith('Prazo: ')))
+      assert.equal(draft.actions[0].review,undefined)
+    }
     await approve(id,draft.digest)
     for(let i=0;i<100;i++){
       const state=await run('lote.consultar',{id})
@@ -165,6 +177,16 @@ for(const environment of ['HML','PROD'] as const) test('contrato da API em HTTP 
     for(const negotiation of [{mode:'discount',value:'10'},{mode:'discount_percent',value:'2.5'}]){
       assert.notEqual((await preview(f.scenario.id,negotiation)).data.snapshot.calculation.discount,'0')
     }
+    // A single emission with a stale token must not be queued by human approval.
+    const staleArgs={...await prepareEmission(f.scenario.id,target('1810')),previewToken:'0'.repeat(64)}
+    const staleId=randomUUID(),staleDraft=await run('lote.preparar',{id:staleId,actions:[action('orcamento.emitir',staleArgs)]})
+    const reviewStale=await fetch(base+'/api/ia/lotes/aprovacao',{method:'POST',headers:{'Content-Type':'application/json',origin,cookie},body:JSON.stringify({action:'consultar',id:staleId,offset:0})})
+    assert.equal(reviewStale.status,200)
+    assert.equal((await reviewStale.json()).data.actions[0].review.complete,false)
+    const rejectStale=await fetch(base+'/api/ia/lotes/aprovacao',{method:'POST',headers:{'Content-Type':'application/json',origin,cookie},body:JSON.stringify({action:'aprovar',id:staleId,digest:staleDraft.digest})})
+    assert.equal(rejectStale.status,409)
+    assert.equal((await rejectStale.json()).error.code,'AI_BUDGET_REVIEW_REQUIRED')
+    assert.equal((await run('lote.consultar',{id:staleId})).state,'draft')
     const previous=[]
     for(const value of ['1810','2926']){
       const result=await batch([action('orcamento.emitir',await prepareEmission(f.scenario.id,target(value)))])
