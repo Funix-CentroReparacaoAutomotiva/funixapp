@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto'
 import type {CatalogItem,DiagnosisItem,Scenario} from '../shared/commercial.ts'
 import {catalogItemUsable} from '../shared/commercial.ts'
 import {newServiceSelectionIssue,serviceDisplayName} from '../shared/commercial-curation.ts'
-import type {ComponentItem,PricingConfig,PricingConfiguration,PricingSettings} from '../shared/pricing.ts'
+import type {ComponentItem,PricingConfig,PricingConfiguration,PricingSettings,Negotiation} from '../shared/pricing.ts'
 import type {CiliaPreview} from '../shared/cilia-preview.ts'
 import type {CiliaComparison,CiliaDimensionConfigurationIssue,CiliaReviewCatalog,CiliaReviewContext,CiliaScopeReview} from '../shared/cilia-comparison.ts'
 import {readCiliaPreviewUpload} from './cilia-preview.ts'
@@ -79,7 +79,7 @@ const laborPercent=(source:string,native:string)=>exact(native).n>0n&&exact(sour
 // The server must reconstruct the preview from the original bytes and supply
 // a coherent catalog/settings snapshot. The only source of native arithmetic
 // is calculate(); the preview never calls repositories to create/update data.
-export function compareCiliaScope(preview:CiliaPreview,review:CiliaScopeReview,catalog:CatalogItem[],configuration:PricingConfiguration,state:{revision:number;settings:PricingSettings}):CiliaComparison{
+export function compareCiliaScope(preview:CiliaPreview,review:CiliaScopeReview,catalog:CatalogItem[],configuration:PricingConfiguration,state:{revision:number;settings:PricingSettings},deal:Negotiation={mode:'none'}):CiliaComparison{
  const context=ciliaReviewContext(catalog,configuration.revision,state.revision)
  if(review.evidenceSha256!==preview.evidenceSha256||review.attendanceRevision!==preview.attendance.revision||!sameCiliaContext(review.context,context))return stale()
  if(review.vehicleReviewed!==true)return invalid()
@@ -122,7 +122,7 @@ export function compareCiliaScope(preview:CiliaPreview,review:CiliaScopeReview,c
  if(!groups.length&&!components.length)return invalid('Escolha ao menos uma operação ou componente para simular.')
  const items=[...itemsByPiece.values()]
  const scenario:Scenario={id:'cilia-simulation',atendimentoId:'cilia-simulation',name:'Simulação Cilia',position:1,revision:1,pieceFlags:Object.fromEntries(items.map(p=>[p.id,true])),serviceFlags:Object.fromEntries(items.flatMap(p=>p.services.map(s=>[s.id,true]))),componentFlags:Object.fromEntries(components.map(c=>[c.id,true]))}
- const calculated=calculate(items,components,catalog,scenario,configuration.config,state.settings)
+ const calculated=calculate(items,components,catalog,scenario,configuration.config,state.settings,deal)
  const calculation={...calculated,lines:calculated.lines.map(line=>line.execution==='external_confirmation'?{...line,executionConfirmed:false}:line)}
  const thirdParty=preview.rows.filter(r=>r.replacement&&r.supplyKind==='partner').map(r=>({rowId:r.id,name:r.name,supply:r.supply,quantity:r.quantity,sourceNetPrice:r.netPrice}))
  const pending={operationIds:[...ops.keys()].filter(opId=>!usedOps.has(opId)),componentRowIds:preview.rows.filter(r=>r.replacement&&r.supplyKind!=='partner'&&!usedComponents.has(r.id)).map(r=>r.id),
