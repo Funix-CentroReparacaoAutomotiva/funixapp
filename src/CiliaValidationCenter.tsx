@@ -1,0 +1,332 @@
+import {useEffect,useEffectEvent,useRef,useState} from 'react'
+import type {ChangeEvent} from 'react'
+import {CILIA_VALIDATION_MAX_FILES} from '../shared/cilia-validation'
+import type {
+ CiliaValidation,CiliaValidationAmount,CiliaValidationCorrections,CiliaValidationDimensions,
+ CiliaValidationOperation,CiliaValidationRow,CiliaValidationService,
+} from '../shared/cilia-validation'
+import type {CiliaPreviewCapabilities} from '../shared/cilia-preview'
+import {CILIA_HOURLY_NATIVE_SERVICES} from '../shared/cilia-hourly'
+import {ciliaOperationLabels} from '../shared/cilia-review-batch'
+import {api} from './api'
+import type {RequestFailure} from './api'
+import {Issues} from './CiliaPreviewPanel'
+import {money} from './money'
+import './cilia-validation.css'
+
+const endpoint='/api/central-validacao-cilia'
+const emptyCorrections:CiliaValidationCorrections={pieces:{},services:{}}
+const storageKey='funix-cilia-validation-v1'
+type Decision={state:'approved'|'rejected';reason:string;residualAccepted:boolean;at:string}
+type Review={catalogDigest:string;corrections:CiliaValidationCorrections;correctionReason:string;decision?:Decision}
+type Document={
+ id:number;file:File;state:'queued'|'reading'|'ready'|'error';error?:string;result?:CiliaValidation;review?:Review
+}
+const readRecords=():Record<string,Review>=>{
+ try{return JSON.parse(sessionStorage.getItem(storageKey)??'null')??{}}
+ catch{return {}}
+}
+function storeReview(hash:string,review:Review){
+ const entries=Object.entries(readRecords()).filter(([id])=>id!==hash)
+ entries.push([hash,review])
+ sessionStorage.setItem(storageKey,JSON.stringify(Object.fromEntries(entries.slice(-CILIA_VALIDATION_MAX_FILES))))
+}
+async function project(file:File,signal:AbortSignal,result?:CiliaValidation,corrections?:CiliaValidationCorrections,dimensions?:CiliaValidationDimensions){
+ const bytes=new Uint8Array(await file.arrayBuffer())
+ let binary=''
+ for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+ return api<CiliaValidation>(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},signal,
+  body:JSON.stringify({format:'pdf',fileBase64:btoa(binary),context:result?.context,evidenceSha256:result?.evidenceSha256,corrections,dimensions})})
+}
+const display=(value:string|null)=>value===null?'Indisponível':money(value)
+const coverage=(value:CiliaValidationAmount)=>value.partial?' · parcial':''
+function Investments({source,native}:{source:CiliaValidationAmount;native:CiliaValidationAmount}){
+ return <span className="cv-investments">
+  <span>Cilia · {display(source.amount)}{source.amount!==null&&coverage(source)}</span>
+  <span>FUNIX · {display(native.amount)}{native.amount!==null&&coverage(native)}</span>
+ </span>
+}
+const statusLabel=(document:Document)=>document.review?.decision?.state==='approved'?'DE/PARA aprovado':
+ document.review?.decision?.state==='rejected'?'Rejeitado':{queued:'Na fila',reading:'Lendo PDF',ready:'A revisar',error:'Falha na leitura'}[document.state]
+
+export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}){
+ const [capability,setCapability]=useState<CiliaPreviewCapabilities|null>(null),[capabilityError,setCapabilityError]=useState('')
+ const [documents,setDocuments]=useState<Document[]>([]),[activeId,setActiveId]=useState<number|null>(null)
+ const [notice,setNotice]=useState(''),[working,setWorking]=useState(false)
+ const controller=useRef<AbortController|null>(null),sequence=useRef(0)
+ const heading=useRef<HTMLHeadingElement|null>(null),focusDocument=useRef(false)
+ const auth=useEffectEvent(onAuthRequired)
+ useEffect(()=>{
+  const request=new AbortController()
+  api<CiliaPreviewCapabilities>(endpoint,{signal:request.signal}).then(setCapability).catch((error:RequestFailure)=>{
+   if(request.signal.aborted)return
+   if(error.status===401)auth()
+   else setCapabilityError(error.message)
+  })
+  return()=>{request.abort();controller.current?.abort()}
+ },[])
+ const active=documents.find(d=>d.id===activeId)
+ const queued=documents.find(d=>d.state==='queued')
+ useEffect(()=>{
+  if(focusDocument.current){heading.current?.focus();focusDocument.current=false}
+ },[activeId])
+ function update(id:number,patch:Partial<Document>){
+  setDocuments(previous=>previous.map(doc=>doc.id===id?{...doc,...patch}:doc))
+ }
+ useEffect(()=>{
+  if(!queued||controller.current)return
+  const request=new AbortController()
+  controller.current=request
+  update(queued.id,{state:'reading',error:undefined})
+  async function load(id:number,file:File){
+   try{
+    const initial=await project(file,request.signal)
+    const stored=readRecords()[initial.evidenceSha256]
+    const review=stored?.catalogDigest===initial.context.catalogDigest?stored:undefined
+    const corrected=review&&(Object.keys(review.corrections.pieces).length||Object.keys(review.corrections.services).length)
+    const result=corrected?await project(file,request.signal,initial,review.corrections):initial
+    if(request.signal.aborted)return
+    setDocuments(previous=>{
+     if(previous.some(other=>other.id!==id&&other.result?.evidenceSha256===result.evidenceSha256))
+      return previous.map(other=>other.id===id?{...other,state:'error',error:'PDF já presente nesta fila (mesmo conteúdo).'}:other)
+     return previous.map(other=>other.id===id?{...other,state:'ready',result,review}:other)
+    })
+   }catch(error){
+    if(request.signal.aborted)return
+    if((error as RequestFailure).status===401)auth()
+    update(id,{state:'error',error:(error as Error).message})
+   }finally{if(controller.current===request)controller.current=null}
+  }
+  void load(queued.id,queued.file)
+ },[queued,documents])
+ function enqueue(event:ChangeEvent<HTMLInputElement>){
+  const files=Array.from(event.target.files??[])
+  event.target.value=''
+  if(!capability)return
+  const accepted=files.filter(file=>/\.pdf$/i.test(file.name)&&file.size>0&&file.size<=capability.maxBytes)
+   .slice(0,Math.max(0,CILIA_VALIDATION_MAX_FILES-documents.length))
+   .map(file=>({file,id:++sequence.current,state:'queued' as const}))
+  setDocuments(current=>[...current,...accepted])
+  if(!activeId&&accepted.length)setActiveId(accepted[0]!.id)
+  setNotice(accepted.length===files.length?'':'Alguns arquivos ficaram fora da fila. Selecione PDFs de até 512 KiB, com até 12 arquivos por fila.')
+ }
+ function advance(id:number){
+  const index=documents.findIndex(doc=>doc.id===id)
+  const candidates=[...documents.slice(index+1),...documents.slice(0,index)]
+  focusDocument.current=true
+  setActiveId(candidates.find(doc=>doc.state!=='error'&&!doc.review?.decision)?.id??null)
+ }
+ async function refresh(doc:Document,corrections:CiliaValidationCorrections,dimensions?:CiliaValidationDimensions){
+  if(controller.current||!doc.result)throw Error('Aguarde o processamento dos PDFs na fila.')
+  const request=new AbortController()
+  controller.current=request;setWorking(true)
+  try{return await project(doc.file,request.signal,doc.result,corrections,dimensions)}
+  catch(error){if((error as RequestFailure).status===401)onAuthRequired();throw error}
+  finally{controller.current=null;setWorking(false)}
+ }
+ function save(doc:Document,result:CiliaValidation,review:Review){
+  storeReview(result.evidenceSha256,review)
+  update(doc.id,{result,review})
+ }
+ function clear(){
+  sessionStorage.removeItem(storageKey)
+  setDocuments([]);setActiveId(null);setNotice('Fila e decisões da aba removidas.')
+ }
+ const busy=working||documents.some(d=>d.state==='reading'||d.state==='queued')
+ return <section className="cv-center" aria-label="Central de Validação Cilia">
+  <h1>Central de Validação Cilia</h1>
+  {capabilityError&&<p role="alert">{capabilityError}</p>}
+  {capability?.enabled===false&&<p>A prévia Cilia está desabilitada neste ambiente.</p>}
+  {capability?.enabled&&<>
+   <div className="cv-upload cilia-panel">
+    <label>Adicionar PDFs Cilia<input type="file" accept=".pdf,application/pdf" multiple onChange={enqueue} disabled={working||documents.length>=CILIA_VALIDATION_MAX_FILES}/></label>
+    <small>Até {CILIA_VALIDATION_MAX_FILES} PDFs de 512 KiB. Arquivos ficam em memória nesta página. Decisões e vínculos corrigidos ficam nesta aba e reaparecem ao reenviar o mesmo PDF.</small>
+   </div>
+   {notice&&<p role="status">{notice}</p>}
+   {!documents.length&&Object.keys(readRecords()).length>0&&<button type="button" className="fh-filter" onClick={()=>{if(window.confirm('Remover as decisões guardadas nesta aba?'))clear()}}>Limpar decisões desta aba</button>}
+   {documents.length>0&&<div className="cv-layout">
+    <section className="cilia-panel cv-queue" aria-labelledby="cv-queue-title">
+     <h2 id="cv-queue-title">Fila de documentos</h2>
+     <ul>{documents.map(doc=><li key={doc.id}>
+      <button type="button" aria-pressed={doc.id===activeId} disabled={working} onClick={()=>{if(doc.id!==activeId)focusDocument.current=true;setActiveId(doc.id)}}>
+       <strong>{doc.file.name}</strong><small>{statusLabel(doc)}</small>
+      </button>
+     </li>)}</ul>
+     <button type="button" className="fh-filter" disabled={busy} onClick={()=>{if(window.confirm('Remover a fila e as decisões guardadas nesta aba?'))clear()}}>Limpar fila</button>
+    </section>
+    <section className="cilia-panel cv-document" aria-label="Documento em revisão">
+     {!active?<h2 tabIndex={-1} ref={heading}>Fila revisada. Selecione um documento para consultar a decisão.</h2>:<>
+      <h2 tabIndex={-1} ref={heading}>{active.file.name}</h2>
+      {active.state==='queued'||active.state==='reading'?<p role="status">{statusLabel(active)}…</p>:null}
+      {active.state==='error'&&<><p role="alert">{active.error}</p><div className="cilia-batch-actions">
+       <button type="button" disabled={busy||active.error?.startsWith('PDF já presente')} onClick={()=>update(active.id,{state:'queued'})}>Tentar novamente</button>
+       <button type="button" onClick={()=>advance(active.id)}>Avançar</button>
+      </div></>}
+      {active.result&&<DocumentReview key={active.id} doc={active} result={active.result} busy={busy}
+       onProject={(corrections,dimensions)=>refresh(active,corrections,dimensions)}
+       onSave={(result,review)=>save(active,result,review)} onAdvance={()=>advance(active.id)}
+       onRefresh={()=>update(active.id,{state:'queued',result:undefined,review:undefined})}/>}
+     </>}
+    </section>
+   </div>}
+  </>}
+ </section>
+}
+
+const financeLabels={
+ labor:'Mão de obra informada',workshopParts:'Peças da oficina',partnerParts:'Peças de terceiros',
+ workshopGross:'Oficina · bruto',workshopDiscount:'Desconto da oficina',partnerGross:'Terceiros · bruto',
+ partnerDiscount:'Desconto de terceiros',generalTotal:'Total geral',netTotal:'Total líquido',
+ partnerIncluded:'Terceiros incluídos',uncoveredIncluded:'Não coberto incluído',adjustment:'Ajuste',
+} as const
+const adjustmentLabels={participation:'Participação',uncovered:'Não coberto','partner-parts':'Peças de terceiros'} as const
+function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
+ doc:Document;result:CiliaValidation;busy:boolean
+ onProject:(c:CiliaValidationCorrections,d?:CiliaValidationDimensions)=>Promise<CiliaValidation>
+ onSave:(r:CiliaValidation,review:Review)=>void;onAdvance:()=>void;onRefresh:()=>void
+}){
+ const corrections=doc.review?.corrections??emptyCorrections
+ const [editing,setEditing]=useState(false),[draft,setDraft]=useState(corrections),[correctionReason,setCorrectionReason]=useState('')
+ const [dimensionDraft,setDimensionDraft]=useState<CiliaValidationDimensions>({})
+ const [simulation,setSimulation]=useState<CiliaValidation|null>(null)
+ const [residual,setResidual]=useState(false),[reason,setReason]=useState(''),[error,setError]=useState(''),[stale,setStale]=useState(false)
+ const view=simulation??result,decision=doc.review?.decision
+ const review:Review=doc.review??{catalogDigest:result.context.catalogDigest,corrections,correctionReason:''}
+ function updateDraft(kind:keyof CiliaValidationCorrections,id:string,value:string){
+  setDraft(previous=>({...previous,[kind]:{...previous[kind],[id]:value}}))
+ }
+ function failed(cause:unknown){
+  setError((cause as Error).message)
+  if((cause as RequestFailure).status===409){setStale(true);setSimulation(null)}
+ }
+ async function correct(){
+  setError('')
+  try{
+   const next=await onProject(draft)
+   onSave(next,{catalogDigest:next.context.catalogDigest,corrections:draft,correctionReason:correctionReason.trim()})
+   setEditing(false);setDimensionDraft({});setSimulation(null);setResidual(false);setReason('')
+  }catch(cause){failed(cause)}
+ }
+ async function simulate(){
+  setError('')
+  const dimensions=Object.fromEntries(Object.entries(dimensionDraft).filter(([,d])=>d.dimensionId||d.quantity)
+   .map(([id,d])=>[id,{...d,quantity:d.quantity.trim().replace(',','.')}]))
+  try{setSimulation(await onProject(corrections,dimensions))}
+  catch(cause){failed(cause)}
+ }
+ async function decide(state:Decision['state']){
+  const approved=state==='approved'
+  if(approved&&result.needsResidualAcceptance&&!residual||!approved&&!reason.trim())return
+  try{
+   const current=approved?await onProject(corrections):result
+   if(approved&&current.needsResidualAcceptance&&!residual){
+    onSave(current,review)
+    setSimulation(null)
+    return
+   }
+   onSave(current,{...review,decision:{state,reason:approved?'':reason.trim(),residualAccepted:approved&&residual,at:new Date().toISOString()}})
+   onAdvance()
+  }catch(cause){failed(cause)}
+ }
+ return <>
+  <p className="cv-subtitle">Revisão de vínculos DE/PARA. Aprovação técnica e comercial do orçamento permanecem pendentes em seus fluxos próprios.</p>
+  <div className="cv-overview"><strong>Mão de obra por operação</strong><Investments source={view.source} native={view.native}/></div>
+  <small>Cilia apresenta o bruto conhecido das operações. Valores líquidos explícitos, peças e totais do PDF aparecem separadamente.</small>
+  {view.financial&&<details className="cv-financial">
+   <summary>Valores, componentes e ajustes informados no PDF</summary>
+   <p className="cilia-muted">{view.financial.state==='summary-verified'?'Resumo do PDF conciliado.':'Resumo do PDF pendente de conciliação.'} {view.financial.adjustmentKind&&adjustmentLabels[view.financial.adjustmentKind]}</p>
+   {view.labor&&<small>Mão de obra atribuída · {view.labor.pricedCount}/{view.labor.operationCount} operações com valor horário.</small>}
+   <dl>{Object.entries(view.financial.values).map(([key,value])=><div key={key}><dt>{financeLabels[key as keyof typeof financeLabels]}</dt><dd>{display(value)}</dd></div>)}</dl>
+  </details>}
+  <Issues issues={result.issues}/>
+  {result.unresolved.length>0&&<details className="cilia-unresolved"><summary>Trechos não atribuídos ({result.unresolved.length})</summary>
+   {result.unresolved.map((block,index)=><div key={index}><strong>Página {block.page} · linha {block.line}</strong><pre>{block.rawLines.join('\n')}</pre></div>)}
+  </details>}
+  {result.duplicateCount>0&&<p className="cilia-warning">{result.duplicateCount} ocorrência(s) repetida(s) do mesmo ID de operação ficaram fora da soma.</p>}
+  <div className="cv-tree">
+   {view.pieces.map(piece=><details key={piece.key} className="cv-piece" open={editing||undefined}>
+    <summary><span><strong>{piece.name}</strong>{piece.residual&&<small className="cv-residual">Vínculo residual</small>}</span><Investments source={piece.source} native={piece.native}/></summary>
+    {piece.services.map(service=><Service key={service.key} service={service} result={result} pieceId={piece.residual?'':piece.pieceId??''}
+     editing={editing} busy={busy} draft={draft} update={updateDraft} dimension={dimensionDraft[service.key]}
+     onDimension={value=>{setSimulation(null);setDimensionDraft(old=>({...old,[service.key]:value}))}}/>)}
+   </details>)}
+  </div>
+  {!result.pieces.length&&<p>Nenhum vínculo identificado neste PDF.</p>}
+  {error&&<p className="form-error" role="alert">{error}</p>}
+  {stale&&<button type="button" className="fh-filter" disabled={busy} onClick={onRefresh}>Reler PDF</button>}
+  {editing?<div className="cv-actions">
+   <label>Motivo da correção<input maxLength={300} value={correctionReason} disabled={busy} onChange={e=>setCorrectionReason(e.target.value)}/></label>
+   <div className="cilia-batch-actions">
+    <button type="button" disabled={busy||stale||draft===corrections||!correctionReason.trim()} onClick={()=>void correct()}>Registrar correção</button>
+    <button type="button" disabled={busy} onClick={()=>{setEditing(false);setError('')}}>Cancelar correção</button>
+   </div>
+  </div>:<>
+   <div className="cv-actions">
+    <p className="cilia-muted">{result.tableName?`Simulação FUNIX com parâmetros padrão configurados · tabela ${result.tableName}.`:'Simulação FUNIX indisponível sem tabela padrão configurada.'} Cada dimensão e quantidade é informada por serviço.</p>
+    {view.pricingErrors.length>0&&<ul>{view.pricingErrors.map((item,index)=><li key={index}>{item}</li>)}</ul>}
+    <div className="cilia-batch-actions">
+     <button type="button" disabled={busy||stale||!Object.values(dimensionDraft).some(d=>d.dimensionId&&d.quantity.trim())} onClick={()=>void simulate()}>Simular investimento FUNIX</button>
+     <button type="button" disabled={busy||stale} onClick={()=>{setDraft(corrections);setCorrectionReason('');setEditing(true);setError('')}}>Corrigir vínculos</button>
+    </div>
+   </div>
+   <div className="cv-actions">
+    {review.correctionReason&&<p>Correção registrada · {review.correctionReason}</p>}
+    {decision?<p role="status"><strong>{statusLabel(doc)}</strong>{decision.residualAccepted&&' · residual aceito'}{decision.reason&&' · '+decision.reason}</p>:<>
+     {result.needsResidualAcceptance&&<label className="cilia-checkbox"><input type="checkbox" checked={residual} disabled={busy} onChange={e=>setResidual(e.target.checked)}/>Aceito explicitamente os vínculos residuais e itens não atribuídos.</label>}
+     <div className="cilia-batch-actions">
+      <button type="button" className="primary-btn" disabled={busy||stale||!result.pieces.length||result.needsResidualAcceptance&&!residual} onClick={()=>void decide('approved')}>Aprovar DE/PARA e avançar</button>
+     </div>
+     <label>Motivo da rejeição<input maxLength={300} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>
+     <div className="cilia-batch-actions">
+      <button type="button" disabled={busy||!reason.trim()} onClick={()=>void decide('rejected')}>Rejeitar e avançar</button>
+     </div>
+    </>}
+   </div>
+  </>}
+ </>
+}
+const colorClass=(id:string|null)=>id===CILIA_HOURLY_NATIVE_SERVICES.assembly?'vb-sector-assembly':
+ id===CILIA_HOURLY_NATIVE_SERVICES.repair?'vb-sector-bodywork':id===CILIA_HOURLY_NATIVE_SERVICES.paint?'vb-sector-paint':''
+function Service({service,result,pieceId,editing,busy,draft,update,dimension,onDimension}:{
+ service:CiliaValidationService;result:CiliaValidation;pieceId:string;editing:boolean;busy:boolean
+ draft:CiliaValidationCorrections;update:(kind:keyof CiliaValidationCorrections,id:string,value:string)=>void
+ dimension?:{dimensionId:string;quantity:string};onDimension:(value:{dimensionId:string;quantity:string})=>void
+}){
+ const dimensions=result.catalog.services.find(s=>s.id===service.serviceId)?.dimensions.filter(d=>!d.configurationIssue)??[]
+ return <details open={editing||undefined} className={`cv-service ${colorClass(service.serviceId)}`}>
+  <summary><strong>{service.name}</strong><Investments source={service.source} native={service.native}/></summary>
+  {!editing&&service.dimensionable&&<div className="cv-dimensions">
+   <label>Dimensão · {service.name}<select disabled={busy} value={dimension?.dimensionId??''} onChange={e=>onDimension({dimensionId:e.target.value,quantity:dimension?.quantity??''})}>
+    <option value="">Selecionar dimensão</option>{dimensions.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
+   </select></label>
+   <label>Quantidade nativa<input disabled={busy} inputMode="decimal" value={dimension?.quantity??''} onChange={e=>onDimension({dimensionId:dimension?.dimensionId??'',quantity:e.target.value})}/></label>
+  </div>}
+  {service.rows.map(row=><details className="cv-origin" open={editing||undefined} key={row.note.rowId}>
+   <summary>{row.note.description}{row.operations.length>0&&<small> · {row.operations.map(op=>ciliaOperationLabels[op.kind]).join(', ')}</small>}</summary>
+   <Origin row={row}/>
+   {editing&&<label>Peça FUNIX · {row.note.description}<select disabled={busy} value={draft.pieces[row.note.rowId]??pieceId} onChange={e=>update('pieces',row.note.rowId,e.target.value)}>
+    <option value="">Vínculo residual</option>{result.catalog.pieces.map(p=><option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}
+   </select></label>}
+   {row.operations.map(op=><div key={op.id} className="cv-operation">
+    <Operation op={op}/>
+    {editing&&<label>Serviço FUNIX · {ciliaOperationLabels[op.kind]}<select disabled={busy} value={draft.services[op.id]??service.serviceId??''} onChange={e=>update('services',op.id,e.target.value)}>
+     <option value="">Não atribuído</option>{result.catalog.services.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+    </select></label>}
+   </div>)}
+  </details>)}
+ </details>
+}
+function Origin({row}:{row:CiliaValidationRow}){
+ const {note}=row
+ return <div className="cv-note">
+  <strong>Nota de origem do diagnóstico</strong>
+  <span>{[note.description,note.code,row.scope,row.area,row.supply,'Qtd. Cilia '+row.quantity].filter(Boolean).join(' · ')}</span>
+  {row.prices&&<span>Peça Cilia · bruto {display(row.prices.gross)} · líquido {display(row.prices.net)}{row.prices.discount.raw&&' · desconto '+row.prices.discount.raw}</span>}
+  <small>{note.page!==null&&`Página ${note.page} · linha ${note.line} · `}{note.rowId}</small>
+  <small>SHA-256 {note.evidenceSha256}</small>
+ </div>
+}
+function Operation({op}:{op:CiliaValidationOperation}){
+ return <><strong>{ciliaOperationLabels[op.kind]}</strong><span>{display(op.amount)}{op.method&&` · ${op.method==='hourly'?'horas × tarifa':'valor explícito'} · ${op.basis==='explicit-net'?'líquido':'bruto de mão de obra'}`}</span>
+  <small>{op.hours===null?'Horas indisponíveis':op.hours+' h'} · {op.rate===null?'Tarifa indisponível':display(op.rate)+'/h'} · {op.id}</small></>
+}

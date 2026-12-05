@@ -6,7 +6,7 @@ import os
 from playwright.async_api import async_playwright, expect
 from m1_atendimentos import Harness, ORIGIN
 
-PAGES = [("desempenho", "Desempenho"), ("funil", "Funil"), ("acompanhamento", "Acompanhamento")]
+PAGES = [("desempenho", "Desempenho"), ("funil", "Funil"), ("acompanhamento", "Acompanhamento"), ("validacao-cilia", "Validação Cilia")]
 
 async def run():
     harness = Harness()
@@ -38,6 +38,9 @@ async def run():
                 for href, name in PAGES + [("conversas", "Conversas")]:
                     await nav.get_by_role("link", name=name, exact=True).click()
                     await expect(fab).to_be_visible()
+                    if href == "validacao-cilia":
+                        await expect(page.get_by_role("region", name="Central de Validação Cilia")).to_be_visible()
+                        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
                     await expect(copilot).to_have_count(0)
                     await expect(page.get_by_role("button", name="Sair", exact=True)).to_have_count(0)
                     if href == "funil":
