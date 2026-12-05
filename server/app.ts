@@ -623,7 +623,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(!photo)return fail(404,'PHOTO_UNAVAILABLE','Foto indisponível.')
         res.writeHead(200,{'Content-Type':photo.mime,'Content-Length':photo.bytes.length,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff'});res.end(photo.bytes);return
       }
-      const contactMediaRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/chat\/([a-f0-9-]{36})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
+      const contactMediaRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/chat\/([a-f0-9-]{36}|[a-f0-9]{32})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
       if(contactMediaRoute){
         if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Use GET.')
         if(process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')return fail(503,'CHAT_MEDIA_DISABLED','Mídias não habilitadas.')
@@ -634,7 +634,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,result)
         }catch(e){if(e instanceof ServiceError)throw e;return fail(503,'CHAT_MEDIA_UNAVAILABLE','Não foi possível recuperar a mídia.')}
       }
-      const contactChannelRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/(verify-whatsapp|reactivate-whatsapp|review-whatsapp|revoke-whatsapp|open-chat|chat)(?:\/([a-f0-9-]{36})\/(messages|send-text|send-media|message-states))?$/.exec(url.pathname)
+      const contactChannelRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/(verify-whatsapp|reactivate-whatsapp|review-whatsapp|revoke-whatsapp|open-chat|chat)(?:\/([a-f0-9-]{36}|[a-f0-9]{32})\/(messages|send-text|send-media|message-states))?$/.exec(url.pathname)
       if(contactChannelRoute){
         const [,contactId,action,conversationId,operation]=contactChannelRoute
         if(req.method==='GET'&&action==='chat'&&conversationId&&operation==='messages'){
@@ -685,12 +685,13 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           })
           return send(200,result)
         }
-        if(action==='open-chat'&&!conversationId&&Object.keys(input).length===0){
+        if(action==='open-chat'&&!conversationId&&(Object.keys(input).length===0||Object.keys(input).length===1&&input.canonical===true)){
           await contactChannels.verify(contactId!)
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
-          const opened=contactChannels.open(contactId!)
+          const opened=contactChannels.open(contactId!,input.canonical===true)
           return send(200,{
             conversationId:opened.conversationId,
+            ...(input.canonical===true&&opened.linksConversationId?{linksConversationId:opened.linksConversationId}:{}),
             linksEnabled:!opened.isolated&&!!options.v20Associations&&(!options.conversationRuntime||!!options.conversationRuntime.authority),
           })
         }
@@ -913,7 +914,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,{state:'accepted',messageId:result.receipt.messageId})
         }catch(cause){if(cause instanceof ServiceError)return fail(cause.status,cause.code,cause.message);return fail(502,'CHAT_MEDIA_SEND_UNCERTAIN','Envio não confirmado. Confira o WhatsApp antes de tentar outra vez.')}
       }
-      const mediaReadRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
+      const mediaReadRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
       const technicalMediaRoute=/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
       if(mediaReadRoute||technicalMediaRoute){
         if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Use GET.')
@@ -923,10 +924,14 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
         const scope=url.searchParams.get('scope')
         if(scope!==null&&scope!=='linked')return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
-        const [at,conversation,messageId]=mediaReadRoute?[mediaReadRoute[1]!,mediaReadRoute[2]!,mediaReadRoute[3]!]:['',technicalMediaRoute![1]!,technicalMediaRoute![2]!]
+        const [at,requestedConversation,messageId]=mediaReadRoute?[mediaReadRoute[1]!,mediaReadRoute[2]!,mediaReadRoute[3]!]:['',technicalMediaRoute![1]!,technicalMediaRoute![2]!]
         const runtime=options.conversationRuntime
+        const canonicalHandle=mediaReadRoute&&scope==='linked'?runtime?.authority?.canonicalLinkedHandle(at,requestedConversation):null
+        if(requestedConversation.length===32&&!canonicalHandle)return fail(404,'CHAT_MEDIA_NOT_FOUND','Mídia indisponível neste Atendimento.')
+        const conversation=canonicalHandle??requestedConversation
         const allowsLinkedRead=technicalMediaRoute?(jid:string)=>!!runtime?.read&&runtime.authority?.technicalHistoryJid(conversation)===jid:scope==='linked'?(jid:string)=>{
-          if(!runtime?.read||runtime.authority?.linkedHistoryJid(at,conversation)!==jid)return false
+          if(!runtime?.read||runtime.authority?.linkedHistoryJid(at,conversation)!==jid||
+            canonicalHandle&&runtime.authority?.canonicalLinkedHandle(at,requestedConversation)!==conversation)return false
           const ceiling=runtime.authority.ownershipHistoryCeiling(jid)
           return ceiling===undefined
         }:undefined
@@ -953,7 +958,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       // Authenticated canonical read: a client-supplied conversationId must be
       // confirmed against the current Coda→Atendimento mapping on the server.
-      const syncedEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36})\/messages$/.exec(url.pathname)
+      const syncedEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/messages$/.exec(url.pathname)
       if (syncedEvolutionRoute && options.evolutionChat && (options.codaSync || options.conversationRuntime?.authority || (!options.conversationRuntime && options.v20Associations && options.evolutionChat.contacts))) {
         if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'O Chat está disponível somente para leitura.')
         if ([...url.searchParams.keys()].some(key => !['page','cursor','scope'].includes(key)) || url.searchParams.getAll('page').length > 1 || url.searchParams.getAll('cursor').length>1 || url.searchParams.getAll('scope').length>1)
@@ -968,16 +973,20 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         try {
           if(scope==='linked'){
             const runtime=options.conversationRuntime
-            const [atendimentoId,conversationId]=[syncedEvolutionRoute[1]!,syncedEvolutionRoute[2]!]
+            const [atendimentoId,requestedId]=[syncedEvolutionRoute[1]!,syncedEvolutionRoute[2]!]
             const authority=runtime?.authority
+            const canonicalHandle=authority?.canonicalLinkedHandle(atendimentoId,requestedId)
+            if(requestedId.length===32&&!canonicalHandle)return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
+            const conversationId=canonicalHandle??requestedId
             if(authority){
-              const linked=(jid:string)=>authority.linkedHistoryJid(atendimentoId,conversationId)===jid
+              const linked=(jid:string)=>(!canonicalHandle||authority.canonicalLinkedHandle(atendimentoId,requestedId)===conversationId)&&
+                authority.linkedHistoryJid(atendimentoId,conversationId)===jid
               // Use the configured history source while authorizing against the exact
               // historical link before and after any provider request.
               const history=await options.evolutionChat.messages(conversationId,Number(page),cursor,linked,true)
               if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
               if(!history)return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
-              return send(200,{...history,mediaReadAvailable:history.source==='local'&&(!authority.providerJid(conversationId)||authority.ownershipHistoryCeiling(authority.providerJid(conversationId)!)===undefined)&&options.evolutionChat.supportsMediaRead&&process.env.FUNIX_EVOLUTION_MEDIA_ENABLED==='true'})
+              return send(200,{...history,conversationId:requestedId,mediaReadAvailable:history.source==='local'&&(!authority.providerJid(conversationId)||authority.ownershipHistoryCeiling(authority.providerJid(conversationId)!)===undefined)&&options.evolutionChat.supportsMediaRead&&process.env.FUNIX_EVOLUTION_MEDIA_ENABLED==='true'})
             }
             if(options.v20Associations&&!options.codaSync){
               const association=options.v20Associations,bridge=options.evolutionChat
@@ -1016,7 +1025,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
                 ...options.v20Associations!.searchLinkedPhones(term),
               ]:[]),
             ]:undefined
-            const result = await options.evolutionChat.list(Number(skip),jids)
+            const result = await options.evolutionChat.list(Number(skip),jids,term)
             if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a consulta.')
             return send(200, linksEnabled ? { ...result, linksEnabled: true } : result)
           } catch (cause) { return providerFailure(cause, 'list') }

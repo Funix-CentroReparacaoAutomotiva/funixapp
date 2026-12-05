@@ -180,21 +180,34 @@ export class V20AssociationRepository {
     return row ? String(row.remote_jid) : null
   }
 
-  listActive(conversationId: string, scope = [conversationId]): { revision: number; items: V20Association[]; activeAtendimentoId: string | null } {
+  private coveredActiveLinks(scope:string[]) {
+    if(!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_conversation_links'").get())return null
+    const row=this.db.prepare(`SELECT count(*) AS total,count(p.association_id) AS assigned,
+      count(DISTINCT p.contact_conversation_id) AS periods,min(p.contact_conversation_id) AS id
+      FROM v20_associations a LEFT JOIN contact_conversation_links p ON p.association_id=a.id
+      WHERE a.unlinked_at IS NULL AND a.conversation_id IN (SELECT value FROM json_each(?))`)
+      .get(JSON.stringify(scope))
+    return row?.periods===1&&row.total===row.assigned&&typeof row.id==='string'?row.id:null
+  }
+
+  listActive(conversationId: string, scope = [conversationId]): { revision: number; items: V20Association[]; activeAtendimentoId: string | null; periodConversationId?:string } {
     validateId(conversationId)
     const revision = scope.reduce((sum,id)=>sum+this.conversation(validateId(id)),0)
     const placeholders=scope.map(()=>'?').join(',')
+    const period=this.coveredActiveLinks(scope)
+    const pin=period?'AND EXISTS(SELECT 1 FROM contact_conversation_links p WHERE p.association_id=l.id AND p.contact_conversation_id=?)':''
+    const parameters=period?[...scope,period]:scope
     const items = this.db.prepare(
-      `SELECT l.id,l.atendimento_id,l.linked_at,a.name,a.vehicle,a.plate FROM v20_associations l JOIN atendimentos a ON a.id=l.atendimento_id WHERE l.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL ORDER BY l.linked_at,l.id`,
-    ).all(...scope).map(row => ({
+      `SELECT l.id,l.atendimento_id,l.linked_at,a.name,a.vehicle,a.plate FROM v20_associations l JOIN atendimentos a ON a.id=l.atendimento_id WHERE l.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL ${pin} ORDER BY l.linked_at,l.id`,
+    ).all(...parameters).map(row => ({
       linkId: String(row.id), atendimentoId: String(row.atendimento_id), linkedAt: String(row.linked_at),
       name: String(row.name), vehicle: String(row.vehicle), plate: String(row.plate),
     }))
     const selected = this.db.prepare(
-      `SELECT l.atendimento_id FROM v20_active_context c JOIN v20_associations l ON l.id=c.link_id AND l.conversation_id=c.conversation_id WHERE c.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL`,
-    ).all(...scope)
+      `SELECT l.atendimento_id FROM v20_active_context c JOIN v20_associations l ON l.id=c.link_id AND l.conversation_id=c.conversation_id WHERE c.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL ${pin}`,
+    ).all(...parameters)
     const selectedIds=[...new Set(selected.map(s=>String(s.atendimento_id)))]
-    return { revision, items, activeAtendimentoId: selectedIds.length===1?selectedIds[0]!:null }
+    return { revision, items,...(period?{periodConversationId:period}:{}), activeAtendimentoId: selectedIds.length===1?selectedIds[0]!:null }
   }
 
   /** Record only exact provider evidence, even in provider-only read mode. No commercial links. */

@@ -271,8 +271,18 @@ test('authenticated inbound references the explicitly assigned Entity without co
   f.ingest(event('second-known'))
   assert.equal(f.at.list().total,1)
   assert.equal(f.at.get(a.id,true).references!.person.length,1)
+  const period=f.db.prepare("SELECT id FROM contact_conversations WHERE contact_id=?").get(contact.id)?.id
+  assert.equal(typeof period,'string')
+  assert.equal(f.runtime.store.page(PN,1).periodConversationId,period)
+  assert.equal(f.links.listActive(cid).periodConversationId,period)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM contact_conversation_messages WHERE contact_conversation_id=?').get(period!)?.n,2)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM contact_conversation_links WHERE contact_conversation_id=?').get(period!)?.n,1)
   f.customers.save({text:'Pessoa renomeada',revision:entity.revision},entity.id)
   assert.equal(f.at.get(a.id,true).references!.person[0]!.text,'Pessoa renomeada')
+  const {revision,items}=f.links.listActive(cid)
+  f.links.unlink({conversationId:cid,linkId:items[0]!.linkId,expectedRevision:revision,requestId:randomUUID(),reason:'Revisão sintética'})
+  assert.equal(f.runtime.authority!.canonicalLinkedHandle(a.id,String(period)),null)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM contact_conversation_links WHERE contact_conversation_id=?').get(period!)?.n,1)
  }finally{f.db.close()}
 })
 

@@ -595,6 +595,19 @@ test('signed first outgoing message reuses manual owner and opens one Atendiment
   assert.equal(f.local.authority!.resolveIdentityActive(jid),original.id)
   assert.deepEqual(f.local.authority!.links(jid).map(link=>link.atendimento_id),[original.id])
   assert.equal(f.local.store.page(jid,1).items.length,3)
+  const canonical=f.local.store.page(jid,1).periodConversationId
+  assert.ok(canonical)
+  const handle=f.local.authority!.rememberProviderConversation(jid)
+  const normalPath='/api/atendimentos/'+original.id+'/evolution-conversations/'
+  const compatible=await f.request(normalPath+handle+'/messages?scope=linked','GET',undefined,f.browser)
+  const canonicalResponse=await f.request(normalPath+canonical+'/messages?scope=linked','GET',undefined,f.browser)
+  assert.equal(compatible.status,200)
+  assert.equal(canonicalResponse.status,200)
+  const historical=await compatible.json(),canonicalHistory=await canonicalResponse.json()
+  assert.equal(canonicalHistory.conversationId,canonical)
+  assert.deepEqual(canonicalHistory.items,historical.items)
+  assert.equal((await f.request('/api/atendimentos/'+randomUUID()+'/evolution-conversations/'+canonical+
+   '/messages?scope=linked','GET',undefined,f.browser)).status,404)
   const atendimento=repo.get(original.id,true)
   assert.equal(atendimento.references!.person[0]!.id,owner.id)
   assert.equal(atendimento.references!.contact[0]!.id,contacts.find(contact=>contact.text.startsWith('('))!.id)

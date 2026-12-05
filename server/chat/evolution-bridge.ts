@@ -93,10 +93,11 @@ export function createEvolutionChatBridge(
       const jids=contacts?.searchVerifiedPhones(query)??[]
       return codaSync?jids.filter(jid=>!!canonicalFor(jid)):jids
     },
-    async list(skip: number, linkedJids?: string[]): Promise<{
+    async list(skip: number, linkedJids?: string[], term?:string): Promise<{
       items: Array<{
         conversationId: string
         displayName: string | null
+        periodScoped?: true
         phoneNumber: string | null
         updatedAt: string | null
         unreadCount: number | null
@@ -112,14 +113,17 @@ export function createEvolutionChatBridge(
       const take = 50
       let rows: ReadChat[], sourceCount: number
       let source: 'evolution' | 'local' = 'evolution', providerUnavailable = false
+      const periods=term?contacts?.searchReactivatedPeriods(term)??[]:[]
+      const periodPage=periods.slice(skip,skip+take)
       if (linkedJids) {
         // Search follows saved commercial links without retrieving provider pages.
         const jids=[...new Set(linkedJids.map(jid=>codaSync?.identityJids(jid)?.[0]??jid))]
-        const page=jids.slice(skip,skip+take+1)
-        rows=page.slice(0,take).map(remoteJid=>({
+        const offset=Math.max(0,skip-periods.length)
+        const page=jids.slice(offset,offset+take-periodPage.length)
+        rows=page.map(remoteJid=>({
           remoteJid,displayName:null,phoneNumber:null,updatedAt:null,unreadCount:null,
         }))
-        sourceCount=page.length>take?take:0
+        sourceCount=periods.length+jids.length>skip+take?take:0
         source='local'
       } else {
         try {
@@ -156,6 +160,7 @@ export function createEvolutionChatBridge(
       const projections=codaSync?.projections?.(rows.map(r=>r.remoteJid))
       return {
         items: [
+          ...periodPage,
           ...new Map(
             rows.map((row) => {
               const members = codaSync?.identityJids(row.remoteJid)

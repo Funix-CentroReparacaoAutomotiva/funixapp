@@ -22,7 +22,7 @@ function phoneLine(row:ConversationRow){
  if(row.atendimentoPhone)return {text:'Ficha: +'+row.atendimentoPhone,hint:'Número cadastrado no Atendimento; não confirma que seja o número desta conversa WhatsApp'}
  return {text:'Telefone pendente',hint:'Número do WhatsApp ainda não confirmado'}
 }
-type Links={sendAtendimentoId?:string|null;readIdentityBlocked?:boolean;suggestedAtendimentos?:{id:string}[];atendimentoConflict?:boolean;canCreateTriage?:boolean;numberReviewAvailable?:boolean;historyOnly?:boolean;items:{linkId:string;atendimentoId:string;name:string;vehicle:string;plate:string}[]}
+type Links={periodConversationId?:string;sendAtendimentoId?:string|null;readIdentityBlocked?:boolean;suggestedAtendimentos?:{id:string}[];atendimentoConflict?:boolean;canCreateTriage?:boolean;numberReviewAvailable?:boolean;historyOnly?:boolean;items:{linkId:string;atendimentoId:string;name:string;vehicle:string;plate:string}[]}
 export function EvolutionConversationReader({searchTerm='',onUnauthorized,onOpenAtendimento}:{searchTerm?:string;onUnauthorized:()=>void;onOpenAtendimento?:(id:string,tab:'chat'|'diagnosticos'|'mapa',conversationId?:string,readOnly?:boolean)=>void}) {
  const [rows,setRows]=useState<ConversationRow[]>([]),[next,setNext]=useState<number|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[available,setAvailable]=useState(true),[linksEnabled,setLinksEnabled]=useState(false)
  const [loadedTerm,setLoadedTerm]=useState<string|null>(null)
@@ -66,7 +66,7 @@ export function EvolutionConversationReader({searchTerm='',onUnauthorized,onOpen
   if(!management||!id||!selected)return
   const controller=new AbortController(),conversationId=selected.conversationId
   void api<EntityContact>('/api/customer-records/'+id,{signal:controller.signal}).then(item=>{
-   if(!controller.signal.aborted&&item.whatsapp?.state==='available')setVerified({conversationId,contact:item})
+   if(!controller.signal.aborted&&(item.whatsapp?.state==='available'||selected.periodScoped&&item.whatsapp?.historyIsolated))setVerified({conversationId,contact:item})
   }).catch(error=>{if(!controller.signal.aborted)fail(error)})
   return ()=>controller.abort()
  },[management,selected,fail])
@@ -75,6 +75,7 @@ export function EvolutionConversationReader({searchTerm='',onUnauthorized,onOpen
   setHistoryAvailable(false);setTriageError('')
  }
  async function open(row:ConversationRow){
+  if(row.periodScoped){details(row,true);return}
   if(openingRequest.current)return
   const controller=new AbortController()
   openingRequest.current=controller
@@ -99,7 +100,8 @@ export function EvolutionConversationReader({searchTerm='',onUnauthorized,onOpen
   finally{openingRequest.current=null;if(!controller.signal.aborted)setOpening(false)}
  }
  function choose(row:ConversationRow,id:string){
-  setSelected(null);onOpenAtendimento?.(id,'chat',row.conversationId,true)
+  const period=links?.items.filter(item=>item.atendimentoId===id).length===1?links.periodConversationId:undefined
+  setSelected(null);onOpenAtendimento?.(id,'chat',period??row.conversationId,true)
  }
  async function createTriage(row:ConversationRow){
   if(creatingTriage)return
@@ -142,7 +144,7 @@ export function EvolutionConversationReader({searchTerm='',onUnauthorized,onOpen
   {current&&next!==null&&<button className="fh-filter ev-more" disabled={busy} onClick={()=>{request.current?.abort();const c=new AbortController();request.current=c;void load(next,c.signal)}}>Carregar mais conversas</button>}
   {selected&&<dialog className="ev-choice-dialog conversation-workspace" ref={dialog} onClose={()=>setSelected(null)} onCancel={event=>{event.preventDefault();close()}} aria-label="Detalhes da conversa">
    <header><div><strong>{confirmedName||name(selected)}</strong><div>{phoneLine(selected).text}</div></div><button disabled={sending||creatingTriage} aria-label="Fechar detalhes" onClick={close}>×</button></header>
-   {linksEnabled&&!links?.numberReviewAvailable&&!links?.historyOnly&&<ConversationIdentity key={selected.conversationId} conversationId={selected.conversationId} onSaved={identified=>{
+   {linksEnabled&&!selected.periodScoped&&!links?.numberReviewAvailable&&!links?.historyOnly&&<ConversationIdentity key={selected.conversationId} conversationId={selected.conversationId} onSaved={identified=>{
      setConfirmedName(identified);setVersion(value=>value+1)
    }}/>}
    {(selected.commercial?.names.length??0)>1&&<ul>{selected.commercial?.names.map((person,index)=><li key={index}>{person.name}</li>)}</ul>}
@@ -152,10 +154,10 @@ export function EvolutionConversationReader({searchTerm='',onUnauthorized,onOpen
       ? <button type="button" disabled={!historyAvailable||creatingTriage||sending}
           onClick={()=>void createTriage(selected)}>{creatingTriage?'Criando triagem…':'Criar Atendimento de triagem'}</button>
       : <p>Confira os Atendimentos existentes antes de vincular esta conversa.</p>)}
-   {linksEnabled&&<details open={management||links?.items.length===0||links?.numberReviewAvailable&&links.readIdentityBlocked}><summary>Gerenciar vínculos</summary><ConversationLinksPanel key={selected.conversationId+':'+linksVersion} conversationId={selected.conversationId} onUnauthorized={onUnauthorized} onLinksChange={setLinks}
+   {linksEnabled&&!selected.periodScoped&&<details open={management||links?.items.length===0||links?.numberReviewAvailable&&links.readIdentityBlocked}><summary>Gerenciar vínculos</summary><ConversationLinksPanel key={selected.conversationId+':'+linksVersion} conversationId={selected.conversationId} onUnauthorized={onUnauthorized} onLinksChange={setLinks}
      onOpenLinkedAtendimento={onOpenAtendimento?id=>choose(selected,id):undefined}/></details>}
-   <EvolutionAtendimentoChat key={selected.conversationId} atendimentoId="" conversationId={(management?contact?.whatsapp.conversationId:null)??selected.conversationId}
-     contactId={management?contact?.id:undefined} contactLinksEnabled={linksEnabled} readOnly={!management||!contact} onUnauthorized={onUnauthorized} drafts={drafts} onSendBusy={setSending} onTechnicalHistory={setHistoryAvailable}>{null}</EvolutionAtendimentoChat>
+   {(!selected.periodScoped||contact)&&<EvolutionAtendimentoChat key={selected.conversationId} atendimentoId="" conversationId={(management?(contact?.whatsapp.periodConversationId??contact?.whatsapp.conversationId):null)??selected.conversationId}
+     contactId={management?contact?.id:undefined} contactLinksEnabled={linksEnabled&&!selected.periodScoped} readOnly={!management||!contact||contact.whatsapp.state!=='available'} onUnauthorized={onUnauthorized} drafts={drafts} onSendBusy={setSending} onTechnicalHistory={setHistoryAvailable}>{null}</EvolutionAtendimentoChat>}
   </dialog>}
  </section>
 }

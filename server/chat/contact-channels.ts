@@ -104,9 +104,17 @@ export class ContactChannels {
       ORDER BY rowid DESC LIMIT 1`).run(this.now(),reason,period)
     return this.status(id)
   }
-  open(id:string) {
+  open(id:string,canonical=false) {
     const period=this.reactivated(id,false)
-    return period?{conversationId:period.conversationId,isolated:true}:{conversationId:this.context(id).conversationId,isolated:false}
+    if(period)return {conversationId:period.conversationId,isolated:true}
+    const context=this.context(id)
+    return {conversationId:canonical?context.periodConversationId??context.conversationId:context.conversationId,
+      linksConversationId:context.conversationId,isolated:false}
+  }
+  private canonicalPeriodId(id:string,instance:string) {
+    if(!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_conversations'").get())return null
+    const row=this.db.prepare('SELECT id FROM contact_conversations WHERE contact_id=? AND instance=?').get(id,instance)
+    return typeof row?.id==='string'?row.id:null
   }
   private previouslyApprovedConversation(id:string) {
     const row=this.db.prepare(`SELECT c.id FROM contact_conversations c
@@ -176,12 +184,30 @@ export class ContactChannels {
       LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
       WHERE a.contact_conversation_id=? AND coalesce(st.deleted,0)=0 AND m.content_digest=r.content_digest
         AND coalesce(m.text,'')=r.text AND coalesce(u.revision,0)=r.mutation_revision`:''
-    return {args:reviewed?[conversationId,conversationId]:[conversationId],sql:`WITH entries AS (
+    const automatic=this.local?.read?`UNION ALL
+      SELECT m.message_id,printf('%036d',m.sequence),m.kind,m.text,m.from_me,
+        cast(strftime('%s',m.occurred_at) AS INTEGER),m.occurred_at
+      FROM contact_conversation_messages a
+      JOIN contact_conversations p ON p.id=a.contact_conversation_id
+      JOIN contacts c ON c.id=p.contact_id
+      JOIN chat_messages m ON m.sequence=a.message_sequence
+      JOIN chat_conversations t ON t.id=m.conversation_id AND t.instance=p.instance
+      LEFT JOIN chat_message_state st ON st.conversation_id=m.conversation_id AND st.message_id=m.message_id
+      LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
+      WHERE a.contact_conversation_id=? AND coalesce(st.deleted,0)=0 AND coalesce(st.content_available,1)=1
+        AND NOT EXISTS(SELECT 1 FROM contact_period_reviews r WHERE r.message_sequence=m.sequence)
+        AND (c.ownership_ended_at IS NULL OR (
+          m.sequence<=json_extract(c.data,'$.ownershipHistoryCeiling')
+          AND coalesce(u.revision,0)<=json_extract(c.data,'$.commercialHistoryBoundary.revision')
+          AND EXISTS(SELECT 1 FROM json_each(c.data,'$.commercialHistoryBoundary.members') WHERE value=t.remote_jid)
+        ))`:''
+    return {args:reviewed?[conversationId,conversationId,conversationId]:[conversationId],sql:`WITH entries AS (
       SELECT o.message_id,o.request_id,s.kind,s.text,1 AS outgoing,
         cast(strftime('%s',o.updated_at) AS INTEGER) AS timestamp,o.updated_at AS chronology
       FROM contact_period_sends s JOIN chat_send_operations o ON o.request_id=s.request_id
       WHERE s.contact_conversation_id=? AND o.state='accepted'
       ${reviewed}
+      ${automatic}
     ), consistent AS (
       SELECT message_id FROM entries GROUP BY message_id
       HAVING count(DISTINCT json_array(kind,text,outgoing))=1
@@ -251,7 +277,9 @@ export class ContactChannels {
     if(!this.unique(id,phone)||!this.technical(phone))return {state:'conflict',checkedAt,conversationId:null}
     if(!check||check.phone!==phone||check.provider_instance!==this.providerInstance||Number(check.next_check_at)<=this.now())return {state:'pending',checkedAt,conversationId:null}
     const state=check.state as ContactAvailability['state']
-    return {state,checkedAt,conversationId:state==='available'&&check.conversation_id?String(check.conversation_id):null}
+    const periodConversationId=state==='available'&&check.conversation_id?this.canonicalPeriodId(id,'funix_comercial'):null
+    return {state,checkedAt,conversationId:state==='available'&&check.conversation_id?String(check.conversation_id):null,
+      ...(periodConversationId?{periodConversationId}:{})}
   }
   entity(id:string):EntityRecord {
     const entity=this.customers.record(id)
@@ -326,6 +354,26 @@ export class ContactChannels {
     for(let i=0;i<contacts.length;i+=2){const results=await Promise.all(contacts.slice(i,i+2).map(c=>this.verify(c.id)));if(results.some(r=>r.state==='pending'))break}
     return this.entity(id)
   }
+  searchReactivatedPeriods(query:string) {
+    const fragment=phoneSearchFragment(query)
+    if(!fragment||!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_channel_reactivations'").get())return []
+    const rows=this.db.prepare(`SELECT c.id,e.id AS owner_id,json_extract(e.data,'$.text') AS name
+      FROM contacts c JOIN entity_registry e ON e.id=c.owner_entity_id
+      JOIN contact_conversations p ON p.contact_id=c.id
+      WHERE c.ownership_ended_at IS NULL AND instr(c.phone_normalized,?)>0
+        AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)
+      ORDER BY c.phone_normalized,c.id`).all(fragment)
+    return rows.flatMap(row=>{
+      const contactId=String(row.id),period=this.reactivated(contactId,false)
+      return period?[{
+        conversationId:period.conversationId,periodScoped:true as const,displayName:null,
+        phoneNumber:period.phone.slice(1),updatedAt:null,unreadCount:null,
+        commercial:{contactId,names:[{name:String(row.name??'Sem nome'),entityId:String(row.owner_id)}],
+          atendimentoCount:0,preview:null,profilePhoto:null},
+      }]:[]
+    })
+  }
+
   searchVerifiedPhones(query:string) {
     const fragment=phoneSearchFragment(query)
     if(!fragment)return []
@@ -361,7 +409,9 @@ export class ContactChannels {
   context(id:string,conversationId?:string) {
     if(this.customers.contactNeedsTransferReview(id))return conflict()
     const c=this.contact(id),status=this.status(id),phone=normalizePhone(c.text)
-    if(status.state!=='available'||!status.conversationId||!phone||(conversationId&&status.conversationId!==conversationId))return conflict()
+    if(status.state!=='available'||!status.conversationId||!phone)return conflict()
+    const periodConversationId=this.canonicalPeriodId(id,'funix_comercial')
+    if(conversationId&&status.conversationId!==conversationId&&periodConversationId!==conversationId)return conflict()
     const jid=this.identities.providerJid(status.conversationId),members=this.technical(phone)
     if(!jid||!members?.includes(jid))return conflict()
     const owners=this.db.prepare(`SELECT c.id FROM ${contactCatalog(this.db)} c JOIN chat_provider_conversations p ON p.id=c.conversation_id WHERE p.instance='funix_comercial' AND p.remote_jid IN (${members.map(()=>'?').join(',')})`).all(...members)
@@ -370,7 +420,7 @@ export class ContactChannels {
     const identityToken=createHash('sha256').update(JSON.stringify([id,c.revision,c.entityId,status.conversationId,phone,members,this.providerInstance,check.checked_at])).digest('hex')
     const interaction=this.interaction(jid)
     const token=createHash('sha256').update(JSON.stringify([identityToken,interaction.version])).digest('hex')
-    return {conversationId:status.conversationId,phone,jid,members,token,identityToken,interaction}
+    return {conversationId:conversationId??status.conversationId,periodConversationId,phone,jid,members,token,identityToken,interaction}
   }
 
   private interaction(jid:string) {

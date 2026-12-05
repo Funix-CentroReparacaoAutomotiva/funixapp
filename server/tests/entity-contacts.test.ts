@@ -286,6 +286,13 @@ test('authenticated entity HTTP save persists before provider checks, gates writ
   const c=saved.contacts[0]!,path='/api/customer-records/'+c.id
   assert.equal((await write(path+'/open-chat',{recipient:phone2})).status,400)
   const opened=await(await write(path+'/open-chat',{})).json()as {conversationId:string};assert.equal(opened.conversationId,c.whatsapp.conversationId)
+  const canonical=await(await write(path+'/open-chat',{canonical:true})).json() as {conversationId:string;linksConversationId:string}
+  assert.equal(canonical.linksConversationId,opened.conversationId)
+  assert.notEqual(canonical.conversationId,opened.conversationId)
+  const canonicalRead=await fetch(base+path+'/chat/'+canonical.conversationId+'/messages?page=1',{headers:{Cookie:cookie}})
+  assert.equal(canonicalRead.status,200)
+  const wrongPeriod=await fetch(base+path+'/chat/'+randomUUID().replaceAll('-','')+'/messages?page=1',{headers:{Cookie:cookie}})
+  assert.equal(wrongPeriod.status,409)
   const messages=await fetch(base+path+'/chat/'+opened.conversationId+'/messages?page=1',{headers:{Cookie:cookie}});assert.equal(messages.status,200)
   assert.equal((await fetch(base+path+'/chat/'+opened.conversationId+'/messages?page=1&page=2',{headers:{Cookie:cookie}})).status,400)
   assert.equal(f.sends(),0);assert.equal(f.at.list().total,0)
@@ -564,6 +571,9 @@ test('explicit reactivation verifies the new owner period and isolates ambiguous
   await assert.rejects(()=>f.channels.reactivate(current.id,current.revision-1,'Titular confirmado',()=>{}),
     code('CONTACT_CHANNEL_CONFLICT'))
   const {conversationId}=await f.channels.reactivate(current.id,current.revision,'Titular confirmado',()=>{})
+  const search=await f.bridge.list(0,[],'0101')
+  assert.deepEqual(search.items.map(row=>[row.conversationId,row.periodScoped,row.commercial?.contactId]),
+   [[conversationId,true,current.id]])
   assert.notEqual(conversationId,old.conversationId)
   assert.equal(f.channels.open(current.id).conversationId,conversationId)
   assert.equal(f.channels.allowsExistingSend('unrelated',jid(phone1)),false)

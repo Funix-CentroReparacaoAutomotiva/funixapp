@@ -124,13 +124,20 @@ export class LocalConversationAssociations extends ConversationIdentities implem
   }
   conversationsForAtendimento(at:string) {
     const rows=this.db.prepare('SELECT DISTINCT c.id,c.remote_jid FROM v20_associations l JOIN chat_provider_conversations c ON c.id=l.conversation_id WHERE l.atendimento_id=? AND l.unlinked_at IS NULL').all(at)
-    const items=new Map<string,{conversationId:string;aliases:string[];phone:string|null;linkedHistory:boolean;blocked:boolean}>()
+    const items=new Map<string,{conversationId:string;aliases:string[];phone:string|null;linkedHistory:boolean;blocked:boolean;periodConversationId?:string}>()
+    const hasPeriods=!!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_conversation_links'").get()
     for(const row of rows){
       const jid=String(row.remote_jid),members=this.members(jid)
       const blocked=!members||this.contextHeld(jid)
       const id=members?this.rememberProviderConversation(jid):String(row.id)
       const aliases=members?this.handles(jid):[id]
+      const periods=hasPeriods&&!blocked?this.db.prepare(`SELECT DISTINCT l.contact_conversation_id AS id
+        FROM contact_conversation_links l JOIN v20_associations a ON a.id=l.association_id
+        WHERE a.atendimento_id=? AND a.unlinked_at IS NULL AND a.conversation_id IN (SELECT value FROM json_each(?))`)
+        .all(at,JSON.stringify(aliases)):[]
+      const period=periods.length===1?String(periods[0]!.id):null
       items.set(id,{conversationId:id,aliases,
+        ...(period&&this.canonicalLinkedHandle(at,period)?{periodConversationId:period}:{}),
         phone:blocked?null:members?.find(member=>member.endsWith('@s.whatsapp.net'))?.split('@')[0]??null,
         linkedHistory:!blocked&&this.resolveIdentityActive(jid)!==at,blocked})
     }
@@ -198,6 +205,16 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     }))
   }
 
+  canonicalLinkedHandle(atendimentoId:string,periodId:string) {
+    if(!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_conversation_links'").get())return null
+    const rows=this.db.prepare(`SELECT DISTINCT a.conversation_id AS id
+      FROM contact_conversation_links l JOIN v20_associations a ON a.id=l.association_id
+      WHERE l.contact_conversation_id=? AND a.atendimento_id=? AND a.unlinked_at IS NULL`)
+      .all(periodId,atendimentoId)
+    if(rows.length!==1)return null
+    const handle=String(rows[0]!.id)
+    return this.linkedHistoryJid(atendimentoId,handle)?handle:null
+  }
   linkedHistoryJid(atendimentoId:string,conversationId:string) {
     const jid=this.technicalHistoryJid(conversationId)
     if(!jid)return null

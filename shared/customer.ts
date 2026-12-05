@@ -39,6 +39,7 @@ export type ContactAvailability = {
   conversationId: string | null
   observedPhone?: string
   historyIsolated?: boolean
+  periodConversationId?: string
   transferReview?: boolean
   reviewAvailable?: boolean
 }
