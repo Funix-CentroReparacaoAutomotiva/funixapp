@@ -42,7 +42,7 @@ function issueLabel(code:string){
  if(key==='TOTAL_MISMATCH')return 'Diferença nos totais da origem: '+code.split(':').slice(1).join(':')
  return issueLabels[key]??'Conferir: '+code
 }
-function Issues({issues}:{issues:string[]}){return issues.length>0?<details className="cilia-issues"><summary>Pendências ({new Set(issues).size})</summary><ul>{[...new Set(issues)].map(i=><li key={i}>{issueLabel(i)}</li>)}</ul></details>:null}
+export function Issues({issues}:{issues:string[]}){return issues.length>0?<details className="cilia-issues"><summary>Pendências ({new Set(issues).size})</summary><ul>{[...new Set(issues)].map(i=><li key={i}>{issueLabel(i)}</li>)}</ul></details>:null}
 const value=(v:string|null)=>v===null?'Não informado':money(v)
 function Row({row,matches}:{row:CiliaPreviewRow;matches:CiliaReviewPreview['dictionary']['matches']}){
  return <article className="cilia-row" aria-label={row.name}>

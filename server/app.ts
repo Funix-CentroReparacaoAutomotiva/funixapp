@@ -1,3 +1,4 @@
+import {projectCiliaValidation,readCiliaValidationRequest} from './cilia-validation.ts'
 import {ciliaIssuedScopes} from './cilia-issued-scope.ts'
 import {CiliaDictionaryRepository,readCiliaRememberRequest,readCiliaRevokeRequest} from './cilia-dictionary.ts'
 import {CiliaImportRepository,readCiliaApplyRequest} from './cilia-import.ts'
@@ -1149,6 +1150,30 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const body=await readJson(req,1024)
         if ((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a confirmação.')
         return send(201,workOrders.reissue(at,versionId,body))
+      }
+      if(url.pathname==='/api/central-validacao-cilia'){
+        if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
+        if(req.method==='GET')return send(200,{enabled:ciliaPreviewEnabled,maxBytes:CILIA_UPLOAD_MAX_BYTES,canWrite:false})
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use GET ou POST.')
+        if(!ciliaPreviewEnabled)return fail(403,'CILIA_PREVIEW_DISABLED','A prévia Cilia não está habilitada.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
+        const body=await readJson(req,4*Math.ceil(CILIA_UPLOAD_MAX_BYTES/3)+256*1024)
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+        const request=readCiliaValidationRequest(body)
+        if(ciliaPreviewBusy)return fail(429,'CILIA_PREVIEW_BUSY','Outra prévia Cilia está em andamento. Tente novamente.')
+        ciliaPreviewBusy=true
+        try{
+          const catalog=commercial.catalogs().items
+          const preview=await consultCiliaPreview(request.upload,catalog,{id:'cilia-validation',plate:'',revision:0})
+          if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
+          const configuration=pricing.get()
+          const currentCatalog=commercial.catalogs().items
+          if(!sameCiliaContext(ciliaReviewContext(catalog,configuration.revision,0),ciliaReviewContext(currentCatalog,configuration.revision,0)))
+            return fail(409,'CILIA_REVIEW_STALE','O catálogo mudou durante a consulta. Tente novamente.')
+          const dictionary=ciliaDictionary.preview(preview,'unknown',catalog)
+          return send(200,projectCiliaValidation(preview,catalog,configuration,dictionary,request.corrections,request.dimensions,request.expected))
+        }finally{ciliaPreviewBusy=false}
       }
       // Independent gates for consultation/dictionary and explicit scenario creation. Never emits a budget.
       const ciliaPreviewRoute=/^\/api\/atendimentos\/([^/]{1,100})\/importar-cilia(?:\/(comparar|otimizar|memorizar|dicionario|revogar|aplicar|recibos))?$/.exec(url.pathname)
