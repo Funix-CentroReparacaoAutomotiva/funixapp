@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {fiscalExperienceContext} from '../../shared/fiscal-experience.ts'
+import {fiscalExperienceContext,fiscalRecipientSuggestion,fiscalRecipientDocument} from '../../shared/fiscal-experience.ts'
 import type {ProductionBudget,ProductionOverview} from '../../shared/production.ts'
 
 const customer={id:'customer-fixture',text:'Cliente teste'}
@@ -32,4 +32,16 @@ test('no authorized scope remains an unknown fiscal balance, not a fabricated ze
   assert.deepEqual(context.scopeCandidates,[])
   assert.equal(context.availableServiceCents,null)
   assert.equal(context.transmissionEnabled,false)
+})
+
+test('recipient selection keeps distinct parties, never pre-fills an unverified document, and permits another entity',()=>{
+  const context=fiscalExperienceContext(overview,'xp-fixture')
+  assert.deepEqual(fiscalRecipientSuggestion(context,'customer'),{choice:'customer',name:customer.text,document:''})
+  assert.deepEqual(fiscalRecipientSuggestion(context,'payer'),{choice:'payer',name:payer.text,document:''})
+  assert.deepEqual(fiscalRecipientSuggestion(context,'other'),{choice:'other',name:'',document:''})
+})
+test('numeric CPF/CNPJ checks are structural only and reject repeated or invalid digits',()=>{
+  assert.equal(fiscalRecipientDocument('123.456.789-09'),'CPF')
+  assert.equal(fiscalRecipientDocument('00.000.000/0001-91'),'CNPJ')
+  for(const value of ['','00000000000','11111111111111','12345678900','00000000000190','1234567890A','12345678909x'])assert.equal(fiscalRecipientDocument(value),null)
 })
