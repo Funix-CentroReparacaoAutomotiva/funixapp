@@ -1,5 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {openDatabase} from '../database.ts'
+import {AtendimentoRepository} from '../atendimentos.ts'
+import {ProductionRepository} from '../production.ts'
+import {createFiscalReservationSchema} from '../fiscal-experience-reservations.ts'
+import {commercialFixture} from './fixtures/commercial.ts'
+import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {fiscalExperienceContext,fiscalRecipientSuggestion,fiscalRecipientDocument} from '../../shared/fiscal-experience.ts'
 import type {ProductionBudget,ProductionOverview} from '../../shared/production.ts'
 
@@ -54,4 +61,30 @@ test('XP context exposes local reservation summary without inferring official st
   assert.equal(context.availableServiceCents,null)
   assert.equal(context.priorInvoicesVerified,false)
   assert.equal(context.transmissionEnabled,false)
+})
+
+test('existing ProductionRepository returns fiscal summary only when explicitly provisioned',async()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const fixture=commercialFixture(db)
+    const at=fixture.at.id
+    const budgets=new BudgetRepository(db)
+    const request={scenarioId:fixture.scenario.id,negotiation:{mode:'none'} as const}
+    const preview=budgets.preview(at,request)
+    const budget=await budgets.emit(at,{...request,previewToken:preview.token,idempotencyKey:randomUUID()})
+    const production=new ProductionRepository(db)
+    const record=new AtendimentoRepository(db).get(at,true)
+    const scheduled=production.schedule(at,{budgetIds:[budget.id],scheduledEntry:'2026-12-05',deliveryDate:null,expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null})
+    const xp=scheduled.experience!
+    assert.ok(xp.id)
+    const before=production.get(at)
+    assert.equal(before.fiscalReservations,undefined)
+    createFiscalReservationSchema(db)
+    const after=production.get(at)
+    assert.deepEqual(after.fiscalReservations,{environment:2,reservedCount:0,uncertaintyMarkedCount:0})
+    const {fiscalReservations,...unchanged}=after
+    assert.ok(fiscalReservations)
+    assert.deepEqual(unchanged,before)
+    assert.equal(fiscalExperienceContext(after,xp.id).transmissionEnabled,false)
+  }finally{db.close()}
 })
