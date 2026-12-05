@@ -177,7 +177,7 @@ test('Issue #118 migra SQLite V15 para V16 sem alterar registros históricos', (
     assert.equal(restored.vehicle,'Gol 2019/2020')
     assert.equal(restored.fabricationYear,null)
     assert.equal(restored.modelYear,null)
-    assert.equal(Number(db.prepare('SELECT max(version) AS version FROM schema_migrations').get()!.version),40)
+    assert.equal(Number(db.prepare('SELECT max(version) AS version FROM schema_migrations').get()!.version),41)
     db.close()
   } finally { temp.close() }
 })
@@ -289,6 +289,6 @@ test('troca explícita de entidade preserva o titular original e exige outro cad
   assert.equal(saved.references!.person[0]!.replaceEntity,undefined)
   assert.equal(saved.references!.contact[0]!.id,target.contact[0]!.id)
   assert.equal(repo.get(other.id,true).references!.contact[0]!.id,target.contact[0]!.id)
-  assert.equal(db.prepare('SELECT entity_id FROM customer_records WHERE id=?').get(c.id!)!.entity_id,p.id)
+  assert.equal(db.prepare('SELECT entity_id FROM contacts WHERE id=?').get(c.id!)!.entity_id,p.id)
  }finally{db.close()}
 })

@@ -1,3 +1,4 @@
+import {contactCatalog} from './customer-catalog.ts'
 import type {CustomerReferences} from '../shared/customer.ts'
 import { salesChannels } from '../shared/sales.ts'
 import { CustomerRepository } from './customers.ts'
@@ -177,7 +178,7 @@ export class AtendimentoRepository {
     if(!phone&&!contactIds.length)return []
     const refIdMatch=contactIds.length?`r.record_id IN (${contactIds.map(()=>'?').join(',')})`:'0'
     const refPhoneMatch=phone?`(r.record_id IS NULL AND funix_customer_phone(json_extract(r.data,'$.text'))=?
-      OR EXISTS(SELECT 1 FROM customer_records c WHERE c.id=r.record_id
+      OR EXISTS(SELECT 1 FROM ${contactCatalog(this.db)} c WHERE c.id=r.record_id
         AND c.kind='contact' AND coalesce(json_extract(c.data,'$.civilPhone'),c.phone_normalized)=?))`:'0'
     const conditions=[...(phone?['a.phone_normalized=?']:[]),
       `EXISTS (SELECT 1 FROM atendimento_references r WHERE r.atendimento_id=a.id AND r.kind='contact'

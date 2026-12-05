@@ -1,3 +1,4 @@
+import {contactCatalog} from './customer-catalog.ts'
 import {chmodSync,closeSync,lstatSync,openSync,writeFileSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import {customerInventory,participantInventory,dialingPrefixInventory} from './customer-inventory.ts'
@@ -10,7 +11,7 @@ const db=new DatabaseSync(source,{readOnly:true})
 try{
   db.exec('BEGIN')
   const version=Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v)
-  if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40].includes(version))throw Error('O inventário requer uma cópia V23 a V40.')
+  if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41].includes(version))throw Error('O inventário requer uma cópia V23 a V41.')
   if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)
     throw Error('A cópia tem falhas de integridade.')
   const inventory=customerInventory(db)
@@ -18,7 +19,7 @@ try{
   const dialing=dialingPrefixInventory(db)
   const dialingCounts=Object.fromEntries(Object.entries(dialing).map(([key,ids])=>[key,ids.length]))
   const participantCounts=Object.fromEntries(Object.entries(participants).map(([key,ids])=>[key,ids.length]))
-  const contacts=db.prepare("SELECT id,entity_id,conversation_id,phone_normalized,data FROM customer_records WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL").all()
+  const contacts=db.prepare(`SELECT id,entity_id,conversation_id,phone_normalized,data FROM ${contactCatalog(db)} WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL`).all()
   const activeContacts=contacts.filter(row=>!JSON.parse(String(row.data)).ownershipEndedAt)
   const nullKeysWithPhone=activeContacts.filter(row=>row.phone_normalized===null&&normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.id)
   const differingKeys=activeContacts.filter(row=>row.phone_normalized!==null&&row.phone_normalized!==normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.id)
@@ -30,7 +31,7 @@ try{
   const hasReviewSchema=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='chat_confirmed_short_numbers'").get()
   const readOnlyContact=hasReviewSchema?db.prepare(`SELECT c.contact_id, s.contact_id IS NOT NULL AS confirmed,
     json_extract(r.data,'$.shortNumberReviewPending')=1 AS pending
-    FROM customer_channel_contacts c JOIN customer_records r ON r.id=c.contact_id
+    FROM customer_channel_contacts c JOIN ${contactCatalog(db)} r ON r.id=c.contact_id
     LEFT JOIN chat_confirmed_short_numbers s ON s.contact_id=c.contact_id WHERE c.conversation_id=?`):null
   const missingChannelContacts=[],channelConflicts=[],shortNumbersPending=[]
   let reviewedHistoryLinks=0

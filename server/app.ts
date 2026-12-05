@@ -634,7 +634,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,result)
         }catch(e){if(e instanceof ServiceError)throw e;return fail(503,'CHAT_MEDIA_UNAVAILABLE','Não foi possível recuperar a mídia.')}
       }
-      const contactChannelRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/(verify-whatsapp|open-chat|chat)(?:\/([a-f0-9-]{36})\/(messages|send-text|send-media|message-states))?$/.exec(url.pathname)
+      const contactChannelRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/(verify-whatsapp|reactivate-whatsapp|open-chat|chat)(?:\/([a-f0-9-]{36})\/(messages|send-text|send-media|message-states))?$/.exec(url.pathname)
       if(contactChannelRoute){
         const [,contactId,action,conversationId,operation]=contactChannelRoute
         if(req.method==='GET'&&action==='chat'&&conversationId&&operation==='messages'){
@@ -659,12 +659,23 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,contactChannels.states(contactId!,conversationId,input.messages))
         }
         if(action==='verify-whatsapp'&&!conversationId&&Object.keys(input).length===0){const result=await contactChannels.verify(contactId!);if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.');return send(200,result)}
+        if(action==='reactivate-whatsapp'&&!conversationId){
+          if(Object.keys(input).some(k=>!['confirmed','revision','reason'].includes(k))||
+            input.confirmed!==true||typeof input.revision!=='number'||!Number.isSafeInteger(input.revision)||
+            typeof input.reason!=='string'||input.reason.trim().length<5||input.reason.trim().length>500)
+            return fail(400,'INVALID_CONTACT','Confirme a titularidade e informe o motivo.')
+          const result=await contactChannels.reactivate(contactId!,input.revision,input.reason.trim(),()=>{
+            if((sessions.get(cookie)??0)<=now())throw new ServiceError(401,'AUTH_REQUIRED','Sessão encerrada.')
+          })
+          return send(200,result)
+        }
         if(action==='open-chat'&&!conversationId&&Object.keys(input).length===0){
           await contactChannels.verify(contactId!)
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+          const opened=contactChannels.open(contactId!)
           return send(200,{
-            conversationId:contactChannels.context(contactId!).conversationId,
-            linksEnabled:!!options.v20Associations&&(!options.conversationRuntime||!!options.conversationRuntime.authority),
+            conversationId:opened.conversationId,
+            linksEnabled:!opened.isolated&&!!options.v20Associations&&(!options.conversationRuntime||!!options.conversationRuntime.authority),
           })
         }
         if(action==='chat'&&operation==='send-text'&&conversationId){

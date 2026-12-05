@@ -19,8 +19,22 @@ export function EntityContacts({contacts,onRefresh,primaryContactId,renderNumber
    const history=readOnlyConversation(c)
    if(history){setChat({contact:c,conversationId:history,readOnly:true});return}
    const r=await api<{conversationId:string;linksEnabled?:boolean;readOnly?:boolean}>('/api/customer-records/'+c.id+'/open-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});setChat({contact:c,...r})}catch(e){setError((e as Error).message);onRefresh?.()}finally{setBusy(false)}}
- return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<small>{c.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+c.whatsapp.observedPhone:c.whatsapp.state==='pending'&&c.conversationId?'Conversa existente':labels[c.whatsapp.state]}</small></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:null}</div>)}
- {error&&<p role="alert">{error}</p>}{chat&&<ContactChatDialog chat={chat} contacts={contacts.filter(c=>c.whatsapp.state==='available'||readOnlyConversation(c))} onSwitch={open} onClose={()=>setChat(null)} drafts={drafts}/>}
+ async function reactivate(contact:EntityContact){
+   const reason=window.prompt('Confirme que o número '+contact.text+' pertence ao novo titular. Informe o motivo da reativação.')
+   if(!reason?.trim())return
+   setBusy(true);setError('')
+   try{
+     const result=await api<{conversationId:string}>('/api/customer-records/'+contact.id+'/reactivate-whatsapp',{
+       method:'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({confirmed:true,revision:contact.revision,reason:reason.trim()}),
+     })
+     const verified={...contact,whatsapp:{state:'available' as const,checkedAt:null,conversationId:result.conversationId}}
+     setChat({contact:verified,conversationId:result.conversationId,linksEnabled:false})
+     onRefresh?.()
+   }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+ }
+ return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<small>{c.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+c.whatsapp.observedPhone:c.whatsapp.state==='pending'&&c.conversationId?'Conversa existente':labels[c.whatsapp.state]}</small></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:c.whatsapp.transferReview?<button type="button" disabled={busy} onClick={()=>void reactivate(c)}>Reativar WhatsApp</button>:null}</div>)}
+ {error&&<p role="alert">{error}</p>}{chat&&<ContactChatDialog chat={chat} contacts={contacts.filter(c=>c.whatsapp.state==='available'||readOnlyConversation(c)||c.id===chat.contact.id)} onSwitch={open} onClose={()=>setChat(null)} drafts={drafts}/>}
  </div>
 }
 export function ContactChatDialog({chat,contacts,onSwitch,onClose,drafts}:{chat:{contact:EntityContact;conversationId:string;linksEnabled?:boolean;readOnly?:boolean};contacts:EntityContact[];onSwitch:(c:EntityContact)=>void;onClose:()=>void;drafts:Map<string,string>}){

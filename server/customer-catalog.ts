@@ -84,3 +84,98 @@ export function separateEntityAndVehicleCatalogs(db:DatabaseSync) {
     `)
   }
 }
+
+export function contactCatalog(db:DatabaseSync) {
+  return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='contacts'").get()
+    ?'contacts':'customer_records'
+}
+
+const contactGuards=[
+  'customer_phone_key_insert','customer_phone_key_update','customer_active_channel_update',
+  'customer_contact_owner_transfer','customer_active_channel_delete','customer_archived_contact_update',
+  'customer_ended_contact_immutable',
+]
+
+/** V41. Keep old polymorphic FKs on key anchors and move contact data and guards together. */
+export function separateContactCatalog(db:DatabaseSync) {
+  const schema=db.prepare('SELECT sql FROM sqlite_schema WHERE name=?')
+  const definitions=contactGuards.map(name=>{
+    const sql=schema.get(name)?.sql
+    if(typeof sql!=='string'||!sql.includes(' ON customer_records'))throw Error('V41 contact guard missing: '+name)
+    return {name,sql}
+  })
+  const catalog=schema.get('customer_catalog')?.sql
+  const channel=schema.get('customer_channel_contacts')?.sql
+  if(typeof catalog!=='string'||typeof channel!=='string')throw Error('V41 requires the existing catalog views.')
+  db.exec(`
+    CREATE TABLE contacts (
+      id TEXT NOT NULL PRIMARY KEY,
+      kind TEXT NOT NULL DEFAULT 'contact' CHECK(kind='contact'),
+      data TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+      conversation_id TEXT UNIQUE REFERENCES chat_provider_conversations(id) ON DELETE RESTRICT,
+      entity_id TEXT REFERENCES customer_records(id) ON DELETE RESTRICT,
+      phone_normalized TEXT,
+      owner_entity_id TEXT REFERENCES entity_registry(id) ON DELETE RESTRICT,
+      ownership_started_at TEXT GENERATED ALWAYS AS (json_extract(data,'$.ownershipStartedAt')) VIRTUAL,
+      ownership_ended_at TEXT GENERATED ALWAYS AS (json_extract(data,'$.ownershipEndedAt')) VIRTUAL
+    );
+    INSERT INTO contacts(id,data,revision,conversation_id,entity_id,phone_normalized,owner_entity_id)
+      SELECT c.id,c.data,c.revision,c.conversation_id,c.entity_id,c.phone_normalized,e.id
+      FROM customer_records c LEFT JOIN entity_registry e ON e.id=c.entity_id WHERE c.kind='contact';
+    DROP INDEX customer_contact_phone_unique;
+    DROP TRIGGER customer_catalog_anchor_payload;
+    DROP TRIGGER customer_catalog_anchor_delete;
+    DROP TRIGGER customer_catalog_anchor_id;
+  `)
+  for(const {name} of definitions)db.exec('DROP TRIGGER '+name)
+  db.exec(`
+    UPDATE customer_records SET data='{}',revision=1,conversation_id=NULL,entity_id=NULL,phone_normalized=NULL WHERE kind='contact';
+    DROP VIEW customer_catalog;
+    ${catalog.replace("FROM customer_records c WHERE c.kind='contact'","FROM contacts c")};
+    DROP VIEW customer_channel_contacts;
+    ${channel.replaceAll('customer_records c','contacts c')};
+    CREATE UNIQUE INDEX customer_contact_phone_unique ON contacts(
+      coalesce(json_extract(data,'$.civilPhone'),phone_normalized))
+      WHERE kind='contact' AND json_extract(data,'$.ownershipEndedAt') IS NULL;
+    CREATE VIEW atendimento_catalog_references AS
+      SELECT r.atendimento_id,r.kind,r.position,r.record_id,r.data,
+        e.id AS entity_id,c.id AS contact_id,v.id AS vehicle_id
+      FROM atendimento_references r
+      LEFT JOIN entity_registry e ON e.id=r.record_id AND r.kind IN ('person','payer')
+      LEFT JOIN contacts c ON c.id=r.record_id AND r.kind='contact'
+      LEFT JOIN vehicles v ON v.id=r.record_id AND r.kind='vehicle';
+    CREATE INDEX contacts_entity ON contacts(entity_id);
+    CREATE TRIGGER customer_catalog_anchor_payload BEFORE UPDATE ON customer_records
+    WHEN NEW.id<>OLD.id OR NEW.data<>'{}' OR NEW.revision<>1 OR
+      (NEW.kind='contact' AND (NEW.conversation_id IS NOT NULL OR NEW.entity_id IS NOT NULL OR NEW.phone_normalized IS NOT NULL))
+    BEGIN SELECT RAISE(ABORT,'The cadastral payload belongs to its own catalog'); END;
+    CREATE TRIGGER customer_catalog_anchor_delete BEFORE DELETE ON customer_records
+    BEGIN SELECT RAISE(ABORT,'The cadastral reference key is stable'); END;
+    CREATE TRIGGER contact_catalog_anchor AFTER INSERT ON contacts
+    WHEN NOT EXISTS(SELECT 1 FROM customer_records WHERE id=NEW.id AND kind='contact')
+    BEGIN INSERT INTO customer_records(id,kind,data) VALUES(NEW.id,'contact','{}'); END;
+    CREATE TRIGGER contact_catalog_owner_insert AFTER INSERT ON contacts
+    WHEN NEW.owner_entity_id IS NOT (SELECT id FROM entity_registry WHERE id=NEW.entity_id)
+    BEGIN UPDATE contacts SET owner_entity_id=(SELECT id FROM entity_registry WHERE id=NEW.entity_id) WHERE id=NEW.id; END;
+    CREATE TRIGGER contact_catalog_owner_update AFTER UPDATE OF entity_id ON contacts
+    WHEN NEW.owner_entity_id IS NOT (SELECT id FROM entity_registry WHERE id=NEW.entity_id)
+    BEGIN UPDATE contacts SET owner_entity_id=(SELECT id FROM entity_registry WHERE id=NEW.entity_id) WHERE id=NEW.id; END;
+    CREATE TRIGGER contact_catalog_owner_guard BEFORE UPDATE OF owner_entity_id ON contacts
+    WHEN NEW.owner_entity_id IS NOT (SELECT id FROM entity_registry WHERE id=NEW.entity_id)
+    BEGIN SELECT RAISE(ABORT,'Contact owner must match its Entity'); END;
+    CREATE TRIGGER contact_catalog_legacy_insert AFTER INSERT ON customer_records
+    WHEN NEW.kind='contact' AND NOT EXISTS(SELECT 1 FROM contacts WHERE id=NEW.id)
+    BEGIN
+      INSERT INTO contacts(id,data,revision,conversation_id,entity_id,phone_normalized,owner_entity_id)
+        VALUES(NEW.id,NEW.data,NEW.revision,NEW.conversation_id,NEW.entity_id,NEW.phone_normalized,
+          (SELECT id FROM entity_registry WHERE id=NEW.entity_id));
+      UPDATE customer_records SET data='{}',revision=1,conversation_id=NULL,entity_id=NULL,phone_normalized=NULL WHERE id=NEW.id;
+    END;
+    CREATE TRIGGER contact_catalog_id BEFORE UPDATE OF id ON contacts WHEN NEW.id<>OLD.id
+    BEGIN SELECT RAISE(ABORT,'The cadastral reference key is stable'); END;
+    CREATE TRIGGER contact_catalog_delete BEFORE DELETE ON contacts
+    BEGIN SELECT RAISE(ABORT,'The cadastral reference key is stable'); END;
+  `)
+  for(const {sql} of definitions)db.exec(sql.replace(' ON customer_records',' ON contacts'))
+}

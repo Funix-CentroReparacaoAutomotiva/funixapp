@@ -1,4 +1,5 @@
-import {separateEntityAndVehicleCatalogs} from './customer-catalog.ts'
+import {createContactHistorySchema} from './chat/contact-history-schema.ts'
+import {separateEntityAndVehicleCatalogs,separateContactCatalog} from './customer-catalog.ts'
 import {createEntityRegistry,createEntityRoleCatalog} from './entity-registry.ts'
 import {migrateAcquisition,migrateAcquisitionWorkflow,migrateComponentPayers} from './erp/acquisition.ts'
 import { migrateOperationalErp } from './erp/index.ts'
@@ -402,6 +403,7 @@ const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
   {version:38,apply:createEntityRegistry},
   {version:39,apply:createEntityRoleCatalog},
   {version:40,apply:separateEntityAndVehicleCatalogs},
+  {version:41,apply:db=>{separateContactCatalog(db);createContactHistorySchema(db)}},
 ]
 
 export function migrate(db: DatabaseSync) {
@@ -423,6 +425,7 @@ export function migrate(db: DatabaseSync) {
         throw Error('Cópia V25 de uma revisão preliminar. Refaça o ensaio a partir da cópia V23/V24 preservada.')
     }
     for (const migration of migrations.slice(applied.length)) {
+      if(migration.version===41)createShortNumberReviewSchema(db)
       migration.apply(db)
       db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?,?)').run(migration.version, new Date().toISOString())
     }

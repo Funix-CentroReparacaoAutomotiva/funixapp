@@ -264,7 +264,7 @@ test('authenticated inbound references the explicitly assigned Entity without co
   const entity=f.customers.save({kind:'entity',text:'Pessoa cadastrada',contacts:[{text:'+5531999990101'}]})
   const contact=f.customers.contacts(entity.id)[0]!
   const cid=f.runtime.authority!.rememberProviderConversation(PN)
-  f.db.prepare('UPDATE customer_records SET conversation_id=? WHERE id=?').run(cid,contact.id)
+  f.db.prepare('UPDATE contacts SET conversation_id=? WHERE id=?').run(cid,contact.id)
   f.ingest(event('first-known',PN,null,'Nome do WhatsApp'))
   const a=f.at.list().items[0]!
   assert.deepEqual(f.at.get(a.id,true).references!.person,[{id:entity.id,text:entity.text}])
@@ -530,6 +530,10 @@ test('a transferred number preserves newly received messages in technical histor
 test('transferring a PN with an existing commercial link keeps old history and blocks the new epoch from it',()=>{
  const f=fixture()
  try{
+  const owner=f.customers.save({kind:'entity',text:'Primeiro titular sintético',contacts:[{text:'+5531999990101'}]})
+  const original=f.customers.contacts(owner.id)[0]!
+  const handle=f.runtime.authority!.rememberProviderConversation(PN)
+  f.db.prepare('UPDATE contacts SET conversation_id=? WHERE id=?').run(handle,original.id)
   f.ingest()
   const at=f.at.get(f.at.list().items[0]!.id,true)
   const old=f.customers.record(at.references!.contact[0]!.id!)
@@ -554,6 +558,10 @@ test('transferring a PN with an existing commercial link keeps old history and b
   assert.equal(f.runtime.store.page(PN,1,undefined,ceiling).items.length,1)
   assert.equal(f.runtime.store.hasMessageThrough(PN,'first',ceiling),true)
   assert.equal(f.runtime.store.hasMessageThrough(PN,'after-transfer',ceiling),false)
+  const attributed=f.db.prepare(`SELECT c.contact_id,m.message_id FROM contact_conversation_messages a
+    JOIN contact_conversations c ON c.id=a.contact_conversation_id
+    JOIN chat_messages m ON m.sequence=a.message_sequence ORDER BY m.sequence`).all()
+  assert.deepEqual(attributed.map(row=>({...row})),[{contact_id:old.id,message_id:'first'}])
   const projection=authority.projection(PN)
   assert.equal(projection.contactId,undefined)
   assert.deepEqual(projection.names,[{name:'Canal em revisão',entityId:null}])
@@ -587,7 +595,7 @@ test('an observed WhatsApp number is regularized on the same Contact and reaches
   assert.deepEqual(runtime.store.page(short,1,undefined,ceiling).items.map(message=>message.messageId),['short-to-pdf'])
   assert.equal(runtime.store.hasMessageThrough(short,'short-after-regularization',ceiling),false)
   // Simulate a V37 regularization written before the sequence was persisted.
-  db.prepare("UPDATE customer_records SET data=json_remove(data,'$.civilHistoryCeiling') WHERE id=?").run(id)
+  db.prepare("UPDATE contacts SET data=json_remove(data,'$.civilHistoryCeiling') WHERE id=?").run(id)
   db.prepare("UPDATE chat_messages SET received_at=CASE WHEN message_id=? THEN ? ELSE ? END")
    .run('short-to-pdf','2020-01-01T00:00:00.000Z','2099-01-01T00:00:00.000Z')
   assert.equal(runtime.authority!.ownershipHistoryCeiling(short),ceiling)
@@ -692,7 +700,7 @@ test('aliases discovered after closure cannot extend the historical scope and le
   f.ingest({...event(),eventId:'erasure-through-alias',type:'message.delete',occurredAt:'2026-01-02T00:00:00.000Z',message:state})
   assert.equal(f.runtime.store.states(PN,[{messageId:'original-pn'}],ceiling)[0]?.text,null)
   assert.equal(f.runtime.store.hasMessageThrough(PN,'original-pn',ceiling),false)
-  f.db.prepare("UPDATE customer_records SET data=json_remove(data,'$.commercialHistoryBoundary') WHERE id=?").run(old.id)
+  f.db.prepare("UPDATE contacts SET data=json_remove(data,'$.commercialHistoryBoundary') WHERE id=?").run(old.id)
   assert.deepEqual(f.runtime.store.page(PN,1,undefined,ceiling).items,[])
  }finally{f.db.close()}
 })

@@ -1,3 +1,4 @@
+import {contactCatalog} from '../customer-catalog.ts'
 import {phoneSearchFragment} from '../phone.ts'
 import {CustomerRepository} from '../customers.ts'
 import {ConversationIdentities} from './conversation-identities.ts'
@@ -116,7 +117,7 @@ export class V20AssociationRepository {
     return this.db.prepare(`
       SELECT DISTINCT v.remote_jid FROM v20_conversations v
       JOIN customer_channel_contacts c ON c.conversation_id=v.id
-      JOIN customer_records r ON r.id=c.contact_id
+      JOIN ${contactCatalog(this.db)} r ON r.id=c.contact_id
       WHERE v.instance='funix_comercial'
         AND (SELECT count(*) FROM customer_channel_contacts x WHERE x.conversation_id=v.id)=1
         AND json_extract(r.data,'$.ownershipEndedAt') IS NULL
@@ -306,7 +307,7 @@ export class V20AssociationRepository {
       ).get(linkId,...scope)
       if (!link) return missing()
       if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='chat_confirmed_short_numbers'").get()&&
-        this.db.prepare(`SELECT 1 FROM customer_channel_contacts c JOIN customer_records r ON r.id=c.contact_id
+        this.db.prepare(`SELECT 1 FROM customer_channel_contacts c JOIN ${contactCatalog(this.db)} r ON r.id=c.contact_id
           LEFT JOIN chat_confirmed_short_numbers s ON s.contact_id=c.contact_id
           WHERE c.conversation_id=? AND (s.contact_id IS NOT NULL OR json_extract(r.data,'$.shortNumberReviewPending')=1)`).get(link.conversation_id!))
         throw new ServiceError(409,'CHAT_NUMBER_HISTORY_ONLY','A revisão de numeração permite consultar o histórico. O envio continua bloqueado.')

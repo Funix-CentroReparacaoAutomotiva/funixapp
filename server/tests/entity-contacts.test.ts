@@ -123,12 +123,12 @@ test('renaming an entity preserves a short observed WhatsApp PN and avoids readd
  try{
   const observed='553188888888',handle=f.channels.identities.rememberProviderConversation(observed+'@s.whatsapp.net')
   const {person,contact}=f.customers.createUnnumberedChannelContact('',handle,true)
-  const before=f.db.prepare('SELECT data,conversation_id FROM customer_records WHERE id=?').get(contact.id)!
+  const before=f.db.prepare('SELECT data,conversation_id FROM contacts WHERE id=?').get(contact.id)!
   const updated=f.customers.save({text:'Nome informado depois',revision:person.revision,
     contacts:[{id:contact.id,text:contact.text,revision:contact.revision},{text:'(31) 8888-8888'}]},person.id)
   assert.equal(updated.text,'Nome informado depois')
   assert.equal(f.customers.contacts(person.id).length,1)
-  const after=f.db.prepare('SELECT data,conversation_id FROM customer_records WHERE id=?').get(contact.id)!
+  const after=f.db.prepare('SELECT data,conversation_id FROM contacts WHERE id=?').get(contact.id)!
   assert.deepEqual(after,before)
   assert.equal(JSON.parse(String(after.data)).shortNumberReviewPending,true)
   assert.equal(f.sends(),0)
@@ -436,7 +436,7 @@ test('retirement is explicit and atomic, preserves the original record and exclu
   assert.deepEqual(f.customers.contacts(entity.id).map(c=>c.id),[retained!.id])
   assert.deepEqual(f.customers.search('contact',phone1),[])
   assert.equal(f.customers.record(removed!.id).text,phone1)
-  const row=f.db.prepare('SELECT entity_id,data,phone_normalized FROM customer_records WHERE id=?').get(removed!.id)!
+  const row=f.db.prepare('SELECT entity_id,data,phone_normalized FROM contacts WHERE id=?').get(removed!.id)!
   assert.equal(row.entity_id,entity.id)
   assert.equal(row.phone_normalized,phone1)
   assert.ok(JSON.parse(String(row.data)).ownershipEndedAt)
@@ -476,10 +476,15 @@ test('explicit transfer of an unused telephone archives the old owner, records t
   assert.notEqual(current!.id,old!.id)
   assert.deepEqual(f.customers.contacts(source.id),[])
   assert.deepEqual(f.customers.phoneMatches(phone1).map(c=>c.id),[current!.id])
-  const row=f.db.prepare('SELECT data,entity_id FROM customer_records WHERE id=?').get(old!.id)!
+  const row=f.db.prepare('SELECT data,entity_id FROM contacts WHERE id=?').get(old!.id)!
   assert.equal(row.entity_id,source.id)
   assert.equal(JSON.parse(String(row.data)).transferredToContactId,current!.id)
   assert.equal(JSON.parse(String(row.data)).transferredToEntityId,destination.id)
+  assert.deepEqual({...f.db.prepare("SELECT owner_entity_id,ownership_started_at FROM contacts WHERE id=?").get(current!.id)},{
+   owner_entity_id:destination.id,ownership_started_at:JSON.parse(String(row.data)).ownershipEndedAt,
+  })
+  assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
+
   assert.equal(f.customers.record(source.id).revision,source.revision+1)
   assert.equal((await f.channels.verify(current!.id)).state,'conflict')
   assert.equal(f.checks.length,0)
@@ -540,5 +545,40 @@ test('standalone search excludes a transferred channel even with an unexpired ve
   assert.deepEqual(f.channels.searchVerifiedPhones('0101'),[])
   assert.equal(f.customers.contacts(destination.id)[0]?.conversationId,null)
   assert.equal(f.sends(),0)
+ }finally{f.db.close()}
+})
+
+test('explicit reactivation verifies the new owner period and isolates ambiguous history and sends',async()=>{
+ const f=entityContactsFixture()
+ try{
+  const first=f.customers.save({kind:'entity',text:'Titular anterior',contacts:[{text:phone1}]})
+  const [old]=(await f.channels.verifyEntity(first.id)).contacts
+  assert.ok(old?.conversationId)
+  const second=f.customers.save({kind:'entity',text:'Novo titular'})
+  f.customers.save({text:second.text,revision:second.revision,contacts:[{
+   id:old.id,text:old.text,revision:old.revision,transferFrom:first.id
+  }]},second.id)
+  const [current]=f.customers.contacts(second.id)
+  assert.ok(current)
+  assert.throws(()=>f.channels.open(current.id),code('CONTACT_CHANNEL_CONFLICT'))
+  await assert.rejects(()=>f.channels.reactivate(current.id,current.revision-1,'Titular confirmado',()=>{}),
+    code('CONTACT_CHANNEL_CONFLICT'))
+  const {conversationId}=await f.channels.reactivate(current.id,current.revision,'Titular confirmado',()=>{})
+  assert.notEqual(conversationId,old.conversationId)
+  assert.equal(f.channels.open(current.id).conversationId,conversationId)
+  assert.equal(f.channels.allowsExistingSend('unrelated',jid(phone1)),false)
+  await assert.rejects(()=>f.channels.messages(current.id,old.conversationId!,1),code('CONTACT_CHANNEL_CONFLICT'))
+  const history=await f.channels.messages(current.id,conversationId,1)
+  assert.deepEqual(history.items,[]);assert.equal(f.reads.length,0)
+  assert.ok(history.contextToken)
+  const command={requestId:randomUUID(),contextToken:history.contextToken}
+  const receipt=await f.channels.send(current.id,conversationId,'Somente sintético',command,()=>{})
+  assert.deepEqual(await f.channels.send(current.id,conversationId,'Somente sintético',command,()=>{}),receipt)
+  assert.equal(f.sends(),1)
+  assert.equal((await f.channels.messages(current.id,conversationId,1)).items[0]?.messageId,receipt.messageId)
+  f.advance(86400_001)
+  await assert.rejects(()=>f.channels.send(current.id,conversationId,'Expirado',{...command,requestId:randomUUID()},()=>{}),
+    code('CONTACT_CHANNEL_CONFLICT'))
+  assert.equal(f.sends(),1)
  }finally{f.db.close()}
 })

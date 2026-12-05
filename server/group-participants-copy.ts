@@ -11,8 +11,8 @@ const source=resolve(sourceArg),target=targetArg?resolve(targetArg):null
 if(!lstatSync(source).isFile()||target&&(target===source||existsSync(target)))throw Error('Use uma origem regular e um destino novo e diferente.')
 function verify(db:DatabaseSync){
  const version=Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v)
- if(!Number.isInteger(version)||version<25||version>40)
-   throw Error('Requer cópia V25 a V40, sem migração automática.')
+ if(!Number.isInteger(version)||version<25||version>41)
+   throw Error('Requer cópia V25 a V41, sem migração automática.')
  if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)
    throw Error('Cópia com falhas de integridade.')
 }

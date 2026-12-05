@@ -2,13 +2,23 @@
 
 A primeira etapa parte da `main` em `3fd3e801502ccc6abc3a2b2ef62566ae91a7d761`, com SQLite V37. A V38 adiciona o registro civil e os papéis cadastrais, com a mesma chave usada pela ficha, e disponibiliza pesquisa comercial por fragmento. A migração de identidade técnica, conversas, mensagens e consumidores depende das etapas abaixo.
 
-## DER físico vigente na PR · V40
+## DER físico vigente na PR · V41
 
 As linhas identificadas como derivadas são junções lógicas. As demais representam vínculos por chave ou extensão da chave existente.
 
 ```mermaid
 erDiagram
-    CUSTOMER_RECORDS ||--o{ CUSTOMER_RECORDS : "entity_id do contato"
+    CUSTOMER_RECORDS ||..o| CONTACTS : "mesmo ID por trigger"
+    ENTITY_REGISTRY o|--o{ CONTACTS : "owner_entity_id"
+    CUSTOMER_RECORDS o|--o{ CONTACTS : "entity_id legado"
+    CHAT_PROVIDER_CONVERSATIONS o|--o| CONTACTS : "conversation_id"
+    CONTACTS ||--o{ CONTACT_CONVERSATIONS : "contact_id por instancia"
+    CHAT_PROVIDER_CONVERSATIONS ||--o{ CONTACT_CONVERSATIONS : "provider_conversation_id"
+    CONTACT_CONVERSATIONS ||--o{ CONTACT_CHANNEL_REACTIVATIONS : "contact_conversation_id"
+    CONTACT_CONVERSATIONS ||--o{ CONTACT_CONVERSATION_MESSAGES : "contact_conversation_id"
+    CHAT_MESSAGES ||--o| CONTACT_CONVERSATION_MESSAGES : "message_sequence"
+    CONTACT_CONVERSATIONS ||--o{ CONTACT_PERIOD_SENDS : "contact_conversation_id"
+    CHAT_SEND_OPERATIONS ||--o| CONTACT_PERIOD_SENDS : "request_id"
     CUSTOMER_RECORDS ||..o| ENTITY_REGISTRY : "mesmo ID por trigger"
     CUSTOMER_RECORDS ||..o| VEHICLES : "mesmo ID por trigger"
     ENTITY_REGISTRY ||--o{ ENTITY_ROLES : "entity_id"
@@ -46,22 +56,36 @@ erDiagram
 | `customer_records` | `id`, `kind`, `data`, `revision`, `conversation_id`, `entity_id`, `phone_normalized` | PK `id`. FK anulável `entity_id → customer_records.id` permite vários contatos por Entidade. FK anulável e única `conversation_id → chat_provider_conversations.id`. |
 | `entity_registry` | `id`, `data`, `revision`, `person_type`, `tax_id` | PK `id`, sem FK para a tabela legada. O vínculo de compatibilidade por ID é 1:1, mantido por triggers. Tipo e documento são opcionais. |
 | `vehicles` | `id`, `data`, `revision` | PK `id`, sem FK para a tabela legada. O vínculo de compatibilidade por ID é 1:1, mantido por triggers. |
+| `contacts` | `id`, `kind`, `data`, `revision`, `conversation_id`, `entity_id`, `phone_normalized`, `owner_entity_id`, `ownership_started_at`, `ownership_ended_at` | PK `id`. FKs `conversation_id → chat_provider_conversations.id` (única), `entity_id → customer_records.id` e `owner_entity_id → entity_registry.id`. Datas geradas a partir do registro canônico. |
 | `roles` | `code`, `label` | PK `code`. Criado na V39. O código continua sendo o identificador no contrato da API. |
 | `entity_roles` | `entity_id`, `role` | PK composta `(entity_id, role)`. FKs `entity_id → entity_registry.id` e `role → roles.code`. Entidades e papéis relacionam-se em N:N. |
 
-Na V40, `entity_registry` e `vehicles` guardam o conteúdo e a revisão cadastral. As linhas correspondentes em `customer_records` guardam as chaves para FKs existentes. Nessas linhas `data` vale `{}` e `revision` vale `1`, protegidos por trigger. `customer_catalog` recompõe as leituras polimórficas a partir das fontes físicas. As FKs legadas permanecem em `customer_records`; o Contato ainda tem seu registro e controles nessa tabela. A confirmação de substituição de titular provisório consulta a Entidade pela mesma projeção e continua sujeita ao recibo e à autorização transacional V37.
+Na V40, `entity_registry` e `vehicles` guardam o conteúdo e a revisão cadastral. As linhas correspondentes em `customer_records` guardam as chaves para FKs existentes. Nessas linhas `data` vale `{}` e `revision` vale `1`, protegidos por trigger. `customer_catalog` recompõe as leituras polimórficas a partir das fontes físicas. As FKs legadas permanecem em `customer_records`. A V41 move dados e controles dos Contatos para `contacts`. O FK tipado do titular reflete a referência válida a uma Entidade. Referências antigas sem Entidade correspondente preservam o ID original e ficam sem titular tipado. Na transferência explícita, a data de início registrada para o novo Contato coincide com a data de encerramento do anterior. Datas iniciais desconhecidas permanecem ausentes. A confirmação de substituição de titular provisório consulta a Entidade pela mesma projeção e continua sujeita ao recibo e à autorização transacional V37.
 
 A V39 preserva as atribuições existentes. A ficha de Entidade carrega as opções de papel do catálogo pelo endpoint autenticado `GET /api/entity-roles`. O mesmo endpoint aceita `POST` autenticado e de mesma origem para cadastrar um código e rótulo. O catálogo serve exclusivamente ao cadastro.
 
 | Fato | Fonte atual e consumidores |
 |---|---|
-| Nome e identificador cadastral | `entity_registry` e `vehicles` guardam Entidades e Veículos. `customer_records` guarda Contatos e as chaves legadas. `CustomerRepository`, sugestões e editor de Entidade usam os IDs existentes. |
+| Nome e identificador cadastral | `entity_registry` e `vehicles` guardam Entidades e Veículos. `contacts` guarda Contatos e `customer_records` guarda as chaves legadas. `CustomerRepository`, sugestões e editor de Entidade usam os IDs existentes. |
 | Tipo civil, documento e papéis | `entity_registry.id` é a PK da Entidade. `entity_roles(entity_id, role)` é PK composta. A API autenticada expõe esses dados no detalhe da ficha. Os papéis são declarados na edição. A migração deixa os papéis vazios e o tipo e documento ausentes. |
 | Participação comercial | `atendimento_references(atendimento_id, kind, position)` mantém referências explícitas a pessoa, pagador, contato e veículo. `atendimentos` mantém campos de compatibilidade para os fluxos comerciais e busca. A escolha de destinatário continua no contexto do Atendimento. |
 | Disponibilidade do WhatsApp | `contact_channel_checks.contact_id` mantém resultado, telefone, instância, prazo, lease e handle da consulta. `ContactChannels` decide a disponibilidade exibida. A autorização de envio depende dos controles existentes do contato e do contexto. |
 | Titularidade histórica | A V37 encerra o contato com `ownershipEndedAt`, registra o limite de sequência e congela o conjunto de aliases e a revisão de mutações. A pesquisa usa contatos vigentes e, em Conversas, vínculos comerciais ativos para a busca por fragmento. |
 | Identidade, conversa e eventos | `ConversationIdentities`, `ConversationStore`, associações V20, ingestão, mídia, recuperação de aliases e integrações usam handles por instância e JID. `chat_messages.sequence` é a PK e `(conversation_id,message_id)` identifica a projeção técnica. O vínculo de leitura/autorização passa pelos serviços V37. |
 | Documentos emitidos | Orçamentos e PDFs mantêm snapshots e identidades de emissão. OS e revisões mantêm seus registros e referências operacionais. `BudgetRepository`, renderização de PDF, `WorkOrderRepository`, ERP e MCP são consumidores a reconciliar antes de trocar a fonte cadastral. |
+
+### Conversas, eventos e reativação V41
+
+| Tabela | Campos físicos e chaves |
+|---|---|
+| `contact_conversations` | PK `id`, FK `contact_id → contacts.id`, FK `provider_conversation_id → chat_provider_conversations.id`, `instance`. A unicidade de `(contact_id, instance)` fixa o identificador local do período. |
+| `contact_conversation_messages` | PK/FK `message_sequence → chat_messages.sequence` e FK `contact_conversation_id → contact_conversations.id`. Uma mensagem técnica tem zero ou uma atribuição. |
+| `contact_channel_reactivations` | PK `id`, FK `contact_conversation_id → contact_conversations.id`, `contact_revision`, `provider_instance`, `phone`, `aliases`, `authorized_at`, `valid_until`, `reason`. Cada revalidação registra uma autorização. |
+| `contact_period_sends` | PK/FK `request_id → chat_send_operations.request_id`, FK `contact_conversation_id → contact_conversations.id`, `kind`, `text`. Exibe apenas operações aceitas do período. |
+
+O vínculo automático de mensagens técnicas exige evento comercial gravado, referência explícita ao Contato e titular, mensagem exata no handle comprovado e ausência de conflito PN/LID. Em períodos encerrados também exige limite de sequência e alias congelado. As consultas históricas V37 continuam aplicando o limite de mutações. O vínculo gravado é imutável por atualização.
+
+A reativação exige confirmação humana com motivo e verificação vigente do canal. A autorização expira em 24 horas e fica vinculada à revisão do Contato, à instância e ao conjunto exato de aliases. A conversa reativada envia apenas pelo endpoint do Contato, usa o recibo idempotente existente e exibe os envios aceitos daquele período. Eventos do provedor que não comprovam a titularidade ficam no histórico técnico em revisão. O envio e o acesso técnico genéricos mantêm os bloqueios existentes. A projeção `atendimento_catalog_references` resolve os alvos por tipo em cada catálogo e preserva `atendimento_references` como fonte de relacionamentos e dados contextuais.
 
 ## DER de destino
 
@@ -98,4 +122,4 @@ Preservar as chaves de Entidade, Contato, Veículo e Atendimento. Registros téc
 3. Testar a transição A→B→A, confirmação repetida, dois operadores concorrentes e falha no meio da transação. Injetar mensagens tardias, replays, edição, exclusão, aliases contraditórios e mídia. Validar leituras genéricas, globais e por Atendimento, inclusive com cache vazio e reinício. Manter o bloqueio V37 enquanto a fronteira de sequência, revisão de mutações e aliases congelados não tiver equivalência demonstrada.
 4. Migrar UI, busca, APIs, ingestão, ERP/MCP e documentos somente após reconciliar rotas, IDs, contagens, FKs, conteúdo, mídia e histórico. Comparar bytes ou hashes dos PDFs já emitidos e snapshots de orçamento e OS. Validar emissão nova com destinatário, pagador e veículo explícitos. Ensaiar a restauração do backup e anotar as gravações posteriores ao ponto de reversão. Retenção e descarte de triagem dependem de decisão da direção.
 
-A V39 cobre cadastro explícito, papéis extensíveis e pesquisa pelos últimos quatro dígitos em contatos ativos e conversas autorizadas. A lista inclui contatos com verificação vigente mesmo sem Atendimento vinculado. A consulta exige correspondência exata na validação de identidade e aplica o controle de leitura técnica. O fragmento é usado somente para filtrar resultados. A V40 separa fisicamente Entidades e Veículos. Ainda faltam separar fisicamente Contatos, migrar participantes do Atendimento, introduzir a conversa canônica por período e a FK das mensagens, homologar a reativação segura e reconciliar todos os consumidores com o modelo de destino.
+A V39 cobre cadastro explícito, papéis extensíveis e pesquisa pelos últimos quatro dígitos em contatos ativos e conversas autorizadas. A lista inclui contatos com verificação vigente mesmo sem Atendimento vinculado. A consulta exige correspondência exata na validação de identidade e aplica o controle de leitura técnica. O fragmento é usado somente para filtrar resultados. As V40 e V41 separam fisicamente Entidades, Veículos e Contatos. A reativação isolada e a atribuição por evidência exata estão implementadas. Permanecem as FKs polimórficas legadas de Atendimento e os caminhos de leitura V37. A migração integral ainda depende de manter a equivalência para consumidores e históricos legados sem atribuição suficiente.

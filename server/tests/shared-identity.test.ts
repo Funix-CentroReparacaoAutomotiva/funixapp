@@ -36,7 +36,7 @@ test('reconciliation preserves separate people, other phones and Atendimento lin
   const provisional=f.customers.phoneMatches(phone)[0]!
   const receipt=()=>f.db.prepare('SELECT result_json FROM v20_association_receipts WHERE conversation_id=? AND request_id=?')
     .get(cid,input.requestId)
-  f.db.exec(`CREATE TEMP TRIGGER test_reject_owner_update BEFORE UPDATE OF entity_id ON customer_records
+  f.db.exec(`CREATE TEMP TRIGGER test_reject_owner_update BEFORE UPDATE OF entity_id ON contacts
     BEGIN SELECT RAISE(ABORT,'synthetic rollback'); END`)
   assert.throws(()=>service.confirm(cid,input),/synthetic rollback/)
   assert.equal(receipt(),undefined)

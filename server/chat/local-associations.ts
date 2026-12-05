@@ -1,4 +1,4 @@
-import {customerCatalog} from '../customer-catalog.ts'
+import {customerCatalog,contactCatalog} from '../customer-catalog.ts'
 import { recordConfirmedSalesContact } from '../erp/sales-events.ts'
 import {atendimentoDisplayPhone} from './conversation-phones.ts'
 import { randomUUID, createHash } from 'node:crypto'
@@ -145,7 +145,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const ids=this.handles(jid),scope=ids.map(()=>'?').join(',')
     const holds=this.db.prepare(`SELECT reason FROM chat_local_context_holds
       WHERE conversation_id IN (${scope}) AND reason NOT IN ('legacy_cutover_context_review','confirmed_local_context_conflict','ambiguous_atendimento_candidates','contact_ownership_ended')`).all(...ids)
-    const linkedContact=this.db.prepare(`SELECT 1 FROM customer_records c
+    const linkedContact=this.db.prepare(`SELECT 1 FROM ${contactCatalog(this.db)} c
       JOIN atendimento_references r ON r.record_id=c.id AND r.kind='contact'
       JOIN v20_associations a ON a.atendimento_id=r.atendimento_id AND a.unlinked_at IS NULL
       WHERE c.kind='contact' AND c.phone_normalized IS NULL AND c.entity_id IS NOT NULL
@@ -154,7 +154,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
           AND p.kind='person' AND p.record_id=c.entity_id) LIMIT 1`).get(...ids,...ids)
     if(holds.length&&(holds.some(hold=>hold.reason!=='autonomous_contact_conflict')||
       !linkedContact&&!new ShortNumberReview(this.db,()=>false).triageCandidate(conversationId)))throw conflict()
-    const contacts=this.db.prepare(`SELECT id,phone_normalized,conversation_id FROM customer_records
+    const contacts=this.db.prepare(`SELECT id,phone_normalized,conversation_id FROM ${contactCatalog(this.db)}
       WHERE kind='contact' AND conversation_id IN (${scope})`).all(...ids)
     const pn=members.find(member=>member.endsWith('@s.whatsapp.net'))
     const phone=pn?normalizeCustomerPhone('+'+pn.split('@')[0]):null
@@ -176,7 +176,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const rows=this.db.prepare(`SELECT json_extract(data,'$.civilHistoryCeiling') AS regularized,
         json_extract(data,'$.civilPhoneConfirmedAt') AS confirmed,
         json_extract(data,'$.ownershipHistoryCeiling') AS ended
-      FROM customer_records WHERE conversation_id IN (${handles.map(()=>'?').join(',')})
+      FROM ${contactCatalog(this.db)} WHERE conversation_id IN (${handles.map(()=>'?').join(',')})
       AND (json_extract(data,'$.ownershipEndedAt') IS NOT NULL OR json_extract(data,'$.civilPhone') IS NOT NULL)
       `).all(...handles)
     if(!rows.length)return undefined
@@ -209,7 +209,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const phone=pn?normalizeCustomerPhone('+'+pn.split('@')[0]):null
     if(!phone||this.contextHeld(jid)||new CustomerRepository(this.db).channelHasEndedOwnership(phone))return false
     const scope=this.handles(jid)
-    const contacts=this.db.prepare(`SELECT c.id,c.phone_normalized FROM customer_records c
+    const contacts=this.db.prepare(`SELECT c.id,c.phone_normalized FROM ${contactCatalog(this.db)} c
       JOIN ${customerCatalog(this.db)} e ON e.id=c.entity_id AND e.kind='entity'
       WHERE c.kind='contact' AND c.conversation_id IN (${scope.map(()=>'?').join(',')})`).all(...scope)
     return contacts.length===1&&contacts[0]!.phone_normalized===phone&&
@@ -370,7 +370,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const previous=this.links(jid)
     const created=!at
     // Only the explicitly assigned Entity participates; provider names and phone text are not identity evidence.
-    const owner=this.db.prepare(`SELECT e.id,e.data FROM customer_records c
+    const owner=this.db.prepare(`SELECT e.id,e.data FROM ${contactCatalog(this.db)} c
       JOIN ${customerCatalog(this.db)} e ON e.id=c.entity_id AND e.kind='entity'
       WHERE c.id=? AND c.kind='contact'`).get(contactId)
     const ownerName=owner?String(JSON.parse(String(owner.data)).text??''):null
@@ -438,7 +438,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const prior=this.db.prepare(`SELECT 1 FROM conversation_initialization WHERE conversation_id IN (${scope})`).get(...handles)
     const phone=members.find(j=>j.endsWith('@s.whatsapp.net'))?.split('@')[0]
     const initial={phone:phone?'+'+phone:'',name:e.message.fromMe?'':e.displayName??'',source:e.message.fromMe?'whatsapp_outbound':'whatsapp_inbound',eventId:e.eventId,identity:'channel_evidence_only'}
-    let channels=this.db.prepare(`SELECT id FROM customer_records WHERE kind='contact' AND conversation_id IN (${scope})`).all(...handles)
+    let channels=this.db.prepare(`SELECT id FROM ${contactCatalog(this.db)} WHERE kind='contact' AND conversation_id IN (${scope})`).all(...handles)
     const customers=new CustomerRepository(this.db)
     const matches=initial.phone?customers.phoneMatches(initial.phone):[]
     if(initial.phone&&customers.channelHasEndedOwnership(initial.phone)||matches.some(contact=>customers.contactNeedsTransferReview(contact.id)||customers.contactHasCivilRegularization(contact.id))){
@@ -522,7 +522,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
         const saved=customers.confirmChannelContact(owner,owner?.text||textualName||initial.name.trim()||confirmedPhone,known,confirmedPhone,id)
         contactId=saved.contact.id
         if(target&&textualName) customers.reconcileParticipant(target,customers.references(target),saved.person,saved.contact,0,0)
-        this.db.prepare("UPDATE customer_records SET data=json_set(data,'$.channelState','response_received'),revision=revision+1 WHERE id=? AND COALESCE(json_extract(data,'$.channelState'),'')!='response_received'").run(contactId)
+        this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_set(data,'$.channelState','response_received'),revision=revision+1 WHERE id=? AND COALESCE(json_extract(data,'$.channelState'),'')!='response_received'`).run(contactId)
       }else if(this.unifiedCustomers&&!initial.phone&&!plan.at&&!prior&&!known){
         // LID-only first interaction: the same Entity and Contact survive until
         // authenticated PN evidence arrives. Never use the LID digits as a number.
@@ -530,7 +530,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       // Compatibility path for previously separate registrations; no inferred owner.
       }else {
         contactId=customers.resolveChannelContact(id,known?.id,initial.name).id
-        this.db.prepare("UPDATE customer_records SET data=json_set(data,'$.channelState','response_received'),revision=revision+1 WHERE id=? AND COALESCE(json_extract(data,'$.channelState'),'')!='response_received'").run(contactId)
+        this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_set(data,'$.channelState','response_received'),revision=revision+1 WHERE id=? AND COALESCE(json_extract(data,'$.channelState'),'')!='response_received'`).run(contactId)
       }
       at=this.ensureInteraction(jid,target,contactId,initial.phone,initial.name,e.message.fromMe?'authenticated_outbound':'authenticated_inbound')
       this.db.prepare('INSERT OR IGNORE INTO atendimento_contact_events VALUES(?,?,?,?)').run(at,id,e.message.messageId,timestamp)
@@ -545,7 +545,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const scopes=jids.map(jid=>({jid,members:this.members(jid),ids:this.handles(jid),id:this.rememberProviderConversation(jid)}))
     const ids=[...new Set(scopes.flatMap(s=>s.ids))]
     const placeholders=ids.map(()=>'?').join(',')
-    const contacts=ids.length?this.db.prepare(`SELECT * FROM customer_records WHERE conversation_id IN (${placeholders}) ORDER BY rowid`).all(...ids):[]
+    const contacts=ids.length?this.db.prepare(`SELECT * FROM ${contactCatalog(this.db)} WHERE conversation_id IN (${placeholders}) ORDER BY rowid`).all(...ids):[]
     const links=ids.length?this.db.prepare(`SELECT l.conversation_id,l.atendimento_id,a.name,r.data,c.data AS record,c.kind,c.id AS record_id
       FROM v20_associations l JOIN atendimentos a ON a.id=l.atendimento_id
       LEFT JOIN atendimento_references r ON r.atendimento_id=a.id AND r.kind='person' AND r.position=0

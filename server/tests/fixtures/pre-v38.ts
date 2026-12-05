@@ -5,6 +5,34 @@ import {registerCustomerPhoneFunction} from '../../customer-identity-schema.ts'
 export function removeV38FixtureSchema(db:DatabaseSync) {
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='customer_catalog'").get()){
     registerCustomerPhoneFunction(db)
+    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contacts'").get()){
+      const guards=db.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='contacts' AND name GLOB 'customer_*'").all()
+      const catalog=String(db.prepare("SELECT sql FROM sqlite_schema WHERE name='customer_catalog'").get()?.sql)
+      const channel=String(db.prepare("SELECT sql FROM sqlite_schema WHERE name='customer_channel_contacts'").get()?.sql)
+      db.exec(`DROP TRIGGER IF EXISTS contact_history_record;
+        DROP TRIGGER IF EXISTS contact_history_owner_update;
+        DROP TABLE IF EXISTS contact_conversation_messages;
+        DROP TABLE IF EXISTS contact_period_sends;
+        DROP TABLE IF EXISTS contact_channel_reactivations;
+        DROP TABLE IF EXISTS contact_conversations;
+        DROP TRIGGER customer_catalog_anchor_payload;
+        DROP TRIGGER contact_catalog_legacy_insert;
+        DROP INDEX customer_contact_phone_unique;
+        UPDATE customer_records AS c SET (data,revision,conversation_id,entity_id,phone_normalized)=
+          (SELECT data,revision,conversation_id,entity_id,phone_normalized FROM contacts WHERE id=c.id)
+          WHERE kind='contact';
+        DROP VIEW customer_catalog;
+        ${catalog.replace('FROM contacts c',"FROM customer_records c WHERE c.kind='contact'")};
+        DROP VIEW customer_channel_contacts;
+        ${channel.replaceAll('contacts c','customer_records c')};
+        DROP VIEW atendimento_catalog_references;
+        DROP TABLE contacts;
+        CREATE UNIQUE INDEX customer_contact_phone_unique ON customer_records(
+          coalesce(json_extract(data,'$.civilPhone'),phone_normalized))
+          WHERE kind='contact' AND json_extract(data,'$.ownershipEndedAt') IS NULL;
+        DELETE FROM schema_migrations WHERE version=41;`)
+      for(const row of guards)db.exec(String(row.sql).replace(' ON contacts',' ON customer_records'))
+    }
     for(const row of db.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name GLOB 'customer_catalog_*'").all())
       db.exec(`DROP TRIGGER "${String(row.name).replaceAll('"','""')}"`)
     const ownerGuard=db.prepare("SELECT sql FROM sqlite_schema WHERE name='customer_contact_owner_transfer'").get()?.sql

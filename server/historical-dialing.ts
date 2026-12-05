@@ -1,3 +1,4 @@
+import {contactCatalog} from './customer-catalog.ts'
 import {createHash} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {normalizeCustomerPhone,normalizeCustomerInputPhone} from './phone.ts'
@@ -11,7 +12,7 @@ const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).d
  * Conservative first batch: no channel evidence; every referencing case
  * must have exactly this person/contact and no conversation history. */
 export function planHistoricalDialing(db:DatabaseSync):HistoricalDialingPlan {
- const rows=db.prepare("SELECT c.* FROM customer_records c WHERE c.kind='contact' AND json_extract(c.data,'$.canonicalContactId') IS NULL ORDER BY c.id").all()
+ const rows=db.prepare(`SELECT c.* FROM ${contactCatalog(db)} c WHERE c.kind='contact' AND json_extract(c.data,'$.canonicalContactId') IS NULL ORDER BY c.id`).all()
  const groups=new Map<string,number>()
  for(const row of rows){
    const phone=normalizeCustomerInputPhone(String(JSON.parse(String(row.data)).text??''))
@@ -59,7 +60,7 @@ export function applyHistoricalDialing(db:DatabaseSync,expected:HistoricalDialin
  try{
    const current=planHistoricalDialing(db)
    if(JSON.stringify(current)!==JSON.stringify(expected))throw Error('Plano de normalização desatualizado; gere nova simulação.')
-   const update=db.prepare("UPDATE customer_records SET data=json_set(data,'$.text',?),phone_normalized=?,revision=revision+1 WHERE id=? AND phone_normalized IS NULL")
+   const update=db.prepare(`UPDATE ${contactCatalog(db)} SET data=json_set(data,'$.text',?),phone_normalized=?,revision=revision+1 WHERE id=? AND phone_normalized IS NULL`)
    const ref=db.prepare("UPDATE atendimento_references SET data=json_set(data,'$.text',?) WHERE atendimento_id=? AND kind='contact' AND record_id=?")
    const at=db.prepare("UPDATE atendimentos SET phone=?,phone_normalized=?,search_text=search_text||char(10)||?,revision=revision+1 WHERE id=?")
    let atendimentos=0
