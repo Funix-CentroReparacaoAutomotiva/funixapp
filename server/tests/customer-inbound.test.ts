@@ -19,7 +19,7 @@ import {BudgetRepository} from './fixtures/budget-renderer.ts'
 const PN='5531999990101@s.whatsapp.net',LID='synthetic-origin@lid'
 const env={FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'}
 function event(mid='first',jid=PN,alt:string|null=null,name='Maria') {return {schemaVersion:2,instance:'funix_comercial',eventId:'event-'+mid,type:'message.upsert',occurredAt:'2026-01-01T00:00:00.000Z',displayName:name,message:{remoteJid:jid,remoteJidAlt:alt,messageId:mid,timestamp:1767225600,fromMe:false,kind:'text',text:'Mensagem sintética',media:null,statuses:[]}}}
-function fixture(){const db=openDatabase(':memory:'),runtime=loadConversationRuntime(env,db)!;return {db,runtime,at:new AtendimentoRepository(db),links:new V20AssociationRepository(db),customers:new CustomerRepository(db),ingest:(value=event())=>runtime.store.ingest(JSON.stringify(value))}}
+function fixture(){const db=openDatabase(':memory:'),runtime=loadConversationRuntime(env,db)!;return {db,runtime,at:new AtendimentoRepository(db),links:new V20AssociationRepository(db),customers:new CustomerRepository(db),ingest:(value:unknown=event())=>runtime.store.ingest(JSON.stringify(value))}}
 
 test('autonomous inbound creates once, snapshots once, preserves manual changes and survives repeats',()=>{
  const f=fixture();try{
@@ -627,5 +627,51 @@ test('a repeated message ID across ownership periods does not cross the state or
     FROM chat_messages WHERE message_id=?`).run(row.id!,original.messageId)
   assert.deepEqual(f.runtime.store.states(PN,[{messageId:original.messageId}],ceiling).map(item=>item.text),[original.text])
   assert.equal(f.runtime.store.hasMessageThrough(PN,original.messageId,ceiling),false)
+ }finally{f.db.close()}
+})
+
+test('historical pages and refresh withhold post-transfer mutations, while technical history keeps edits and deletions',()=>{
+ const f=fixture()
+ try{
+  const originals=['edit','status','delete','snapshot','untouched']
+  for(let i=0;i<55;i++)f.ingest(event(originals[i]??'page-'+i))
+  const authority=f.runtime.authority!
+  const at=f.at.get(f.at.list().items[0]!.id,true)
+  const old=f.customers.record(at.references!.contact[0]!.id!)
+  const successor=f.customers.save({kind:'entity',text:'Titular novo'})
+  f.customers.save({text:successor.text,revision:successor.revision,contacts:[{
+    id:old.id,text:old.text,revision:old.revision,transferFrom:old.entityId!,
+  }]},successor.id)
+  const ceiling=authority.ownershipHistoryCeiling(PN)!
+  const snapshot=f.runtime.store.page(PN,1,undefined,ceiling)
+  assert.ok(snapshot.nextCursor)
+  const changedAt='2026-01-02T00:00:00.000Z'
+  const edited={...event('edit'),eventId:'edit-after',type:'message.edit',occurredAt:changedAt,
+    message:{...event('edit').message,text:'Edição posterior'}}
+  f.ingest(edited)
+  const generation=f.db.prepare("SELECT seq FROM sqlite_sequence WHERE name='chat_message_mutations'").get()?.seq
+  f.ingest(edited)
+  assert.equal(f.db.prepare("SELECT seq FROM sqlite_sequence WHERE name='chat_message_mutations'").get()?.seq,generation)
+  f.ingest({...edited,eventId:'older-edit',occurredAt:'2026-01-01T00:01:00.000Z',
+    message:{...edited.message,text:'Evento fora de ordem'}})
+  f.ingest({...event('status'),eventId:'late-status',type:'message.status',occurredAt:changedAt,
+    message:{remoteJid:PN,remoteJidAlt:null,messageId:'status',statuses:['READ']}})
+  f.ingest({...event('delete'),eventId:'late-delete',type:'message.delete',occurredAt:changedAt,message:{remoteJid:PN,remoteJidAlt:null,messageId:'delete'}})
+  f.runtime.store.observePage(PN,[{messageId:'snapshot',recordId:'snapshot',instanceId:'funix_comercial',remoteJid:PN,remoteJidAlt:null,timestamp:1767312000,fromMe:false,kind:'text',
+    text:'Edição importada',media:null,statuses:['EDITED'],origin:'unknown'}],1)
+  f.ingest(event('received-after'))
+  const next=f.runtime.store.page(PN,2,snapshot.nextCursor!,ceiling)
+  assert.equal(next.reportedTotal,55)
+  const ids=originals.map(messageId=>({messageId}))
+  const historical=f.runtime.store.states(PN,ids,ceiling)
+  assert.equal(historical.find(row=>row.messageId==='untouched')?.text,'Mensagem sintética')
+  assert.equal(historical.filter(row=>row.text===null).length,4)
+  assert.ok(historical.every(row=>row.statuses.length===0&&row.media===null))
+  const live=f.runtime.store.states(PN,ids)
+  assert.equal(live.find(row=>row.messageId==='edit')?.text,'Edição posterior')
+  assert.equal(live.find(row=>row.messageId==='snapshot')?.text,'Edição importada')
+  assert.equal(live.find(row=>row.messageId==='delete')?.text,null)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'edit',ceiling),false)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'untouched',ceiling),true)
  }finally{f.db.close()}
 })

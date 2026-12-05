@@ -8,6 +8,7 @@ import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {openDatabase} from '../database.ts'
 import {migrate} from '../migrations.ts'
+import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {customerInventory} from '../customer-inventory.ts'
 import {verifyV19Copy} from '../../scripts/verify-v19-copy.ts'
@@ -157,4 +158,40 @@ test('V37 migration and backup reversal keep customer data and historical refere
    assert.equal(old.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
   }finally{old.close()}
  }finally{db.close();rmSync(folder,{recursive:true,force:true})}
+})
+
+test('V37 rejects a different migration lineage even when the version number agrees',()=>{
+ const db=openDatabase(':memory:')
+ try{
+  db.exec('DROP TRIGGER customer_ended_contact_immutable; CREATE TABLE cilia_lineage_test(id INTEGER)')
+  assert.throws(()=>migrate(db),/outra trilha/)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM cilia_lineage_test').get()?.n,0)
+  assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+ }finally{db.close()}
+})
+
+test('local timeline metadata installs repeatedly without changing V37 and reverses by restoring its backup',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'funix-history-424-'))
+ const path=join(dir,'trial.sqlite'),saved=join(dir,'before.sqlite'),restored=join(dir,'restored.sqlite')
+ const db=openDatabase(path)
+ try{
+  assert.equal(db.prepare("SELECT name FROM sqlite_schema WHERE name='chat_message_mutations'").get(),undefined)
+  await backup(db,saved)
+  const env={FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'}
+  loadConversationRuntime(env,db)
+  loadConversationRuntime(env,db)
+  const database=new DatabaseSync(path,{readOnly:true})
+  try{
+   assert.equal(database.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,37)
+   assert.equal(database.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name LIKE 'history_boundary_%'").get()?.n,4)
+   assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(),[])
+   assert.equal(database.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+  }finally{database.close()}
+  copyFileSync(saved,restored)
+  const previous=new DatabaseSync(restored,{readOnly:true})
+  try{
+   assert.equal(previous.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,37)
+   assert.equal(previous.prepare("SELECT name FROM sqlite_schema WHERE name='chat_message_mutations'").get(),undefined)
+  }finally{previous.close()}
+ }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })

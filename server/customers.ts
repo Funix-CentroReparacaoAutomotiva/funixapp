@@ -1,3 +1,4 @@
+import {captureHistoryBoundary} from './chat/history-boundary.ts'
 import {withConfirmedOwnerChange} from './customer-identity-schema.ts'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone} from './phone.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
@@ -542,7 +543,7 @@ export class CustomerRepository {
     const ceiling=this.messageHistoryCeiling()
     this.db.prepare(`UPDATE customer_records SET data=json_set(data,'$.ownershipEndedAt',?,'$.ownershipHistoryCeiling',?),
       revision=revision+1 WHERE id=?`).run(new Date().toISOString(),ceiling,id)
-    this.freezeContactChannel(contact)
+    this.freezeContactChannel(contact,!this.contactHasCivilRegularization(id))
   }
 
   private messageHistoryCeiling() {
@@ -568,12 +569,14 @@ export class CustomerRepository {
       AND (phone_normalized=? OR json_extract(data,'$.civilPhone')=?) LIMIT 1`).get(phone,phone)
   }
 
-  private freezeContactChannel(contact:CustomerRecord) {
+  private freezeContactChannel(contact:CustomerRecord,firstBoundary:boolean) {
     this.db.prepare('DELETE FROM contact_channel_checks WHERE contact_id=?').run(contact.id)
     if(!contact.conversationId)return
     const identities=new ConversationIdentities(this.db)
     const jid=identities.providerJid(contact.conversationId)
     const members=jid?identities.identityJids(jid):null
+    if(firstBoundary)this.db.prepare(`UPDATE customer_records SET data=json_insert(data,'$.commercialHistoryBoundary',json(?))
+      WHERE id=?`).run(JSON.stringify(captureHistoryBoundary(this.db,members)),contact.id)
     const handles=members?this.db.prepare(`SELECT id FROM chat_provider_conversations
       WHERE instance='funix_comercial' AND remote_jid IN (${members.map(()=>'?').join(',')})`).all(...members):[]
     const ids=new Set([contact.conversationId,...handles.map(row=>String(row.id))])
@@ -590,10 +593,11 @@ export class CustomerRepository {
     if(this.phoneMatches(phone).some(c=>c.id!==contact.id))
       throw new ServiceError(409,'CONTACT_PHONE_CONFLICT','Este telefone já pertence a outro Contato ativo.')
     this.assertNoUnindexedDialingContact(phone,contact.id)
+    const firstBoundary=!this.contactHasCivilRegularization(contact.id)
     this.db.prepare(`UPDATE customer_records SET data=json_insert(json_set(data,'$.civilPhone',?,'$.civilPhoneConfirmedAt',?),
       '$.civilHistoryCeiling',?),revision=revision+1 WHERE id=?`)
       .run(phone,new Date().toISOString(),this.messageHistoryCeiling(),contact.id)
-    this.freezeContactChannel(contact)
+    this.freezeContactChannel(contact,firstBoundary)
     for(const row of this.db.prepare('SELECT DISTINCT atendimento_id FROM atendimento_references WHERE record_id=?').all(contact.id)){
       this.updateSearch(String(row.atendimento_id))
       this.db.prepare('UPDATE atendimentos SET revision=revision+1 WHERE id=?').run(row.atendimento_id!)
