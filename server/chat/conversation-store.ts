@@ -1,3 +1,4 @@
+import {installHistoryBoundaries,readHistoryBoundary} from './history-boundary.ts'
 import type { LocalConversationAssociations } from './local-associations.ts'
 import { randomUUID, createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
@@ -40,6 +41,7 @@ export function createConversationStoreSchema(db: DatabaseSync) {
       db.exec(
         'ALTER TABLE chat_message_state ADD COLUMN content_available INTEGER NOT NULL DEFAULT 1',
       )
+    installHistoryBoundaries(db)
     // Technical registration is explicit under the local-storage opt-in. HMAC/allowlist remain mandatory.
     db.prepare('INSERT OR IGNORE INTO chat_instances VALUES(?,?)').run(
       instance,
@@ -465,6 +467,33 @@ export class ConversationStore {
       providerUnavailable: rows.some((r) => r.provider_error !== null),
     }
   }
+  private historicalProjection(row:Record<string,unknown>, boundary:ReturnType<typeof readHistoryBoundary>,members:string[]) {
+    if(!boundary)return this.projectMessage(row)
+    if(!this.historyContentAvailable(String(row.message_id),boundary,members))
+      return this.projectMessage({...row,kind:'unsupported',text:null,media:null,statuses:'[]',
+        content_available:0,content_digest:'history-content-withheld',revision_at:''})
+    return this.projectMessage(row)
+  }
+
+  private historyContentAvailable(messageId:string,boundary:NonNullable<ReturnType<typeof readHistoryBoundary>>,members:string[]) {
+    if(boundary.revision<0||!boundary.members.length)return false
+    // Use all currently known aliases to honor erasure and to reject content
+    // from a technical alias that was not part of the original period.
+    const erased=this.db.prepare(`SELECT 1 FROM chat_message_state s
+      JOIN chat_conversations c ON c.id=s.conversation_id
+      WHERE c.instance=? AND c.remote_jid IN (${members.map(()=>'?').join(',')})
+      AND s.message_id=? AND s.deleted=1 LIMIT 1`).get(instance,...members,messageId)
+    if(erased)return false
+    return !this.db.prepare(`SELECT 1 FROM chat_messages m
+      JOIN chat_conversations c ON c.id=m.conversation_id
+      LEFT JOIN chat_message_state s USING(conversation_id,message_id)
+      LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
+      WHERE c.instance=? AND c.remote_jid IN (${members.map(()=>'?').join(',')})
+      AND m.message_id=? AND (coalesce(s.deleted,0)=1 OR coalesce(u.revision,0)>?
+        OR c.remote_jid NOT IN (${boundary.members.map(()=>'?').join(',')})) LIMIT 1`)
+      .get(instance,...members,messageId,boundary.revision,...boundary.members)
+  }
+
   private projectMessage(r: Record<string, unknown>) {
     return {
       messageId: String(r.message_id),
@@ -492,10 +521,13 @@ export class ConversationStore {
   states(jid: string, known: Array<{ messageId: string; version?: string }>, ownershipCeiling?: number) {
     const members = this.identities.identityJids(jid)
     if (!members) throw new EvolutionReadError('CONFLICT')
-    const scope = members.map(() => '?').join(','),
+    const boundary=ownershipCeiling===undefined?undefined:readHistoryBoundary(this.db,members)
+    const proven=boundary?.members??members
+    if(!proven.length||!known.length)return []
+    const scope = proven.map(() => '?').join(','),
       ids = known.map(() => '?').join(',')
     const base = `FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id WHERE c.instance=? AND c.remote_jid IN (${scope}) AND m.message_id IN (${ids}) AND m.sequence<=?`
-    const args = [instance, ...members, ...known.map((item) => item.messageId), ownershipCeiling??Number.MAX_SAFE_INTEGER]
+    const args = [instance, ...proven, ...known.map((item) => item.messageId), ownershipCeiling??Number.MAX_SAFE_INTEGER]
     if (
       this.db
         .prepare(
@@ -511,7 +543,7 @@ export class ConversationStore {
       .all(...args)
     const versions = new Map(known.map((item) => [item.messageId, item.version]))
     return rows
-      .map((row) => this.projectMessage(row))
+      .map((row) => this.historicalProjection(row,boundary,members))
       .filter((item) => versions.get(item.messageId) !== item.version)
   }
   hasMessageThrough(jid:string,messageId:string,ceiling:number) {
@@ -523,18 +555,22 @@ export class ConversationStore {
       FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
       WHERE c.instance=? AND c.remote_jid IN (${members.map(()=>'?').join(',')})
       AND m.message_id=?`).get(instance,...members,messageId)
-    return range?.first!=null&&Number(range.last)<=ceiling
+    const boundary=readHistoryBoundary(this.db,members)
+    return range?.first!=null&&Number(range.last)<=ceiling&&
+      (!boundary||this.historyContentAvailable(messageId,boundary,members))
   }
 
   page(jid: string, page: number, cursor?: string, ownershipCeiling?: number) {
     const members = this.identities.identityJids(jid)
     if (!members) throw new EvolutionReadError('CONFLICT')
+    const boundary=ownershipCeiling===undefined?undefined:readHistoryBoundary(this.db,members)
     const token = this.identities.contextToken(jid),
-      scope = hash([members, token, ownershipCeiling])
-    const placeholders = members.map(() => '?').join(',')
+      scope = hash([members, token, ownershipCeiling, boundary])
+    const proven=boundary?.members??members
+    const placeholders = proven.map(() => '?').join(',')
     const base = `FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id WHERE c.instance=? AND c.remote_jid IN (${placeholders})`
     const ceiling = Number(
-      this.db.prepare(`SELECT COALESCE(MAX(m.sequence),0) AS n ${base}`).get(instance, ...members)!
+      this.db.prepare(`SELECT COALESCE(MAX(m.sequence),0) AS n ${base}`).get(instance, ...proven)!
         .n,
     )
     let limitSequence = Math.min(ceiling,ownershipCeiling??ceiling),
@@ -572,12 +608,12 @@ export class ConversationStore {
       .prepare(
         `SELECT 1 ${base} AND m.sequence<=? AND COALESCE(s.content_available,1)=1 GROUP BY m.message_id,COALESCE(s.revision_at,'') HAVING COUNT(DISTINCT json_array(m.from_me,m.kind,m.text,m.occurred_at))>1 LIMIT 1`,
       )
-      .get(instance, ...members, limitSequence)
+      .get(instance, ...proven, limitSequence)
     if (sameVersionConflict) throw new EvolutionReadError('CONFLICT')
     const total = Number(
       this.db
         .prepare(`SELECT COUNT(DISTINCT m.message_id) AS n ${base} AND m.sequence<=?`)
-        .get(instance, ...members, limitSequence)!.n,
+        .get(instance, ...proven, limitSequence)!.n,
     )
     const candidates = this.db
       .prepare(
@@ -587,7 +623,7 @@ export class ConversationStore {
       ${base} AND m.sequence<=?) SELECT * FROM ranked WHERE version_rank=1 AND
       (occurred_at<? OR (occurred_at=? AND sequence<?)) ORDER BY occurred_at DESC,sequence DESC LIMIT 51`,
       )
-      .all(instance, ...members, limitSequence, beforeTime, beforeTime, beforeSequence)
+      .all(instance, ...proven, limitSequence, beforeTime, beforeTime, beforeSequence)
     const selected = candidates.slice(0, 50),
       last = selected.at(-1)
     const nextCursor =
@@ -604,7 +640,7 @@ export class ConversationStore {
         : null
     return {
       readThroughSequence: Math.max(0, ...selected.map(r=>Number(r.sequence))),
-      items: selected.reverse().map((r) => this.projectMessage(r)),
+      items: selected.reverse().map((r) => this.historicalProjection(r,boundary,members)),
       page,
       reportedTotal: total,
       reportedPages: Math.ceil(total / 50),

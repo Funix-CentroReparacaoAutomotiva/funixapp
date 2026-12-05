@@ -354,10 +354,11 @@ export function createEvolutionChatBridge(
         entry?.jid
       if (!jid) return null
       const authorized=()=> {
+        if(atendimentoId&&contacts?.identities.ownershipHistoryCeiling(jid)!==undefined)return false
         if(allowsLinkedRead)return allowsLinkedRead(jid)
         if(canonicalFor(jid)!==atendimentoId)return false
         const ceiling=contacts?.identities.ownershipHistoryCeiling(jid)
-        return ceiling===undefined||!!local?.read&&local.store.hasMessageThrough(jid,messageId,ceiling)
+        return ceiling===undefined
       }
       if(!authorized())return null
       const localMediaState = () => {
