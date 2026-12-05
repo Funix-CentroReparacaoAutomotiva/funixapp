@@ -16,6 +16,7 @@ export function fiscalExperienceContext(overview:ProductionOverview,experienceId
     })),
     commercialScope:overview.fiscalCommercialScope??null,
     fiscalHistory:overview.fiscalHistory??null,
+    fiscalReservations:overview.fiscalReservations??null,
     sourceLabels:Object.fromEntries(overview.budgets.map(b=>[b.id,b.documentNumber??b.label])),
     // Never derive fiscal availability from financial titles, payments or
     // gross budget totals. Historical invoices and service scope must be reconciled.
