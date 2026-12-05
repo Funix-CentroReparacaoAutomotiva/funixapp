@@ -17,10 +17,10 @@ test('Delegação: matriz de rotinas, escopos e gates existentes, sem lote ou he
     scopes:['read','operate-read','operate-write','delegate'],productionRegistryEnabled:true,productionCommercialEnabled:true,productionReceiptsEnabled:true,
     delegation:{id:'grant-qa',operations:[...routineWrites,'operacoes.listar','oficina.patio']}}
   assert.equal(routineBatchWrites.length,20)
-  assert.equal(routineWrites.length,32)
+  assert.equal(routineWrites.length,33)
   const supervisor:Credential={...base,delegation:undefined,scopes:['read','operate-read','operate-write','supervise'],productionCommercialEnabled:true}
   assert.equal(canBatchWrite(supervisor,'servico.editar'),false)
-  for (const op of ['servico.editar','cenario.criar','cenario.editar',...expandedRoutineWrites]) {
+  for (const op of ['servico.editar','cenario.criar','cenario.editar',...expandedRoutineWrites,'orcamento.emitir']) {
     assert.equal(operationAllowed({...base,delegation:{id:'old-grant',operations:[...routineBatchWrites]}},op),false)
     assert.equal(operationAllowed(supervisor,op),false)
   }
@@ -31,10 +31,11 @@ test('Delegação: matriz de rotinas, escopos e gates existentes, sem lote ou he
     assert.equal(operationAllowed({...base,delegation:{id:'revoked',operations:[]}},op),false,op)
     assert.equal(operationAllowed({...base,delegation:undefined},op),false,op)
   }
-  for(const op of ['atendimento.criar','orcamento.emitir','financeiro.recebimento.registrar','os.autorizar_tecnicamente','conversas.enviar','tarefas.excluir','financeiro.pagar']){
+  for(const op of ['atendimento.criar','financeiro.recebimento.registrar','os.autorizar_tecnicamente','conversas.enviar','tarefas.excluir','financeiro.pagar']){
     assert.equal(operationAllowed(base,op),false,op)
     assert.equal(canBatchWrite(base,op),false,op)
   }
+  assert.equal(operationAllowed({...base,productionCommercialEnabled:false},'orcamento.emitir'),false)
   assert.equal(operationAllowed(base,'financeiro.consultar'),false)
 })
 

@@ -48,7 +48,7 @@ export const operationAllowed = (credential: Credential, operation: string) => {
     if(!delegation||!scopes.includes('operate-write'))return false
     if(environment==='production'){
       if(operation==='patio.atendimento.criar'||registryWrites.some(op=>op===operation))return credential.productionRegistryEnabled===true
-      if(['peca.substituir','componente.editar','recomendacoes.aplicar','cenario.consolidar_orcamentos'].includes(operation))return credential.productionCommercialEnabled===true
+      if(['peca.substituir','componente.editar','recomendacoes.aplicar','cenario.consolidar_orcamentos','orcamento.emitir'].includes(operation))return credential.productionCommercialEnabled===true
       if(operation==='financeiro.recebimento.pendencia')return credential.productionReceiptsEnabled===true
     }
     return true
@@ -182,6 +182,8 @@ export function executeAiTool(
   credential: Credential, body: unknown, requestId: string, now: () => number, participate = false,
 ) {
   const {operation, arguments: raw, idempotencyKey} = inputObject(body, ['operation', 'arguments', 'idempotencyKey'])
+  // The asynchronous document path has its own atomic receipt and reauthorization.
+  if(operation===yardBudgetEmission)throw new ServiceError(404,'AI_OPERATION_UNKNOWN','Emissão utiliza o executor de documentos.')
   const yardWrite = (participate||routineWrites.includes(String(operation))) && yardBatchOperations.some(op=>op===operation)
   const commercialBatchWrite=(participate||routineWrites.includes(String(operation)))&&commercialWrites.some(op=>op===operation)
   const compositionBatchWrite=participate&&productionCommercialBatchWrites.some(op=>op===operation)

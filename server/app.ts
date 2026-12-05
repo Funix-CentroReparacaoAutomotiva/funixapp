@@ -8,7 +8,8 @@ import {readTv01} from './erp/tv01.ts'
 import { erpHandlers } from './erp/index.ts'
 import {createExperienceCopilot,openAIExperienceAdvisor,type ExperienceAdvisor} from './experience-copilot.ts'
 import {conversationReadOps} from './ai-conversations.ts'
-import {aiHttpResponse} from './ai-response-encryption.ts'
+import {aiHttpResponse,aiHttpResponseAsync} from './ai-response-encryption.ts'
+import {executeDelegatedBudgetEmission} from './ai-budget-emission.ts'
 import {commercialReads} from './ai-commercial.ts'
 import {protectedRoutineWrites} from './ai-delegation.ts'
 import {aiBatchPath, aiToolsPath, aiToolsTokenHeader, authenticateAiTool, executeAiTool} from './ai-tools.ts'
@@ -233,6 +234,11 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const operation = body && typeof body === 'object' && 'operation' in body ? body.operation : undefined
         const requiresEncryptedReply = commercialReads.some(name=>name===operation) || protectedRoutineWrites.includes(String(operation)) || credential.environment === 'production' &&
           conversationReadOps.some(name => name === operation)
+        if(operation==='orcamento.emitir'){
+          const result=await aiHttpResponseAsync(body,requestId,requiresEncryptedReply,domainBody=>
+            executeDelegatedBudgetEmission(budgets,options.aiToolCredentials!,credential,domainBody,requestId,now))
+          return send(result.status,result.body)
+        }
         const result = aiHttpResponse(body, requestId, requiresEncryptedReply,
           domainBody => executeAiTool(aiServices, credential, domainBody, requestId, now))
         return send(result.status, result.body)

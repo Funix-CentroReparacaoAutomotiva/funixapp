@@ -461,6 +461,11 @@ export function pilotCapability(name:string) {
 }
 
 export function describeAiOperation(name:string,delegated=false) {
+  if(delegated&&name==='orcamento.emitir')return {
+    arguments:{atendimentoId:recordId,scenarioId:recordId,negotiation:{type:'object',allowedFields:['mode','value','acknowledgeResidual','valueIncludesComponents']},previewToken:{type:'string',pattern:'^[a-f0-9]{64}$'},expectedAtendimentoRevision:{type:'integer',minimum:1},expectedTotal:{type:'string',pattern:'^\\d{1,12}(?:\\.\\d{1,2})?$'}},
+    requiredArguments:['atendimentoId','scenarioId','previewToken','expectedAtendimentoRevision','expectedTotal'],
+    notes:'Emite nova versão interna pelo motor oficial, com valor explicitamente instruído ou calculado pelas regras autorizadas. Use a prévia atual e o total exato; não invente descontos, aceite, OS ou envio. Não modifica versões anteriores. Em replay, releia o documento pelo ID retornado.'
+  }
   if(delegated&&name==='atendimento.editar'){
     const edit=aiPilotCapabilities['atendimento.editar']
     const properties={stage:{...stage,enum:ATENDIMENTO_STAGES.map(s=>s.id).filter(s=>s!=='rejeitados')},

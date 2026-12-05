@@ -21,7 +21,7 @@ export const expandedRoutineWrites = [
   'experiencia.criar','financeiro.recebimento.pendencia',
 ] as const
 export const routineWrites: readonly string[] = [
-  ...routineBatchWrites,'servico.editar','cenario.criar','cenario.editar',...expandedRoutineWrites,
+  ...routineBatchWrites,'servico.editar','cenario.criar','cenario.editar',...expandedRoutineWrites,'orcamento.emitir',
 ]
 // New direct identity operations must retain encrypted responses even in HML.
 export const protectedRoutineWrites: readonly string[] = ['patio.atendimento.criar','cadastro.salvar','cadastro.atendimento.completar','experiencia.criar']
