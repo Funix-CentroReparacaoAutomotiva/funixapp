@@ -53,7 +53,7 @@ def download(url):
     require(u.scheme in ('http','https') and u.hostname and not u.username and not u.password and not u.fragment and u.port in (None,80 if u.scheme=='http' else 443) and re.fullmatch(r'[A-Za-z0-9.-]+',u.hostname) and len(url)<=2048 and not any(ord(c)<33 for c in url),'CRL_URL')
     port=u.port or (443 if u.scheme=='https' else 80)
     ips=sorted({x[4][0] for x in socket.getaddrinfo(u.hostname,port,socket.AF_INET,socket.SOCK_STREAM)})
-    require(ips and all(ipaddress.ip_address(i).is_global for i in ips),'CRL_PUBLIC_ADDRESS')
+    require(ips and all(ipaddress.ip_address(i).is_global and not ipaddress.ip_address(i).is_multicast for i in ips),'CRL_PUBLIC_ADDRESS')
     r=subprocess.run(['/usr/bin/curl','-q','--silent','--show-error','--fail','--noproxy','*','--proto','=http,https','--connect-timeout','5','--max-time','12','--max-filesize',str(CRL_LIMIT),'--resolve',f'{u.hostname}:{port}:{ips[0]}','--',url],capture_output=True,timeout=15,env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent'})
     require(r.returncode==0 and 0<len(r.stdout)<=CRL_LIMIT,'CRL_DOWNLOAD')
     try:return x509.load_der_x509_crl(r.stdout)
@@ -65,14 +65,27 @@ def online(data,roots):
     extra=[x509.load_pem_x509_certificate(c.encode()) for c in data['extra']]
     P['verify_path'](cert,extra,roots)
     pins={P['fingerprint'](c) for c in roots}
-    addresses=list(dict.fromkeys(u for c in [cert]+extra if P['fingerprint'](c) not in pins for u in urls(c)))
+    # Do not fetch URLs from unused or untrusted additional certificates.
+    pool={P['fingerprint'](c):c for c in extra+roots}
+    chain=[cert]
+    while P['fingerprint'](chain[-1]) not in pins:
+        require(len(chain)<12,'CHAIN_SIZE')
+        candidates=[]
+        for c in pool.values():
+            if any(P['fingerprint'](c)==P['fingerprint'](v) for v in chain):continue
+            try:chain[-1].verify_directly_issued_by(c);candidates.append(c)
+            except Exception:continue
+        require(len(candidates)==1,'CHAIN_AMBIGUOUS')
+        chain.append(candidates[0])
+    P['verify_path'](cert,chain[1:-1],[chain[-1]])
+    addresses=list(dict.fromkeys(u for c in chain[:-1] for u in urls(c)))
     require(0<len(addresses)<=12,'CRL_DISTRIBUTION_POINTS')
     crls=[]
     for url in addresses:
         try:crls.append(download(url))
         except Exception:continue
     require(crls,'CRL_UNAVAILABLE')
-    return verify_crls(cert,extra,roots,crls)
+    return verify_crls(cert,chain[1:-1],[chain[-1]],crls)
 
 def self_test():
     now=dt.datetime.now(dt.timezone.utc)
