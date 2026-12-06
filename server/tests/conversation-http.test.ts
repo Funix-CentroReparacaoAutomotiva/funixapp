@@ -610,7 +610,7 @@ test('signed first outgoing message reuses manual owner and opens one Atendiment
    '/messages?scope=linked','GET',undefined,f.browser)).status,404)
   const atendimento=repo.get(original.id,true)
   assert.equal(atendimento.references!.person[0]!.id,owner.id)
-  assert.equal(atendimento.references!.contact[0]!.id,contacts.find(contact=>contact.text.startsWith('('))!.id)
+  assert.equal(atendimento.references!.contact[0]!.id,contacts.find(contact=>contact.text==='+5531999990555')!.id)
   assert.equal(customers.contacts(owner.id).length,2)
   assert.equal((await f.sendEvent(raw('5531999990556','synthetic-other-known-number'))).status,202)
   assert.equal(repo.list().total,2)

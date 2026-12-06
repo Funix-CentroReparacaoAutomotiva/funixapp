@@ -1,7 +1,7 @@
 import {customerCatalog,contactCatalog} from './customer-catalog.ts'
 import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
-import {withConfirmedOwnerChange} from './customer-identity-schema.ts'
+import {withConfirmedOwnerChange,registerCustomerInputPhoneFunction} from './customer-identity-schema.ts'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone,phoneSearchFragment} from './phone.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
 import type {Atendimento} from '../shared/contracts.ts'
@@ -487,6 +487,7 @@ export class CustomerRepository {
   /** Prevent a new manual registration from duplicating a historical, unindexed
    * dialing-prefix contact. Keep those cases in the offline reconciliation queue. */
   hasUnindexedDialingContact(phone:string,exceptId?:string) {
+    registerCustomerInputPhoneFunction(this.db)
     // Transitional guard: keep incomplete/legacy contacts from duplicating a civil number.
     // Evaluate in SQLite and stop at the first match; never materialize every legacy row in JS.
     return !!this.db.prepare(`SELECT 1 FROM ${contactCatalog(this.db)} WHERE kind='contact'

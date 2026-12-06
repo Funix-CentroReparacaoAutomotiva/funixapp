@@ -19,8 +19,15 @@ export function registerCustomerPhoneFunction(db:DatabaseSync) {
     return approved&&approved.contactId===contactId&&approved.previousOwnerId===previousOwnerId&&approved.ownerId===ownerId?1:0
   })
   db.function('funix_customer_phone',{deterministic:true},value=>typeof value==='string'?normalizeCustomerPhone(value):null)
-  // Same civil input normalizer as the manual and inbound paths; do not change V25 keys.
+  registerCustomerInputPhoneFunction(db)
+}
+
+const inputPhoneConnections=new WeakSet<DatabaseSync>()
+/** Also used by offline callers that open DatabaseSync without migrate(). */
+export function registerCustomerInputPhoneFunction(db:DatabaseSync) {
+  if(inputPhoneConnections.has(db))return
   db.function('funix_customer_input_phone',{deterministic:true},value=>typeof value==='string'?normalizeCustomerInputPhone(value):null)
+  inputPhoneConnections.add(db)
 }
 
 /** V25. Preflight every key before writing inside the migration transaction. */
