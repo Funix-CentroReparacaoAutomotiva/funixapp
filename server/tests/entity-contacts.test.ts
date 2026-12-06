@@ -718,3 +718,82 @@ test('HTTP native period links are explicit, readable only by the linked Atendim
   assert.equal(f.sends(),1);assert.equal(f.reads.length,0)
  }finally{await new Promise<void>(r=>app.close(()=>r()));f.db.close()}
 })
+
+test('native period sends require the selected Atendimento and persist the immutable send context',async()=>{
+ const f=entityContactsFixture(),origin='http://localhost:5173'
+ const previousSend=process.env.FUNIX_EVOLUTION_SEND_ENABLED,previousMedia=process.env.FUNIX_EVOLUTION_MEDIA_ENABLED
+ process.env.FUNIX_EVOLUTION_SEND_ENABLED='true';process.env.FUNIX_EVOLUTION_MEDIA_ENABLED='true'
+ const app=createApp({atendimentos:f.at,evolutionChat:f.bridge,v20Associations:f.links,origin,password:'synthetic-only',voiceProvider:null})
+ await new Promise<void>(r=>app.listen(0,'127.0.0.1',r))
+ const base='http://127.0.0.1:'+(app.address() as {port:number}).port
+ try{
+  const a=f.customers.save({kind:'entity',text:'Titular A',contacts:[{text:phone1}]})
+  const old=(await f.channels.verifyEntity(a.id)).contacts[0]!
+  const b=f.customers.save({kind:'entity',text:'Titular B'})
+  f.customers.save({text:b.text,revision:b.revision,contacts:[{id:old.id,text:old.text,revision:old.revision,transferFrom:a.id}]},b.id)
+  const current=f.customers.contacts(b.id)[0]!
+  const at=createReviewedCase(f,b,current),other=createReviewedCase(f,b,current)
+  const {conversationId}=await f.channels.reactivate(current.id,current.revision,'Titular B confirmado',()=>{})
+  const first=f.channels.linkReactivatedAtendimento(current.id,conversationId,at.id,at.revision,randomUUID(),'Vínculo confirmado')
+  const second=f.channels.linkReactivatedAtendimento(current.id,conversationId,other.id,other.revision,randomUUID(),'Vínculo confirmado')
+  const login=await fetch(base+'/api/session',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({password:'synthetic-only'})})
+  const cookie=login.headers.get('set-cookie')!.split(';')[0]!
+  const get=(path:string)=>fetch(base+path,{headers:{Cookie:cookie}})
+  const post=(path:string,body:unknown,customOrigin=origin)=>fetch(base+path,{method:'POST',headers:{Cookie:cookie,Origin:customOrigin,'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const ctx='/api/chat/conversations/'+conversationId+'/context'
+  const path=(id:string)=>'/api/atendimentos/'+id+'/evolution-conversations/'+conversationId
+  const history=async(id:string,linked=false)=>{
+    const response=await get(path(id)+'/messages'+(linked?'?scope=linked':''))
+    assert.equal(response.status,200)
+    return await response.json() as {contextToken?:string;sendTextAvailable:boolean;items:{messageId:string}[]}
+  }
+  const direct=await f.channels.messages(current.id,conversationId,1)
+  assert.ok(direct.contextToken)
+  assert.equal((await history(at.id)).sendTextAvailable,false)
+  assert.equal((await post(path(at.id)+'/send-text',{text:'Bloqueado',requestId:randomUUID(),contextToken:direct.contextToken})).status,409)
+  assert.equal((await post(ctx,{linkId:first.linkId},'https://wrong.invalid')).status,403)
+  assert.equal((await post(ctx,{linkId:randomUUID()})).status,409)
+  assert.equal((await post(ctx,{linkId:first.linkId})).status,200)
+  const active=await history(at.id)
+  assert.equal(active.sendTextAvailable,true);assert.ok(active.contextToken)
+  assert.notEqual(active.contextToken,direct.contextToken)
+  assert.equal((await history(at.id,true)).contextToken,undefined)
+  assert.equal((await history(other.id)).contextToken,undefined)
+  const cmd={text:'Somente sintético',requestId:randomUUID(),contextToken:active.contextToken}
+  assert.equal((await post(path(other.id)+'/send-text',cmd)).status,409)
+  const response=await post(path(at.id)+'/send-text',cmd);assert.equal(response.status,200)
+  const receipt=await response.json() as {messageId:string}
+  assert.equal((await post(path(at.id)+'/send-text',cmd)).status,200)
+  assert.equal(f.sends(),1)
+  assert.equal(f.db.prepare('SELECT link_id FROM contact_period_send_contexts WHERE request_id=?').get(cmd.requestId)?.link_id,first.linkId)
+  assert.equal(f.db.prepare('SELECT atendimento_id FROM erp_sales_contacts WHERE message_id=?').get(receipt.messageId)?.atendimento_id,at.id)
+  assert.equal((await post(ctx,{linkId:second.linkId})).status,200)
+  assert.equal((await post(path(at.id)+'/send-text',{...cmd,requestId:randomUUID()})).status,409)
+  const secondHistory=await history(other.id);assert.ok(secondHistory.contextToken)
+  const media={kind:'image',mimeType:'image/jpeg',base64:'/9j/AA==',caption:'Sintético',requestId:randomUUID(),contextToken:secondHistory.contextToken}
+  assert.equal((await post(path(other.id)+'/send-media',media)).status,200)
+  assert.equal((await post(path(other.id)+'/send-media',media)).status,200)
+  assert.equal(f.mediaSent.length,1)
+  assert.equal(f.db.prepare('SELECT link_id FROM contact_period_send_contexts WHERE request_id=?').get(media.requestId)?.link_id,second.linkId)
+  f.at.update(other.id,{revision:f.at.get(other.id).revision,notes:'Alteração da ficha'},true,true)
+  assert.equal((await history(other.id)).contextToken,undefined)
+  assert.equal((await post(path(other.id)+'/send-text',{...cmd,requestId:randomUUID(),contextToken:secondHistory.contextToken})).status,409)
+  assert.equal((await post(ctx,{linkId:first.linkId})).status,200)
+  const reselected=await history(at.id);assert.ok(reselected.contextToken)
+  assert.notEqual(reselected.contextToken,active.contextToken)
+  f.channels.unlinkReactivatedAtendimento(current.id,conversationId,first.linkId,randomUUID(),'Desvínculo confirmado')
+  assert.equal((await get(path(at.id)+'/messages')).status,404)
+  assert.equal((await post(path(at.id)+'/send-text',{...cmd,requestId:randomUUID(),contextToken:reselected.contextToken})).status,409)
+  assert.equal((await post(ctx,{linkId:second.linkId})).status,200)
+  f.channels.revokePeriod(current.id,'Revogação confirmada')
+  assert.equal((await history(other.id)).contextToken,undefined)
+  assert.equal((await history(other.id)).items.length,2)
+  assert.equal(f.db.prepare('SELECT count(*) n FROM contact_period_contexts').get()?.n,0)
+  assert.equal(f.sends(),1);assert.equal(f.mediaSent.length,1);assert.equal(f.reads.length,0)
+  assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
+ }finally{
+  await new Promise<void>(r=>app.close(()=>r()));f.db.close()
+  if(previousSend===undefined)delete process.env.FUNIX_EVOLUTION_SEND_ENABLED;else process.env.FUNIX_EVOLUTION_SEND_ENABLED=previousSend
+  if(previousMedia===undefined)delete process.env.FUNIX_EVOLUTION_MEDIA_ENABLED;else process.env.FUNIX_EVOLUTION_MEDIA_ENABLED=previousMedia
+ }
+})

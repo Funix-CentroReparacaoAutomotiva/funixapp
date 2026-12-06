@@ -155,3 +155,63 @@ export function createCanonicalAtendimentoLinks(db:DatabaseSync) {
     BEGIN SELECT RAISE(ABORT,'Canonical conversation link is immutable'); END;
   `)
 }
+
+/** V47: an explicit working context per reactivated period, separate from historical links. */
+export function createNativePeriodContexts(db:DatabaseSync) {
+  db.exec(`
+    CREATE TABLE contact_period_contexts (
+      contact_conversation_id TEXT PRIMARY KEY NOT NULL REFERENCES contact_conversations(id) ON DELETE RESTRICT,
+      link_id TEXT NOT NULL UNIQUE REFERENCES atendimento_conversation_links(id) ON DELETE RESTRICT,
+      atendimento_revision INTEGER NOT NULL,
+      selection_id TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE contact_period_send_contexts (
+      request_id TEXT PRIMARY KEY NOT NULL REFERENCES contact_period_sends(request_id) ON DELETE RESTRICT,
+      link_id TEXT NOT NULL REFERENCES atendimento_conversation_links(id) ON DELETE RESTRICT,
+      selection_id TEXT NOT NULL
+    );
+    CREATE TRIGGER contact_period_context_insert BEFORE INSERT ON contact_period_contexts
+    WHEN NOT EXISTS(
+      SELECT 1 FROM atendimento_conversation_links l
+      JOIN contact_conversations p ON p.id=l.contact_conversation_id
+      JOIN contacts c ON c.id=p.contact_id
+      JOIN atendimentos a ON a.id=l.atendimento_id
+      WHERE l.id=NEW.link_id AND p.id=NEW.contact_conversation_id AND l.association_id IS NULL
+        AND l.unlinked_at IS NULL AND c.ownership_ended_at IS NULL AND a.closed_at IS NULL
+        AND a.revision=NEW.atendimento_revision
+        AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)
+        AND EXISTS(SELECT 1 FROM atendimento_reference_links x WHERE x.atendimento_id=a.id AND x.kind='contact' AND x.contact_id=c.id)
+        AND EXISTS(SELECT 1 FROM atendimento_reference_links x WHERE x.atendimento_id=a.id AND x.kind='person' AND x.entity_id=c.owner_entity_id)
+    ) BEGIN SELECT RAISE(ABORT,'Invalid native period context'); END;
+    CREATE TRIGGER contact_period_context_immutable BEFORE UPDATE ON contact_period_contexts
+    BEGIN SELECT RAISE(ABORT,'Replace the selection explicitly'); END;
+    CREATE TRIGGER contact_period_context_unlink AFTER UPDATE OF unlinked_at ON atendimento_conversation_links
+    WHEN NEW.unlinked_at IS NOT NULL
+    BEGIN DELETE FROM contact_period_contexts WHERE link_id=NEW.id; END;
+    CREATE TRIGGER contact_period_context_atendimento_change AFTER UPDATE OF revision,closed_at ON atendimentos
+    WHEN NEW.revision IS NOT OLD.revision OR NEW.closed_at IS NOT OLD.closed_at
+    BEGIN DELETE FROM contact_period_contexts WHERE link_id IN (
+      SELECT id FROM atendimento_conversation_links WHERE atendimento_id=NEW.id AND association_id IS NULL
+    ); END;
+    CREATE TRIGGER contact_period_context_ended AFTER UPDATE OF data ON contacts
+    WHEN NEW.ownership_ended_at IS NOT NULL
+    BEGIN DELETE FROM contact_period_contexts WHERE contact_conversation_id IN (
+      SELECT id FROM contact_conversations WHERE contact_id=NEW.id
+    ); END;
+    CREATE TRIGGER contact_period_context_revoked AFTER INSERT ON contact_channel_revocations
+    BEGIN DELETE FROM contact_period_contexts WHERE contact_conversation_id IN (
+      SELECT contact_conversation_id FROM contact_channel_reactivations WHERE id=NEW.approval_id
+    ); END;
+    CREATE TRIGGER contact_period_send_context_insert BEFORE INSERT ON contact_period_send_contexts
+    WHEN NOT EXISTS(
+      SELECT 1 FROM contact_period_sends s JOIN atendimento_conversation_links l ON l.contact_conversation_id=s.contact_conversation_id
+      JOIN contact_period_contexts x ON x.link_id=l.id AND x.contact_conversation_id=l.contact_conversation_id
+      WHERE s.request_id=NEW.request_id AND l.id=NEW.link_id AND x.selection_id=NEW.selection_id
+        AND l.association_id IS NULL AND l.unlinked_at IS NULL
+    ) BEGIN SELECT RAISE(ABORT,'Invalid native period send context'); END;
+    CREATE TRIGGER contact_period_send_context_no_update BEFORE UPDATE ON contact_period_send_contexts
+    BEGIN SELECT RAISE(ABORT,'Send context is immutable'); END;
+    CREATE TRIGGER contact_period_send_context_no_delete BEFORE DELETE ON contact_period_send_contexts
+    BEGIN SELECT RAISE(ABORT,'Send context is immutable'); END;
+  `)
+}

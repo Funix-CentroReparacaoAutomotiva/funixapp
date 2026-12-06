@@ -131,7 +131,7 @@ test('V33 é aditiva, idempotente e mantém atendimentos/OS V32',()=>{
     commercialFixture(db)
     const old=db.prepare('SELECT * FROM atendimentos ORDER BY id').all()
     migrate(db);migrate(db)
-    assert.equal(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version,46)
+    assert.equal(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version,47)
     assert.deepEqual(db.prepare('SELECT * FROM atendimentos ORDER BY id').all(),old)
     assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
   }finally{db.close()}
@@ -163,7 +163,7 @@ test('V35 preserva eventos V33 em banco V34, histórico, previsão opcional e v�
     assert.equal(item.status,'received');assert.equal(item.custody,'stored');assert.equal(item.arrivalDate,null)
     const resolved=handleAcquisition({db,method:'POST',path:'/update',query:new URLSearchParams(),now:()=>Date.parse(now),body:{experienceId:item.experienceId,budgetVersionId:item.budgetVersionId,lineId:item.lineId,revision:item.revision,action:'validate',operator:'Supervisor QA'}}) as AcquisitionComponent
     assert.equal(resolved.status,'resolved');assert.equal(resolved.custody,'stored')
-    assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,46)
+    assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,47)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   } finally {db.close()}
 })

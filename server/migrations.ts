@@ -1,4 +1,4 @@
-import {createContactConversationLinks,createContactPeriodReads,createCanonicalAtendimentoLinks} from './chat/contact-conversation-cutover.ts'
+import {createContactConversationLinks,createContactPeriodReads,createCanonicalAtendimentoLinks,createNativePeriodContexts} from './chat/contact-conversation-cutover.ts'
 import {addTypedContactCutover,cutOverAtendimentoReferences} from './contact-cutover.ts'
 import {createContactHistorySchema} from './chat/contact-history-schema.ts'
 import {separateEntityAndVehicleCatalogs,separateContactCatalog} from './customer-catalog.ts'
@@ -411,6 +411,7 @@ const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
   {version:44,apply:createContactConversationLinks},
   {version:45,apply:createContactPeriodReads},
   {version:46,apply:createCanonicalAtendimentoLinks},
+  {version:47,apply:createNativePeriodContexts},
 ]
 
 export function migrate(db: DatabaseSync) {

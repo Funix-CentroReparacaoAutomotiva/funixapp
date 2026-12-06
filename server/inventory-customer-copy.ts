@@ -11,7 +11,7 @@ const db=new DatabaseSync(source,{readOnly:true})
 try{
   db.exec('BEGIN')
   const version=Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v)
-  if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46].includes(version))throw Error('O inventário requer uma cópia V23 a V46.')
+  if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47].includes(version))throw Error('O inventário requer uma cópia V23 a V47.')
   if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)
     throw Error('A cópia tem falhas de integridade.')
   const inventory=customerInventory(db)

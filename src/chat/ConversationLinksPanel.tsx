@@ -112,16 +112,14 @@ export function ConversationLinksPanel({ conversationId, nativeContactId, onUnau
     if (!links || busy) return
     if (kind !== 'context' && !reason.trim()) { setError('Informe o motivo da alteração.'); return }
     const period=kind==='context'?links.items.find(link=>id?link.linkId===id:link.atendimentoId===links.activeAtendimentoId)?.periodConversationId:undefined
-    const url = kind === 'context' ? (period?'/api/chat/conversations/'+period:base) + '/context' : kind === 'link'
+    const url = kind === 'context' ? (nativeContactId?'/api/chat/conversations/'+conversationId:period?'/api/chat/conversations/'+period:base) + '/context' : kind === 'link'
       ? base + '/atendimentos' : base + '/atendimentos/' + encodeURIComponent(id!)
-    if(nativeContactId&&kind==='context')return
     const candidate=kind==='link'?candidates.find(item=>item.id===id):undefined
     if(nativeContactId&&kind==='link'&&(!links.canLink||!Number.isSafeInteger(candidate?.revision))){
       setError('Atualize a pesquisa e confirme o Atendimento salvo.');return
     }
-    const body = nativeContactId?
+    const body = kind === 'context' ? { linkId: id } : nativeContactId?
       {requestId:crypto.randomUUID(),reason:reason.trim(),...(kind==='link'?{atendimentoId:id,revision:candidate!.revision}:{})}:
-      kind === 'context' ? { linkId: id } :
       { expectedRevision: links.revision, requestId: crypto.randomUUID(), reason: reason.trim(),
         ...(kind === 'link' ? { atendimentoId: id } : {}) }
     setBusy(true); setError('')
@@ -141,10 +139,11 @@ export function ConversationLinksPanel({ conversationId, nativeContactId, onUnau
     <header><strong>Atendimentos desta conversa</strong>
       <button type="button" onClick={() => void reload()} disabled={busy}>Atualizar vínculos</button></header>
     <p className="ev-links-hint">Vínculo manual. Uma conversa pode participar de vários Atendimentos. O histórico não muda ao selecionar outro contexto.</p>
+    {links?.nativePeriod&&<p className="ev-links-hint">Selecione o contexto e abra o Atendimento para registrar envios nele. Enviar diretamente pelo Contato não atribui a mensagem a um Atendimento.</p>}
     {error && <p role="alert" className="ev-links-error">{error}</p>}
     {!links ? <p>Carregando vínculos…</p> : <>
       {links.items.length === 0 && <p>Nenhum Atendimento vinculado.</p>}
-      {links.historyOnly&&<p role="status">{links.nativePeriod?'Histórico deste período vinculado para leitura no Atendimento. O envio pelo Atendimento permanece bloqueado.':'Histórico vinculado para leitura. O envio permanece bloqueado para este número.'}</p>}
+      {links.historyOnly&&<p role="status">{links.nativePeriod?'Histórico deste período disponível para leitura. A autorização de envio está indisponível.':'Histórico vinculado para leitura. O envio permanece bloqueado para este número.'}</p>}
       {links.items.map(item => <div className="ev-linked" key={item.linkId}>
         <span>{description(item)}</span>
         <div className="ev-link-actions">

@@ -3,6 +3,9 @@ import {registerCustomerPhoneFunction} from '../../customer-identity-schema.ts'
 
 /** Only for synthetic upgrade fixtures. Operational rollback restores a backup. */
 export function removeV38FixtureSchema(db:DatabaseSync) {
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='contact_period_contexts'").get()){
+    db.exec('DROP TRIGGER contact_period_context_unlink; DROP TRIGGER contact_period_context_atendimento_change; DROP TRIGGER contact_period_context_ended; DROP TRIGGER contact_period_context_revoked; DROP TABLE contact_period_send_contexts; DROP TABLE contact_period_contexts; DELETE FROM schema_migrations WHERE version=47;')
+  }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='view' AND name='contact_conversation_links'").get()){
     db.exec('DROP VIEW canonical_atendimento_conversation_links; DROP VIEW contact_conversation_links; DROP TABLE atendimento_conversation_links; DELETE FROM schema_migrations WHERE version=46;')
   }

@@ -795,6 +795,16 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           const conversationId = (associationRoute?.[1] ?? contextRoute?.[1] ?? identityRoute?.[1] ?? triageRoute?.[1] ?? numberRoute?.[1])!
           const authority=options.conversationRuntime?.authority
           const contacts=options.evolutionChat.contacts
+          if(contextRoute&&nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(conversationId)){
+            if(req.method!=='POST'||url.search)return fail(400,'CHAT_INVALID_QUERY','Solicitação inválida.')
+            if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+            if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
+            const input=await readJson(req,2048)
+            if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||
+              !('linkId' in input)||(input.linkId!==null&&(typeof input.linkId!=='string'||!/^[a-f0-9-]{36}$/.test(input.linkId))))
+              return fail(400,'CHAT_INVALID_BODY','Contexto inválido.')
+            return send(200,contactChannels.selectNativeContext(conversationId,input.linkId))
+          }
           if(contextRoute&&conversationId.length===32){
             const period=conversationId
             if(req.method!=='POST'||url.search)return fail(400,'CHAT_INVALID_QUERY','Solicitação inválida.')
@@ -931,12 +941,12 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       const sendEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/send-text$/.exec(url.pathname)
       if (sendEvolutionRoute) {
         if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'Use POST para enviar texto.')
-        if (!options.evolutionChat || !(options.codaSync || options.conversationRuntime?.authority) || process.env.FUNIX_EVOLUTION_SEND_ENABLED !== 'true')
+        const nativeContactId=nativeLinksEnabled?contactChannels.reactivatedPeriodContact(sendEvolutionRoute[2]!):null
+        if (!options.evolutionChat || !(nativeContactId||options.codaSync || options.conversationRuntime?.authority) || process.env.FUNIX_EVOLUTION_SEND_ENABLED !== 'true')
           return fail(503, 'CHAT_SEND_DISABLED', 'O envio WhatsApp não está habilitado.')
         if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem não autorizada.')
         if (!req.headers['content-type']?.startsWith('application/json')) return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
         if (url.search) return fail(400, 'CHAT_INVALID_QUERY', 'Parâmetros inválidos.')
-        if(nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(sendEvolutionRoute[2]!))return fail(409,'CHAT_CONTEXT_CONFLICT','O vínculo deste período permite somente leitura pelo Atendimento.')
         const data = await readJson(req, 8192)
         if (!data || typeof data !== 'object' || Array.isArray(data) ||
             Object.keys(data).some(key=>!['text','requestId','contextToken'].includes(key)) || typeof (data as Record<string, unknown>).text !== 'string')
@@ -947,6 +957,15 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if (!text.trim() || [...text].length > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))
           return fail(400, 'CHAT_SEND_INVALID', 'Mensagem vazia, inválida ou muito longa.')
         try {
+          if(nativeContactId){
+            if(!command.requestId||!command.contextToken)return fail(400,'CHAT_SEND_COMMAND_REQUIRED','Atualize a conversa antes de enviar.')
+            const receipt=await contactChannels.send(nativeContactId,sendEvolutionRoute[2]!,text,
+              {requestId:command.requestId,contextToken:command.contextToken},()=>{
+                if((sessions.get(cookie)??0)<=now())throw new ServiceError(401,'AUTH_REQUIRED','Sessão encerrada.')
+              },sendEvolutionRoute[1]!)
+            if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante o envio. Confira o WhatsApp antes de reenviar.')
+            return send(200,{state:'accepted',messageId:receipt.messageId})
+          }
           const result = await options.evolutionChat.sendTextForAtendimento(sendEvolutionRoute[1]!, sendEvolutionRoute[2]!, text, command.requestId&&command.contextToken?{requestId:command.requestId,contextToken:command.contextToken}:undefined)
           if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante o envio. Confira o WhatsApp antes de reenviar.')
           if (result.state === 'unlinked') return fail(404, 'CHAT_NOT_LINKED', 'Conversa não vinculada ao Atendimento.')
@@ -962,12 +981,12 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       const mediaSendRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/send-media$/.exec(url.pathname)
       if(mediaSendRoute){
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST.')
-        if(!options.evolutionChat||!(options.codaSync || options.conversationRuntime?.authority)||process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')
+        const nativeContactId=nativeLinksEnabled?contactChannels.reactivatedPeriodContact(mediaSendRoute[2]!):null
+        if(!options.evolutionChat||!(nativeContactId||options.codaSync || options.conversationRuntime?.authority)||process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')
           return fail(503,'CHAT_MEDIA_DISABLED','Mídias não habilitadas.')
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
         if(url.search)return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
-        if(nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(mediaSendRoute[2]!))return fail(409,'CHAT_CONTEXT_CONFLICT','O vínculo deste período permite somente leitura pelo Atendimento.')
         const raw=await readJson(req,17*1024*1024)
         if(!raw||typeof raw!=='object'||Array.isArray(raw))return fail(400,'CHAT_MEDIA_INVALID','Mídia inválida.')
         const data=raw as Record<string,unknown>,keys=Object.keys(data)
@@ -981,6 +1000,15 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         try{validateMedia(item.kind,item.mimeType,item.base64)}
         catch{return fail(400,'CHAT_MEDIA_INVALID','Formato ou tamanho de mídia não suportado.')}
         try{
+          if(nativeContactId){
+            if(typeof data.requestId!=='string'||typeof data.contextToken!=='string')return fail(400,'CHAT_SEND_COMMAND_REQUIRED','Atualize a conversa antes de enviar.')
+            const receipt=await contactChannels.sendMedia(nativeContactId,mediaSendRoute[2]!,item,
+              {requestId:data.requestId,contextToken:data.contextToken},()=>{
+                if((sessions.get(cookie)??0)<=now())throw new ServiceError(401,'AUTH_REQUIRED','Sessão encerrada.')
+              },mediaSendRoute[1]!)
+            if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada; confira o WhatsApp antes de reenviar.')
+            return send(200,{state:'accepted',messageId:receipt.messageId})
+          }
           const result=await options.evolutionChat.sendMediaForAtendimento(mediaSendRoute[1]!,mediaSendRoute[2]!,item,typeof data.requestId==='string'&&typeof data.contextToken==='string'?{requestId:data.requestId,contextToken:data.contextToken}:undefined)
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada; confira o WhatsApp antes de reenviar.')
           if(result.state==='unlinked')return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada ao Atendimento.')
@@ -1060,7 +1088,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return fail(400, 'CHAT_INVALID_QUERY', 'Parâmetros inválidos.')
         try {
           if(nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(syncedEvolutionRoute[2]!)){
-            const result=contactChannels.linkedReactivatedHistory(syncedEvolutionRoute[1]!,syncedEvolutionRoute[2]!,Number(page),cursor)
+            const result=contactChannels.linkedReactivatedHistory(syncedEvolutionRoute[1]!,syncedEvolutionRoute[2]!,Number(page),cursor,scope==='linked')
             return result?send(200,result):fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
           }
           if(scope==='linked'){

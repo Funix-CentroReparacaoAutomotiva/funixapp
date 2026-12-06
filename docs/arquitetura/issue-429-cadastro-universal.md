@@ -242,3 +242,32 @@ O serviço `ContactChannels.linkReactivatedAtendimento` valida a aprovação vig
 O painel de vínculos do Contato e do Chat global reaproveita a interface existente e oferece a criação explícita com revisão do Atendimento salvo e motivo registrado. A API de vínculo nativo usa o ID do Contato e o ID do período (não PN/LID), valida sessão, Origin, corpo, referências e confirmação. A consulta de Atendimentos da conversa e a listagem de conversas do Atendimento passam a incluir vínculos nativos. O histórico vinculado usa exclusivamente o período, com estados e recuperação de mídia sujeitos às mesmas provas, e nega acesso após desvínculo. Não retorna token de envio nem autoriza seleção de contexto técnico para período reativado. O envio direto pelo Contato continua regido pela autorização existente.
 
 Nesta etapa, o vínculo pelo Atendimento é deliberadamente somente para leitura. Envio e seleção de contexto comercial pelo período ainda exigem implementação e testes. A CI do commit inicial V46 apontou limites de versão desatualizados no importador Coda, na reconciliação de energia e no teste Chromium de PDF. As listas de versões das ferramentas de manutenção e a sequência esperada no teste foram atualizadas para V46 sem retirar verificações de integridade. Não houve importação nem manutenção de dados reais. Adicionado teste HTTP de sessão, Origin, revisão, criação idempotente, leitura por vínculo, ausência de token de envio, isolamento e revogação. A execução deste novo teste e da CI completa depende da revisão publicada.
+
+## V47 — Contexto comercial nativo do período reativado
+
+A V47 acrescenta duas estruturas, sem reescrever a V46: `contact_period_contexts` registra uma seleção explícita de Atendimento por período; `contact_period_send_contexts` fixa o vínculo e a identidade da seleção no momento da reserva de envio. O vínculo histórico permanece independente do contexto de envio.
+
+```mermaid
+erDiagram
+    CONTACT_CONVERSATIONS ||--o| CONTACT_PERIOD_CONTEXTS : seleciona
+    ATENDIMENTO_CONVERSATION_LINKS ||--o| CONTACT_PERIOD_CONTEXTS : contexto
+    CONTACT_PERIOD_SENDS ||--o| CONTACT_PERIOD_SEND_CONTEXTS : registra
+    ATENDIMENTO_CONVERSATION_LINKS ||--o{ CONTACT_PERIOD_SEND_CONTEXTS : atribui
+    CONTACT_PERIOD_CONTEXTS {
+        string contact_conversation_id PK,FK
+        string link_id FK,UK
+        int atendimento_revision
+        string selection_id UK
+    }
+    CONTACT_PERIOD_SEND_CONTEXTS {
+        string request_id PK,FK
+        string link_id FK
+        string selection_id
+    }
+```
+
+O contexto é escolhido por ação explícita, após confirmar período ativo, titular, verificação técnica vigente, vínculo não revogado, ficha aberta e referências do Contato e Entidade. Alteração da revisão da ficha, encerramento, desvínculo, fim da titularidade ou revogação da aprovação remove a seleção, sem apagar o histórico. A nova seleção tem identidade distinta: um token anterior não volta a autorizar envio após A→B→A de contextos. O token comercial inclui período, vínculo, Atendimento, revisão e seleção; não é intercambiável com o token do Chat direto do Contato. A leitura por `scope=linked` permanece somente leitura. A seleção e o envio usam o ID canônico independentemente de seu formato, nunca o JID como identidade comercial.
+
+Textos e mídias passam pelo mesmo mecanismo de idempotência e exclusão concorrente do transporte. A reserva fixa o vínculo antes do efeito externo; o recibo aceito registra contato comercial no Atendimento selecionado na reserva, não em um contexto posterior. Envio direto pelo Contato continua sem atribuição comercial implícita. A CI ainda deve confirmar a implementação e os testes HTTP sintéticos (seleção, texto, mídia, replay, troca, edição, revogação, isolamento). O comportamento de seleção após qualquer alteração da ficha é conservador: exige nova seleção explícita, não nova confirmação da titularidade.
+
+O aceite integral ainda depende de validar os consumidores da interface, notificações/listagem global, migração cumulativa e dependências remanescentes; nenhuma alteração em produção ou envio real foi autorizado. Cilia segue fora do escopo.

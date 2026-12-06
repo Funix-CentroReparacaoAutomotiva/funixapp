@@ -15,6 +15,7 @@ import type {EvolutionReadPoc} from '../experimental/evolution-read/client.ts'
 import type {EvolutionTextSender} from './evolution-send.ts'
 import type {ContactAvailability,EntityRecord} from '../../shared/customer.ts'
 import {reviewedNumber} from './short-number-review.ts'
+import {recordConfirmedSalesContact} from '../erp/sales-events.ts'
 
 const conflict=():never=>{throw new ServiceError(409,'CONTACT_CHANNEL_CONFLICT','Contato ou identidade mudou. Atualize o cadastro e verifique o WhatsApp novamente.')}
 /** Read by verified Contact. Reserve the Atendimento only on confirmed dispatch. */
@@ -152,6 +153,43 @@ export class ContactChannels {
       WHERE p.id=? AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)`).get(conversationId)
     return typeof row?.contact_id==='string'?row.contact_id:null
   }
+  private nativeContext(id:string,conversationId:string) {
+    const period=this.reactivated(id)
+    if(!period||period.conversationId!==conversationId||
+      !this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='contact_period_contexts'").get())return null
+    const row=this.db.prepare(`SELECT x.link_id,x.selection_id,a.id AS atendimento_id,a.revision
+      FROM contact_period_contexts x JOIN atendimento_conversation_links l ON l.id=x.link_id
+      JOIN atendimentos a ON a.id=l.atendimento_id JOIN contacts c ON c.id=?
+      WHERE x.contact_conversation_id=? AND l.contact_conversation_id=x.contact_conversation_id
+        AND l.association_id IS NULL AND l.unlinked_at IS NULL AND a.closed_at IS NULL
+        AND x.atendimento_revision=a.revision
+        AND EXISTS(SELECT 1 FROM atendimento_reference_links r WHERE r.atendimento_id=a.id AND r.kind='contact' AND r.contact_id=c.id)
+        AND EXISTS(SELECT 1 FROM atendimento_reference_links r WHERE r.atendimento_id=a.id AND r.kind='person' AND r.entity_id=c.owner_entity_id)`).get(id,conversationId)
+    if(!row)return null
+    return {period,linkId:String(row.link_id),selectionId:String(row.selection_id),atendimentoId:String(row.atendimento_id),
+      token:createHash('sha256').update(JSON.stringify(['native-atendimento',period.token,row.link_id,row.selection_id,row.atendimento_id,row.revision])).digest('hex')}
+  }
+  selectNativeContext(conversationId:string,linkId:string|null) {
+    return transaction(this.db,()=>{
+      const id=this.reactivatedPeriodContact(conversationId)
+      if(!id)return conflict()
+      if(linkId===null){
+        this.db.prepare('DELETE FROM contact_period_contexts WHERE contact_conversation_id=?').run(conversationId)
+        return {activeAtendimentoId:null,conversationId}
+      }
+      const period=this.reactivated(id)
+      if(period?.conversationId!==conversationId)return conflict()
+      const link=this.db.prepare(`SELECT l.atendimento_id,a.revision FROM atendimento_conversation_links l
+        JOIN atendimentos a ON a.id=l.atendimento_id JOIN contacts c ON c.id=?
+        WHERE l.id=? AND l.contact_conversation_id=? AND l.association_id IS NULL AND l.unlinked_at IS NULL AND a.closed_at IS NULL
+          AND EXISTS(SELECT 1 FROM atendimento_reference_links r WHERE r.atendimento_id=a.id AND r.kind='contact' AND r.contact_id=c.id)
+          AND EXISTS(SELECT 1 FROM atendimento_reference_links r WHERE r.atendimento_id=a.id AND r.kind='person' AND r.entity_id=c.owner_entity_id)`).get(id,linkId,conversationId)
+      if(!link)return conflict()
+      this.db.prepare('DELETE FROM contact_period_contexts WHERE contact_conversation_id=?').run(conversationId)
+      this.db.prepare('INSERT INTO contact_period_contexts VALUES(?,?,?,?)').run(conversationId,linkId,link.revision!,randomUUID())
+      return {activeAtendimentoId:String(link.atendimento_id),conversationId}
+    })
+  }
   nativePeriodLinks(id:string,conversationId:string) {
     if(this.reactivatedPeriodContact(conversationId)!==id)return conflict()
     const items=this.db.prepare(`SELECT l.id,l.atendimento_id,l.linked_at,a.name,a.vehicle,a.plate
@@ -161,27 +199,32 @@ export class ContactChannels {
         linkId:String(row.id),atendimentoId:String(row.atendimento_id),periodConversationId:conversationId,
         linkedAt:String(row.linked_at),name:String(row.name),vehicle:String(row.vehicle),plate:String(row.plate)
       }))
-    return {items,activeAtendimentoId:null,revision:0,historyOnly:true,nativePeriod:true,
-      canLink:this.reactivated(id)?.conversationId===conversationId}
+    const active=this.nativeContext(id,conversationId),available=this.reactivated(id)?.conversationId===conversationId
+    return {items,activeAtendimentoId:active?.atendimentoId??null,sendAtendimentoId:active?.atendimentoId??null,revision:0,
+      historyOnly:!available,nativePeriod:true,canLink:available}
   }
   nativeConversationsForAtendimento(atendimentoId:string) {
-    return this.db.prepare(`SELECT p.id,c.phone_normalized
+    return this.db.prepare(`SELECT p.id,c.phone_normalized,p.contact_id
       FROM atendimento_conversation_links l JOIN contact_conversations p ON p.id=l.contact_conversation_id
       JOIN contacts c ON c.id=p.contact_id
       WHERE l.association_id IS NULL AND l.atendimento_id=? AND l.unlinked_at IS NULL
         AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)
       ORDER BY l.linked_at,l.id`).all(atendimentoId).map(row=>({
         conversationId:String(row.id),periodConversationId:String(row.id),aliases:[] as string[],
-        phone:typeof row.phone_normalized==='string'?row.phone_normalized:null,linkedHistory:true,blocked:false
+        phone:typeof row.phone_normalized==='string'?row.phone_normalized:null,
+        linkedHistory:this.nativeContext(String(row.contact_id),String(row.id))?.atendimentoId!==atendimentoId,blocked:false
       }))
   }
-  linkedReactivatedHistory(atendimentoId:string,conversationId:string,page:number,cursor?:string) {
+  linkedReactivatedHistory(atendimentoId:string,conversationId:string,page:number,cursor?:string,historyOnly=true) {
     const id=this.linkedReactivatedContact(atendimentoId,conversationId)
     if(!id)return null
     const history=this.periodHistory(conversationId,page,cursor)
     this.identities.markRead('',history.items.map(item=>item.messageId),conversationId)
-    // A historical link is not a selected sending context. Never return a Contact send token here.
-    return {...history,sendTextAvailable:false,mediaSendAvailable:false,mediaReadAvailable:this.canReadPeriodMedia(),
+    const active=historyOnly?null:this.nativeContext(id,conversationId)
+    const authorized=active?.atendimentoId===atendimentoId?active:null
+    // The commercial token is distinct from the direct Contact token.
+    return {...history,...(authorized?{contextToken:authorized.token}:{}),sendTextAvailable:!!authorized&&!!this.sender,
+      mediaSendAvailable:!!authorized&&!!this.media,mediaReadAvailable:this.canReadPeriodMedia(),
       documentReadAvailable:this.canReadPeriodMedia()}
   }
   revokePeriod(id:string,reason:string) {
@@ -610,16 +653,16 @@ export class ContactChannels {
     const items=this.local.store.states(before.jid,messages)
     return {conversationId,items,page:1,nextPage:null,nextCursor:null,reportedTotal:items.length,reportedPages:items.length?1:0,source:'local',consistency:'local-keyset',historyComplete:'unknown'}
   }
-  async send(id:string,conversationId:string,text:string,command:SendCommand,authorize:()=>void) {
+  async send(id:string,conversationId:string,text:string,command:SendCommand,authorize:()=>void,atendimentoId?:string) {
     if(!this.sender)throw new ServiceError(503,'CHAT_SEND_DISABLED','Envio WhatsApp não habilitado.')
     if(typeof text!=='string'||!text.trim()||[...text].length>4096||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))throw new ServiceError(400,'CHAT_SEND_INVALID','Mensagem inválida.')
-    return this.dispatch(id,conversationId,command,['text',text],authorize,recipient=>this.sender!(recipient,text),{kind:'text',text})
+    return this.dispatch(id,conversationId,command,['text',text],authorize,recipient=>this.sender!(recipient,text),{kind:'text',text},atendimentoId)
   }
-  async sendMedia(id:string,conversationId:string,item:MediaInput,command:SendCommand,authorize:()=>void) {
+  async sendMedia(id:string,conversationId:string,item:MediaInput,command:SendCommand,authorize:()=>void,atendimentoId?:string) {
     if(!this.media)throw new ServiceError(503,'CHAT_MEDIA_DISABLED','Mídias não habilitadas.')
     try{validateMedia(item.kind,item.mimeType,item.base64)}catch{throw new ServiceError(400,'CHAT_MEDIA_INVALID','Formato ou tamanho inválido.')}
     if(item.caption!==undefined&&(typeof item.caption!=='string'||[...item.caption].length>1024||/[\u0000-\u001f\u007f]/.test(item.caption)))throw new ServiceError(400,'CHAT_MEDIA_INVALID','Legenda inválida.')
-    return this.dispatch(id,conversationId,command,['media',item],authorize,recipient=>this.media!.send(recipient,item),{kind:item.kind,text:item.caption??null})
+    return this.dispatch(id,conversationId,command,['media',item],authorize,recipient=>this.media!.send(recipient,item),{kind:item.kind,text:item.caption??null},atendimentoId)
   }
   private canReadPeriodMedia() {
     return !!(this.local?.read&&this.media&&this.provider.findMediaEnvelope)
@@ -678,23 +721,36 @@ export class ContactChannels {
     if(this.context(id,conversationId).identityToken!==before.identityToken||localState()!==expected)return conflict()
     return result
   }
-  private async dispatch(id:string,conversationId:string,command:SendCommand,payload:unknown,authorize:()=>void,send:(recipient:string)=>Promise<{messageId:string}>,record:{kind:string;text:string|null}) {
+  private async dispatch(id:string,conversationId:string,command:SendCommand,payload:unknown,authorize:()=>void,send:(recipient:string)=>Promise<{messageId:string}>,record:{kind:string;text:string|null},atendimentoId?:string) {
     const period=this.reactivated(id)
     if(period?.conversationId===conversationId){
+      const active=atendimentoId?this.nativeContext(id,conversationId):null
       const validate=()=>{
         authorize()
-        if(this.reactivated(id)?.token!==command.contextToken)
+        if(atendimentoId){
+          const current=this.nativeContext(id,conversationId)
+          if(!active||active.atendimentoId!==atendimentoId||current?.token!==command.contextToken||
+            current.selectionId!==active.selectionId)
+            throw new ServiceError(409,'CHAT_CONTEXT_CHANGED','O Atendimento selecionado ou o período mudou.')
+        }else if(this.reactivated(id)?.token!==command.contextToken)
           throw new ServiceError(409,'CHAT_CONTEXT_CHANGED','O período do Contato mudou.')
       }
-      return this.sends.run(command,period.jid,[period.conversationId,payload],async()=>{
+      if(atendimentoId)validate()
+      return this.sends.run(command,period.jid,[period.conversationId,...(active?[active.linkId,active.selectionId]:[]),payload],async()=>{
         validate()
-        return send(period.jid)
+        const receipt=await send(period.jid)
+        // Attribute the accepted side effect to the immutable reservation, not to a later selection.
+        if(active)recordConfirmedSalesContact(this.db,active.atendimentoId,receipt.messageId,new Date(this.now()).toISOString())
+        return receipt
       },()=>{
         validate()
         this.db.prepare('INSERT INTO contact_period_sends VALUES(?,?,?,?)')
           .run(command.requestId,period.conversationId,record.kind,record.text)
+        if(active)this.db.prepare('INSERT INTO contact_period_send_contexts VALUES(?,?,?)')
+          .run(command.requestId,active.linkId,active.selectionId)
       })
     }
+    if(atendimentoId)return conflict()
     const context=this.context(id,conversationId)
     const recipient=context.phone.slice(1)+'@s.whatsapp.net'
     authorize()
