@@ -130,7 +130,8 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
   const first=grouped.contact.findIndex(c=>c.participantKey===key)
   const contacts=grouped.contact.filter(c=>c.participantKey!==key)
   contacts.splice(first<0?contacts.length:first,0,...nextContacts.filter(c=>c.id||c.text.trim()).map(c=>({...c,participantKey:key})))
-  change({...grouped,person:people,contact:contacts})
+  const payer=grouped.payer.map(p=>p.id===nextPerson.id?{...p,text:nextPerson.text}:p)
+  change({...grouped,person:people,contact:contacts,payer})
  }
  function editSavedPerson(key:string,record:EntityRecord,added:string[],removed:Set<string>){
   const grouped=groupedCustomerReferences(latest.current)
@@ -245,6 +246,8 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
     if(sole?.text.trim()&&!next.contact.some(c=>c.participantKey===person.participantKey&&(c.id||c.text.trim())))
       next.contact.push({id:sole.id,text:sole.text,entityId:record.id,participantKey:person.participantKey})
   }
+  next.payer=next.payer.map(p=>p.id===record.id?{...p,text:record.text}:p)
+  next.contact=next.contact.map(c=>{const updated=record.contacts.find(n=>n.id===c.id);return updated?{...c,text:updated.text,entityId:record.id}:c})
   onChange(next);setEditing(null)
  }}/></dialog>}
  </div>
