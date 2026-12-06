@@ -194,7 +194,7 @@ try{
    const individualReads=[]
    const individualRoute=async route=>{individualReads.push(route.request().method());await route.abort()}
    await page.route('**/api/customer-records/*',individualRoute)
-   await page.goto(origin+`/atendimentos/${simple.id}?aba=dados`)
+   await page.goto(origin+`/atendimentos/${simple.id}?aba=resumo`)
    const directForm=page.getByRole('form',{name:'Editar Atendimento',exact:true})
    await directForm.waitFor()
    await directForm.getByText('Cadastro direto sintético',{exact:true}).waitFor()
