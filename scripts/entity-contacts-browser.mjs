@@ -4,7 +4,8 @@ import {spawn} from 'node:child_process'
 import {chromium} from 'playwright'
 import {entityContactsFixture} from '../server/tests/fixtures/entity-contacts.ts'
 import {createApp} from '../server/app.ts'
-const origin='http://127.0.0.1:5173',out='artifacts/customer-experience/entities',password='synthetic-entity-browser'
+const targetVersion=process.argv.includes('--v48')?48:47
+const origin='http://127.0.0.1:5173',out=targetVersion===48?'artifacts/customer-experience/entities-v48':'artifacts/customer-experience/entities',password='synthetic-entity-browser'
 mkdirSync(out,{recursive:true})
 // Explicit synthetic harness only. The sender injected below records calls and cannot reach WhatsApp.
 process.env.FUNIX_EVOLUTION_SEND_ENABLED='true'
@@ -16,7 +17,7 @@ try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH??(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':'/usr/bin/google-chrome'),args:['--no-sandbox']})
  const results=[]
  for(const width of [320,390,1440]){
-  const f=entityContactsFixture(),pn1='5531999990101',pn2='5531999990202',pn3='5531999990303'
+  const f=entityContactsFixture({targetVersion}),pn1='5531999990101',pn2='5531999990202',pn3='5531999990303'
   f.histories.set(pn1+'@s.whatsapp.net','Histórico sintético do primeiro número')
   f.histories.set(pn2+'@s.whatsapp.net','Histórico sintético do segundo número')
   f.rows.push(pn1+'@s.whatsapp.net',pn2+'@s.whatsapp.net');f.answers.set(pn3,'unavailable')

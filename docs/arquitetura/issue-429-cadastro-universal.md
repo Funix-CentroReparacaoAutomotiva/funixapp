@@ -387,3 +387,7 @@ Os cenários de integração existentes de `entity-contacts.test.ts` passam a se
 #### Candidata de inicialização do aplicativo na V48
 
 A entrada `server/index.ts` passa a abrir o banco com `openDatabase(databasePath,48)`. A abertura usa o mesmo migrador transacional já validado em alvo explícito. O parâmetro da função genérica preserva o alvo V47 para fixtures e ferramentas legadas que não foram adaptadas; o migrador continua recusando downgrade de banco. Teste de arquivo em disco cobre abertura de V47, migração, reabertura V48, invariância de dados e recibos e recusa da abertura V47 depois da atualização. O código permanece na branch de desenvolvimento; não autoriza executar em HML ou produção. Antes de incorporar, conferir matriz operacional da V48 e executar novo CI, incluindo as imagens Docker de teste. A reversão operacional continua por restauração de backup compatível, não por downgrade do arquivo migrado.
+
+#### Contratos de navegador da candidata V48
+
+O workflow `Customer experience Chromium` passa a abranger PRs cujo destino seja a branch de integração do cadastro universal, além da main. Os cenários existentes de Entidades/Contatos e identidade compartilhada são repetidos com `--v48`, usando exclusivamente o banco em memória e o provedor sintético das fixtures, nas larguras 320, 390 e 1440 px. Evidências da V48 são gravadas em caminhos separados das da V47. Não há publicação, envio real, acesso a HML ou produção. A alteração de CI acompanha a candidata de inicialização e deve ser validada antes da entrega.

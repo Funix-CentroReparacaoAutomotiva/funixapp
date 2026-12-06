@@ -8,7 +8,8 @@ import {entityContactsFixture} from '../server/tests/fixtures/entity-contacts.ts
 import {createApp} from '../server/app.ts'
 
 const origin='http://127.0.0.1:5173', password='synthetic-shared-identity'
-const out=process.env.FUNIX_IDENTITY_EVIDENCE??'artifacts/shared-identity'
+const targetVersion=process.argv.includes('--v48')?48:47
+const out=process.env.FUNIX_IDENTITY_EVIDENCE??(targetVersion===48?'artifacts/shared-identity/v48':'artifacts/shared-identity')
 const before=process.argv.includes('--before')
 mkdirSync(out,{recursive:true})
 const vite=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5173','--strictPort'],{stdio:'pipe'})
@@ -20,7 +21,7 @@ try {
   }
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH??(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':'/usr/bin/google-chrome'),args:['--no-sandbox']})
   for(const width of before?[390]:[320,390,1440]){
-    const f=entityContactsFixture({unnamed:true})
+    const f=entityContactsFixture({unnamed:true,targetVersion})
     const linked=['5531999990101','5531999990202','5531999990303'].map((pn,index)=>{
       const jid=pn+'@s.whatsapp.net'
       const entity=index===1?f.customers.save({kind:'entity',text:'Pessoa cadastrada'}):null
