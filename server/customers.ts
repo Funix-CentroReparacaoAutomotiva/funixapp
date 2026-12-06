@@ -487,8 +487,12 @@ export class CustomerRepository {
   /** Prevent a new manual registration from duplicating a historical, unindexed
    * dialing-prefix contact. Keep those cases in the offline reconciliation queue. */
   hasUnindexedDialingContact(phone:string,exceptId?:string) {
-    const rows=this.db.prepare(`SELECT id,data FROM ${contactCatalog(this.db)} WHERE kind='contact' AND phone_normalized IS NULL AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL`).all()
-    return rows.some(row=>row.id!==exceptId&&normalizeCustomerInputPhone(String(JSON.parse(String(row.data)).text??''))===phone)
+    // Transitional guard: keep incomplete/legacy contacts from duplicating a civil number.
+    // Evaluate in SQLite and stop at the first match; never materialize every legacy row in JS.
+    return !!this.db.prepare(`SELECT 1 FROM ${contactCatalog(this.db)} WHERE kind='contact'
+      AND phone_normalized IS NULL AND json_extract(data,'$.canonicalContactId') IS NULL
+      AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL
+      AND id IS NOT ? AND funix_customer_input_phone(json_extract(data,'$.text'))=? LIMIT 1`).get(exceptId??null,phone)
   }
   private assertNoUnindexedDialingContact(phone:string,exceptId?:string) {
     if(this.hasUnindexedDialingContact(phone,exceptId))

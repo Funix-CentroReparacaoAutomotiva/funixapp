@@ -884,3 +884,25 @@ test('transferred technical channel cannot expose current provider activity or f
   assert.equal(list.items.find(row=>row.conversationId===conversationId)?.commercial?.preview,null)
  }finally{f.db.close()}
 })
+
+
+test('legacy dialing guard uses civil normalization and ignores only the selected or inactive contact',()=>{
+ const f=entityContactsFixture();try{
+  const insert=f.db.prepare("INSERT INTO contacts(id,kind,data) VALUES(?,'contact',?)")
+  const active=randomUUID(),retired=randomUUID(),ended=randomUUID(),alias=randomUUID(),incomplete=randomUUID()
+  insert.run(active,JSON.stringify({text:'0 31 99999-0101'}))
+  insert.run(retired,JSON.stringify({text:'0 31 99999-0202',retiredContact:1}))
+  insert.run(ended,JSON.stringify({text:'0 31 99999-0303',ownershipEndedAt:'2026-01-01T00:00:00.000Z'}))
+  insert.run(alias,JSON.stringify({text:'0 31 99999-0404',canonicalContactId:active}))
+  insert.run(incomplete,JSON.stringify({text:'99999-0505'}))
+  const before=f.db.prepare('SELECT total_changes() AS n').get()!.n
+  assert.equal(f.customers.hasUnindexedDialingContact(phone1),true)
+  assert.equal(f.customers.hasUnindexedDialingContact(phone1,active),false)
+  for(const phone of [phone2,'+5531999990303','+5531999990404','+5531999990505'])
+   assert.equal(f.customers.hasUnindexedDialingContact(phone),false)
+  assert.equal(f.db.prepare('SELECT total_changes() AS n').get()!.n,before)
+  assert.throws(()=>f.customers.save({kind:'contact',text:phone1}),code('CONTACT_PHONE_RECONCILIATION_REQUIRED'))
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM contacts').get()!.n,5)
+  assert.equal(f.sends(),0)
+ }finally{f.db.close()}
+})

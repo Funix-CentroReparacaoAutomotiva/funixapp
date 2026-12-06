@@ -1,5 +1,5 @@
 import type {DatabaseSync} from 'node:sqlite'
-import {normalizeCustomerPhone} from './phone.ts'
+import {normalizeCustomerPhone,normalizeCustomerInputPhone} from './phone.ts'
 
 type OwnerChange = {contactId:string;previousOwnerId:string;ownerId:string}
 // A SQL receipt is audit evidence, not authorization. The trigger checks this
@@ -19,6 +19,8 @@ export function registerCustomerPhoneFunction(db:DatabaseSync) {
     return approved&&approved.contactId===contactId&&approved.previousOwnerId===previousOwnerId&&approved.ownerId===ownerId?1:0
   })
   db.function('funix_customer_phone',{deterministic:true},value=>typeof value==='string'?normalizeCustomerPhone(value):null)
+  // Same civil input normalizer as the manual and inbound paths; do not change V25 keys.
+  db.function('funix_customer_input_phone',{deterministic:true},value=>typeof value==='string'?normalizeCustomerInputPhone(value):null)
 }
 
 /** V25. Preflight every key before writing inside the migration transaction. */
