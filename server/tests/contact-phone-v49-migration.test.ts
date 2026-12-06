@@ -358,3 +358,15 @@ test('V49 recognizes rejected text only when all digits match the proven linked 
     assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,c.id)
   }finally{f.db.close()}
 })
+
+test('migration preserves the original SQLite error after SQLite rolls back the transaction',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    f.db.exec(`CREATE TRIGGER synthetic_rollback BEFORE INSERT ON schema_migrations
+      WHEN NEW.version=49 BEGIN SELECT RAISE(ROLLBACK,'synthetic original SQLite error'); END`)
+    assert.throws(()=>migrate(f.db,49),/synthetic original SQLite error/)
+    assert.equal(f.db.isTransaction,false)
+    assert.equal(f.db.prepare('SELECT max(version) AS version FROM schema_migrations').get()?.version,48)
+    assert.ok(f.db.prepare("SELECT 1 FROM pragma_table_info('atendimentos') WHERE name='phone'").get())
+  }finally{f.db.close()}
+})

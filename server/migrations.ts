@@ -451,7 +451,8 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49=47) {
     db.exec('COMMIT')
     return finalReport
   } catch (error) {
-    db.exec('ROLLBACK')
+    // Some SQLite failures already end the transaction. Preserve their error.
+    if(db.isTransaction)db.exec('ROLLBACK')
     throw error
   }
 }
