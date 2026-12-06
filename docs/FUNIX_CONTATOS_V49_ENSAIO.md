@@ -65,3 +65,9 @@ No diretório do ensaio anterior, atualize somente o checkout de código para a 
 ```
 
 Se a migração bloquear, o log identifica apenas os Atendimentos pendentes e as decisões necessárias, sem incluir telefone, nome ou JID. Quando o commit da migração conclui com sucesso, o resumo apresenta quantos Contatos foram recuperados via PN e quantos recibos históricos migraram para a referência técnica. O inventário físico final confirma também o caso 332.
+
+O descarte dos sete escalares autorizados só é habilitado pelo ensaio com a imagem V48 de SHA-256 auditado. O executor coleta os valores da origem em modo somente leitura, reconfere o hash após o backup e verifica a igualdade literal de cada escalar antes de descartá-lo na transação do destino. A saída informa apenas a quantidade consolidada.
+
+A recuperação dos Contatos tipados sem proprietário mantém seus IDs e as associações de conversa. A recuperação de um cadastro com bloqueio mantém o bloqueio. Quando um vínculo comercial exato passa a ganhar Contato, o ensaio também impede que esse cadastro autorize envio automaticamente. O vínculo de pagador é preservado como papel separado.
+
+Uma diferença no nono dígito, desacompanhada de evidência de titularidade, permanece no diagnóstico individual. A equivalência nacional/internacional exige um telefone brasileiro já comprovado no vínculo e comparação de todos os dígitos nacionais.

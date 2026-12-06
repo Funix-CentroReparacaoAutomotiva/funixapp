@@ -6,7 +6,10 @@ import {normalizeKnownContactPhone} from './phone.ts'
 import {isLegacyPhonePlaceholder as placeholder,planProvisionalAtendimentoOwners} from './plan-provisional-atendimento-owners.ts'
 
 /** Only explicit ownership and exact number equality authorize a legacy binding. */
-export function reconcileAtendimentoPhones(db:DatabaseSync) {
+export function reconcileAtendimentoPhones(db:DatabaseSync,auditedDiscard:ReadonlyMap<string,string>=new Map()) {
+  const discard=db.prepare("UPDATE atendimentos SET phone='' WHERE id=? AND phone=? AND coalesce(trim(phone_normalized),'')=''")
+  for(const [id,value] of auditedDiscard)
+    if(discard.run(id,value).changes!==1)throw Error('Um escalar autorizado diverge da cópia auditada.')
   const refs=db.prepare(`SELECT r.position,r.contact_id,r.data,c.phone_normalized,c.owner_entity_id,c.conversation_id,c.ownership_ended_at
     FROM atendimento_reference_links r LEFT JOIN contacts c ON c.id=r.contact_id
     WHERE r.atendimento_id=? AND r.kind='contact' ORDER BY r.position`)
@@ -68,6 +71,7 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
   const bindOwner=db.prepare(`INSERT INTO atendimento_reference_links(atendimento_id,kind,position,entity_id,data)
     VALUES(?,'person',?,?,?)
     ON CONFLICT(atendimento_id,kind,position) DO UPDATE SET entity_id=excluded.entity_id`)
+  const sharedOwners=new Map<string,string>()
   let provisionalOwners=0
   let removedPlaceholders=0
   for(const at of atendimentos){
@@ -77,11 +81,14 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
     const identifier=at.number==null?String(at.id):String(at.number)
     const plan=plans.get(String(at.id))
     if(plan){
-      owner=randomUUID()
-      const data=JSON.stringify({text:plan.name,channelProvisional:1})
-      createEntity.run(owner,data)
+      const shared=plan.shareOwner?sharedOwners.get(plan.shareOwner):undefined
+      owner=shared??randomUUID()
+      if(!shared){
+        createEntity.run(owner,JSON.stringify({text:plan.name,channelProvisional:1}))
+        if(plan.shareOwner)sharedOwners.set(plan.shareOwner,owner)
+        provisionalOwners++
+      }
       bindOwner.run(at.id!,plan.position,owner,JSON.stringify({text:plan.name}))
-      provisionalOwners++
     }
     const typed=rows.filter(row=>row.contact_id)
     const sole=typed.length===1?typed[0]:undefined
@@ -138,5 +145,5 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
   }
   if(conflicts.size)throw Error('Reconciliação de telefones pendente: '+[...conflicts].map(([reason,count])=>reason+'='+count).join(', ')
     +(Object.keys(review).length?' | Fichas sem vínculo seguro: '+JSON.stringify(review):'')+' | Decisões: '+JSON.stringify([...blocked].map(([atendimento,motivos])=>({atendimento,motivos:[...motivos]}))))
-  return {removedPlaceholders,provisionalOwners,criterion:'Marcadores explícitos de ausência de telefone ou somente pontuação.'}
+  return {removedPlaceholders,provisionalOwners,...(auditedDiscard.size?{removedAuditedScalars:auditedDiscard.size}:{}),criterion:'Marcadores explícitos de ausência de telefone ou somente pontuação.'}
 }

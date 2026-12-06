@@ -1,10 +1,11 @@
+import {recoverV49ExactCommercial} from './recover-v49-exact-commercial.ts'
 import {reconcileAtendimentoPhones} from './reconcile-atendimento-phones.ts'
 import {reconcileShortNumberReceipts} from './reconcile-short-number-receipts.ts'
 import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository,searchText} from './atendimentos.ts'
 import {recoverKnownContactPhones} from './recover-known-contact-phones.ts'
 
-export function applyContactPhoneV49(db:DatabaseSync) {
+export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap<string,string>) {
   if(!db.isTransaction)throw Error('A consolidação exige a transação da migração.')
   if(db.prepare('SELECT 1 FROM customer_records WHERE phone_normalized IS NOT NULL LIMIT 1').get())
     throw Error('Âncora cadastral com telefone: reconcilie o valor antes da remoção.')
@@ -62,7 +63,8 @@ export function applyContactPhoneV49(db:DatabaseSync) {
             OR funix_known_contact_phone(json_extract(other.data,'$.text'))=
               funix_known_contact_phone(json_extract(c.data,'$.text'))));
   `)
-  const stats=reconcileAtendimentoPhones(db)
+  const exactCommercialRecovered=recoverV49ExactCommercial(db)
+  const stats=reconcileAtendimentoPhones(db,auditedDiscard)
   const historicalReceiptsConsolidated=reconcileShortNumberReceipts(db)
   db.exec(`
     DROP TRIGGER customer_ended_contact_immutable;
@@ -143,7 +145,7 @@ export function applyContactPhoneV49(db:DatabaseSync) {
     updateSearch.run(searchText(atendimentos.get(String(id),true)),id!)
   }
   if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Falha de integridade referencial na consolidação.')
-  return {...stats,contactsRecoveredFromPN,historicalReceiptsConsolidated}
+  return {...stats,contactsRecoveredFromPN,historicalReceiptsConsolidated,...(exactCommercialRecovered?{exactCommercialRecovered}:{})}
 }
 
 export function assertContactPhoneV49Lineage(db:DatabaseSync) {

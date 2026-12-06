@@ -370,3 +370,130 @@ test('migration preserves the original SQLite error after SQLite rolls back the 
     assert.ok(f.db.prepare("SELECT 1 FROM pragma_table_info('atendimentos') WHERE name='phone'").get())
   }finally{f.db.close()}
 })
+
+// Model legacy rows that predate the association guards without removing guards from the actual test.
+function seedLegacy(db:DatabaseSync, trigger:string, seed:()=>void) {
+  const sql=db.prepare("SELECT sql FROM sqlite_schema WHERE name=? AND type='trigger'").get(trigger)?.sql
+  assert.equal(typeof sql,'string')
+  db.exec('DROP TRIGGER '+trigger)
+  try{seed()}finally{db.exec(String(sql))}
+}
+
+test('V49 recovers an exact held PN without clearing the communication hold',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const runtime=loadConversationRuntime(autonomous,f.db)!
+    runtime.store.ingest(incoming('held-pn'))
+    const at=f.at.list().items[0]!
+    const ref=f.at.get(at.id,true).references!.contact[0]!
+    const c=f.customers.record(ref.id!)
+    seedLegacy(f.db,'customer_active_channel_update',()=>{
+      f.db.prepare("UPDATE contacts SET data=json_set(data,'$.text',?) WHERE id=?").run(shortPhone,c.id)
+    })
+    f.db.prepare('UPDATE atendimentos SET phone=? WHERE id=?').run(shortPhone,at.id)
+    f.db.prepare("INSERT INTO chat_local_context_holds VALUES(?,'autonomous_contact_conflict')").run(c.conversationId!)
+    migrate(f.db,49)
+    assert.equal(f.customers.record(c.id).text,shortPhone)
+    assert.equal(f.db.prepare('SELECT reason FROM chat_local_context_holds WHERE conversation_id=?').get(c.conversationId!)?.reason,'autonomous_contact_conflict')
+    assert.equal(runtime.authority!.canonicalChannelSendAllowed(shortJid),false)
+  }finally{f.db.close()}
+})
+
+test('V49 retains the audited ownerless Contact ID after assigning provisional ownership',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const runtime=loadConversationRuntime({...autonomous,FUNIX_CHAT_AUTONOMOUS_ENABLED:'false'},f.db)!
+    const handle=runtime.authority!.rememberProviderConversation(shortJid)
+    runtime.store.ingest(incoming('ownerless-synthetic'))
+    const at=f.at.create({name:'Titular sintético',phone:shortPhone})
+    f.db.prepare('UPDATE atendimento_numbers SET number=25 WHERE atendimento_id=?').run(at.id)
+    const id=randomUUID()
+    f.db.prepare("INSERT INTO contacts(id,data,conversation_id) VALUES(?,?,?)").run(id,JSON.stringify({text:shortPhone}),handle)
+    f.customers.writeReference(at.id,'contact',0,id,JSON.stringify({text:shortPhone}))
+    seedLegacy(f.db,'customer_association_contact_insert',()=>{
+      f.db.prepare("INSERT INTO v20_associations(id,conversation_id,atendimento_id,linked_at,linked_by,link_reason) VALUES(?,?,?,'2026-01-01','test','test')")
+        .run(randomUUID(),handle,at.id)
+    })
+    migrate(f.db,49)
+    assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,id)
+    const c=f.customers.record(id)
+    assert.equal(c.text,shortPhone)
+    assert.ok(c.entityId)
+    assert.equal(runtime.authority!.canonicalChannelSendAllowed(shortJid),false)
+  }finally{f.db.close()}
+})
+
+test('V49 recovers the exact phone of an audited commercial link without replacing the association',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const runtime=loadConversationRuntime(autonomous,f.db)!
+    const handle=runtime.authority!.rememberProviderConversation(shortJid)
+    const at=f.at.create({name:'Titular sintético',phone:shortPhone})
+    f.db.prepare('UPDATE atendimento_numbers SET number=116 WHERE atendimento_id=?').run(at.id)
+    const association=randomUUID()
+    seedLegacy(f.db,'customer_association_contact_insert',()=>{
+      f.db.prepare("INSERT INTO v20_associations(id,conversation_id,atendimento_id,linked_at,linked_by,link_reason) VALUES(?,?,?,'2026-01-01','test','test')")
+        .run(association,handle,at.id)
+    })
+    migrate(f.db,49)
+    assert.equal(f.at.get(at.id,true).phone,shortPhone)
+    assert.equal(f.db.prepare('SELECT conversation_id FROM v20_associations WHERE id=?').get(association)?.conversation_id,handle)
+    assert.equal(runtime.authority!.canonicalChannelSendAllowed(shortJid),false)
+  }finally{f.db.close()}
+})
+
+test('V49 compares national text to an independently linked Brazilian PN without guessing any digit',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const owner=f.customers.save({kind:'entity',text:'Titular sintético'})
+    const c=f.customers.save({kind:'contact',text:shortPhone,entityId:owner.id})
+    const at=f.at.create({name:'Titular sintético',phone:shortPhone.slice(3)})
+    f.customers.writeReference(at.id,'person',0,owner.id,JSON.stringify({text:'Titular sintético'}))
+    f.customers.writeReference(at.id,'contact',0,c.id,JSON.stringify({text:shortPhone.slice(3)}))
+    migrate(f.db,49)
+    assert.equal(f.at.get(at.id).phone,shortPhone)
+  }finally{f.db.close()}
+})
+
+test('V49 does not discard an explicitly approved scalar if its raw value changed',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const at=f.at.create({name:'Teste sintético',phone:'123'})
+    assert.throws(()=>migrate(f.db,49,new Map([[at.id,'456']])),/escalar autorizado diverge/)
+    assert.equal(f.db.prepare('SELECT phone FROM atendimentos WHERE id=?').get(at.id)?.phone,'123')
+    const result=migrate(f.db,49,new Map([[at.id,'123']])) as {removedAuditedScalars:number}
+    assert.equal(result.removedAuditedScalars,1)
+    assert.equal(f.at.get(at.id).phone,'')
+  }finally{f.db.close()}
+})
+
+test('V49 reuses a single provisional Contact for the concordant audited pair',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const a=f.at.create({name:'Titular sintético',phone:shortPhone})
+    const b=f.at.create({name:'Titular sintético',phone:shortPhone})
+    f.db.prepare('UPDATE atendimento_numbers SET number=149 WHERE atendimento_id=?').run(a.id)
+    f.db.prepare('UPDATE atendimento_numbers SET number=150 WHERE atendimento_id=?').run(b.id)
+    migrate(f.db,49)
+    const ra=f.at.get(a.id,true).references!, rb=f.at.get(b.id,true).references!
+    assert.ok(ra.contact[0]!.id)
+    assert.equal(ra.contact[0]!.id,rb.contact[0]!.id)
+    assert.equal(ra.person[0]!.id,rb.person[0]!.id)
+    assert.equal(f.db.prepare('SELECT count(*) AS n FROM contacts').get()?.n,1)
+  }finally{f.db.close()}
+})
+
+test('V49 preserves the payer of the audited ficha as a separate role',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const payer=f.customers.save({kind:'entity',text:'Pagador sintético'})
+    const at=f.at.create({name:'Titular sintético',phone:shortPhone})
+    f.db.prepare('UPDATE atendimento_numbers SET number=152 WHERE atendimento_id=?').run(at.id)
+    f.customers.writeReference(at.id,'payer',0,payer.id,JSON.stringify({text:payer.text}))
+    migrate(f.db,49)
+    const refs=f.at.get(at.id,true).references!
+    assert.equal(refs.payer[0]!.id,payer.id)
+    assert.notEqual(refs.person[0]!.id,payer.id)
+    assert.equal(f.customers.record(refs.contact[0]!.id!).entityId,refs.person[0]!.id)
+  }finally{f.db.close()}
+})

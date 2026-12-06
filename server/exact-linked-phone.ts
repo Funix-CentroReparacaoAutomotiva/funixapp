@@ -4,5 +4,8 @@ import {normalizeKnownContactPhone} from './phone.ts'
 export function normalizeWithLinkedPhone(raw:string,linkedPhone:string|null) {
   const normalized=normalizeKnownContactPhone(raw)
   if(normalized||!linkedPhone||!/^\+?[\d\s().-]+$/.test(raw))return normalized
-  return raw.replace(/\D/g,'')===linkedPhone.slice(1)?linkedPhone:null
+  const digits=raw.replace(/\D/g,'')
+  const national=/^\+55[1-9][0-9]{9,10}$/.test(linkedPhone)&&!raw.startsWith('+')
+    &&digits===linkedPhone.slice(3)
+  return digits===linkedPhone.slice(1)||national?linkedPhone:normalized
 }
