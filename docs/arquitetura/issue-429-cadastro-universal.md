@@ -347,3 +347,7 @@ O inventário em cópia e o contador de números na consolidação legada reconh
 #### Prova offline de preservação da compactação
 
 O verificador existente passa a reconhecer o ensaio V47→V47 compactado pela presença dos gatilhos candidatos. Para contatos, compara o resultado físico esperado de `json_remove(data,'$.text')` exclusivamente nas linhas elegíveis; todos os demais campos e linhas continuam sujeitos à comparação exata. As âncoras físicas e os catálogos separados também são verificados. A prova recusa compactação incompleta, regressão para estrutura anterior ou alteração de outro dado. Teste sintético usa três backups e demonstra rejeição de alteração de apelido. Ainda não autoriza V48 automática ou migração real.
+
+#### Ampliação conservadora para máscaras legadas
+
+A compactação inclui também texto de telefone com máscara cuja normalização V25 seja exatamente a chave E.164 existente, mas somente sem conversa, referência de Atendimento, verificação de canal ou período de conversa. Contatos com regularização civil, titularidade encerrada, aliases, retiradas e revisões continuam excluídos. A prova offline utiliza o mesmo predicado e registra a função determinística de normalização em conexões somente leitura; não modifica a origem. Teste distingue formato equivalente livre de histórico e casos protegidos. `civilPhone` não é uma duplicata quando difere da chave histórica do canal: sua mudança exige separação explícita da evidência técnica e preservação das regras de envio. A candidata permanece fora do array automático de migrações.

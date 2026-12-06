@@ -5,6 +5,7 @@ import {lstatSync,realpathSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {canonicalPhoneCompactionPredicate} from '../server/contact-phone-storage.ts'
+import {registerCustomerPhoneFunction} from '../server/customer-identity-schema.ts'
 
 const quote=(name:string)=>'"'+name.replaceAll('"','""')+'"'
 function requireCheck(ok:unknown,code:string):asserts ok {if(!ok)throw Error(code)}
@@ -16,7 +17,7 @@ function healthy(db:DatabaseSync){
  return versions.length
 }
 function fingerprints(db:DatabaseSync,table:string,columns:string[],compactExpected=false) {
- const expected=compactExpected?`CASE WHEN ${canonicalPhoneCompactionPredicate('')} THEN json_remove(data,'$.text') ELSE data END AS data`:null
+ const expected=compactExpected?`CASE WHEN ${canonicalPhoneCompactionPredicate()} THEN json_remove(data,'$.text') ELSE data END AS data`:null
  const rows=db.prepare(`SELECT ${columns.map(c=>c==='data'&&expected?expected:quote(c)).join(',')} FROM ${quote(table)}`);rows.setReadBigInts(true)
  const counts=new Map<string,number>()
  for(const row of rows.iterate()){
@@ -34,6 +35,7 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
  try{
   const after=new DatabaseSync(b,{readOnly:true})
   try{
+   registerCustomerPhoneFunction(before);registerCustomerPhoneFunction(after)
    before.exec('BEGIN');after.exec('BEGIN')
    const beforeVersion=healthy(before),afterVersion=healthy(after)
    requireCheck([18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47].includes(beforeVersion)&&[19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47].includes(afterVersion)&&afterVersion>=beforeVersion,'V19_COPY_EXPECTED_SUPPORTED_VERSION')
@@ -44,9 +46,9 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
    if(compaction)requireCheck(beforeVersion===47&&afterVersion===47,'V19_COPY_COMPACTION_REQUIRES_V47_PAIR')
    if(afterCompacted){
      requireCheck(after.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_canonical_text_update'").get(),'V19_COPY_COMPACTION_GUARD_MISSING')
-     requireCheck(!after.prepare('SELECT 1 FROM contacts WHERE '+canonicalPhoneCompactionPredicate('')+' LIMIT 1').get(),'V19_COPY_COMPACTION_INCOMPLETE')
+     requireCheck(!after.prepare('SELECT 1 FROM contacts WHERE '+canonicalPhoneCompactionPredicate()+' LIMIT 1').get(),'V19_COPY_COMPACTION_INCOMPLETE')
    }
-   const compactedContacts=compaction?Number(before.prepare('SELECT count(*) AS n FROM contacts WHERE '+canonicalPhoneCompactionPredicate('')).get()!.n):0
+   const compactedContacts=compaction?Number(before.prepare('SELECT count(*) AS n FROM contacts WHERE '+canonicalPhoneCompactionPredicate()).get()!.n):0
    const growing=new Set(['schema_migrations','chat_provider_conversations','v20_conversations','v20_associations'])
    const tables=before.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
    const results=[]

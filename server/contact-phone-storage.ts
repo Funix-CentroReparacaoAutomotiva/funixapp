@@ -1,7 +1,14 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {registerCustomerPhoneFunction} from './customer-identity-schema.ts'
 
-export const canonicalPhoneCompactionPredicate=(p:string)=>`${p}phone_normalized IS NOT NULL AND json_extract(${p}data,'$.text')=${p}phone_normalized
+export const canonicalPhoneCompactionPredicate=(p='contacts.')=>`${p}phone_normalized IS NOT NULL AND (
+    json_extract(${p}data,'$.text')=${p}phone_normalized OR (
+      funix_customer_phone(json_extract(${p}data,'$.text'))=${p}phone_normalized
+      AND ${p}conversation_id IS NULL
+      AND NOT EXISTS(SELECT 1 FROM atendimento_references r WHERE r.kind='contact' AND r.record_id=${p}id)
+      AND NOT EXISTS(SELECT 1 FROM contact_channel_checks k WHERE k.contact_id=${p}id)
+      AND NOT EXISTS(SELECT 1 FROM contact_conversations h WHERE h.contact_id=${p}id)
+    ))
     AND json_extract(${p}data,'$.civilPhone') IS NULL AND json_extract(${p}data,'$.ownershipEndedAt') IS NULL
     AND json_extract(${p}data,'$.canonicalContactId') IS NULL AND json_extract(${p}data,'$.retiredContact') IS NULL
     AND json_extract(${p}data,'$.shortNumberReviewPending') IS NULL AND json_extract(${p}data,'$.transferChannelReview') IS NULL`
@@ -22,7 +29,7 @@ export function compactCanonicalContactPhones(db:DatabaseSync) {
     throw Error('Missing V47 canonical phone guards')
   registerCustomerPhoneFunction(db)
   const eligible=canonicalPhoneCompactionPredicate
-  const count=Number(db.prepare('SELECT count(*) AS n FROM contacts WHERE '+eligible('')).get()!.n)
+  const count=Number(db.prepare('SELECT count(*) AS n FROM contacts WHERE '+eligible()).get()!.n)
   const key=`CASE WHEN json_type(NEW.data,'$.text') IS NULL
     THEN funix_customer_phone(NEW.phone_normalized)
     ELSE funix_customer_phone(json_extract(NEW.data,'$.text')) END`
@@ -42,13 +49,13 @@ export function compactCanonicalContactPhones(db:DatabaseSync) {
       CASE WHEN json_type(c.data,'$.text') IS NULL AND c.phone_normalized IS NOT NULL
         THEN json_set(c.data,'$.text',c.phone_normalized) ELSE c.data END AS data,
       c.revision,c.conversation_id,c.entity_id,c.phone_normalized`)};
-    UPDATE contacts SET data=json_remove(data,'$.text') WHERE ${eligible('')};
+    UPDATE contacts SET data=json_remove(data,'$.text') WHERE ${eligible()};
     CREATE TRIGGER contact_canonical_text_insert AFTER INSERT ON contacts WHEN ${eligible('NEW.')}
       BEGIN UPDATE contacts SET data=json_remove(data,'$.text') WHERE id=NEW.id; END;
     CREATE TRIGGER contact_canonical_text_update AFTER UPDATE OF data,phone_normalized ON contacts WHEN ${eligible('NEW.')}
       BEGIN UPDATE contacts SET data=json_remove(data,'$.text') WHERE id=NEW.id; END;
   `)
-  if(db.prepare('SELECT 1 FROM contacts WHERE '+eligible('')+' LIMIT 1').get())
+  if(db.prepare('SELECT 1 FROM contacts WHERE '+eligible()+' LIMIT 1').get())
     throw Error('Canonical text compaction incomplete')
   if(db.prepare('PRAGMA foreign_key_check').all().length)
     throw Error('Foreign key check failed')
