@@ -9,7 +9,7 @@ export const canonicalPhoneCompactionPredicate=(p='contacts.')=>`${p}phone_norma
       AND NOT EXISTS(SELECT 1 FROM contact_channel_checks k WHERE k.contact_id=${p}id)
       AND NOT EXISTS(SELECT 1 FROM contact_conversations h WHERE h.contact_id=${p}id)
     ))
-    AND json_extract(${p}data,'$.civilPhone') IS NULL AND json_extract(${p}data,'$.ownershipEndedAt') IS NULL
+    AND json_extract(${p}data,'$.civilPhone') IS NULL AND json_extract(${p}data,'$.civilRegularized') IS NULL AND json_extract(${p}data,'$.ownershipEndedAt') IS NULL
     AND json_extract(${p}data,'$.canonicalContactId') IS NULL AND json_extract(${p}data,'$.retiredContact') IS NULL
     AND json_extract(${p}data,'$.shortNumberReviewPending') IS NULL AND json_extract(${p}data,'$.transferChannelReview') IS NULL`
 

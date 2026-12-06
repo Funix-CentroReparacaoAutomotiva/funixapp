@@ -1,4 +1,4 @@
-import {contactCatalog} from './customer-catalog.ts'
+import {contactCatalog,contactChannelCatalog} from './customer-catalog.ts'
 import {createHash} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {normalizeCustomerInputPhone} from './phone.ts'
@@ -12,7 +12,7 @@ const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).d
  * Conservative first batch: no channel evidence; every referencing case
  * must have exactly this person/contact and no conversation history. */
 export function planHistoricalDialing(db:DatabaseSync):HistoricalDialingPlan {
- const rows=db.prepare(`SELECT c.* FROM ${contactCatalog(db)} c WHERE c.kind='contact' ORDER BY c.id`).all()
+ const rows=db.prepare(`SELECT c.* FROM ${contactChannelCatalog(db)} c WHERE c.kind='contact' ORDER BY c.id`).all()
  // Include historic and exceptional civil numbers in the conflict inventory.
  // Count a given number only once per row, never merge owners by coincidence.
  const groups=new Map<string,number>()

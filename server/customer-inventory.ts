@@ -1,4 +1,4 @@
-import {customerCatalog,contactCatalog} from './customer-catalog.ts'
+import {customerCatalog,contactChannelCatalog} from './customer-catalog.ts'
 import type {DatabaseSync} from 'node:sqlite'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone} from './phone.ts'
 /** Read-only inventory. IDs/counts only: no names, phone numbers, messages or documents in report. */
@@ -93,7 +93,7 @@ export function participantInventory(db:DatabaseSync) {
 /** Prospective civil input keys; do not change the V25 key function. IDs only. */
 export function dialingPrefixInventory(db:DatabaseSync) {
  const groups=new Map<string,string[]>(),newlyRecognized:string[]=[],textualAtendimentos:string[]=[]
- for(const row of db.prepare(`SELECT id,data,phone_normalized FROM ${contactCatalog(db)} WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL ORDER BY id`).all()){
+ for(const row of db.prepare(`SELECT id,data,phone_normalized FROM ${contactChannelCatalog(db)} WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL ORDER BY id`).all()){
    const data=JSON.parse(String(row.data))
    if(data.retiredContact||data.ownershipEndedAt)continue
    const raw=String(data.civilPhone??data.text??row.phone_normalized??'')

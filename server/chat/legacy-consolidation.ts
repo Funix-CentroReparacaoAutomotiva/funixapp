@@ -1,4 +1,4 @@
-import {customerCatalog,contactCatalog} from '../customer-catalog.ts'
+import {customerCatalog,contactCatalog,contactChannelCatalog} from '../customer-catalog.ts'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {CustomerRepository} from '../customers.ts'
@@ -103,7 +103,7 @@ export function consolidateLegacyCustomers(db:DatabaseSync,apply=false) {
     }
     // Count all ambiguous keys, including contacts without an Atendimento.
     const contactCounts=new Map<string,number>()
-    for(const row of db.prepare(`SELECT data,phone_normalized FROM ${contactCatalog(db)} WHERE kind='contact'`).all()){
+    for(const row of db.prepare(`SELECT data,phone_normalized FROM ${contactChannelCatalog(db)} WHERE kind='contact'`).all()){
       const phone=normalizeLegacyPhone(String(JSON.parse(String(row.data)).text??row.phone_normalized??''))
       if(phone)contactCounts.set(phone,(contactCounts.get(phone)??0)+1)
     }
