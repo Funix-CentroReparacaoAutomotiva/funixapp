@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path'
 import { migrate } from './migrations.ts'
 
 /** Explicit target lets historical fixtures and maintenance callers keep their supported schema. */
-export function openDatabase(filename: string, targetVersion:47|48|49=47) {
+export function openDatabase(filename: string, targetVersion:47|48|49|'application'=47) {
   const memory = filename === ':memory:'
   const path = memory ? filename : resolve(filename)
   if (!memory) {
@@ -16,7 +16,13 @@ export function openDatabase(filename: string, targetVersion:47|48|49=47) {
   try {
     if (!memory) chmodSync(path, 0o600)
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000; PRAGMA synchronous = FULL;')
-    migrate(db,targetVersion)
+    // Normal startup accepts a V49 already prepared by the isolated migrator.
+    // It must never silently execute the audited V48 -> V49 reconciliation.
+    const selectedVersion = targetVersion === 'application'
+      ? (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations'").get()
+        && db.prepare('SELECT max(version) AS version FROM schema_migrations').get()?.version === 49 ? 49 : 48)
+      : targetVersion
+    migrate(db,selectedVersion)
     return db
   } catch (error) {
     db.close()
