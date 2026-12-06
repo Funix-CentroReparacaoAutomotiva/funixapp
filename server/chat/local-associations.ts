@@ -170,8 +170,8 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const contact=contacts[0]
     const ended=!!contact&&new CustomerRepository(this.db).contactOwnershipEnded(String(contact.id))
     const review=typeof contact?.conversation_id==='string'?reviewedNumber(this.db,contact.conversation_id):null
-    const reviewed=review?.active===1&&review.contact_id===contact?.id&&review.observed_phone==='+'+pn?.split('@')[0]&&
-      review.registered_phone===contact?.phone_normalized
+    const reviewed=review?.active===1&&review.contact_id===contact?.id&&(customers.storesKnownPhones()?review.observed_jid===pn:(review.observed_phone==='+'+pn?.split('@')[0]&&
+      review.registered_phone===contact?.phone_normalized))
     if(contacts.length>1||registered.length>1||contact&&(
       contact.phone_normalized&&contact.phone_normalized!==phone&&!reviewed||
       !ended&&registered.some(record=>record.id!==contact.id)
@@ -297,14 +297,15 @@ export class LocalConversationAssociations extends ConversationIdentities implem
   private unlinkedAtendimentos(contact:CustomerRecord|null,phone:string|null,authenticatedInteraction=false) {
     const customers=new CustomerRepository(this.db)
     const owner=contact?.entityId&&!customers.channelOwnerIsProvisional(contact.entityId)?contact.entityId:null
+    const legacy=!customers.storesKnownPhones()
     const rows=this.db.prepare(`SELECT a.id,a.name,a.vehicle,a.plate,a.closed_at,a.stage,a.updated_at,
       EXISTS(SELECT 1 FROM atendimento_references r WHERE r.atendimento_id=a.id AND r.kind='contact' AND r.record_id=?) AS exact_contact
-      FROM atendimentos a WHERE exact_contact OR (? IS NOT NULL AND (
+      FROM atendimentos a WHERE exact_contact ${legacy?`OR (? IS NOT NULL AND (
         EXISTS(SELECT 1 FROM atendimento_references r WHERE r.atendimento_id=a.id AND r.kind='contact'
           AND r.record_id IS NULL AND funix_customer_phone(json_extract(r.data,'$.text'))=?)
         OR (NOT EXISTS(SELECT 1 FROM atendimento_references r WHERE r.atendimento_id=a.id AND r.kind='contact')
           AND funix_customer_phone(a.phone)=?)
-      )) ORDER BY a.created_at,a.id`).all(contact?.id??null,phone,phone,phone)
+      ))`:''} ORDER BY a.created_at,a.id`).all(contact?.id??null,...(legacy?[phone,phone,phone]:[]))
     const candidates:{id:string;name:string;vehicle:string;plate:string}[]=[]
     let textualName:string|null=null
     let conflict=false,closedAt:string|null=null
@@ -414,7 +415,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       JOIN ${customerCatalog(this.db)} e ON e.id=c.entity_id AND e.kind='entity'
       WHERE c.id=? AND c.kind='contact'`).get(contactId)
     const ownerName=owner?String(JSON.parse(String(owner.data)).text??''):null
-    at??=new AtendimentoRepository(this.db).create({phone,name:ownerName??name,purpose:'unclassified',...(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_experience_origin'").get()?{channel:'WhatsApp'}:{})},true).id
+    at??=new AtendimentoRepository(this.db).create({...(customers.storesKnownPhones()?{}:{phone}),name:ownerName??name,purpose:'unclassified',...(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_experience_origin'").get()?{channel:'WhatsApp'}:{})},true).id
     let referencesChanged=false
     if(!previous.some(link=>link.atendimento_id===at)){
       const linkId=randomUUID()
@@ -430,10 +431,10 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       }
     }
     if(!this.db.prepare("SELECT 1 FROM atendimento_references WHERE atendimento_id=? AND kind='contact' AND record_id=?").get(at,contactId)){
-      const old=this.db.prepare('SELECT phone FROM atendimentos WHERE id=?').get(at)!
+      const old=customers.storesKnownPhones()?null:this.db.prepare('SELECT phone FROM atendimentos WHERE id=?').get(at)
       const position=Number(this.db.prepare("SELECT COALESCE(MAX(position),-1)+1 AS n FROM atendimento_references WHERE atendimento_id=? AND kind='contact'").get(at)!.n)
-      const keepPrevious=position===0&&!created&&old.phone&&String(old.phone)!==phone&&(!phone||normalizeCustomerPhone(String(old.phone))!==phone)
-      if(keepPrevious)customers.writeReference(at,'contact',0,null,JSON.stringify({id:null,text:String(old.phone)}))
+      const keepPrevious=position===0&&!created&&old?.phone&&String(old.phone)!==phone&&(!phone||normalizeCustomerPhone(String(old.phone))!==phone)
+      if(keepPrevious)customers.writeReference(at,'contact',0,null,JSON.stringify({id:null,text:String(old?.phone)}))
       customers.writeReference(at,'contact',keepPrevious?1:position,contactId,JSON.stringify({id:contactId,text:phone}))
       referencesChanged=true
     }

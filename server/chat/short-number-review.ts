@@ -26,7 +26,8 @@ export function reviewNumberPair(pn:string) {
 
 export function reviewedNumber(db:DatabaseSync,conversationId:string) {
   if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='chat_confirmed_short_numbers' AND type='table'").get())return null
-  return db.prepare(`SELECT s.contact_id,s.entity_id,s.observed_phone,s.registered_phone,s.conversation_id,
+  const consolidated=new CustomerRepository(db).storesKnownPhones()
+  return db.prepare(`SELECT s.contact_id,s.entity_id,${consolidated?'(SELECT remote_jid FROM chat_provider_conversations WHERE id=s.observed_provider_conversation_id) AS observed_jid,':'s.observed_phone,s.registered_phone,'}s.conversation_id,
     EXISTS(SELECT 1 FROM v20_associations a JOIN customer_channel_contacts c USING(conversation_id)
       WHERE c.contact_id=s.contact_id AND a.atendimento_id=s.atendimento_id AND a.unlinked_at IS NULL) AS active
     FROM chat_confirmed_short_numbers s WHERE s.conversation_id=?`).get(conversationId)??null
@@ -63,6 +64,7 @@ export class ShortNumberReview {
   }
 
   private channel(conversationId:string) {
+    if(this.customers.storesKnownPhones())return null
     const jid=this.identities.providerJid(conversationId)
     const members=jid?this.identities.identityJids(jid):null
     const pn=members?.find(value=>value.endsWith('@s.whatsapp.net'))

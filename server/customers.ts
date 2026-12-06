@@ -375,6 +375,8 @@ export class CustomerRepository {
 
   writeReference(at:string,kind:ReferenceKind,position:number,recordId:string|null,data:string) {
     if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()){
+      if(kind==='contact'&&!recordId&&this.storesKnownPhones()&&JSON.parse(data).text?.trim())
+        throw new ServiceError(409,'CONTACT_OWNER_REQUIRED','Vincule um Contato cadastrado antes de salvar o telefone.')
       this.db.prepare(`WITH input(id,kind) AS (VALUES(?,?)),
         typed AS (
           SELECT id,kind,
@@ -385,7 +387,7 @@ export class CustomerRepository {
         INSERT INTO atendimento_reference_links(atendimento_id,kind,position,entity_id,contact_id,vehicle_id,unresolved_id,data)
         SELECT ?,kind,?,entity_id,contact_id,vehicle_id,
           CASE WHEN coalesce(entity_id,contact_id,vehicle_id) IS NULL THEN id END,
-          CASE WHEN contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM schema_migrations WHERE version=49)
+          CASE WHEN kind='contact' AND EXISTS(SELECT 1 FROM schema_migrations WHERE version=49)
             THEN json_remove(payload,'$.text','$.id') ELSE payload END
         FROM typed CROSS JOIN (SELECT ? AS payload) WHERE true
         ON CONFLICT(atendimento_id,kind,position) DO UPDATE SET entity_id=excluded.entity_id,
@@ -450,7 +452,7 @@ export class CustomerRepository {
 
   references(at:string):CustomerReferences {
     const row=this.db.prepare('SELECT * FROM atendimentos WHERE id=?').get(at)!
-    const refs:CustomerReferences={person:[{id:null,text:String(row.name)}],contact:[{id:null,text:String(row.phone)}],vehicle:[{id:null,text:String(row.vehicle),plate:String(row.plate),fabricationYear:row.fabrication_year as string|null,modelYear:row.model_year as string|null}],payer:[]}
+    const refs:CustomerReferences={person:[{id:null,text:String(row.name)}],contact:[{id:null,text:String(row.phone??'')}],vehicle:[{id:null,text:String(row.vehicle),plate:String(row.plate),fabricationYear:row.fabrication_year as string|null,modelYear:row.model_year as string|null}],payer:[]}
     const hasTypedTargets=!!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_catalog_targets'").get()
     const hasCanonicalLinks=!!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()
     const stored=hasCanonicalLinks
@@ -464,7 +466,7 @@ export class CustomerRepository {
         ?this.db.prepare(`SELECT kind,data,coalesce(entity_id,contact_id,vehicle_id) AS record_id
           FROM atendimento_catalog_references WHERE atendimento_id=? ORDER BY position`).all(at)
         :this.db.prepare('SELECT kind,data,record_id FROM atendimento_references WHERE atendimento_id=? ORDER BY position').all(at)
-    for(const kind of kinds){const rows=stored.filter(r=>r.kind===kind);if(rows.length)refs[kind]=rows.map(r=>{const data=JSON.parse(String(r.data));if(!r.record_id)return data;const found=this.record(String(r.record_id));return {id:found.id,text:found.text,...(data.participantKey?{participantKey:data.participantKey}:{}),...(kind==='payer'&&data.payerType?{payerType:data.payerType}:{}),...(kind==='contact'&&found.entityId?{entityId:found.entityId}:{}),...(kind==='contact'&&data.email?{email:data.email}:{}),...(kind==='contact'&&data.commercialRecipient===true?{commercialRecipient:true as const}:{}),...(kind==='contact'&&found.ownershipEndedAt?{ownershipEndedAt:found.ownershipEndedAt}:{}),...(kind==='vehicle'?{brand:found.brand,model:found.model,plate:found.plate,fabricationYear:found.fabricationYear,modelYear:found.modelYear,vehicleRevision:found.revision}:{})}})}
+    for(const kind of kinds){const rows=stored.filter(r=>r.kind===kind);if(rows.length)refs[kind]=rows.map(r=>{const data=JSON.parse(String(r.data));if(!r.record_id)return kind==='contact'?{id:null,text:'',...data}:data;const found=this.record(String(r.record_id));return {id:found.id,text:found.text,...(data.participantKey?{participantKey:data.participantKey}:{}),...(kind==='payer'&&data.payerType?{payerType:data.payerType}:{}),...(kind==='contact'&&found.entityId?{entityId:found.entityId}:{}),...(kind==='contact'&&data.email?{email:data.email}:{}),...(kind==='contact'&&data.commercialRecipient===true?{commercialRecipient:true as const}:{}),...(kind==='contact'&&found.ownershipEndedAt?{ownershipEndedAt:found.ownershipEndedAt}:{}),...(kind==='vehicle'?{brand:found.brand,model:found.model,plate:found.plate,fabricationYear:found.fabricationYear,modelYear:found.modelYear,vehicleRevision:found.revision}:{})}})}
     return refs
   }
   present(items:Atendimento[]):Atendimento[] {
@@ -480,6 +482,7 @@ export class CustomerRepository {
 
   applyLegacyFields(at:string,fields:Record<string,string|boolean|number|null>,manual=false) {
     for(const [kind,key]of [['person','name'],['contact','phone'],['vehicle','vehicle']]as const){
+      if(kind==='contact'&&this.storesKnownPhones())continue
       if(fields[key]===undefined&&!(kind==='vehicle'&&['plate','fabricationYear','modelYear'].some(k=>fields[k]!==undefined)))continue
       const row=this.db.prepare('SELECT data,record_id FROM atendimento_references WHERE atendimento_id=? AND kind=? AND position=0').get(at,kind)
       if(!row)continue

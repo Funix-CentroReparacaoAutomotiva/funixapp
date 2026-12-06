@@ -16,7 +16,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { hierarchyPieces } from './hierarchy.ts'
 import { createChatSchema } from './chat/schema.ts'
 
-const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
+const migrations: { version: number; apply: (db: DatabaseSync) => unknown }[] = [
   { version: 1, apply: db => db.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version INTEGER PRIMARY KEY,
@@ -441,13 +441,15 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49=47) {
       if(applied.includes(25)&&!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_contact_owner_transfer'").get())
         throw Error('Cópia V25 de uma revisão preliminar. Refaça o ensaio a partir da cópia V23/V24 preservada.')
     }
+    let finalReport:unknown
     for (const migration of migrations.slice(applied.length,targetVersion)) {
       if(migration.version===41)createShortNumberReviewSchema(db)
-      migration.apply(db)
+      finalReport=migration.apply(db)
       db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?,?)').run(migration.version, new Date().toISOString())
     }
     createShortNumberReviewSchema(db)
     db.exec('COMMIT')
+    return finalReport
   } catch (error) {
     db.exec('ROLLBACK')
     throw error

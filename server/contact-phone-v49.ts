@@ -1,3 +1,5 @@
+import {reconcileAtendimentoPhones} from './reconcile-atendimento-phones.ts'
+import {reconcileShortNumberReceipts} from './reconcile-short-number-receipts.ts'
 import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository,searchText} from './atendimentos.ts'
 import {recoverKnownContactPhones} from './recover-known-contact-phones.ts'
@@ -29,6 +31,8 @@ export function applyContactPhoneV49(db:DatabaseSync) {
   const historyRecord = definition('contact_history_record').replaceAll('contact_channel_identity','contacts')
   const channels = definition('customer_channel_contacts').replaceAll('contact_channel_identity','contacts')
     .replaceAll("json_extract(c.data,'$.text')=''", "coalesce(json_extract(c.data,'$.text'),'')=''")
+    .replace("a.pn=substr(s.observed_phone,2)||'@s.whatsapp.net' AND ", "a.pn=(SELECT remote_jid FROM chat_provider_conversations WHERE id=s.observed_provider_conversation_id) AND ")
+    .replace("c.phone_normalized=s.registered_phone AND ","")
   // Keep the historical column until reconciliation finishes. Both guards
   // protect the same facts in V49, after the historical preflight above.
   db.exec(`
@@ -45,6 +49,21 @@ export function applyContactPhoneV49(db:DatabaseSync) {
       BEGIN SELECT RAISE(ABORT,'Invalid canonical contact phone'); END;
   `)
   recoverKnownContactPhones(db)
+  db.exec(`
+    UPDATE contacts AS c
+      SET phone_normalized=funix_known_contact_phone(json_extract(data,'$.text')),
+        data=json_remove(data,'$.text'),revision=revision+1
+      WHERE c.phone_normalized IS NULL AND c.conversation_id IS NULL AND c.owner_entity_id IS NOT NULL
+        AND c.ownership_ended_at IS NULL
+        AND json_extract(c.data,'$.canonicalContactId') IS NULL AND json_extract(c.data,'$.retiredContact') IS NULL
+        AND funix_known_contact_phone(json_extract(c.data,'$.text')) IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM contacts other WHERE other.id<>c.id AND
+          (other.phone_normalized=funix_known_contact_phone(json_extract(c.data,'$.text'))
+            OR funix_known_contact_phone(json_extract(other.data,'$.text'))=
+              funix_known_contact_phone(json_extract(c.data,'$.text'))));
+  `)
+  const stats=reconcileAtendimentoPhones(db)
+  reconcileShortNumberReceipts(db)
   db.exec(`
     DROP TRIGGER customer_ended_contact_immutable;
     DROP TRIGGER customer_archived_contact_update;
@@ -92,8 +111,31 @@ export function applyContactPhoneV49(db:DatabaseSync) {
     ${activeGuard};
     ${historyRecord};
     DROP VIEW contact_channel_identity;
+    DROP INDEX atendimentos_phone_normalized;
+    ALTER TABLE atendimentos DROP COLUMN phone_normalized;
+    ALTER TABLE atendimentos DROP COLUMN phone;
+    ALTER TABLE chat_confirmed_short_numbers DROP COLUMN observed_phone;
+    ALTER TABLE chat_confirmed_short_numbers DROP COLUMN registered_phone;
     ALTER TABLE contacts DROP COLUMN historical_phone_normalized;
     ALTER TABLE customer_records DROP COLUMN phone_normalized;
+  `)
+  if(db.prepare(`SELECT 1 FROM contacts WHERE json_type(data,'$.text') IS NOT NULL LIMIT 1`).get())
+    throw Error('Há valores de Contato que ainda precisam de reconciliação antes da eliminação do JSON cadastral.')
+  db.exec(`
+    CREATE TRIGGER contact_single_phone_insert BEFORE INSERT ON contacts
+    WHEN json_type(NEW.data,'$.text') IS NOT NULL OR json_type(NEW.data,'$.civilPhone') IS NOT NULL
+      OR json_type(NEW.data,'$.historicalText') IS NOT NULL
+    BEGIN SELECT RAISE(ABORT,'Contact phone belongs to phone_normalized'); END;
+    CREATE TRIGGER contact_single_phone_update BEFORE UPDATE OF data ON contacts
+    WHEN json_type(NEW.data,'$.text') IS NOT NULL OR json_type(NEW.data,'$.civilPhone') IS NOT NULL
+      OR json_type(NEW.data,'$.historicalText') IS NOT NULL
+    BEGIN SELECT RAISE(ABORT,'Contact phone belongs to phone_normalized'); END;
+    CREATE TRIGGER atendimento_contact_json_insert BEFORE INSERT ON atendimento_reference_links
+    WHEN NEW.kind='contact' AND json_type(NEW.data,'$.text') IS NOT NULL
+    BEGIN SELECT RAISE(ABORT,'Contact phone belongs to contacts'); END;
+    CREATE TRIGGER atendimento_contact_json_update BEFORE UPDATE ON atendimento_reference_links
+    WHEN NEW.kind='contact' AND json_type(NEW.data,'$.text') IS NOT NULL
+    BEGIN SELECT RAISE(ABORT,'Contact phone belongs to contacts'); END;
   `)
   const atendimentos=new AtendimentoRepository(db)
   const updateSearch=db.prepare('UPDATE atendimentos SET search_text=? WHERE id=?')
@@ -101,6 +143,7 @@ export function applyContactPhoneV49(db:DatabaseSync) {
     updateSearch.run(searchText(atendimentos.get(String(id),true)),id!)
   }
   if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Falha de integridade referencial na consolidação.')
+  return stats
 }
 
 export function assertContactPhoneV49Lineage(db:DatabaseSync) {
@@ -109,6 +152,8 @@ export function assertContactPhoneV49Lineage(db:DatabaseSync) {
   if(!has('contacts','phone_normalized') || has('contacts','historical_phone_normalized')
     || has('customer_records','phone_normalized') || has('contact_channel_checks','phone')
     || has('contact_channel_reactivations','phone')
+    || has('atendimentos','phone') || has('atendimentos','phone_normalized')
+    || has('chat_confirmed_short_numbers','observed_phone') || has('chat_confirmed_short_numbers','registered_phone')
     || !has('contact_channel_checks','contact_revision'))
     throw Error('O esquema físico não corresponde à migração de telefone V49.')
 }

@@ -87,6 +87,8 @@ export class CodaEventSyncRepository extends ConversationIdentities {
   constructor(db: DatabaseSync, now: () => string = () => new Date().toISOString()) { super(db,now) }
 
   sync(raw: unknown): { atendimentoId: string; state: 'created' | 'existing' } {
+    if(this.db.prepare('SELECT 1 FROM schema_migrations WHERE version=49').get())
+      throw new ServiceError(409,'CODA_SYNC_DISABLED','A ingestão legada Coda está desativada no cadastro consolidado.')
     const event = validate(raw)
     const digest = createHash('sha256').update(JSON.stringify(event)).digest('hex')
     this.db.exec('BEGIN IMMEDIATE')

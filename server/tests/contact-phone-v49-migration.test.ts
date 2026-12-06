@@ -205,7 +205,8 @@ test('V49 reactivation keeps decisions scoped to the new owner and exact aliases
 test('V49 preserves issued budget and emission snapshots byte for byte', async () => {
   const f = entityContactsFixture({targetVersion:48})
   try {
-    const fixture=commercialFixture(f.db)
+    const at=f.at.create({name:"Titular sintético"})
+    const fixture=commercialFixture(f.db,false,at.id)
     const budget=new BudgetRepository(f.db)
     const input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'}} as const
     const preview=budget.preview(fixture.at.id,input)
@@ -219,4 +220,84 @@ test('V49 preserves issued budget and emission snapshots byte for byte', async (
     assert.deepEqual(versions.all(),beforeVersions)
     assert.deepEqual(attempts.all(),beforeAttempts)
   } finally { f.db.close() }
+})
+
+test('V49 moves exact legacy numbers to Contacts with explicit owners and removes recognized placeholders',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const owner=f.customers.save({kind:'entity',text:'Titular sintético'})
+    const at=f.at.create({phone:shortPhone,name:owner.text})
+    f.customers.writeReference(at.id,'person',0,owner.id,JSON.stringify({id:owner.id,text:owner.text}))
+    const placeholder=f.at.create({name:'Sem telefone'})
+    f.db.prepare('UPDATE atendimentos SET phone=? WHERE id=?').run('não informado',placeholder.id)
+    assert.deepEqual(migrate(f.db,49),{
+      removedPlaceholders:1,criterion:'Marcadores explícitos de ausência de telefone ou somente pontuação.',
+    })
+    const ref=f.at.get(at.id,true).references!.contact[0]!
+    assert.equal(f.customers.record(ref.id!).entityId,owner.id)
+    assert.equal(ref.text,shortPhone)
+    assert.equal(f.at.get(placeholder.id).phone,'')
+    for(const col of ['phone','phone_normalized'])assert.equal(
+      f.db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get('atendimentos',col),undefined)
+    const edited=f.at.update(at.id,{revision:f.at.get(at.id).revision,notes:'Atualizado'})
+    assert.equal(edited.phone,shortPhone)
+  }finally{f.db.close()}
+})
+
+test('V49 rolls back if an unmatched legacy value could be part of a phone',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const at=f.at.create({phone:'123',name:'Titular sintético'})
+    assert.throws(()=>migrate(f.db,49),/campos legados inválidos ou divergentes=1/)
+    assert.equal(f.db.prepare('SELECT phone FROM atendimentos WHERE id=?').get(at.id)?.phone,'123')
+    assert.equal(f.db.prepare('SELECT max(version) AS version FROM schema_migrations').get()?.version,48)
+  }finally{f.db.close()}
+})
+
+test('V49 freezes the observed provider identity in reconciled receipts and blocks unexplained evidence',()=>{
+  for(const source of ['direct','alias','conflict']){
+    const f=entityContactsFixture({targetVersion:48})
+    try{
+      const owner=f.customers.save({kind:'entity',text:'Titular sintético'})
+      const contact=f.customers.save({kind:'contact',text:'+5531999990101',entityId:owner.id})
+      const at=f.at.create({name:owner.text})
+      const handle=randomUUID()
+      const remote=source==='alias'?'synthetic-receipt@lid':shortJid
+      f.db.prepare("INSERT INTO chat_provider_conversations VALUES(?,'funix_comercial',?)").run(handle,remote)
+      if(source==='alias'){
+        const runtime=loadConversationRuntime(autonomous,f.db)!
+        runtime.authority!.rememberProviderAliases([{remoteJid:remote,remoteJidAlt:shortJid}],false,'webhook')
+      }
+      f.db.prepare('UPDATE contacts SET conversation_id=? WHERE id=?').run(handle,contact.id)
+      f.db.prepare('INSERT INTO chat_confirmed_short_numbers VALUES(?,?,?,?,?,?,?,?,?)')
+        .run(handle,contact.id,owner.id,at.id,source==='conflict'?'+553177777777':shortPhone,contact.text,'req','2026-01-01','Sintético')
+      if(source==='conflict'){
+        assert.throws(()=>migrate(f.db,49),/Recibos de números curtos sem evidência técnica inequívoca: 1/)
+        assert.equal(f.db.prepare('SELECT count(*) AS n FROM chat_confirmed_short_numbers').get()?.n,1)
+        continue
+      }
+      migrate(f.db,49)
+      const row=f.db.prepare('SELECT * FROM chat_confirmed_short_numbers').get()!
+      assert.equal(f.db.prepare('SELECT remote_jid FROM chat_provider_conversations WHERE id=?').get(row.observed_provider_conversation_id!)?.remote_jid,shortJid)
+      assert.equal(row.conversation_id,handle)
+      assert.equal(row.contact_id,contact.id)
+      assert.equal(Object.hasOwn(row,'observed_phone'),false)
+      assert.equal(Object.hasOwn(row,'registered_phone'),false)
+    }finally{f.db.close()}
+  }
+})
+
+test('V49 cannot create a second Contact from a competing legacy number and existing PN',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const runtime=loadConversationRuntime(autonomous,f.db)!
+    runtime.store.ingest(incoming('existing-pn'))
+    const existing=f.at.get(f.at.list().items[0]!.id,true).references!
+    const other=f.at.create({name:'Ficha concorrente',phone:shortPhone})
+    const owner=existing.person[0]!
+    f.customers.writeReference(other.id,'person',0,owner.id,JSON.stringify(owner))
+    assert.throws(()=>migrate(f.db,49),/telefone de Atendimento sem vínculo seguro=1/)
+    assert.equal(f.db.prepare('SELECT count(*) AS n FROM contacts').get()?.n,1)
+    assert.equal(f.customers.record(existing.contact[0]!.id!).text,'')
+  }finally{f.db.close()}
 })

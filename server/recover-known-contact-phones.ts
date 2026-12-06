@@ -6,12 +6,10 @@ import {normalizeKnownContactPhone} from './phone.ts'
 export function recoverKnownContactPhones(db:DatabaseSync) {
   if(!db.isTransaction)throw Error('A recuperação exige a transação da migração.')
   const candidates = db.prepare(`
-    SELECT c.id,c.owner_entity_id,c.conversation_id,p.remote_jid
+    SELECT c.id,c.owner_entity_id,c.conversation_id,p.remote_jid,json_extract(c.data,'$.text') AS raw
       FROM contacts c JOIN chat_provider_conversations p ON p.id=c.conversation_id
       WHERE p.instance='funix_comercial' AND c.phone_normalized IS NULL
         AND c.owner_entity_id=c.entity_id AND c.ownership_ended_at IS NULL
-        AND coalesce(json_extract(c.data,'$.text'),'')=''
-        AND json_extract(c.data,'$.shortNumberReviewPending')=1
         AND json_extract(c.data,'$.canonicalContactId') IS NULL
         AND json_extract(c.data,'$.retiredContact') IS NULL
         AND json_extract(c.data,'$.transferChannelReview') IS NULL
@@ -42,6 +40,8 @@ export function recoverKnownContactPhones(db:DatabaseSync) {
     const pn = members.find(member => member.endsWith('@s.whatsapp.net'))
     if(!pn)continue
     const phone = '+'+pn.split('@')[0]
+    const raw=String(candidate.raw??'').trim()
+    if(raw&&normalizeKnownContactPhone(raw)!==phone)continue
     if(normalizeKnownContactPhone(phone)!==phone || sameNumber.get(candidate.id!,phone,phone,phone,phone) ||
       !members.some(member => hasIncoming.get(member)))continue
     const scope = members.map(() => '?').join(',')
@@ -62,7 +62,13 @@ export function recoverKnownContactPhones(db:DatabaseSync) {
       WHERE v.instance='funix_comercial' AND v.remote_jid IN (${scope}) AND a.unlinked_at IS NULL`).all(...members)
     if(!links.length || links.some(({atendimento_id}) => !linkedContact.get(atendimento_id!,candidate.id!) ||
       !linkedOwner.get(atendimento_id!,candidate.owner_entity_id!)))continue
-    fix.run(phone,candidate.id!)
+    const competing=db.prepare(`SELECT 1 FROM atendimentos a WHERE
+      (funix_known_contact_phone(a.phone)=? OR funix_known_contact_phone(a.phone_normalized)=?
+        OR EXISTS(SELECT 1 FROM atendimento_reference_links r WHERE r.atendimento_id=a.id
+          AND r.kind='contact' AND r.contact_id IS NULL AND funix_known_contact_phone(json_extract(r.data,'$.text'))=?))
+      AND NOT EXISTS(SELECT 1 FROM atendimento_reference_links r WHERE r.atendimento_id=a.id AND r.contact_id=?) LIMIT 1`)
+      .get(phone,phone,phone,candidate.id!)
+    if(!competing)fix.run(phone,candidate.id!)
   }
   db.exec(guard)
 }
