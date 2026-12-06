@@ -231,7 +231,7 @@ test('V49 moves exact legacy numbers to Contacts with explicit owners and remove
     const placeholder=f.at.create({name:'Sem telefone'})
     f.db.prepare('UPDATE atendimentos SET phone=? WHERE id=?').run('não informado',placeholder.id)
     assert.deepEqual(migrate(f.db,49),{
-      removedPlaceholders:1,criterion:'Marcadores explícitos de ausência de telefone ou somente pontuação.',
+      removedPlaceholders:1,provisionalOwners:0,criterion:'Marcadores explícitos de ausência de telefone ou somente pontuação.',
     })
     const ref=f.at.get(at.id,true).references!.contact[0]!
     assert.equal(f.customers.record(ref.id!).entityId,owner.id)
@@ -299,5 +299,30 @@ test('V49 cannot create a second Contact from a competing legacy number and exis
     assert.throws(()=>migrate(f.db,49),/telefone de Atendimento sem vínculo seguro=1/)
     assert.equal(f.db.prepare('SELECT count(*) AS n FROM contacts').get()?.n,1)
     assert.equal(f.customers.record(existing.contact[0]!.id!).text,'')
+  }finally{f.db.close()}
+})
+
+test('V49 constitutes one provisional owner from concordant scalar and textual phone',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const at=f.at.create({name:'Pessoa Legada Sintética',phone:shortPhone})
+    f.customers.writeReference(at.id,'contact',0,null,JSON.stringify({text:shortPhone}))
+    assert.equal((migrate(f.db,49) as {provisionalOwners:number}).provisionalOwners,1)
+    const refs=f.at.get(at.id,true).references!
+    assert.equal(refs.person.length,1)
+    assert.equal(refs.contact.length,1)
+    assert.equal(f.customers.record(refs.contact[0]!.id!).entityId,refs.person[0]!.id)
+    assert.equal(f.customers.channelOwnerIsProvisional(refs.person[0]!.id!),true)
+    assert.equal(f.at.get(at.id).phone,shortPhone)
+  }finally{f.db.close()}
+})
+
+test('V49 leaves a shared untyped number for human attribution',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    f.at.create({name:'Primeira Pessoa Sintética',phone:shortPhone})
+    f.at.create({name:'Segunda Pessoa Sintética',phone:shortPhone})
+    assert.throws(()=>migrate(f.db,49),/telefone presente em outra ficha":2/)
+    assert.equal(f.db.prepare('SELECT count(*) AS n FROM entity_registry').get()?.n,0)
   }finally{f.db.close()}
 })

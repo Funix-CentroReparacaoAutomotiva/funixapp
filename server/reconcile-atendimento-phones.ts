@@ -2,9 +2,7 @@ import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {normalizeKnownContactPhone} from './phone.ts'
 
-function placeholder(value:string) {
-  return /^(?:[\s.()–—-]*|n\/?a|não informado|não cadastrado|sem telefone)$/iu.test(value)
-}
+import {isLegacyPhonePlaceholder as placeholder,planProvisionalAtendimentoOwners} from './plan-provisional-atendimento-owners.ts'
 
 /** Only explicit ownership and exact number equality authorize a legacy binding. */
 export function reconcileAtendimentoPhones(db:DatabaseSync) {
@@ -59,11 +57,25 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
     if(phone&&possible.filter(([,other])=>other.has(phone)).length===1&&!byPhone.get(phone)&&!collides(phone,id))
       fill.run(phone,id)
   }
+  const {plans,review}=planProvisionalAtendimentoOwners(db)
+  const createEntity=db.prepare('INSERT INTO entity_registry(id,data) VALUES(?,?)')
+  const bindOwner=db.prepare(`INSERT INTO atendimento_reference_links(atendimento_id,kind,position,entity_id,data)
+    VALUES(?,'person',?,?,?)
+    ON CONFLICT(atendimento_id,kind,position) DO UPDATE SET entity_id=excluded.entity_id`)
+  let provisionalOwners=0
   let removedPlaceholders=0
   for(const at of atendimentos){
     const rows=refs.all(at.id!)
     const ownerRows=owners.all(at.id!)
-    const owner=ownerRows.length===1?ownerRows[0]!.entity_id:null
+    let owner=ownerRows.length===1?ownerRows[0]!.entity_id:null
+    const plan=plans.get(String(at.id))
+    if(plan){
+      owner=randomUUID()
+      const data=JSON.stringify({text:plan.name,channelProvisional:1})
+      createEntity.run(owner,data)
+      bindOwner.run(at.id!,plan.position,owner,JSON.stringify({text:plan.name}))
+      provisionalOwners++
+    }
     const represented=new Set<string>()
     const resolve=(phone:string) => {
       if(!owner)return null
@@ -111,6 +123,7 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
     if(contact)append.run(at.id!,Number(rows.at(-1)?.position??-1)+1,contact)
     else conflict('telefone de Atendimento sem vínculo seguro')
   }
-  if(conflicts.size)throw Error('Reconciliação de telefones pendente: '+[...conflicts].map(([reason,count])=>reason+'='+count).join(', '))
-  return {removedPlaceholders,criterion:'Marcadores explícitos de ausência de telefone ou somente pontuação.'}
+  if(conflicts.size)throw Error('Reconciliação de telefones pendente: '+[...conflicts].map(([reason,count])=>reason+'='+count).join(', ')
+    +(Object.keys(review).length?' | Fichas sem vínculo seguro: '+JSON.stringify(review):''))
+  return {removedPlaceholders,provisionalOwners,criterion:'Marcadores explícitos de ausência de telefone ou somente pontuação.'}
 }
