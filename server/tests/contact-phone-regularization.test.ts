@@ -1,6 +1,13 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {DatabaseSync,backup} from 'node:sqlite'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {spawnSync} from 'node:child_process'
+import {verifyV19Copy} from '../../scripts/verify-v19-copy.ts'
+import {registerCustomerPhoneFunction} from '../customer-identity-schema.ts'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {compactCanonicalContactPhones} from '../contact-phone-storage.ts'
 import {separateRegularizedContactPhones} from '../contact-phone-regularization.ts'
@@ -67,4 +74,45 @@ test('historical separation is transactional and preserves the preexisting V47 g
    assert.equal(f.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_channel_identity'").get(),undefined)
    assert.equal(f.db.prepare('PRAGMA table_info(contacts)').all().some(c=>c.name==='historical_phone_normalized'),false)
  }finally{if(f.db.isTransaction)f.db.exec('ROLLBACK');f.db.close()}
+})
+
+
+test('offline full candidate proves exact physical civil and historical keys and rejects tampering',async()=>{
+ const f=entityContactsFixture(),dir=mkdtempSync(join(tmpdir(),'funix-separation-proof-'))
+ try{
+   const owner=f.customers.save({kind:'entity',text:'Titular sintético'})
+   const normal=f.customers.save({kind:'contact',text:'+5531999990101',entityId:owner.id})
+   const id=randomUUID(),source=join(dir,'source.sqlite'),target=join(dir,'target.sqlite')
+   f.db.prepare("INSERT INTO contacts(id,kind,data,entity_id,phone_normalized) VALUES(?,'contact',?,?,?)")
+     .run(id,JSON.stringify({text:'(31) 99999-0202',civilPhone:'+5531999990303',civilHistoryCeiling:5,nickname:'preservar'}),owner.id,'+5531999990202')
+   await backup(f.db,source)
+   const run=(...args:string[])=>spawnSync(process.execPath,['server/compact-phones-copy.ts','--separate-history',...args],{encoding:'utf8'})
+   const preview=run(source)
+   assert.equal(preview.status,0,preview.stderr)
+   assert.equal(JSON.parse(preview.stdout).civilRegularizations,1)
+   const result=run(source,target)
+   assert.equal(result.status,0,result.stderr)
+   const report=JSON.parse(result.stdout)
+   assert.equal(report.compacted,1);assert.equal(report.regularized,1);assert.equal(report.verified,true)
+   const proof=verifyV19Copy(source,target)
+   assert.deepEqual(proof.contactPhoneCompaction,{compactedContacts:1})
+   assert.deepEqual(proof.contactPhoneSeparation,{regularizedContacts:1})
+   assert.ok(proof.tables.every(row=>row.preserved))
+   const db=new DatabaseSync(target)
+   try{
+     registerCustomerPhoneFunction(db)
+     assert.equal(db.prepare('SELECT phone_normalized FROM contacts WHERE id=?').get(id)?.phone_normalized,'+5531999990303')
+     assert.equal(db.prepare('SELECT historical_phone_normalized FROM contacts WHERE id=?').get(id)?.historical_phone_normalized,'+5531999990202')
+     assert.equal(db.prepare('SELECT historical_phone_normalized FROM contacts WHERE id=?').get(normal.id)?.historical_phone_normalized,null)
+     db.prepare("UPDATE contacts SET phone_normalized=? WHERE id=?").run('+5531999990404',id)
+   }finally{db.close()}
+   assert.throws(()=>verifyV19Copy(source,target),/V19_COPY_DATA_CHANGED:contacts/)
+   assert.throws(()=>verifyV19Copy(target,source),/V19_COPY_COMPACTION_REGRESSION|V19_COPY_HISTORICAL_SEPARATION_REGRESSION/)
+   const original=new DatabaseSync(source,{readOnly:true})
+   try{
+     assert.equal(original.prepare("SELECT json_extract(data,'$.civilPhone') AS civil FROM contacts WHERE id=?").get(id)?.civil,'+5531999990303')
+     assert.equal(original.prepare('PRAGMA table_info(contacts)').all().some(c=>c.name==='historical_phone_normalized'),false)
+   }finally{original.close()}
+   assert.equal(f.sends(),0)
+ }finally{f.db.close();rmSync(dir,{recursive:true,force:true})}
 })

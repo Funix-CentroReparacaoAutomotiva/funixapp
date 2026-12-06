@@ -16,9 +16,20 @@ function healthy(db:DatabaseSync){
  requireCheck(versions.length>0&&versions.every((v,i)=>v===i+1),'V19_COPY_VERSION_HISTORY')
  return versions.length
 }
-function fingerprints(db:DatabaseSync,table:string,columns:string[],compactExpected=false) {
- const expected=compactExpected?`CASE WHEN ${canonicalPhoneCompactionPredicate()} THEN json_remove(data,'$.text') ELSE data END AS data`:null
- const rows=db.prepare(`SELECT ${columns.map(c=>c==='data'&&expected?expected:quote(c)).join(',')} FROM ${quote(table)}`);rows.setReadBigInts(true)
+function fingerprints(db:DatabaseSync,table:string,columns:string[],compactExpected=false,separateExpected=false) {
+ // Calculate the allowed physical transformation from the original snapshot.
+ // Do not use the compatibility view to validate the new physical keys.
+ const regularized="json_extract(data,'$.civilPhone') IS NOT NULL"
+ const data=separateExpected?`WHEN ${regularized} THEN json_set(json_remove(data,'$.civilPhone','$.text'),'$.civilRegularized',1,'$.historicalText',coalesce(json_extract(data,'$.text'),phone_normalized,'')) `:''
+ const compact=compactExpected?`WHEN ${canonicalPhoneCompactionPredicate()} THEN json_remove(data,'$.text') `:''
+ const expected=data||compact?`CASE ${data}${compact}ELSE data END AS data`:null
+ const projection=columns.map(c=>{
+  if(c==='data'&&expected)return expected
+  if(separateExpected&&c==='phone_normalized')return `CASE WHEN ${regularized} THEN json_extract(data,'$.civilPhone') ELSE phone_normalized END AS phone_normalized`
+  if(separateExpected&&c==='historical_phone_normalized')return `CASE WHEN ${regularized} THEN phone_normalized ELSE NULL END AS historical_phone_normalized`
+  return quote(c)
+ })
+ const rows=db.prepare(`SELECT ${projection.join(',')} FROM ${quote(table)}`);rows.setReadBigInts(true)
  const counts=new Map<string,number>()
  for(const row of rows.iterate()){
   const values=columns.map(c=>{const v=row[c];return v instanceof Uint8Array?['blob',Buffer.from(v).toString('hex')]:typeof v==='bigint'?['integer',String(v)]:[typeof v,v]})
@@ -42,6 +53,17 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
    const compacted=(db:DatabaseSync)=>!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_canonical_text_insert'").get()
    const beforeCompacted=compacted(before),afterCompacted=compacted(after)
    requireCheck(!beforeCompacted||afterCompacted,'V19_COPY_COMPACTION_REGRESSION')
+   const separated=(db:DatabaseSync)=>!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='view' AND name='contact_channel_identity'").get()
+   const beforeSeparated=separated(before),afterSeparated=separated(after)
+   requireCheck(!beforeSeparated||afterSeparated,'V19_COPY_HISTORICAL_SEPARATION_REGRESSION')
+   const separation=afterSeparated&&!beforeSeparated
+   if(afterSeparated){
+     requireCheck(afterCompacted&&beforeVersion===47&&afterVersion===47,'V19_COPY_HISTORICAL_SEPARATION_REQUIRES_V47_PAIR')
+     requireCheck(after.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_historical_phone_immutable'").get(),'V19_COPY_HISTORICAL_GUARD_MISSING')
+     requireCheck(after.prepare('PRAGMA table_info(contacts)').all().some(c=>c.name==='historical_phone_normalized'),'V19_COPY_HISTORICAL_COLUMN_MISSING')
+     requireCheck(!after.prepare("SELECT 1 FROM contacts WHERE json_type(data,'$.civilPhone') IS NOT NULL LIMIT 1").get(),'V19_COPY_CIVIL_PHONE_REMAINS')
+   }
+   const regularizedContacts=separation?Number(before.prepare("SELECT count(*) AS n FROM contacts WHERE json_extract(data,'$.civilPhone') IS NOT NULL").get()!.n):0
    const compaction=afterCompacted&&!beforeCompacted
    if(compaction)requireCheck(beforeVersion===47&&afterVersion===47,'V19_COPY_COMPACTION_REQUIRES_V47_PAIR')
    if(afterCompacted){
@@ -63,7 +85,8 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
     // separately checked contacts/entity_registry/vehicles carry all payloads.
     // Only the exact expected JSON removal is permitted on the contacts table.
     const physicalAnchors=afterCompacted&&beforeVersion>=41
-    const oldRows=fingerprints(before,table==='customer_records'&&beforeVersion>=40&&!physicalAnchors?'customer_catalog':table,columns,compaction&&table==='contacts'),newRows=fingerprints(after,table==='customer_records'&&afterVersion>=40&&!physicalAnchors?'customer_catalog':table,columns)
+    if(separation&&table==='contacts')columns.push('historical_phone_normalized')
+    const oldRows=fingerprints(before,table==='customer_records'&&beforeVersion>=40&&!physicalAnchors?'customer_catalog':table,columns,compaction&&table==='contacts',separation&&table==='contacts'),newRows=fingerprints(after,table==='customer_records'&&afterVersion>=40&&!physicalAnchors?'customer_catalog':table,columns)
     for(const [hash,count]of oldRows)requireCheck((newRows.get(hash)??0)>=count,'V19_COPY_DATA_CHANGED:'+table)
     const oldCount=[...oldRows.values()].reduce((a,b)=>a+b,0),newCount=[...newRows.values()].reduce((a,b)=>a+b,0)
     requireCheck((table==='schema_migrations'||beforeVersion===18&&growing.has(table)||table==='contact_conversations'&&beforeVersion<44&&afterVersion>=44)?newCount>=oldCount:newCount===oldCount,'V19_COPY_UNEXPECTED_ROWS:'+table)
@@ -121,7 +144,7 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
    if(afterVersion>=47)requireCheck(!after.prepare(`SELECT 1 FROM contact_period_send_contexts x
      JOIN contact_period_sends s ON s.request_id=x.request_id JOIN atendimento_conversation_links l ON l.id=x.link_id
      WHERE l.association_id IS NOT NULL OR l.contact_conversation_id<>s.contact_conversation_id LIMIT 1`).get(),'V19_COPY_SEND_PERIOD_MISMATCH')
-   return {readOnly:true,beforeVersion,afterVersion,integrity:true,foreignKeys:true,tables:results,...(compaction?{contactPhoneCompaction:{compactedContacts}}:{}),...(canonicalLinks?{canonicalLinks}:{}),...(nativeContexts?{nativeContexts}:{}),...(attribution?{attribution}:{}),limitation:'Comparação de preservação; vínculos promovidos, ambiguidades e contratos externos exigem os casos do roteiro.'}
+   return {readOnly:true,beforeVersion,afterVersion,integrity:true,foreignKeys:true,tables:results,...(compaction?{contactPhoneCompaction:{compactedContacts}}:{}),...(separation?{contactPhoneSeparation:{regularizedContacts}}:{}),...(canonicalLinks?{canonicalLinks}:{}),...(nativeContexts?{nativeContexts}:{}),...(attribution?{attribution}:{}),limitation:'Comparação de preservação; vínculos promovidos, ambiguidades e contratos externos exigem os casos do roteiro.'}
   }finally{after.close()}
  }finally{before.close()}
 }
