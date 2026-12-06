@@ -49,7 +49,7 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
    registerCustomerPhoneFunction(before);registerCustomerPhoneFunction(after)
    before.exec('BEGIN');after.exec('BEGIN')
    const beforeVersion=healthy(before),afterVersion=healthy(after)
-   requireCheck([18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47].includes(beforeVersion)&&[19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47].includes(afterVersion)&&afterVersion>=beforeVersion,'V19_COPY_EXPECTED_SUPPORTED_VERSION')
+   requireCheck([18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48].includes(beforeVersion)&&[19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48].includes(afterVersion)&&afterVersion>=beforeVersion,'V19_COPY_EXPECTED_SUPPORTED_VERSION')
    const compacted=(db:DatabaseSync)=>!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_canonical_text_insert'").get()
    const beforeCompacted=compacted(before),afterCompacted=compacted(after)
    requireCheck(!beforeCompacted||afterCompacted,'V19_COPY_COMPACTION_REGRESSION')
@@ -57,15 +57,17 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
    const beforeSeparated=separated(before),afterSeparated=separated(after)
    requireCheck(!beforeSeparated||afterSeparated,'V19_COPY_HISTORICAL_SEPARATION_REGRESSION')
    const separation=afterSeparated&&!beforeSeparated
+   requireCheck(beforeVersion!==48||beforeSeparated&&beforeCompacted,'V19_COPY_INVALID_V48_SOURCE')
+   requireCheck(afterVersion!==48||afterSeparated&&afterCompacted,'V19_COPY_INVALID_V48_DESTINATION')
    if(afterSeparated){
-     requireCheck(afterCompacted&&beforeVersion===47&&afterVersion===47,'V19_COPY_HISTORICAL_SEPARATION_REQUIRES_V47_PAIR')
+     requireCheck(afterCompacted&&(beforeVersion===47&&[47,48].includes(afterVersion)||beforeVersion===48&&afterVersion===48),'V19_COPY_HISTORICAL_SEPARATION_REQUIRES_SUPPORTED_PAIR')
      requireCheck(after.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_historical_phone_immutable'").get(),'V19_COPY_HISTORICAL_GUARD_MISSING')
      requireCheck(after.prepare('PRAGMA table_info(contacts)').all().some(c=>c.name==='historical_phone_normalized'),'V19_COPY_HISTORICAL_COLUMN_MISSING')
      requireCheck(!after.prepare("SELECT 1 FROM contacts WHERE json_type(data,'$.civilPhone') IS NOT NULL LIMIT 1").get(),'V19_COPY_CIVIL_PHONE_REMAINS')
    }
    const regularizedContacts=separation?Number(before.prepare("SELECT count(*) AS n FROM contacts WHERE json_extract(data,'$.civilPhone') IS NOT NULL").get()!.n):0
    const compaction=afterCompacted&&!beforeCompacted
-   if(compaction)requireCheck(beforeVersion===47&&afterVersion===47,'V19_COPY_COMPACTION_REQUIRES_V47_PAIR')
+   if(compaction)requireCheck(beforeVersion===47&&[47,48].includes(afterVersion),'V19_COPY_COMPACTION_REQUIRES_V47_PAIR')
    if(afterCompacted){
      requireCheck(after.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_canonical_text_update'").get(),'V19_COPY_COMPACTION_GUARD_MISSING')
      requireCheck(!after.prepare('SELECT 1 FROM contacts WHERE '+canonicalPhoneCompactionPredicate()+' LIMIT 1').get(),'V19_COPY_COMPACTION_INCOMPLETE')

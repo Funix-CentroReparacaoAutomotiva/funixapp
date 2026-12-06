@@ -91,13 +91,15 @@ test('offline full candidate proves exact physical civil and historical keys and
    const preview=run(source)
    assert.equal(preview.status,0,preview.stderr)
    assert.equal(JSON.parse(preview.stdout).civilRegularizations,1)
+   assert.equal(JSON.parse(preview.stdout).targetVersion,48)
    const result=run(source,target)
    assert.equal(result.status,0,result.stderr)
    const report=JSON.parse(result.stdout)
-   assert.equal(report.compacted,1);assert.equal(report.regularized,1);assert.equal(report.verified,true)
+   assert.equal(report.compacted,1);assert.equal(report.regularized,1);assert.equal(report.verified,true);assert.equal(report.version,48)
    const proof=verifyV19Copy(source,target)
    assert.deepEqual(proof.contactPhoneCompaction,{compactedContacts:1})
    assert.deepEqual(proof.contactPhoneSeparation,{regularizedContacts:1})
+   assert.equal(proof.beforeVersion,47);assert.equal(proof.afterVersion,48)
    assert.ok(proof.tables.every(row=>row.preserved))
    const db=new DatabaseSync(target)
    try{
@@ -108,11 +110,12 @@ test('offline full candidate proves exact physical civil and historical keys and
      db.prepare("UPDATE contacts SET phone_normalized=? WHERE id=?").run('+5531999990404',id)
    }finally{db.close()}
    assert.throws(()=>verifyV19Copy(source,target),/V19_COPY_DATA_CHANGED:contacts/)
-   assert.throws(()=>verifyV19Copy(target,source),/V19_COPY_COMPACTION_REGRESSION|V19_COPY_HISTORICAL_SEPARATION_REGRESSION/)
+   assert.throws(()=>verifyV19Copy(target,source),/V19_COPY_EXPECTED_SUPPORTED_VERSION|V19_COPY_COMPACTION_REGRESSION|V19_COPY_HISTORICAL_SEPARATION_REGRESSION/)
    const original=new DatabaseSync(source,{readOnly:true})
    try{
      assert.equal(original.prepare("SELECT json_extract(data,'$.civilPhone') AS civil FROM contacts WHERE id=?").get(id)?.civil,'+5531999990303')
      assert.equal(original.prepare('PRAGMA table_info(contacts)').all().some(c=>c.name==='historical_phone_normalized'),false)
+     assert.equal(original.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,47)
    }finally{original.close()}
    assert.equal(f.sends(),0)
  }finally{f.db.close();rmSync(dir,{recursive:true,force:true})}
