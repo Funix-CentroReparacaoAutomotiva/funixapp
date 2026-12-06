@@ -103,3 +103,45 @@ export function applyAuditedAtendimentoDecisions(db:DatabaseSync,decisions:Audit
   }
   return counts
 }
+
+const residualContactCandidates=`SELECT c.id,c.owner_entity_id AS owner,
+    json_extract(c.data,'$.text') AS text
+  FROM contacts c
+  WHERE c.owner_entity_id IS NOT NULL
+    AND c.ownership_ended_at IS NULL AND c.conversation_id IS NULL
+    AND coalesce(trim(c.phone_normalized),'')=''
+    AND NOT EXISTS(SELECT 1 FROM atendimento_reference_links r WHERE r.contact_id=c.id)`
+
+export function auditedContactTexts(source:DatabaseSync,verifiedSha:string) {
+  if(verifiedSha!==auditedV48Sha)return []
+  const rows=source.prepare(residualContactCandidates+" ORDER BY c.id").all().flatMap(row=>{
+    if(typeof row.text!=='string')return []
+    const raw=row.text.trim(), digits=raw.replace(/\D/g,'')
+    if(!/\d/.test(raw)||normalizeKnownContactPhone(raw))return []
+    return [{id:String(row.id),owner:String(row.owner),text:row.text,digits}]
+  })
+  if(rows.length!==2||rows.map(r=>r.digits.length).sort().join(',')!=='6,7'||
+    rows.some(r=>! /^(\d)\1*$/.test(r.digits)||/[\p{L}+]/u.test(r.text)||r.text.trim().startsWith('00')))
+    throw Error('Os dois textos de Contato não correspondem à evidência auditada.')
+
+  const known=source.prepare(`SELECT phone_normalized AS phone FROM contacts
+    WHERE ownership_ended_at IS NULL AND phone_normalized IS NOT NULL`).all()
+  if(rows.some(row=>known.some(c=>typeof c.phone==='string'&&normalizeWithLinkedPhone(row.text.trim(),c.phone)===c.phone)))
+    throw Error('Um texto de Contato auditado tem equivalência cadastral.')
+  return rows.map(({id,owner,text})=>({id,owner,text}))
+}
+
+export type AuditedContactTexts=ReturnType<typeof auditedContactTexts>
+
+export function removeAuditedContactTexts(db:DatabaseSync,values:AuditedContactTexts) {
+  if(!db.isTransaction)throw Error('Descarte auditado exige transação ativa.')
+  const remove=db.prepare(`UPDATE contacts SET data=json_remove(data,'$.text')
+    WHERE id IN (SELECT c.id FROM contacts c WHERE c.id=? AND c.owner_entity_id=?
+      AND c.ownership_ended_at IS NULL AND c.conversation_id IS NULL
+      AND coalesce(trim(c.phone_normalized),'')=''
+      AND NOT EXISTS(SELECT 1 FROM atendimento_reference_links r WHERE r.contact_id=c.id))
+    AND json_type(data,'$.text')='text' AND json_extract(data,'$.text')=?`)
+  for(const {id,owner,text} of values)
+    if(remove.run(id,owner,text).changes!==1)throw Error('Um texto de Contato diverge da cópia auditada.')
+  return values.length
+}

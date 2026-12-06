@@ -1,4 +1,4 @@
-import {auditedAtendimentoDecisions,auditedV48Sha} from '../v49-audited-discard.ts'
+import {auditedAtendimentoDecisions,auditedContactTexts,auditedV48Sha} from '../v49-audited-discard.ts'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
@@ -534,6 +534,33 @@ test('V49 applies the audited dispositions only after matching original evidence
     assert.equal(f.db.prepare('SELECT conversation_id FROM v20_associations WHERE id=?').get(association)?.conversation_id,handle)
     assert.equal(runtime.authority!.canonicalChannelSendAllowed(shortJid),false)
     assert.equal(f.db.prepare("SELECT json_extract(data,'$.marker') AS marker FROM atendimento_reference_links WHERE kind='contact' AND atendimento_id=?").get(b.id)?.marker,'preservar')
+    assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{f.db.close()}
+})
+
+test('V49 removes only the two hash-scoped Contact texts and leaves their records intact',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const owner=f.customers.save({kind:'entity',text:'Titular sintético'})
+    const insert=f.db.prepare('INSERT INTO contacts(id,data,entity_id,owner_entity_id) VALUES(?,?,?,?)')
+    for(const text of ['777777','8888888'])
+      insert.run(randomUUID(),JSON.stringify({text,marker:'preservar'}),owner.id,owner.id)
+    assert.deepEqual(auditedContactTexts(f.db,'outro hash'),[])
+    assert.throws(()=>migrate(f.db,49),/valores de Contato/)
+    const values=auditedContactTexts(f.db,auditedV48Sha)
+    const edit=f.db.prepare("UPDATE contacts SET data=json_set(data,'$.text',?) WHERE id=?")
+    edit.run('9999999',values[0]!.id)
+    assert.throws(()=>migrate(f.db,49,undefined,undefined,values),/texto de Contato diverge/)
+    edit.run(values[0]!.text,values[0]!.id)
+    const result=migrate(f.db,49,undefined,undefined,values) as {removedAuditedContactTexts:number}
+    assert.equal(result.removedAuditedContactTexts,2)
+    const rows=f.db.prepare('SELECT id,owner_entity_id,phone_normalized,data FROM contacts ORDER BY id').all()
+    assert.deepEqual(rows.map(r=>r.id),values.map(r=>r.id).sort())
+    for(const r of rows){
+      assert.equal(r.owner_entity_id,owner.id)
+      assert.equal(r.phone_normalized,null)
+      assert.deepEqual(JSON.parse(String(r.data)),{marker:'preservar'})
+    }
     assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{f.db.close()}
 })

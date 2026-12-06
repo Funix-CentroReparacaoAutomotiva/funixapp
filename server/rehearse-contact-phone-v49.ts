@@ -1,4 +1,4 @@
-import {auditedDiscardValues,auditedAtendimentoDecisions,type AuditedAtendimentoDecisions} from './v49-audited-discard.ts'
+import {auditedDiscardValues,auditedAtendimentoDecisions,auditedContactTexts,type AuditedAtendimentoDecisions,type AuditedContactTexts} from './v49-audited-discard.ts'
 import {createHash} from 'node:crypto'
 import {createReadStream} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
@@ -16,18 +16,20 @@ async function rehearsal(source:string,destination:string,expected:string) {
   const original=new DatabaseSync(source,{readOnly:true})
   let discard:ReadonlyMap<string,string>
   let decisions:AuditedAtendimentoDecisions
+  let contactTexts:AuditedContactTexts
   try {
     if(original.prepare('SELECT max(version) AS n FROM schema_migrations').get()?.n!==48)
       throw Error('O ensaio exige uma origem V48.')
     discard=auditedDiscardValues(original,expected)
     decisions=auditedAtendimentoDecisions(original,expected)
+    contactTexts=auditedContactTexts(original,expected)
     await backupDatabase(original,destination)
   } finally { original.close() }
   const candidate=new DatabaseSync(destination)
   try {
     candidate.exec('PRAGMA foreign_keys=ON')
     if(await sha256(source)!==expected)throw Error('O SHA-256 da origem mudou durante a cópia.')
-    const result=migrate(candidate,49,discard,decisions)
+    const result=migrate(candidate,49,discard,decisions,contactTexts)
     const check=candidate.prepare('PRAGMA integrity_check').get()?.integrity_check
     const violations=candidate.prepare('PRAGMA foreign_key_check').all().length
     if(check!=='ok'||violations)throw Error('Falha na validação da cópia de trabalho.')

@@ -1,4 +1,4 @@
-import {applyAuditedAtendimentoDecisions,type AuditedAtendimentoDecisions} from './v49-audited-discard.ts'
+import {applyAuditedAtendimentoDecisions,removeAuditedContactTexts,type AuditedAtendimentoDecisions,type AuditedContactTexts} from './v49-audited-discard.ts'
 import {recoverV49ExactCommercial} from './recover-v49-exact-commercial.ts'
 import {reconcileAtendimentoPhones} from './reconcile-atendimento-phones.ts'
 import {reconcileShortNumberReceipts} from './reconcile-short-number-receipts.ts'
@@ -6,7 +6,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository,searchText} from './atendimentos.ts'
 import {recoverKnownContactPhones} from './recover-known-contact-phones.ts'
 
-export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions:AuditedAtendimentoDecisions=[]) {
+export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions:AuditedAtendimentoDecisions=[],auditedTexts:AuditedContactTexts=[]) {
   if(!db.isTransaction)throw Error('A consolidação exige a transação da migração.')
   if(db.prepare('SELECT 1 FROM customer_records WHERE phone_normalized IS NOT NULL LIMIT 1').get())
     throw Error('Âncora cadastral com telefone: reconcilie o valor antes da remoção.')
@@ -123,6 +123,7 @@ export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap
     ALTER TABLE contacts DROP COLUMN historical_phone_normalized;
     ALTER TABLE customer_records DROP COLUMN phone_normalized;
   `)
+  const removedAuditedContactTexts=auditedTexts.length?removeAuditedContactTexts(db,auditedTexts):0
   if(db.prepare(`SELECT 1 FROM contacts WHERE json_type(data,'$.text') IS NOT NULL LIMIT 1`).get())
     throw Error('Há valores de Contato que ainda precisam de reconciliação antes da eliminação do JSON cadastral.')
   db.exec(`
@@ -147,7 +148,7 @@ export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap
     updateSearch.run(searchText(atendimentos.get(String(id),true)),id!)
   }
   if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Falha de integridade referencial na consolidação.')
-  return {...stats,...audited,contactsRecoveredFromPN,historicalReceiptsConsolidated,...(exactCommercialRecovered?{exactCommercialRecovered}:{})}
+  return {...stats,...audited,...(removedAuditedContactTexts?{removedAuditedContactTexts}:{}),contactsRecoveredFromPN,historicalReceiptsConsolidated,...(exactCommercialRecovered?{exactCommercialRecovered}:{})}
 }
 
 export function assertContactPhoneV49Lineage(db:DatabaseSync) {
