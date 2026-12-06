@@ -91,8 +91,8 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       const repository=new AtendimentoRepository(this.db),record=repository.get(at,true)
       if(record.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Salve e atualize o Atendimento antes de abrir a conversa.')
       if(!Number.isSafeInteger(index)||index<0||index>=100)throw new ServiceError(400,'INVALID_REFERENCE','Contato inválido.')
-      const ref=record.references?.contact[index],phone=ref?normalizeCustomerPhone(ref.text):null
       const customers=new CustomerRepository(this.db)
+      const ref=record.references?.contact[index],phone=ref?customers.normalizeContactPhone(ref.text):null
       const knownContact=ref?.id?customers.record(ref.id):null
       const existingJid=knownContact?.conversationId?this.providerJid(knownContact.conversationId):null
       if(!ref||(!phone&&!existingJid))throw new ServiceError(400,'PHONE_COUNTRY_REQUIRED','Informe o telefone completo com DDD ou com + e DDI antes de abrir a conversa.')
@@ -343,9 +343,9 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     if(!jid||this.links(jid).length)return undefined
     const members=this.members(jid)!
     const pn=members.find(member=>member.endsWith('@s.whatsapp.net'))
-    const phone=pn?normalizeCustomerPhone('+'+pn.split('@')[0]):null
-    if(!phone)return undefined
     const customers=new CustomerRepository(this.db)
+    const phone=pn?customers.normalizeContactPhone('+'+pn.split('@')[0]):null
+    if(!phone)return undefined
     if(customers.hasUnindexedDialingContact(phone))
       return {candidates:[],conflict:true,canCreateTriage:false}
     const [contact]=customers.phoneMatches(phone)
@@ -387,7 +387,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       const id=this.rememberProviderConversation(jid)
       const customers=new CustomerRepository(this.db)
       const contact=short?customers.createUnnumberedChannelContact('',id,true).contact:customers.resolveChannelContact(id)
-      const atendimentoId=this.ensureInteraction(jid,null,contact.id,short?'':phone,short?'':phone,historicalTriageReason,'operator')
+      const atendimentoId=this.ensureInteraction(jid,null,contact.id,short?'':phone,short||customers.storesKnownPhones()?'':phone,historicalTriageReason,'operator')
       if(short){
         const handles=this.handles(jid)
         this.db.prepare(`DELETE FROM chat_local_context_holds WHERE conversation_id IN (${handles.map(()=>'?').join(',')})

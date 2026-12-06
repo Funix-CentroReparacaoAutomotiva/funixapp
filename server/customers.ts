@@ -375,7 +375,8 @@ export class CustomerRepository {
 
   writeReference(at:string,kind:ReferenceKind,position:number,recordId:string|null,data:string) {
     if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()){
-      if(kind==='contact'&&!recordId&&this.storesKnownPhones()&&JSON.parse(data).text?.trim())
+      if(kind==='contact'&&this.storesKnownPhones()&&JSON.parse(data).text?.trim()
+        && (!recordId||!this.db.prepare('SELECT 1 FROM contacts WHERE id=?').get(recordId)))
         throw new ServiceError(409,'CONTACT_OWNER_REQUIRED','Vincule um Contato cadastrado antes de salvar o telefone.')
       this.db.prepare(`WITH input(id,kind) AS (VALUES(?,?)),
         typed AS (
