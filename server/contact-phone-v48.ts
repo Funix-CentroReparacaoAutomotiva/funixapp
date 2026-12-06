@@ -16,3 +16,16 @@ export function applyContactPhoneV48(db:DatabaseSync) {
    throw Error('V48 integrity check failed')
  return {compacted,regularized}
 }
+
+/** Read-only lineage check shared by startup and offline inspection. */
+export function assertContactPhoneV48Lineage(db:DatabaseSync) {
+ const required=[['view','contact_channel_identity'],['trigger','contact_historical_phone_immutable'],
+   ['trigger','contact_canonical_text_insert'],['trigger','contact_canonical_text_update'],
+   ['trigger','customer_phone_key_insert'],['trigger','customer_phone_key_update'],
+   ['trigger','customer_ended_contact_immutable'],['trigger','customer_contact_owner_transfer'],
+   ['index','customer_contact_phone_unique']]
+ const exists=db.prepare('SELECT 1 FROM sqlite_schema WHERE type=? AND name=?')
+ if(required.some(([type,name])=>!exists.get(type!,name!))||
+   !db.prepare('PRAGMA table_info(contacts)').all().some(c=>c.name==='historical_phone_normalized'))
+   throw Error('A versão 48 deste banco pertence a outra trilha de migrações. Use uma revisão compatível.')
+}

@@ -1,4 +1,4 @@
-import {applyContactPhoneV48} from './contact-phone-v48.ts'
+import {applyContactPhoneV48,assertContactPhoneV48Lineage} from './contact-phone-v48.ts'
 import {createContactConversationLinks,createContactPeriodReads,createCanonicalAtendimentoLinks,createNativePeriodContexts} from './chat/contact-conversation-cutover.ts'
 import {addTypedContactCutover,cutOverAtendimentoReferences} from './contact-cutover.ts'
 import {createContactHistorySchema} from './chat/contact-history-schema.ts'
@@ -432,13 +432,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48=47) {
       applied = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => Number(row.version))
       if (applied.some(version => version > targetVersion)) throw new Error('Banco de versão mais recente; restaure o aplicativo compatível.')
       if (!applied.length || applied.some((version, index) => version !== index + 1)) throw new Error('Histórico de migrações inconsistente; banco preservado.')
-      if(applied.includes(48)&&(
-        !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='view' AND name='contact_channel_identity'").get()||
-        !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_historical_phone_immutable'").get()||
-        !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_canonical_text_insert'").get()||
-        !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_canonical_text_update'").get()||
-        !db.prepare('PRAGMA table_info(contacts)').all().some(c=>c.name==='historical_phone_normalized')))
-        throw Error('A versão 48 deste banco pertence a outra trilha de migrações. Use uma revisão compatível.')
+      if(applied.includes(48))assertContactPhoneV48Lineage(db)
       if(applied.includes(37)&&!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_ended_contact_immutable'").get())
         throw Error('A versão 37 deste banco pertence a outra trilha de migrações. Use uma revisão compatível.')
       if(applied.includes(25)&&!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_contact_owner_transfer'").get())

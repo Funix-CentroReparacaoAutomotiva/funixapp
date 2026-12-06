@@ -375,3 +375,7 @@ A função `applyContactPhoneV48` concentra as duas transformações, as contage
 #### Registro oficial V48 em alvo explícito de desenvolvimento
 
 A entrada V48 passa a integrar a lista oficial de migrações. `migrate(db,48)` aplica a transformação e o recibo na transação padrão do migrador; `migrate(db)` continua deliberadamente com alvo V47. Nenhuma configuração de execução do aplicativo foi alterada. Uma base V48 sem os guardas, a view ou a coluna histórica esperados é recusada; uma base mais nova que o alvo também é recusada. Testes adicionais cobrem atualização V47→V48 com prova de cópia, repetição e reabertura, rollback integral em chave civil inválida, criação de banco vazio na V48 e rejeição de linhagem divergente. Antes de mudar o alvo padrão, executar a suíte e adaptar os testes e utilitários que pressupõem V47; não se trata de autorização de deploy.
+
+#### Inventário somente leitura da V48
+
+O inventário offline aceita a V48 com histórico de versões contínuo e verifica a mesma linhagem mínima de objetos usada pelo migrador. O teste confere leitura da cópia sem alterações, contagens das chaves e rejeição de recibo V48 sem as estruturas correspondentes. Os utilitários que escrevem dados (normalização histórica, consolidação legada, agrupamento e recuperação) mantêm seus limites anteriores até testes próprios; não devem ser usados sobre V48. A abertura padrão segue V47.

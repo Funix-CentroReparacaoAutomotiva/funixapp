@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {spawnSync} from 'node:child_process'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {migrate} from '../migrations.ts'
 import {CustomerRepository} from '../customers.ts'
@@ -85,4 +86,33 @@ test('fresh V48 target and version lineage guard',()=>{
    assert.throws(()=>migrate(db,48),/outra trilha/)
    assert.equal(version(db),48)
  }finally{db.close()}
+})
+
+
+test('offline inventory accepts V48, preserves the source and rejects a false V48 receipt',async()=>{
+ const f=entityContactsFixture(),dir=mkdtempSync(join(tmpdir(),'funix-v48-inventory-'))
+ try{
+   const owner=f.customers.save({kind:'entity',text:'Titular sintético'})
+   const contact=f.customers.save({kind:'contact',text:'+5531999990101',entityId:owner.id})
+   const source=join(dir,'source.sqlite'),falseReceipt=join(dir,'false.sqlite')
+   await backup(f.db,falseReceipt)
+   const invalid=new DatabaseSync(falseReceipt)
+   try{invalid.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(48,?)').run(new Date().toISOString())}finally{invalid.close()}
+   migrate(f.db,48)
+   await backup(f.db,source)
+   const run=(path:string)=>spawnSync(process.execPath,['server/inventory-customer-copy.ts',path],{encoding:'utf8'})
+   const result=run(source)
+   assert.equal(result.status,0,result.stderr)
+   const report=JSON.parse(result.stdout)
+   assert.equal(report.version,48);assert.equal(report.needsReview,false)
+   assert.equal(report.differingKeys,0);assert.equal(report.nullKeysWithPhone,0)
+   const rejected=run(falseReceipt)
+   assert.equal(rejected.status,1);assert.match(rejected.stderr,/outra trilha/)
+   const db=new DatabaseSync(source,{readOnly:true})
+   try{
+     assert.deepEqual(db.prepare('SELECT * FROM contacts').all(),f.db.prepare('SELECT * FROM contacts').all())
+     assert.equal(version(db),48)
+     assert.equal(db.prepare('SELECT phone_normalized FROM contacts WHERE id=?').get(contact.id)?.phone_normalized,contact.text)
+   }finally{db.close()}
+ }finally{f.db.close();rmSync(dir,{recursive:true,force:true})}
 })

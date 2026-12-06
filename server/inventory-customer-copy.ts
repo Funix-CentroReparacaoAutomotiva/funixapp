@@ -1,4 +1,6 @@
 import {contactChannelCatalog} from './customer-catalog.ts'
+import {assertContactPhoneV48Lineage} from './contact-phone-v48.ts'
+import {registerCustomerPhoneFunction} from './customer-identity-schema.ts'
 import {chmodSync,closeSync,lstatSync,openSync,writeFileSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import {customerInventory,participantInventory,dialingPrefixInventory} from './customer-inventory.ts'
@@ -9,9 +11,12 @@ if(!source||extra.length||!lstatSync(source).isFile())
   throw Error('Uso: node server/inventory-customer-copy.ts COPIA_EXISTENTE [RELATORIO_PRIVADO_NOVO]')
 const db=new DatabaseSync(source,{readOnly:true})
 try{
+  registerCustomerPhoneFunction(db)
   db.exec('BEGIN')
-  const version=Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v)
-  if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47].includes(version))throw Error('O inventário requer uma cópia V23 a V47.')
+  const versions=db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row=>Number(row.version))
+  const version=versions.length
+  if(version<23||version>48||versions.some((v,i)=>v!==i+1))throw Error('O inventário requer uma cópia V23 a V48 com histórico consistente.')
+  if(version===48)assertContactPhoneV48Lineage(db)
   if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)
     throw Error('A cópia tem falhas de integridade.')
   const inventory=customerInventory(db)
