@@ -160,7 +160,7 @@ export class AtendimentoRepository {
       const metadata=this.db.prepare('SELECT origin,channel FROM erp_experience_origin WHERE atendimento_id=?').get(id)
       if(metadata){record.origin=metadata.origin as Atendimento['origin'];record.channel=String(metadata.channel??'')}
     }
-    return includeReferences||customers.storesKnownPhones() ? customers.present([record])[0]! : record
+    return includeReferences||!Object.hasOwn(row,'phone') ? customers.present([record])[0]! : record
   }
 
   private hasOriginTable() {return !!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_experience_origin'").get()}
