@@ -334,3 +334,60 @@ A leitura pública de um Contato comum no catálogo separado usa a chave `phone_
 ### Indicador cadastral WhatsApp
 
 A ficha da Entidade projeta o resultado existente da verificação de canal, sem nova tabela, campo gravado ou chamada externa adicional: `WhatsApp: SIM` para disponibilidade confirmada; `WhatsApp: NÃO` para indisponibilidade confirmada; `WhatsApp: não confirmado` para pendência, conflito, número incompleto ou histórico isolado. O detalhe técnico continua visível nas situações que exigem ação. O indicador não altera autorização, seleção de contexto, prazo de validade, reativação ou envio. Os testes sintéticos cobrem confirmação positiva/negativa, expiração/indisponibilidade do provedor e apresentação em Chromium. A consolidação física V48 continua pendente.
+
+
+### Candidata V48 — compactação física inicial (branch isolada)
+
+A função `compactCanonicalContactPhones` remove a chave JSON `text` quando ela repete exatamente a chave E.164 do Contato ativo comum. A view cadastral recompõe o contrato de leitura sem persistir outra representação. Os guardas continuam recusando chaves divergentes ou não canônicas; novas gravações equivalentes são compactadas por gatilhos. A conversão exclui formatos legados divergentes, períodos encerrados, aliases, retiradas, revisões de número e regularizações civis. Os testes exercitam a alteração real em SQLite sintético, preservação de relações e reversão transacional. Não está inscrita no array automático de migrações e não altera a versão instalada. Antes de integrar, revisar todos os consumidores diretos do JSON, conversão das exceções e formatos legados, compatibilidade do verificador de cópia, migração versionada e testes completos. Nenhum dado real acessado.
+
+#### Compatibilidade dos consumidores offline
+
+O inventário em cópia e o contador de números na consolidação legada reconhecem a chave física quando a representação JSON não existe. A consulta de número observado e o inventário devem continuar distinguindo texto legado de número válido. Teste sintético verifica a disponibilidade já confirmada, a busca e a execução do inventário offline em uma cópia após compactação, sem reconsulta ou envio. Seletores do navegador de identidade compartilhada passam a utilizar a máscara visual comum. A candidata permanece isolada e não registrada nas migrações automáticas.
+
+#### Prova offline de preservação da compactação
+
+O verificador existente passa a reconhecer o ensaio V47→V47 compactado pela presença dos gatilhos candidatos. Para contatos, compara o resultado físico esperado de `json_remove(data,'$.text')` exclusivamente nas linhas elegíveis; todos os demais campos e linhas continuam sujeitos à comparação exata. As âncoras físicas e os catálogos separados também são verificados. A prova recusa compactação incompleta, regressão para estrutura anterior ou alteração de outro dado. Teste sintético usa três backups e demonstra rejeição de alteração de apelido. Ainda não autoriza V48 automática ou migração real.
+
+#### Ampliação conservadora para máscaras legadas
+
+A compactação inclui também texto de telefone com máscara cuja normalização V25 seja exatamente a chave E.164 existente, mas somente sem conversa, referência de Atendimento, verificação de canal ou período de conversa. Contatos com regularização civil, titularidade encerrada, aliases, retiradas e revisões continuam excluídos. A prova offline utiliza o mesmo predicado e registra a função determinística de normalização em conexões somente leitura; não modifica a origem. Teste distingue formato equivalente livre de histórico e casos protegidos. `civilPhone` não é uma duplicata quando difere da chave histórica do canal: sua mudança exige separação explícita da evidência técnica e preservação das regras de envio. A candidata permanece fora do array automático de migrações.
+
+#### Simulação e execução em cópia independente
+
+O comando `node server/compact-phones-copy.ts COPIA_V47_EXISTENTE` apresenta somente contagens, sem gravar na origem. Com um segundo caminho novo, cria backup SQLite, compacta em transação e exige prova offline de preservação antes de declarar sucesso. Recusa origem já compactada, destino existente e divergências; elimina o destino criado se a prova falhar. Deve ser usado apenas em cópias offline autorizadas e quiescentes; permanece um ensaio V47, sem inscrição automática de V48. Corrigidos o inventário pré-V22 (coluna ausente) e a comparação de protótipo do objeto retornado pelo SQLite, regressões observadas no CI de 0cd9016.
+
+#### Candidata V48 — separação dos telefones regularizados
+
+O ensaio `separateRegularizedContactPhones`, após a compactação, transfere a autoridade cadastral corrigida de `data.civilPhone` para `contacts.phone_normalized`. O número técnico anterior (inclusive ausência de chave em LID) fica em `historical_phone_normalized`; o texto original é evidência `historicalText`. O marcador `civilRegularized` diferencia o caso de uma simples ausência de evidência. Uma view de leitura recompõe o contrato histórico dos consumidores de canal e do catálogo cadastral, sem persistir outra cópia do número civil. O índice de unicidade ativo passa a incidir sobre a chave cadastral física. Guardas conservam o número técnico, a titularidade encerrada, os limites históricos e os vínculos; a nova regularização usa o mesmo modelo apenas quando a estrutura está instalada. O ensaio permanece restrito a testes sintéticos V47 e não integra o array automático nem a ferramenta offline. Antes de liberar, validar o CI, completar o verificador de cópias para esta segunda transformação, revisar consumidores restantes, cobrir regularização pós-migração e atualizar a linhagem versionada.
+
+#### Prova física da separação histórica e ensaio completo
+
+O verificador calcula a transformação esperada diretamente da origem: para cada regularização, `phone_normalized` recebe a chave civil, `historical_phone_normalized` recebe a chave anterior (inclusive NULL) e o JSON conserva os demais campos, retirando `civilPhone` e `text` e incluindo `civilRegularized` e `historicalText`. A prova compara as colunas físicas, inclusive a nova, sem confiar na projeção de compatibilidade. A opção explícita `--separate-history` do comando offline une as duas etapas na mesma transação em destino novo e exige ambas as provas antes de reportar sucesso. Sem a opção, permanece o comportamento anterior. Teste de ponta a ponta cobre simulação, cópia independente, contagens, preservação da origem e rejeição de alteração posterior da chave civil. A versão continua V47 no ensaio; não é migração automática nem autorização de execução sobre dados reais.
+
+#### Regressões de autorização após a separação
+
+A autorização canônica de envio passa a exigir a correspondência cadastral única e ativa, recusando expressamente regularizações civis e períodos encerrados mesmo quando um bloqueio de contexto esperado está ausente. O número técnico preservado não autoriza novo envio. Novos testes exercitam a ausência sintética do bloqueio e duas regularizações sucessivas de um contato LID sem número, após instalar a candidata, preservando titular, handle, ausência da chave técnica, texto histórico e limite de histórico. Ainda não há registro automático V48.
+
+#### Registro versionado do ensaio completo
+
+A função `applyContactPhoneV48` concentra as duas transformações, as contagens de conferência e as verificações de integridade numa unidade reutilizável pelo futuro registro automático. O modo offline `--separate-history` passa a gravar a versão 48 **somente no destino novo**, na mesma transação, e exige que o verificador reconheça a versão e a estrutura completas. A origem permanece V47; o ensaio parcial continua V47. O verificador aceita V47→V48 e V48→V48, mas rejeita um recibo V48 sem os dois conjuntos de estruturas esperadas. O teste de ponta a ponta passa a conferir também os números de versão de origem e destino. A lista automática em `migrations.ts` permanece inalterada; o aplicativo anterior recusa abrir o destino V48. Não utilizar o destino em serviço ou ambiente real. Antes da inscrição automática, a suíte deve confirmar a separação, os guardas de canal, a compatibilidade das rotinas de migração e os fixtures de versões anteriores.
+
+#### Registro oficial V48 em alvo explícito de desenvolvimento
+
+A entrada V48 passa a integrar a lista oficial de migrações. `migrate(db,48)` aplica a transformação e o recibo na transação padrão do migrador; `migrate(db)` continua deliberadamente com alvo V47. Nenhuma configuração de execução do aplicativo foi alterada. Uma base V48 sem os guardas, a view ou a coluna histórica esperados é recusada; uma base mais nova que o alvo também é recusada. Testes adicionais cobrem atualização V47→V48 com prova de cópia, repetição e reabertura, rollback integral em chave civil inválida, criação de banco vazio na V48 e rejeição de linhagem divergente. Antes de mudar o alvo padrão, executar a suíte e adaptar os testes e utilitários que pressupõem V47; não se trata de autorização de deploy.
+
+#### Inventário somente leitura da V48
+
+O inventário offline aceita a V48 com histórico de versões contínuo e verifica a mesma linhagem mínima de objetos usada pelo migrador. O teste confere leitura da cópia sem alterações, contagens das chaves e rejeição de recibo V48 sem as estruturas correspondentes. Os utilitários que escrevem dados (normalização histórica, consolidação legada, agrupamento e recuperação) mantêm seus limites anteriores até testes próprios; não devem ser usados sobre V48. A abertura padrão segue V47.
+
+#### Matriz de regressão dos fluxos de Entidades e Contatos
+
+Os cenários de integração existentes de `entity-contacts.test.ts` passam a ser exercitados em V47 e V48 usando a mesma fixture e os mesmos provedores sintéticos. A fixture opta explicitamente por `migrate(db,48)`; o padrão do aplicativo não muda. Dos 38 cenários existentes, 36 são duplicados na V48 (incluindo cadastro manual/canal, consulta, identificação PN/LID, verificação de disponibilidade, envio, revogação, transferência, histórico, contexto comercial e HTTP). A regressão que rebaixa intencionalmente a estrutura para antes da V25 e o teste puro do indicador permanecem únicos. Apenas asserções sobre a representação física redundante são condicionadas à versão: a V48 não persiste `data.text` para contatos compactados. Os contratos públicos continuam idênticos. A matriz ainda necessita de resultado de CI; não constitui ativação em serviço.
+
+#### Candidata de inicialização do aplicativo na V48
+
+A entrada `server/index.ts` passa a abrir o banco com `openDatabase(databasePath,48)`. A abertura usa o mesmo migrador transacional já validado em alvo explícito. O parâmetro da função genérica preserva o alvo V47 para fixtures e ferramentas legadas que não foram adaptadas; o migrador continua recusando downgrade de banco. Teste de arquivo em disco cobre abertura de V47, migração, reabertura V48, invariância de dados e recibos e recusa da abertura V47 depois da atualização. O código permanece na branch de desenvolvimento; não autoriza executar em HML ou produção. Antes de incorporar, conferir matriz operacional da V48 e executar novo CI, incluindo as imagens Docker de teste. A reversão operacional continua por restauração de backup compatível, não por downgrade do arquivo migrado.
+
+#### Contratos de navegador da candidata V48
+
+O workflow `Customer experience Chromium` passa a abranger PRs cujo destino seja a branch de integração do cadastro universal, além da main. Os cenários existentes de Entidades/Contatos e identidade compartilhada são repetidos com `--v48`, usando exclusivamente o banco em memória e o provedor sintético das fixtures, nas larguras 320, 390 e 1440 px. Evidências da V48 são gravadas em caminhos separados das da V47. Não há publicação, envio real, acesso a HML ou produção. A alteração de CI acompanha a candidata de inicialização e deve ser validada antes da entrega.

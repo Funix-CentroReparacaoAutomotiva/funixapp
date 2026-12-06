@@ -179,3 +179,16 @@ export function separateContactCatalog(db:DatabaseSync) {
   `)
   for(const {sql} of definitions)db.exec(sql.replace(' ON customer_records',' ON contacts'))
 }
+
+/** Transitional read projection for technical channel evidence. Never write to this view. */
+export function contactChannelCatalog(db:DatabaseSync) {
+  return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='view' AND name='contact_channel_identity'").get()
+    ?'contact_channel_identity':contactCatalog(db)
+}
+export function separatedContactPhones(db:DatabaseSync) {
+  return contactChannelCatalog(db)==='contact_channel_identity'
+}
+/** Indexed cadastral lookup. Legacy copies retain their historical expression. */
+export function cadastralContactPhoneSql(db:DatabaseSync,prefix='') {
+  return separatedContactPhones(db)?prefix+'phone_normalized':`coalesce(json_extract(${prefix}data,'$.civilPhone'),${prefix}phone_normalized)`
+}

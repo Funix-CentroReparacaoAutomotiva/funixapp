@@ -34,7 +34,9 @@ if (process.env.NODE_ENV === 'production') {
 }
 const databasePath = process.env.FUNIX_DATABASE_PATH ?? (process.env.NODE_ENV === 'production' ? '' : '.runtime/funix.sqlite')
 if (!databasePath || (process.env.NODE_ENV === 'production' && databasePath === ':memory:')) throw new Error('Configure FUNIX_DATABASE_PATH para um arquivo em armazenamento persistente autorizado.')
-const db = openDatabase(databasePath)
+// Application startup uses the V48 cadastral schema. Legacy offline tools
+// and synthetic historical fixtures retain their explicit supported targets.
+const db = openDatabase(databasePath,48)
 const atendimentos = new AtendimentoRepository(db)
 // Separate, OFF-by-default gate. V14 schema_migrations stays unchanged for image rollback.
 // SQLite DDL is additive and transactional; no legacy chat/history mutations.

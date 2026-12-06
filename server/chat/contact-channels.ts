@@ -1,4 +1,4 @@
-import {customerCatalog,contactCatalog} from '../customer-catalog.ts'
+import {customerCatalog,contactCatalog,contactChannelCatalog,cadastralContactPhoneSql} from '../customer-catalog.ts'
 import {readEntityRegistration} from '../entity-registry.ts'
 import type {ConversationRuntime} from './conversation-runtime.ts'
 import {validateMedia,type MediaGateway,type MediaInput} from './evolution-media.ts'
@@ -206,7 +206,7 @@ export class ContactChannels {
   nativeConversationsForAtendimento(atendimentoId:string) {
     return this.db.prepare(`SELECT p.id,c.phone_normalized,p.contact_id
       FROM atendimento_conversation_links l JOIN contact_conversations p ON p.id=l.contact_conversation_id
-      JOIN contacts c ON c.id=p.contact_id
+      JOIN ${contactChannelCatalog(this.db)} c ON c.id=p.contact_id
       WHERE l.association_id IS NULL AND l.atendimento_id=? AND l.unlinked_at IS NULL
         AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)
       ORDER BY l.linked_at,l.id`).all(atendimentoId).map(row=>({
@@ -263,7 +263,7 @@ export class ContactChannels {
         AND m.kind IN ('text','image','video','audio','document') AND coalesce(s.deleted,0)=0
         AND (? IS NULL OR m.sequence=?)
         AND NOT EXISTS(SELECT 1 FROM contacts old
-          WHERE coalesce(json_extract(old.data,'$.civilPhone'),old.phone_normalized)=?
+          WHERE ${cadastralContactPhoneSql(this.db,'old.')}=?
           AND old.ownership_ended_at IS NOT NULL
           AND (json_type(old.data,'$.ownershipHistoryCeiling') IS NULL
             OR json_type(old.data,'$.ownershipHistoryCeiling') NOT IN ('integer','real')
@@ -271,7 +271,7 @@ export class ContactChannels {
             OR json_extract(old.data,'$.ownershipHistoryCeiling')<>cast(json_extract(old.data,'$.ownershipHistoryCeiling') AS INTEGER)))
         AND m.sequence>coalesce((
           SELECT max(json_extract(old.data,'$.ownershipHistoryCeiling')) FROM contacts old
-          WHERE coalesce(json_extract(old.data,'$.civilPhone'),old.phone_normalized)=?
+          WHERE ${cadastralContactPhoneSql(this.db,'old.')}=?
             AND old.ownership_ended_at IS NOT NULL
         ),0)
         AND NOT EXISTS(SELECT 1 FROM contact_period_reviews r WHERE r.message_sequence=m.sequence)
@@ -502,7 +502,7 @@ export class ContactChannels {
     if(!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_channel_reactivations'").get())return []
     if(term&&!fragment&&term.length<2&&!matchingAtendimentos.length)return []
     const rows=this.db.prepare(`SELECT c.id,e.id AS owner_id,json_extract(e.data,'$.text') AS name,c.phone_normalized,p.id AS period_id
-      FROM contacts c JOIN entity_registry e ON e.id=c.owner_entity_id
+      FROM ${contactChannelCatalog(this.db)} c JOIN entity_registry e ON e.id=c.owner_entity_id
       JOIN contact_conversations p ON p.contact_id=c.id AND p.instance='funix_comercial'
       WHERE c.ownership_ended_at IS NULL
         AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)

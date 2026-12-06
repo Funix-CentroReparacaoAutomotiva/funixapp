@@ -1,4 +1,4 @@
-import {customerCatalog,contactCatalog} from './customer-catalog.ts'
+import {customerCatalog,contactCatalog,contactChannelCatalog,separatedContactPhones,cadastralContactPhoneSql} from './customer-catalog.ts'
 import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
 import {withConfirmedOwnerChange,registerCustomerInputPhoneFunction} from './customer-identity-schema.ts'
@@ -57,7 +57,7 @@ export class CustomerRepository {
       return this.db.prepare(`SELECT id FROM ${contactCatalog(this.db)} WHERE kind='contact'
         AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL
         AND json_extract(data,'$.ownershipEndedAt') IS NULL
-        AND instr(coalesce(json_extract(data,'$.civilPhone'),phone_normalized),?)>0
+        AND instr(${cadastralContactPhoneSql(this.db)},?)>0
         ORDER BY id LIMIT 20`).all(digits).map(r=>this.record(String(r.id)))
     }
     return this.db.prepare("SELECT id FROM "+customerCatalog(this.db)+" WHERE kind=? AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL AND data LIKE ? ESCAPE '\\' ORDER BY id LIMIT 20").all(kind,'%'+q.replace(/[\\%_]/g,'\\$&')+'%').map(r=>this.record(String(r.id)))
@@ -508,7 +508,7 @@ export class CustomerRepository {
   /** Exact full international number only. Existing duplicates remain reviewable, never merged. */
   phoneMatches(phone:string) {
     if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='customer_contact_phone_unique'").get())
-      return this.db.prepare(`SELECT id FROM ${contactCatalog(this.db)} WHERE kind='contact' AND json_extract(data,'$.ownershipEndedAt') IS NULL AND coalesce(json_extract(data,'$.civilPhone'),phone_normalized)=?`).all(phone)
+      return this.db.prepare(`SELECT id FROM ${contactCatalog(this.db)} WHERE kind='contact' AND json_extract(data,'$.ownershipEndedAt') IS NULL AND ${cadastralContactPhoneSql(this.db)}=?`).all(phone)
         .map(row=>this.record(String(row.id)))
     return this.db.prepare(`SELECT id,data FROM ${contactCatalog(this.db)} WHERE kind='contact' AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL`).all()
       .filter(r=>normalizePhone(String(JSON.parse(String(r.data)).text??''))===phone).map(r=>this.record(String(r.id)))
@@ -627,7 +627,7 @@ export class CustomerRepository {
   }
 
   channelHasEndedOwnership(phone:string) {
-    return !!this.db.prepare(`SELECT 1 FROM ${contactCatalog(this.db)} WHERE kind='contact'
+    return !!this.db.prepare(`SELECT 1 FROM ${contactChannelCatalog(this.db)} WHERE kind='contact'
       AND json_extract(data,'$.ownershipEndedAt') IS NOT NULL
       AND (phone_normalized=? OR json_extract(data,'$.civilPhone')=?) LIMIT 1`).get(phone,phone)
   }
@@ -657,7 +657,17 @@ export class CustomerRepository {
       throw new ServiceError(409,'CONTACT_PHONE_CONFLICT','Este telefone já pertence a outro Contato ativo.')
     this.assertNoUnindexedDialingContact(phone,contact.id)
     const firstBoundary=!this.contactHasCivilRegularization(contact.id)
-    this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_insert(json_set(data,'$.civilPhone',?,'$.civilPhoneConfirmedAt',?),
+    if(separatedContactPhones(this.db)){
+      // Freeze the original technical identity exactly once; a later civil
+      // correction changes only the cadastral key and confirmation metadata.
+      this.db.prepare(`UPDATE contacts SET
+        historical_phone_normalized=CASE WHEN json_extract(data,'$.civilRegularized')=1 THEN historical_phone_normalized ELSE phone_normalized END,
+        phone_normalized=?,
+        data=json_insert(json_set(json_remove(data,'$.text'),'$.civilRegularized',1,
+          '$.historicalText',CASE WHEN json_extract(data,'$.civilRegularized')=1 THEN json_extract(data,'$.historicalText') ELSE coalesce(json_extract(data,'$.text'),phone_normalized,'') END,
+          '$.civilPhoneConfirmedAt',?), '$.civilHistoryCeiling',?),revision=revision+1 WHERE id=?`)
+        .run(phone,new Date().toISOString(),this.messageHistoryCeiling(),contact.id)
+    }else this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_insert(json_set(data,'$.civilPhone',?,'$.civilPhoneConfirmedAt',?),
       '$.civilHistoryCeiling',?),revision=revision+1 WHERE id=?`)
       .run(phone,new Date().toISOString(),this.messageHistoryCeiling(),contact.id)
     this.freezeContactChannel(contact,firstBoundary)

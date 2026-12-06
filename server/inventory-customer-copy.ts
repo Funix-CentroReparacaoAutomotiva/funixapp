@@ -1,4 +1,6 @@
-import {contactCatalog} from './customer-catalog.ts'
+import {contactChannelCatalog} from './customer-catalog.ts'
+import {assertContactPhoneV48Lineage} from './contact-phone-v48.ts'
+import {registerCustomerPhoneFunction} from './customer-identity-schema.ts'
 import {chmodSync,closeSync,lstatSync,openSync,writeFileSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import {customerInventory,participantInventory,dialingPrefixInventory} from './customer-inventory.ts'
@@ -9,9 +11,12 @@ if(!source||extra.length||!lstatSync(source).isFile())
   throw Error('Uso: node server/inventory-customer-copy.ts COPIA_EXISTENTE [RELATORIO_PRIVADO_NOVO]')
 const db=new DatabaseSync(source,{readOnly:true})
 try{
+  registerCustomerPhoneFunction(db)
   db.exec('BEGIN')
-  const version=Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v)
-  if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47].includes(version))throw Error('O inventário requer uma cópia V23 a V47.')
+  const versions=db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row=>Number(row.version))
+  const version=versions.length
+  if(version<23||version>48||versions.some((v,i)=>v!==i+1))throw Error('O inventário requer uma cópia V23 a V48 com histórico consistente.')
+  if(version===48)assertContactPhoneV48Lineage(db)
   if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)
     throw Error('A cópia tem falhas de integridade.')
   const inventory=customerInventory(db)
@@ -19,10 +24,11 @@ try{
   const dialing=dialingPrefixInventory(db)
   const dialingCounts=Object.fromEntries(Object.entries(dialing).map(([key,ids])=>[key,ids.length]))
   const participantCounts=Object.fromEntries(Object.entries(participants).map(([key,ids])=>[key,ids.length]))
-  const contacts=db.prepare(`SELECT id,entity_id,conversation_id,phone_normalized,data FROM ${contactCatalog(db)} WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL`).all()
+  const contacts=db.prepare(`SELECT id,entity_id,conversation_id,phone_normalized,data FROM ${contactChannelCatalog(db)} WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL`).all()
   const activeContacts=contacts.filter(row=>!JSON.parse(String(row.data)).ownershipEndedAt)
   const nullKeysWithPhone=activeContacts.filter(row=>row.phone_normalized===null&&normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.id)
-  const differingKeys=activeContacts.filter(row=>row.phone_normalized!==null&&row.phone_normalized!==normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.id)
+  // Compacted contacts no longer store a second copy of the E.164 key.
+  const differingKeys=activeContacts.filter(row=>row.phone_normalized!==null&&row.phone_normalized!==normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??row.phone_normalized))).map(row=>row.id)
   const missingOwners=activeContacts.filter(row=>!row.entity_id).map(row=>row.id)
   const links=db.prepare(`SELECT l.id,l.conversation_id,v.remote_jid,v.instance FROM v20_associations l
     JOIN v20_conversations v ON v.id=l.conversation_id WHERE l.unlinked_at IS NULL ORDER BY l.id`).all()
@@ -31,7 +37,7 @@ try{
   const hasReviewSchema=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='chat_confirmed_short_numbers'").get()
   const readOnlyContact=hasReviewSchema?db.prepare(`SELECT c.contact_id, s.contact_id IS NOT NULL AS confirmed,
     json_extract(r.data,'$.shortNumberReviewPending')=1 AS pending
-    FROM customer_channel_contacts c JOIN ${contactCatalog(db)} r ON r.id=c.contact_id
+    FROM customer_channel_contacts c JOIN ${contactChannelCatalog(db)} r ON r.id=c.contact_id
     LEFT JOIN chat_confirmed_short_numbers s ON s.contact_id=c.contact_id WHERE c.conversation_id=?`):null
   const missingChannelContacts=[],channelConflicts=[],shortNumbersPending=[]
   let reviewedHistoryLinks=0
@@ -43,7 +49,7 @@ try{
     const pn=[...jids].find(jid=>String(jid).endsWith('@s.whatsapp.net'))
     const phone=pn?normalizeCustomerPhone('+'+String(pn).split('@')[0]):null
     const exact=found.length===1?found[0]:undefined
-    const text=exact?String(JSON.parse(String(exact.data)).text??''):''
+    const text=exact?String(JSON.parse(String(exact.data)).text??exact.phone_normalized??''):''
     const identityConflict=edges.some(edge=>aliases.some(other=>other.instance===edge.instance&&
       (other.pn===edge.pn&&other.lid!==edge.lid||other.lid===edge.lid&&other.pn!==edge.pn)))
     const readOnly=exact&&readOnlyContact?.get(link.conversation_id!)

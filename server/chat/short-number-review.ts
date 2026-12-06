@@ -1,4 +1,4 @@
-import {contactCatalog} from '../customer-catalog.ts'
+import {contactCatalog,contactChannelCatalog} from '../customer-catalog.ts'
 import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {CustomerRepository} from '../customers.ts'
@@ -41,8 +41,8 @@ export function textualNumberTargets(db:DatabaseSync,phone:string) {
 }
 
 export function hasTextualObservedNumber(db:DatabaseSync,phone:string) {
-  return !!db.prepare(`SELECT 1 FROM ${contactCatalog(db)} WHERE kind='contact'
-    AND json_extract(data,'$.canonicalContactId') IS NULL AND ${compactPhone("json_extract(data,'$.text')")} IN (?,?,?) LIMIT 1`)
+  return !!db.prepare(`SELECT 1 FROM ${contactChannelCatalog(db)} WHERE kind='contact'
+    AND json_extract(data,'$.canonicalContactId') IS NULL AND ${compactPhone("coalesce(json_extract(data,'$.text'),phone_normalized)")} IN (?,?,?) LIMIT 1`)
     .get(...textualForms(phone))
 }
 
@@ -165,7 +165,7 @@ export class ShortNumberReview {
     if(!channel)return null
     const registered=textualNumberTargets(this.db,channel.registeredPhone)
     const linked=this.db.prepare(`SELECT DISTINCT r.atendimento_id FROM atendimento_references r
-      JOIN ${contactCatalog(this.db)} c ON c.id=r.record_id
+      JOIN ${contactChannelCatalog(this.db)} c ON c.id=r.record_id
       WHERE r.kind='contact' AND c.kind='contact' AND c.phone_normalized=? AND json_extract(c.data,'$.ownershipEndedAt') IS NULL
       AND json_extract(c.data,'$.canonicalContactId') IS NULL`).all(channel.registeredPhone)
     const candidates=channel.link?[String(channel.link.atendimento_id)]:
