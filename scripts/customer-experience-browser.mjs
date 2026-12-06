@@ -186,6 +186,23 @@ try{
    await page.getByText('Mensagem sintética 1',{exact:true}).waitFor()
    await page.waitForFunction(()=>document.querySelector('.chat-page')||document.querySelector('.chat-channel-state'));assert.equal(await composer.count(),0)
    assert.equal(runtime.authority.resolveIdentityActive(maria.jid),null)
+   // Opening a linked Atendimento must render the stored contact without
+   // individually hydrating the entity/contact through the WhatsApp status API.
+   const simpleOwner=customers.save({kind:'entity',text:'Cadastro direto sintético',contacts:[{text:'+5531999990199'}]})
+   const simpleContact=customers.contacts(simpleOwner.id)[0]
+   const simple=at.create({references:{person:[{id:simpleOwner.id,text:simpleOwner.text}],contact:[{id:simpleContact.id,text:simpleContact.text}],vehicle:[],payer:[]}},false,true)
+   const individualReads=[]
+   const individualRoute=async route=>{individualReads.push(route.request().method());await route.abort()}
+   await page.route('**/api/customer-records/*',individualRoute)
+   await page.goto(origin+`/atendimentos/${simple.id}?aba=dados`)
+   const directForm=page.getByRole('form',{name:'Editar Atendimento',exact:true})
+   await directForm.waitFor()
+   await directForm.getByText('Cadastro direto sintético',{exact:true}).waitFor()
+   await directForm.getByText('+5531999990199',{exact:true}).waitFor()
+   await page.waitForTimeout(250)
+   assert.deepEqual(individualReads,[])
+   assert.equal(await directForm.getByText(/observado pelo WhatsApp/i).count(),0)
+   await page.unroute('**/api/customer-records/*',individualRoute)
    assert.deepEqual(errors,[])
    results.push({width,conversations:3,namesInDetails:20,sends,manualPartial:true,contactReplacement:true,unrelatedEditDraftPreserved:true,contextSwitch:true,chat:true,diagnosis:true,map:true,overflow:false})
   }finally{await ctx.close();await new Promise(r=>app.close(r));db.close();if(prior===undefined)delete process.env.FUNIX_EVOLUTION_SEND_ENABLED;else process.env.FUNIX_EVOLUTION_SEND_ENABLED=prior}
