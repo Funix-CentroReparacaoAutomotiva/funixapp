@@ -754,14 +754,14 @@ export class ContactChannels {
     const context=this.context(id,conversationId)
     const recipient=context.phone.slice(1)+'@s.whatsapp.net'
     authorize()
-    let atendimentoId:string, preparedToken:string
+    let legacyAtendimentoId:string, preparedToken:string
     return this.sends.run(command,recipient,[context.identityToken,payload],async()=>{
       authorize()
       const prepared=this.context(id,conversationId)
-      if(prepared.token!==preparedToken||prepared.interaction.at!==atendimentoId||prepared.interaction.blocked)
+      if(prepared.token!==preparedToken||prepared.interaction.at!==legacyAtendimentoId||prepared.interaction.blocked)
         throw new ServiceError(409,'CHAT_SEND_UNCERTAIN','O contexto mudou durante a operação. Confira o WhatsApp antes de tentar novamente.')
       const receipt=await send(recipient)
-      this.identities.recordAccepted(atendimentoId,context.jid,receipt.messageId)
+      this.identities.recordAccepted(legacyAtendimentoId,context.jid,receipt.messageId)
       return receipt
     },()=>{
       authorize()
@@ -773,7 +773,7 @@ export class ContactChannels {
         throw new ServiceError(409,'CHAT_CONTEXT_CONFLICT','Selecione o Atendimento em Detalhes da conversa antes de enviar.')
       const contact=this.contact(id)
       const name=contact.entityId?this.customers.record(contact.entityId).text:''
-      atendimentoId=this.identities.ensureInteraction(current.jid,current.interaction.at,id,current.phone,name,'confirmed_contact_send')
+      legacyAtendimentoId=this.identities.ensureInteraction(current.jid,current.interaction.at,id,current.phone,name,'confirmed_contact_send')
       const prepared=this.context(id,conversationId)
       preparedToken=prepared.token
       if(prepared.periodConversationId)this.identities.reservePeriodSend(command.requestId,prepared.periodConversationId,record.kind,record.text)
