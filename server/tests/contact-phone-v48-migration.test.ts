@@ -8,6 +8,7 @@ import {join} from 'node:path'
 import {spawnSync} from 'node:child_process'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {migrate} from '../migrations.ts'
+import {openDatabase} from '../database.ts'
 import {CustomerRepository} from '../customers.ts'
 import {verifyV19Copy} from '../../scripts/verify-v19-copy.ts'
 
@@ -115,4 +116,36 @@ test('offline inventory accepts V48, preserves the source and rejects a false V4
      assert.equal(db.prepare('SELECT phone_normalized FROM contacts WHERE id=?').get(contact.id)?.phone_normalized,contact.text)
    }finally{db.close()}
  }finally{f.db.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+
+test('application database opening upgrades a V47 file to V48 and reopens without changing receipts',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'funix-v48-startup-')),path=join(dir,'database.sqlite')
+ try{
+   const old=openDatabase(path,47)
+   let contactId:string
+   try{
+     assert.equal(version(old),47)
+     contactId=new CustomerRepository(old).save({kind:'contact',text:'(31) 99999-0101'}).id
+   }finally{old.close()}
+   const first=openDatabase(path,48)
+   let receipts:unknown[],rows:unknown[]
+   try{
+     assert.equal(version(first),48)
+     assert.equal(new CustomerRepository(first).record(contactId!).text,'+5531999990101')
+     const row=first.prepare('SELECT data,phone_normalized FROM contacts WHERE id=?').get(contactId!)!
+     assert.equal(row.phone_normalized,'+5531999990101')
+     assert.equal(JSON.parse(String(row.data)).text,undefined)
+     receipts=first.prepare('SELECT * FROM schema_migrations ORDER BY version').all()
+     rows=first.prepare('SELECT * FROM contacts ORDER BY id').all()
+   }finally{first.close()}
+   assert.throws(()=>openDatabase(path,47),/versão mais recente/)
+   const again=openDatabase(path,48)
+   try{
+     assert.equal(version(again),48)
+     assert.deepEqual(again.prepare('SELECT * FROM schema_migrations ORDER BY version').all(),receipts!)
+     assert.deepEqual(again.prepare('SELECT * FROM contacts ORDER BY id').all(),rows!)
+     assert.deepEqual(again.prepare('PRAGMA foreign_key_check').all(),[])
+   }finally{again.close()}
+ }finally{rmSync(dir,{recursive:true,force:true})}
 })

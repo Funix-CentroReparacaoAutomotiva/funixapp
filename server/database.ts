@@ -3,7 +3,8 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, unlin
 import { dirname, resolve } from 'node:path'
 import { migrate } from './migrations.ts'
 
-export function openDatabase(filename: string) {
+/** Explicit target lets historical fixtures and maintenance callers keep their supported schema. */
+export function openDatabase(filename: string, targetVersion:47|48=47) {
   const memory = filename === ':memory:'
   const path = memory ? filename : resolve(filename)
   if (!memory) {
@@ -15,7 +16,7 @@ export function openDatabase(filename: string) {
   try {
     if (!memory) chmodSync(path, 0o600)
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000; PRAGMA synchronous = FULL;')
-    migrate(db)
+    migrate(db,targetVersion)
     return db
   } catch (error) {
     db.close()
