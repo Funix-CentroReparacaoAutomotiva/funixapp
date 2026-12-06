@@ -631,6 +631,25 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['contactIndex','revision'].includes(k)))return fail(400,'INVALID_REFERENCE','Contato inválido.')
         const input=body as {contactIndex?:unknown;revision?:unknown}
         if(typeof input.contactIndex!=='number'||typeof input.revision!=='number')return fail(400,'INVALID_REFERENCE','Contato inválido.')
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+        // The saved Contact selects a period, never a transport number. Native
+        // periods must already have an explicit commercial link; opening one
+        // does not select a sending context or create a V20 association.
+        if(nativeLinksEnabled){
+          const at=options.atendimentos.get(prepareConversationRoute[1]!,true)
+          if(at.revision!==input.revision)return fail(409,'VERSION_CONFLICT','Salve e atualize o Atendimento antes de abrir a conversa.')
+          if(!Number.isSafeInteger(input.contactIndex)||input.contactIndex<0||input.contactIndex>=100)
+            return fail(400,'INVALID_REFERENCE','Contato inválido.')
+          const ref=at.references?.contact[input.contactIndex]
+          const period=ref?.id?options.atendimentos.db.prepare(`SELECT p.id FROM contact_conversations p
+            WHERE p.contact_id=? AND p.instance='funix_comercial'
+              AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)`).get(ref.id):null
+          if(typeof period?.id==='string'){
+            if(contactChannels.linkedReactivatedContact(at.id,period.id)!==ref?.id)
+              return fail(409,'CHAT_EXPLICIT_LINK_REQUIRED','Vincule o Atendimento explicitamente pela conversa do Contato.')
+            return send(200,{conversationId:period.id})
+          }
+        }
         return send(200,options.conversationRuntime.authority.prepareConversation(prepareConversationRoute[1]!,input.contactIndex,input.revision))
       }
       const localConversationsRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/conversations$/.exec(url.pathname)
