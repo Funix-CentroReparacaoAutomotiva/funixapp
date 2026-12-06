@@ -10,8 +10,14 @@ if(!sourceArg||extra.length)throw Error('Uso: node server/normalize-phones-copy.
 const source=resolve(sourceArg),target=targetArg?resolve(targetArg):null
 if(!lstatSync(source).isFile()||target&&(target===source||existsSync(target)))throw Error('Use uma origem regular e um destino novo e diferente.')
 function verify(db:DatabaseSync){
- if(Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v)!==25)
-   throw Error('Requer cópia V25, sem migração automática.')
+ const versions=db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row=>Number(row.version))
+ const version=versions.length
+ if(![25,47].includes(version)||versions.some((v,i)=>v!==i+1)||
+   !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_contact_owner_transfer'").get()||
+   version===47&&(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='contact_period_contexts'").get()||
+     !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='contacts'").get()||
+     !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_ended_contact_immutable'").get()))
+   throw Error('Requer cópia da linhagem cadastral V25 ou V47, sem migração automática.')
  if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)
    throw Error('Cópia com falhas de integridade.')
 }
