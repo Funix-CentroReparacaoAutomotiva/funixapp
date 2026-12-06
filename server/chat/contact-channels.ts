@@ -147,6 +147,43 @@ export class ContactChannels {
         AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)`).get(atendimentoId,conversationId)
     return typeof row?.contact_id==='string'?row.contact_id:null
   }
+  reactivatedPeriodContact(conversationId:string) {
+    const row=this.db.prepare(`SELECT p.contact_id FROM contact_conversations p
+      WHERE p.id=? AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)`).get(conversationId)
+    return typeof row?.contact_id==='string'?row.contact_id:null
+  }
+  nativePeriodLinks(id:string,conversationId:string) {
+    if(this.reactivatedPeriodContact(conversationId)!==id)return conflict()
+    const items=this.db.prepare(`SELECT l.id,l.atendimento_id,l.linked_at,a.name,a.vehicle,a.plate
+      FROM atendimento_conversation_links l JOIN atendimentos a ON a.id=l.atendimento_id
+      WHERE l.association_id IS NULL AND l.contact_conversation_id=? AND l.unlinked_at IS NULL
+      ORDER BY l.linked_at,l.id`).all(conversationId).map(row=>({
+        linkId:String(row.id),atendimentoId:String(row.atendimento_id),periodConversationId:conversationId,
+        linkedAt:String(row.linked_at),name:String(row.name),vehicle:String(row.vehicle),plate:String(row.plate)
+      }))
+    return {items,activeAtendimentoId:null,revision:0,historyOnly:true,nativePeriod:true,
+      canLink:this.reactivated(id)?.conversationId===conversationId}
+  }
+  nativeConversationsForAtendimento(atendimentoId:string) {
+    return this.db.prepare(`SELECT p.id,c.phone_normalized
+      FROM atendimento_conversation_links l JOIN contact_conversations p ON p.id=l.contact_conversation_id
+      JOIN contacts c ON c.id=p.contact_id
+      WHERE l.association_id IS NULL AND l.atendimento_id=? AND l.unlinked_at IS NULL
+        AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)
+      ORDER BY l.linked_at,l.id`).all(atendimentoId).map(row=>({
+        conversationId:String(row.id),periodConversationId:String(row.id),aliases:[] as string[],
+        phone:typeof row.phone_normalized==='string'?row.phone_normalized:null,linkedHistory:true,blocked:false
+      }))
+  }
+  linkedReactivatedHistory(atendimentoId:string,conversationId:string,page:number,cursor?:string) {
+    const id=this.linkedReactivatedContact(atendimentoId,conversationId)
+    if(!id)return null
+    const history=this.periodHistory(conversationId,page,cursor)
+    this.identities.markRead('',history.items.map(item=>item.messageId),conversationId)
+    // A historical link is not a selected sending context. Never return a Contact send token here.
+    return {...history,sendTextAvailable:false,mediaSendAvailable:false,mediaReadAvailable:this.canReadPeriodMedia(),
+      documentReadAvailable:this.canReadPeriodMedia()}
+  }
   revokePeriod(id:string,reason:string) {
     const period=this.previouslyApprovedConversation(id)
     if(!period)return conflict()

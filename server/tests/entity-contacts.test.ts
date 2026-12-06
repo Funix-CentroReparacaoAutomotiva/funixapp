@@ -656,3 +656,53 @@ test('native reactivated Atendimento links preserve period authority and revocat
   assert.equal(f.sends(),0)
  }finally{f.db.close()}
 })
+
+test('HTTP native period links are explicit, readable only by the linked Atendimento and revoked without changing Contact history',async()=>{
+ const f=entityContactsFixture(),origin='http://localhost:5173'
+ const app=createApp({atendimentos:f.at,evolutionChat:f.bridge,v20Associations:f.links,origin,password:'synthetic-only',voiceProvider:null})
+ await new Promise<void>(r=>app.listen(0,'127.0.0.1',r))
+ const base='http://127.0.0.1:'+(app.address() as {port:number}).port
+ try{
+  const a=f.customers.save({kind:'entity',text:'Titular A',contacts:[{text:phone1}]})
+  const old=(await f.channels.verifyEntity(a.id)).contacts[0]!
+  const b=f.customers.save({kind:'entity',text:'Titular B'})
+  f.customers.save({text:b.text,revision:b.revision,contacts:[{id:old.id,text:old.text,revision:old.revision,transferFrom:a.id}]},b.id)
+  const current=f.customers.contacts(b.id)[0]!
+  const make=()=>f.at.create({references:{person:[{id:b.id,text:b.text}],contact:[{id:current.id,text:current.text}],vehicle:[],payer:[]}},false,true)
+  const at=make(),other=make()
+  const {conversationId}=await f.channels.reactivate(current.id,current.revision,'Titular B confirmado',()=>{})
+  const login=await fetch(base+'/api/session',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({password:'synthetic-only'})})
+  const cookie=login.headers.get('set-cookie')!.split(';')[0]!
+  const route='/api/customer-records/'+current.id+'/chat/'+conversationId+'/atendimentos'
+  const get=(path:string)=>fetch(base+path,{headers:{Cookie:cookie}})
+  const write=(path:string,body:unknown,method='POST',customOrigin=origin)=>fetch(base+path,{method,headers:{Cookie:cookie,Origin:customOrigin,'Content-Type':'application/json'},body:JSON.stringify(body)})
+  assert.equal((await fetch(base+route)).status,401)
+  const opened=await write('/api/customer-records/'+current.id+'/open-chat',{canonical:true})
+  assert.equal(opened.status,200)
+  assert.equal((await opened.json() as {nativePeriod:boolean}).nativePeriod,true)
+  const history=(id:string)=>'/api/atendimentos/'+id+'/evolution-conversations/'+conversationId+'/messages?scope=linked'
+  const cmd={atendimentoId:at.id,revision:at.revision,requestId:randomUUID(),reason:'Vínculo confirmado'}
+  assert.equal((await get(history(at.id))).status,404)
+  assert.equal((await write(route,cmd,'POST','https://wrong.invalid')).status,403)
+  assert.equal((await write(route,{...cmd,revision:at.revision+1})).status,409)
+  const linked=await write(route,cmd);assert.equal(linked.status,200)
+  assert.equal((await write(route,cmd)).status,200)
+  const list=await (await get('/api/atendimentos/'+at.id+'/conversations')).json() as {items:{conversationId:string;linkedHistory:boolean}[]}
+  assert.deepEqual(list.items.map(x=>[x.conversationId,x.linkedHistory]),[[conversationId,true]])
+  const direct=await f.channels.messages(current.id,conversationId,1)
+  assert.ok(direct.contextToken)
+  const receipt=await f.channels.send(current.id,conversationId,'Somente sintético',{requestId:randomUUID(),contextToken:direct.contextToken},()=>{})
+  const response=await get(history(at.id));assert.equal(response.status,200)
+  const saved=await response.json() as {items:{messageId:string}[];contextToken?:string;sendTextAvailable:boolean}
+  assert.deepEqual(saved.items.map(x=>x.messageId),[receipt.messageId])
+  assert.equal(saved.sendTextAvailable,false);assert.equal(saved.contextToken,undefined)
+  assert.equal((await get(history(other.id))).status,404)
+  assert.equal((await get('/api/customer-records/'+old.id+'/chat/'+conversationId+'/atendimentos')).status,404)
+  const unlink={requestId:randomUUID(),reason:'Desvínculo confirmado'}
+  assert.equal((await write(route+'/'+cmd.requestId,unlink,'DELETE')).status,200)
+  assert.equal((await write(route+'/'+cmd.requestId,unlink,'DELETE')).status,200)
+  assert.equal((await get(history(at.id))).status,404)
+  assert.equal((await f.channels.messages(current.id,conversationId,1)).items[0]?.messageId,receipt.messageId)
+  assert.equal(f.sends(),1);assert.equal(f.reads.length,0)
+ }finally{await new Promise<void>(r=>app.close(()=>r()));f.db.close()}
+})
