@@ -3,7 +3,11 @@ import type {DatabaseSync} from 'node:sqlite'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone} from './phone.ts'
 /** Read-only inventory. IDs/counts only: no names, phone numbers, messages or documents in report. */
 export function customerInventory(db:DatabaseSync) {
- const records=db.prepare('SELECT id,kind,data,entity_id,conversation_id,phone_normalized FROM '+customerCatalog(db)+' ORDER BY id').all()
+ const catalog=customerCatalog(db)
+ // V19–V21 copies have no phone_normalized column. Inventory must also
+ // work before V22, using only the historical text in those versions.
+ const phoneColumn=db.prepare(`PRAGMA table_info(${catalog})`).all().some(c=>c.name==='phone_normalized')?'phone_normalized':'NULL AS phone_normalized'
+ const records=db.prepare('SELECT id,kind,data,entity_id,conversation_id,'+phoneColumn+' FROM '+catalog+' ORDER BY id').all()
  const numbers=new Map<string,string[]>(),incomplete:string[]=[],invalidOwners:string[]=[],technicalReview:string[]=[],regularizedContacts:string[]=[],retiredContacts:string[]=[],transferChannelReview:string[]=[]
  for(const row of records){
   if(row.kind!=='contact')continue

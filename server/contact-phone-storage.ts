@@ -13,6 +13,26 @@ export const canonicalPhoneCompactionPredicate=(p='contacts.')=>`${p}phone_norma
     AND json_extract(${p}data,'$.canonicalContactId') IS NULL AND json_extract(${p}data,'$.retiredContact') IS NULL
     AND json_extract(${p}data,'$.shortNumberReviewPending') IS NULL AND json_extract(${p}data,'$.transferChannelReview') IS NULL`
 
+/** Count only; no contact identifiers or numbers leave the database. */
+export function canonicalPhoneCompactionInventory(db:DatabaseSync) {
+  const versions=db.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+  if(versions.length!==47||versions.some((row,i)=>row.version!==i+1)||
+    !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='contacts'").get()||
+    !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_ended_contact_immutable'").get())
+    throw Error('V48 candidate requires V47')
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('contact_canonical_text_insert','contact_canonical_text_update')").get())
+    throw Error('Copy already compacted')
+  registerCustomerPhoneFunction(db)
+  const counts=db.prepare(`SELECT count(*) AS total,
+    count(CASE WHEN ${canonicalPhoneCompactionPredicate()} THEN 1 END) AS eligible,
+    count(CASE WHEN json_extract(data,'$.civilPhone') IS NOT NULL THEN 1 END) AS civilRegularizations,
+    count(CASE WHEN json_extract(data,'$.ownershipEndedAt') IS NOT NULL THEN 1 END) AS endedOwnership,
+    count(CASE WHEN phone_normalized IS NULL THEN 1 END) AS withoutCanonicalKey
+    FROM contacts`).get()!
+  const total=Number(counts.total),eligible=Number(counts.eligible)
+  return {total,eligible,preserved:total-eligible,civilRegularizations:Number(counts.civilRegularizations),endedOwnership:Number(counts.endedOwnership),withoutCanonicalKey:Number(counts.withoutCanonicalKey)}
+}
+
 /** Candidate V48 step. Only called explicitly on a synthetic V47 database
  * inside its caller's transaction. Not registered in automatic migrations.
  * The normalized key is physical; the compatibility view reconstructs text.

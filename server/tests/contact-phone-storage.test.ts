@@ -38,7 +38,7 @@ test('V48 candidate physically removes duplicate canonical phone and keeps read/
    assert.equal(row(contact.id).phone_normalized,phone)
    assert.equal(row(contact.id).revision,contact.revision)
    assert.deepEqual([historic,regularized].map(row),saved)
-   assert.deepEqual(row(legacy),{...legacyBefore,data:'{}'})
+   assert.deepEqual({...row(legacy)},{...legacyBefore,data:'{}'})
    assert.equal(f.customers.record(legacy).text,'+5531999990202')
    assert.deepEqual(snapshot(),before)
    assert.deepEqual(customerInventory(f.db),inventory)
@@ -150,4 +150,29 @@ test('formatted equivalent phone is compacted only when it has no channel or com
    assert.equal(f.channels.status(ids[3]!).state,'conflict')
    assert.equal(f.sends(),0)
  }finally{if(f.db.isTransaction)f.db.exec('ROLLBACK');f.db.close()}
+})
+
+
+test('offline compaction command previews counts and proves a distinct copy without changing its source',async()=>{
+ const f=entityContactsFixture(),dir=mkdtempSync(join(tmpdir(),'funix-compaction-command-'))
+ try{
+   const c=f.customers.save({kind:'contact',text:'+5531999990101'})
+   const source=join(dir,'source.sqlite'),target=join(dir,'target.sqlite')
+   await backup(f.db,source)
+   const run=(...args:string[])=>spawnSync(process.execPath,['server/compact-phones-copy.ts',...args],{encoding:'utf8'})
+   const preview=run(source)
+   assert.equal(preview.status,0,preview.stderr)
+   assert.deepEqual(JSON.parse(preview.stdout),{mode:'preview_only',total:1,eligible:1,preserved:0,civilRegularizations:0,endedOwnership:0,withoutCanonicalKey:0})
+   const result=run(source,target)
+   assert.equal(result.status,0,result.stderr)
+   const report=JSON.parse(result.stdout)
+   assert.equal(report.compacted,1);assert.equal(report.verified,true);assert.equal(report.version,47)
+   const proof=verifyV19Copy(source,target)
+   assert.deepEqual(proof.contactPhoneCompaction,{compactedContacts:1})
+   assert.equal(run(source,source).status,1)
+   assert.equal(run(source,target).status,1)
+   assert.equal(run(target).status,1)
+   assert.equal(f.customers.record(c.id).text,'+5531999990101')
+   assert.equal(f.sends(),0)
+ }finally{f.db.close();rmSync(dir,{recursive:true,force:true})}
 })
