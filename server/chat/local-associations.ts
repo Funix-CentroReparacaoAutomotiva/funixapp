@@ -606,8 +606,8 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       if(isolated){
         result.set(scope.jid,{phoneNumber:scope.members?.find(j=>j.endsWith('@s.whatsapp.net'))?.split('@')[0]??null,
           names:[{name:'Canal em revisão',entityId:null}],atendimentoCount:new Set(related.map(l=>l.atendimento_id)).size,
-          preview:null,profilePhoto:null,unreadCount:Number(unread.find(u=>u.handle===scope.id)?.n??0),
-          lastMessageAt:attention?.last?String(attention.last):last?String(last.occurred_at):null})
+          preview:null,profilePhoto:null,unreadCount:0,
+          lastMessageAt:null})
         continue
       }
       result.set(scope.jid,{phoneNumber:scope.members?.find(j=>j.endsWith('@s.whatsapp.net'))?.split('@')[0]??null,...(contact?{contactId:String(contact.id)}:{}),names:entity&&this.unifiedCustomers?[{name:entity.text,entityId:entity.id}]:conversationNames(data?.nickname??null,null,scope.members?people:[]),atendimentoCount:scope.members?new Set(related.map(l=>l.atendimento_id)).size:0,preview:attention?.last?(attention.preview?String(attention.preview):'Mídia ou mensagem indisponível'):last?(last.text?String(last.text):'Mídia ou mensagem indisponível'):null,profilePhoto:null,unreadCount:Number(attention?.last?attention.unread:unread.find(u=>u.handle===scope.id)?.n??0),lastMessageAt:attention?.last?String(attention.last):last?String(last.occurred_at):null})

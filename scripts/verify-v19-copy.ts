@@ -89,7 +89,21 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
      (SELECT count(*) FROM chat_provider_alias_evidence a WHERE EXISTS(
        SELECT 1 FROM chat_provider_alias_evidence x WHERE x.instance=a.instance
          AND ((x.pn=a.pn AND x.lid<>a.lid) OR (x.lid=a.lid AND x.pn<>a.pn)))) AS conflictingAliasEdges`).get():undefined
-   return {readOnly:true,beforeVersion,afterVersion,integrity:true,foreignKeys:true,tables:results,...(attribution?{attribution}:{}),limitation:'Comparação de preservação; vínculos promovidos, ambiguidades e contratos externos exigem os casos do roteiro.'}
+   const canonicalLinks=afterVersion>=46?after.prepare(`SELECT
+     (SELECT count(*) FROM atendimento_conversation_links WHERE association_id IS NULL) AS nativeLinks,
+     (SELECT count(*) FROM atendimento_conversation_links WHERE association_id IS NULL AND unlinked_at IS NULL) AS nativeActive,
+     (SELECT count(*) FROM atendimento_conversation_links WHERE association_id IS NULL AND unlinked_at IS NOT NULL) AS nativeRevoked,
+     (SELECT count(*) FROM atendimento_conversation_links WHERE association_id IS NOT NULL) AS legacyPins`).get():undefined
+   const nativeContexts=afterVersion>=47?after.prepare(`SELECT
+     (SELECT count(*) FROM contact_period_contexts) AS selectedContexts,
+     (SELECT count(*) FROM contact_period_send_contexts) AS sendContexts,
+     (SELECT count(*) FROM contact_period_send_contexts x JOIN chat_send_operations o ON o.request_id=x.request_id WHERE o.state='accepted') AS acceptedSendContexts`).get():undefined
+   if(afterVersion>=47&&beforeVersion<47)requireCheck(nativeContexts?.selectedContexts===0&&nativeContexts?.sendContexts===0,'V19_COPY_UNEXPECTED_NATIVE_CONTEXT')
+   if(afterVersion>=46&&beforeVersion<46)requireCheck(canonicalLinks?.nativeLinks===0,'V19_COPY_UNEXPECTED_NATIVE_LINK')
+   if(afterVersion>=47)requireCheck(!after.prepare(`SELECT 1 FROM contact_period_send_contexts x
+     JOIN contact_period_sends s ON s.request_id=x.request_id JOIN atendimento_conversation_links l ON l.id=x.link_id
+     WHERE l.association_id IS NOT NULL OR l.contact_conversation_id<>s.contact_conversation_id LIMIT 1`).get(),'V19_COPY_SEND_PERIOD_MISMATCH')
+   return {readOnly:true,beforeVersion,afterVersion,integrity:true,foreignKeys:true,tables:results,...(canonicalLinks?{canonicalLinks}:{}),...(nativeContexts?{nativeContexts}:{}),...(attribution?{attribution}:{}),limitation:'Comparação de preservação; vínculos promovidos, ambiguidades e contratos externos exigem os casos do roteiro.'}
   }finally{after.close()}
  }finally{before.close()}
 }

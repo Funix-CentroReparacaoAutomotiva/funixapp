@@ -1,11 +1,16 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {backup} from 'node:sqlite'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {verifyV19Copy} from '../../scripts/verify-v19-copy.ts'
 import {migrate} from '../migrations.ts'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 
 test('V46 to V47 preserves native links and historical messages without inventing a sending context',async()=>{
- const f=entityContactsFixture()
+ const f=entityContactsFixture(),dir=mkdtempSync(join(tmpdir(),'funix-v46-v47-'))
  try{
   const first=f.customers.save({kind:'entity',text:'Titular anterior',contacts:[{text:'+5531999990101'}]})
   const old=(await f.channels.verifyEntity(first.id)).contacts[0]!
@@ -23,7 +28,15 @@ test('V46 to V47 preserves native links and historical messages without inventin
   const tables=['atendimento_conversation_links','contact_conversations','contact_period_sends','atendimento_reference_links','chat_send_operations']
   const before=tables.map(name=>f.db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all())
   assert.equal(f.db.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,46)
+  await backup(f.db,join(dir,'before.sqlite'))
   migrate(f.db);migrate(f.db)
+  await backup(f.db,join(dir,'after.sqlite'))
+  const evidence=verifyV19Copy(join(dir,'before.sqlite'),join(dir,'after.sqlite'))
+  assert.equal(evidence.beforeVersion,46);assert.equal(evidence.afterVersion,47)
+  assert.equal(evidence.canonicalLinks?.nativeLinks,1)
+  assert.equal(evidence.canonicalLinks?.nativeActive,1)
+  assert.equal(evidence.nativeContexts?.selectedContexts,0)
+  assert.equal(evidence.nativeContexts?.sendContexts,0)
   assert.equal(f.db.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,47)
   tables.forEach((name,index)=>assert.deepEqual(f.db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all(),before[index]))
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM contact_period_contexts').get()?.n,0)
@@ -35,5 +48,5 @@ test('V46 to V47 preserves native links and historical messages without inventin
   assert.ok(f.channels.linkedReactivatedHistory(at.id,conversationId,1,undefined,false)?.contextToken)
   assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
   assert.equal(f.db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
- }finally{f.db.close()}
+ }finally{f.db.close();rmSync(dir,{recursive:true,force:true})}
 })

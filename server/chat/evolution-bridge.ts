@@ -97,9 +97,9 @@ export function createEvolutionChatBridge(
     async profilePhoto(conversationId:string){
       const jid=codaSync?.providerJid(conversationId)
       const pn=jid?sendTarget(jid):null
-      if(!pn||!profilePhoto)return null
+      if(!pn||!profilePhoto||!jid||historyCeiling(jid)!==undefined)return null
       const value=await profilePhoto(pn.split('@')[0]!)
-      return jid&&sendTarget(jid)===pn?value:null
+      return jid&&sendTarget(jid)===pn&&historyCeiling(jid)===undefined?value:null
     },
     searchVerifiedPhones(query:string) {
       const jids=contacts?.searchVerifiedPhones(query)??[]
@@ -186,15 +186,15 @@ export function createEvolutionChatBridge(
               const projection = projections?.get(row.remoteJid)
               const conversationId = register(members?.[0] ?? row.remoteJid)
               const contactName=contacts?.presentation(conversationId)
-              const isolated=contactName?.historyIsolated===true
+              const isolated=contactName?.historyIsolated===true||historyCeiling(row.remoteJid)!==undefined
               const linkedCount=contacts&&!projection?new Set(contacts.identities.links(row.remoteJid).map(link=>link.atendimento_id)).size:0
               const linkedRecords=linkedJids&&!codaSync&&associations?associations.listActive(conversationId).items:undefined
               const linkedPresentation=linkedRecords?{
                 names:[...new Set(linkedRecords.map(item=>item.name).filter(Boolean))].map(name=>({name,entityId:null})),
                 atendimentoCount:new Set(linkedRecords.map(item=>item.atendimentoId)).size,preview:null,profilePhoto:null,
               }:undefined
-              const commercial=contactName?{names:contactName.names,contactId:contactName.contactId,atendimentoCount:projection?.atendimentoCount??linkedCount,preview:isolated?null:projection?.preview??null,profilePhoto:isolated?null:projection?.profilePhoto??null}:projection??linkedPresentation??(linkedCount?{names:[],atendimentoCount:linkedCount,preview:null,profilePhoto:null}:undefined)
-              const activeAt=canonicalFor(row.remoteJid)
+              const commercial=isolated?{names:[{name:'Canal em revisão',entityId:null}],atendimentoCount:projection?.atendimentoCount??linkedCount,preview:null,profilePhoto:null}:contactName?{names:contactName.names,contactId:contactName.contactId,atendimentoCount:projection?.atendimentoCount??linkedCount,preview:isolated?null:projection?.preview??null,profilePhoto:isolated?null:projection?.profilePhoto??null}:projection??linkedPresentation??(linkedCount?{names:[],atendimentoCount:linkedCount,preview:null,profilePhoto:null}:undefined)
+              const activeAt=isolated?null:canonicalFor(row.remoteJid)
               const displayPhones=associations?.phoneProjection(row.remoteJid,activeAt,codaSync?members:undefined)
               const phoneNumber=displayPhones?displayPhones.phoneNumber:codaSync&&members===null?null:row.phoneNumber??confirmedPn
               const atendimentoPhone=isolated?null:displayPhones?displayPhones.atendimentoPhone:codaSync?.linkedAtendimentoPhone?.(row.remoteJid)??null
@@ -204,12 +204,12 @@ export function createEvolutionChatBridge(
                   conversationId,
                   displayName: isolated?null:row.displayName,
                   phoneNumber,
-                  updatedAt: row.updatedAt,
-                  unreadCount: row.unreadCount,
+                  updatedAt: isolated?null:row.updatedAt,
+                  unreadCount: isolated?null:row.unreadCount,
                   ...(commercial ? {
                     commercial: {...commercial,profilePhoto:!isolated&&profilePhoto&&sendTarget(row.remoteJid)?'/api/chat/conversations/'+conversationId+'/profile-photo':null},
-                    unreadCount: projection?.unreadCount??row.unreadCount,
-                    updatedAt: projection?.lastMessageAt ?? row.updatedAt,
+                    unreadCount: isolated?null:projection?.unreadCount??row.unreadCount,
+                    updatedAt: isolated?null:projection?.lastMessageAt ?? row.updatedAt,
                   } : {}),
                   ...(codaSync ? {
                     atendimentoId: activeAt,

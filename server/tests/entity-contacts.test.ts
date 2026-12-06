@@ -839,3 +839,38 @@ test('global Chat lists reactivated periods and their own activity, including re
   assert.equal(f.sends(),1);assert.equal(f.reads.length,0)
  }finally{f.db.close()}
 })
+
+test('transferred technical channel cannot expose current provider activity or fetch a profile photo',async()=>{
+ const f=entityContactsFixture()
+ try{
+  const first=f.customers.save({kind:'entity',text:'Titular anterior',contacts:[{text:phone1}]})
+  const old=(await f.channels.verifyEntity(first.id)).contacts[0]!
+  const next=f.customers.save({kind:'entity',text:'Novo titular'})
+  f.customers.save({text:next.text,revision:next.revision,contacts:[{id:old.id,text:old.text,revision:old.revision,transferFrom:first.id}]},next.id)
+  const current=f.customers.contacts(next.id)[0]!
+  const {conversationId}=await f.channels.reactivate(current.id,current.revision,'Titular confirmado',()=>{})
+  const {loadConversationRuntime}=await import('../chat/conversation-runtime.ts')
+  const local=loadConversationRuntime({FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'},f.db)!
+  f.histories.set(jid(phone1),'Mensagem técnica sem atribuição')
+  const page=await f.provider.findMessages(jid(phone1))
+  local.store.observePage(jid(phone1),page.items,1)
+  const projection=local.authority!.projection(jid(phone1))
+  assert.equal(projection.preview,null)
+  assert.equal(projection.unreadCount,0)
+  assert.equal(projection.lastMessageAt,null)
+  const provider={findChatsPage:async()=>({items:[{remoteJid:jid(phone1),displayName:'Nome técnico',phoneNumber:phone1.slice(1),updatedAt:'2026-02-01T00:00:00.000Z',unreadCount:9}],sourceCount:1}),findMessages:f.provider.findMessages.bind(f.provider)}
+  let photos=0
+  const bridge=createEvolutionChatBridge(provider,Date.now,f.links,local.authority,undefined,undefined,undefined,async()=>{photos++;return {bytes:Buffer.from([255,216,255]),mime:'image/jpeg'}},f.channels)
+  const list=await bridge.list(0)
+  const technical=list.items.find(row=>row.conversationId!==conversationId)!
+  assert.equal(technical.displayName,null)
+  assert.equal(technical.updatedAt,null)
+  assert.equal(technical.unreadCount,null)
+  assert.equal(technical.commercial?.preview,null)
+  assert.equal(technical.commercial?.profilePhoto,null)
+  assert.equal(technical.atendimentoId,null)
+  assert.equal(await bridge.profilePhoto(technical.conversationId),null)
+  assert.equal(photos,0)
+  assert.equal(list.items.find(row=>row.conversationId===conversationId)?.commercial?.preview,null)
+ }finally{f.db.close()}
+})
