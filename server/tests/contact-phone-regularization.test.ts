@@ -12,6 +12,7 @@ import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {compactCanonicalContactPhones} from '../contact-phone-storage.ts'
 import {separateRegularizedContactPhones} from '../contact-phone-regularization.ts'
 import {customerInventory} from '../customer-inventory.ts'
+import {LocalConversationAssociations} from '../chat/local-associations.ts'
 
 test('V48 separates civil and historical phone keys in the real V47 schema without rewriting ownership or links',()=>{
  const f=entityContactsFixture()
@@ -115,4 +116,65 @@ test('offline full candidate proves exact physical civil and historical keys and
    }finally{original.close()}
    assert.equal(f.sends(),0)
  }finally{f.db.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+
+test('historic number cannot authorize canonical channel send even without a context hold',()=>{
+ const f=entityContactsFixture()
+ try{
+   const owner=f.customers.save({kind:'entity',text:'Titular sintético'})
+   const phone='+5531999990101',civil='+5531999990202',jid=phone.slice(1)+'@s.whatsapp.net'
+   const handle=f.channels.identities.rememberProviderConversation(jid)
+   const id=randomUUID()
+   f.db.prepare("INSERT INTO contacts(id,kind,data,entity_id,conversation_id,phone_normalized) VALUES(?,'contact',?,?,?,?)")
+     .run(id,JSON.stringify({text:phone}),owner.id,handle,phone)
+   const local=new LocalConversationAssociations(f.db,undefined,true)
+   assert.equal(local.canonicalChannelSendAllowed(jid),true)
+   // Deliberately model legacy data with a civil correction and no hold.
+   f.db.prepare("UPDATE contacts SET data=json_set(data,'$.civilPhone',?,'$.civilHistoryCeiling',0) WHERE id=?").run(civil,id)
+   assert.equal(f.db.prepare('SELECT count(*) AS n FROM chat_local_context_holds').get()?.n,0)
+   assert.equal(f.customers.phoneMatches(phone).length,0)
+   assert.equal(f.channels.status(id).state,'history_only')
+   assert.equal(local.canonicalChannelSendAllowed(jid),false)
+   f.db.exec('BEGIN IMMEDIATE')
+   compactCanonicalContactPhones(f.db)
+   assert.equal(separateRegularizedContactPhones(f.db).regularized,1)
+   f.db.exec('COMMIT')
+   assert.equal(f.customers.record(id).text,civil)
+   assert.equal(f.channels.status(id).state,'history_only')
+   assert.equal(local.canonicalChannelSendAllowed(jid),false)
+   assert.equal(f.sends(),0)
+ }finally{if(f.db.isTransaction)f.db.exec('ROLLBACK');f.db.close()}
+})
+
+test('new civil regularization after separation preserves the original unnumbered channel on repeated corrections',()=>{
+ const f=entityContactsFixture()
+ try{
+   const handle=f.channels.identities.rememberProviderConversation('synthetic-opaque@lid')
+   f.db.exec('BEGIN IMMEDIATE')
+   const {person,contact}=f.customers.createUnnumberedChannelContact('Pessoa sintética',handle)
+   compactCanonicalContactPhones(f.db)
+   assert.equal(separateRegularizedContactPhones(f.db).regularized,0)
+   f.db.exec('COMMIT')
+   const row=()=>f.db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id)!
+   for(const phone of ['+5531999990101','+5531999990202']){
+     const owner=f.customers.record(person.id),current=f.customers.record(contact.id)
+     f.customers.save({kind:'entity',text:owner.text,revision:owner.revision,contacts:[{id:current.id,text:phone,revision:current.revision}]},owner.id)
+     const physical=row(),data=JSON.parse(String(physical.data))
+     assert.equal(physical.phone_normalized,phone)
+     assert.equal(physical.historical_phone_normalized,null)
+     assert.equal(physical.conversation_id,handle)
+     assert.equal(physical.entity_id,person.id)
+     assert.equal(data.historicalText,'')
+     assert.equal(data.civilRegularized,1)
+     assert.equal(data.civilHistoryCeiling,0)
+     assert.equal(data.civilPhone,undefined)
+     assert.equal(data.text,undefined)
+     assert.equal(f.customers.record(contact.id).text,phone)
+     assert.equal(f.customers.phoneMatches(phone)[0]?.id,contact.id)
+     assert.equal(f.channels.status(contact.id).state,'history_only')
+   }
+   assert.equal(f.sends(),0)
+   assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
+ }finally{if(f.db.isTransaction)f.db.exec('ROLLBACK');f.db.close()}
 })

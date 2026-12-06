@@ -232,13 +232,20 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const members=this.members(jid)
     const pn=members?.find(member=>member.endsWith('@s.whatsapp.net'))
     const phone=pn?normalizeCustomerPhone('+'+pn.split('@')[0]):null
-    if(!phone||this.contextHeld(jid)||new CustomerRepository(this.db).channelHasEndedOwnership(phone))return false
+    const customers=new CustomerRepository(this.db)
+    if(!phone||this.contextHeld(jid)||customers.channelHasEndedOwnership(phone))return false
     const scope=this.handles(jid)
     const contacts=this.db.prepare(`SELECT c.id,c.phone_normalized FROM ${contactChannelCatalog(this.db)} c
       JOIN ${customerCatalog(this.db)} e ON e.id=c.entity_id AND e.kind='entity'
       WHERE c.kind='contact' AND c.conversation_id IN (${scope.map(()=>'?').join(',')})`).all(...scope)
-    return contacts.length===1&&contacts[0]!.phone_normalized===phone&&
-      new CustomerRepository(this.db).phoneMatches(phone).every(contact=>contact.id===contacts[0]!.id)
+    const contact=contacts[0]
+    if(contacts.length!==1||!contact||contact.phone_normalized!==phone)return false
+    // A preserved technical key is historical evidence, never authorization.
+    // Fail closed even on a legacy copy lacking its expected context hold.
+    const id=String(contact.id)
+    if(customers.contactHasCivilRegularization(id)||customers.contactOwnershipEnded(id))return false
+    const registered=customers.phoneMatches(phone)
+    return registered.length===1&&registered[0]!.id===id
   }
   resolveIdentityJid(at: string): string | null {
     const rows = this.db.prepare('SELECT DISTINCT c.remote_jid FROM v20_associations l JOIN chat_provider_conversations c ON c.id=l.conversation_id WHERE l.atendimento_id=? AND l.unlinked_at IS NULL').all(at)
