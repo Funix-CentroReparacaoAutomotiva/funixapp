@@ -22,7 +22,7 @@ function phoneLine(row:ConversationRow){
  if(row.atendimentoPhone)return {text:'Ficha: +'+row.atendimentoPhone,hint:'Número cadastrado no Atendimento; não confirma que seja o número desta conversa WhatsApp'}
  return {text:'Telefone pendente',hint:'Número do WhatsApp ainda não confirmado'}
 }
-type Links={periodConversationId?:string;sendAtendimentoId?:string|null;readIdentityBlocked?:boolean;suggestedAtendimentos?:{id:string}[];atendimentoConflict?:boolean;canCreateTriage?:boolean;numberReviewAvailable?:boolean;historyOnly?:boolean;items:{linkId:string;atendimentoId:string;name:string;vehicle:string;plate:string}[]}
+type Links={periodConversationId?:string;sendAtendimentoId?:string|null;readIdentityBlocked?:boolean;suggestedAtendimentos?:{id:string}[];atendimentoConflict?:boolean;canCreateTriage?:boolean;numberReviewAvailable?:boolean;historyOnly?:boolean;items:{periodConversationId?:string;linkId:string;atendimentoId:string;name:string;vehicle:string;plate:string}[]}
 export function EvolutionConversationReader({searchTerm='',onUnauthorized,onOpenAtendimento}:{searchTerm?:string;onUnauthorized:()=>void;onOpenAtendimento?:(id:string,tab:'chat'|'diagnosticos'|'mapa',conversationId?:string,readOnly?:boolean)=>void}) {
  const [rows,setRows]=useState<ConversationRow[]>([]),[next,setNext]=useState<number|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[available,setAvailable]=useState(true),[linksEnabled,setLinksEnabled]=useState(false)
  const [loadedTerm,setLoadedTerm]=useState<string|null>(null)
@@ -88,7 +88,7 @@ export function EvolutionConversationReader({searchTerm='',onUnauthorized,onOpen
     const unique=[...new Map(value.items.map(link=>[link.atendimentoId,link])).values()]
     if(unique.length===1&&!value.readIdentityBlocked&&onOpenAtendimento){
      const id=unique[0]!.atendimentoId
-     onOpenAtendimento(id,'chat',row.conversationId,value.sendAtendimentoId!==id)
+     onOpenAtendimento(id,'chat',unique[0]!.periodConversationId??row.conversationId,value.sendAtendimentoId!==id)
     }else details(row,false,{...value,items:unique})
    }else if((row.commercial?.atendimentoCount??0)===1||row.atendimentoId){
     const value=await api<{atendimentoId:string|null}>(base+'/active-atendimento',{signal:controller.signal})
@@ -100,7 +100,7 @@ export function EvolutionConversationReader({searchTerm='',onUnauthorized,onOpen
   finally{openingRequest.current=null;if(!controller.signal.aborted)setOpening(false)}
  }
  function choose(row:ConversationRow,id:string){
-  const period=links?.items.filter(item=>item.atendimentoId===id).length===1?links.periodConversationId:undefined
+  const period=links?.items.find(item=>item.atendimentoId===id)?.periodConversationId
   setSelected(null);onOpenAtendimento?.(id,'chat',period??row.conversationId,true)
  }
  async function createTriage(row:ConversationRow){

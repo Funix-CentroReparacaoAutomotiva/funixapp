@@ -75,6 +75,7 @@ export function createV20AssociationSchema(db: DatabaseSync, inTransaction = fal
 }
 
 export type V20Association = {
+  periodConversationId?:string
   linkId: string
   atendimentoId: string
   linkedAt: string
@@ -197,9 +198,12 @@ export class V20AssociationRepository {
     const period=this.coveredActiveLinks(scope)
     const pin=period?'AND EXISTS(SELECT 1 FROM contact_conversation_links p WHERE p.association_id=l.id AND p.contact_conversation_id=?)':''
     const parameters=period?[...scope,period]:scope
+    const periodColumn=this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_conversation_links'").get()
+      ?',(SELECT contact_conversation_id FROM contact_conversation_links WHERE association_id=l.id) AS period':''
     const items = this.db.prepare(
-      `SELECT l.id,l.atendimento_id,l.linked_at,a.name,a.vehicle,a.plate FROM v20_associations l JOIN atendimentos a ON a.id=l.atendimento_id WHERE l.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL ${pin} ORDER BY l.linked_at,l.id`,
+      `SELECT l.id,l.atendimento_id,l.linked_at,a.name,a.vehicle,a.plate${periodColumn} FROM v20_associations l JOIN atendimentos a ON a.id=l.atendimento_id WHERE l.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL ${pin} ORDER BY l.linked_at,l.id`,
     ).all(...parameters).map(row => ({
+      ...(typeof row.period==='string'?{periodConversationId:row.period}:{}),
       linkId: String(row.id), atendimentoId: String(row.atendimento_id), linkedAt: String(row.linked_at),
       name: String(row.name), vehicle: String(row.vehicle), plate: String(row.plate),
     }))

@@ -529,7 +529,7 @@ export class ConversationStore {
     }
   }
   /** Refresh only rendered messages, including edits/deletions outside the newest page. */
-  states(jid: string, known: Array<{ messageId: string; version?: string }>, ownershipCeiling?: number) {
+  states(jid: string, known: Array<{ messageId: string; version?: string }>, ownershipCeiling?: number, requestedPeriod?: string) {
     const members = this.identities.identityJids(jid)
     if (!members) throw new EvolutionReadError('CONFLICT')
     const boundary=ownershipCeiling===undefined?undefined:readHistoryBoundary(this.db,members)
@@ -540,7 +540,7 @@ export class ConversationStore {
     const base = `FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id WHERE c.instance=? AND c.remote_jid IN (${scope}) AND m.message_id IN (${ids})`
     const parameters=[instance,...proven,...known.map(item=>item.messageId)]
     const limit=ownershipCeiling??Number.MAX_SAFE_INTEGER
-    const period=this.coveredPeriod(base,parameters,limit)
+    const period=requestedPeriod??this.coveredPeriod(base,parameters,limit)
     const readingScope=`${base} AND m.sequence<=?${period?' AND EXISTS(SELECT 1 FROM contact_conversation_messages a WHERE a.message_sequence=m.sequence AND a.contact_conversation_id=?)':''}`
     const args=period?[...parameters,limit,period]:[...parameters,limit]
     if (
@@ -588,12 +588,12 @@ export class ConversationStore {
       ?coverage.period:null
   }
 
-  page(jid: string, page: number, cursor?: string, ownershipCeiling?: number) {
+  page(jid: string, page: number, cursor?: string, ownershipCeiling?: number, requestedPeriod?: string) {
     const members = this.identities.identityJids(jid)
     if (!members) throw new EvolutionReadError('CONFLICT')
     const boundary=ownershipCeiling===undefined?undefined:readHistoryBoundary(this.db,members)
     const token = this.identities.contextToken(jid),
-      scope = hash([members, token, ownershipCeiling, boundary])
+      scope = hash(requestedPeriod?[members,token,ownershipCeiling,boundary,requestedPeriod]:[members,token,ownershipCeiling,boundary])
     const proven=boundary?.members??members
     const placeholders = proven.map(() => '?').join(',')
     const base = `FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id WHERE c.instance=? AND c.remote_jid IN (${placeholders})`
@@ -632,7 +632,7 @@ export class ConversationStore {
       limitSequence = Math.min(x[3],ownershipCeiling??ceiling)
     } else if (page !== 1)
       throw new ServiceError(400, 'CHAT_CURSOR_REQUIRED', 'Atualize a conversa antes de paginar.')
-    const period=this.coveredPeriod(base,[instance,...proven],limitSequence)
+    const period=requestedPeriod??this.coveredPeriod(base,[instance,...proven],limitSequence)
     const readingScope=period?`${base} AND EXISTS(SELECT 1 FROM contact_conversation_messages a
       WHERE a.message_sequence=m.sequence AND a.contact_conversation_id=?)`:base
     const readingParameters=period?[instance,...proven,period]:[instance,...proven]

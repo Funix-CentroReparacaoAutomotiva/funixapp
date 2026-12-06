@@ -21,12 +21,25 @@ try{
  for(const width of [320,390,1440]){
   const db=openDatabase(':memory:'),at=new AtendimentoRepository(db),customers=new CustomerRepository(db),runtime=loadConversationRuntime({FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'},db),associations=new V20AssociationRepository(db)
   const inbound=(i,name)=>{const jid='5531999990'+String(i).padStart(3,'0')+'@s.whatsapp.net',value={schemaVersion:2,instance:'funix_comercial',eventId:'fixture-'+i,type:'message.upsert',occurredAt:'2026-01-01T00:00:00.000Z',...(name?{displayName:name}:{}),message:{remoteJid:jid,remoteJidAlt:null,messageId:'fixture-'+i,timestamp:1767225600,fromMe:false,kind:'text',text:'Mensagem sintética '+i,media:null}};runtime.store.ingest(JSON.stringify(value));return {jid,id:runtime.authority.rememberProviderConversation(jid),at:at.list().items.find(a=>a.phone==='+'+jid.split('@')[0])}}
+  const registerOwner=(phone,name)=>{
+   const owner=customers.save({kind:'entity',text:name,contacts:[{text:'+'+phone}]})
+   const contact=customers.contacts(owner.id)[0]
+   const handle=runtime.authority.rememberProviderConversation(phone+'@s.whatsapp.net')
+   db.prepare('UPDATE contacts SET conversation_id=? WHERE id=?').run(handle,contact.id)
+  }
+  registerOwner('5531999990001','Maria')
+  registerOwner('5531999990003','Ana Souza')
   const maria=inbound(1,'Maria'),unknown=inbound(2),many=inbound(3,'Ana Souza')
   const contact=customers.record(runtime.authority.projection(maria.jid).contactId)
   customers.save({text:contact.text,revision:contact.revision,nickname:'Dona Maria'},contact.id)
   const pedro=customers.save({kind:'entity',text:'Pedro'}),refs=at.get(maria.at.id,true).references
   refs.person=[{id:pedro.id,text:'Pedro'}];at.update(maria.at.id,{revision:maria.at.revision,name:'Pedro',references:refs})
   for(let i=0;i<19;i++){const entity=i%2?customers.save({kind:'entity',text:'Pessoa '+i+' Sobrenome'}):null;const a=at.create({name:'Pessoa '+i+' Sobrenome',...(entity?{references:{person:[{id:entity.id,text:entity.text}],contact:[],vehicle:[],payer:[]}}:{})});associations.link({conversationId:many.id,atendimentoId:a.id,expectedRevision:i+1,requestId:randomUUID(),reason:'Synthetic multiple contexts'})}
+  const pinnedLink=link=>link&&db.prepare('SELECT contact_conversation_id AS id FROM contact_conversation_links WHERE association_id=?').get(link.linkId)?.id
+  const navigationId=(row,atendimentoId=row.at.id)=>{
+   const link=associations.listActive(row.id).items.find(item=>item.atendimentoId===atendimentoId)
+   return pinnedLink(link)??row.id
+  }
   let sends=0
   const provider={findChatsPage:async()=>{throw Error('synthetic offline provider')},findMessages:async()=>{throw Error('no external access')}}
   const bridge=createEvolutionChatBridge(provider,Date.now,associations,runtime.authority,async()=>{sends++;return {messageId:'synthetic-send-'+sends}},undefined,runtime)
@@ -56,13 +69,20 @@ try{
    await page.screenshot({path:artifacts+'/conversas-'+width+'.png',fullPage:true})
    const beforeChoice=associations.listActive(many.id).activeAtendimentoId
    await page.getByRole('button',{name:/Abrir conversa: Ana Souza/}).click()
+   const firstChoice=associations.listActive(many.id).items[0]
+   const pinned=db.prepare('SELECT contact_conversation_id AS id FROM contact_conversation_links WHERE association_id=?').get(firstChoice.linkId)
+   assert.match(pinned.id,/^[a-f0-9]{32}$/)
+   assert.equal(db.prepare(`SELECT m.message_id FROM contact_conversation_messages a
+     JOIN chat_messages m ON m.sequence=a.message_sequence WHERE a.contact_conversation_id=?`).get(pinned.id)?.message_id,'fixture-3')
    await details.locator('.ev-choice-items button').first().click()
-   await page.waitForURL(url=>url.searchParams.get('conversa')===many.id&&url.searchParams.get('leitura')==='1')
+   await page.waitForURL(url=>url.pathname==='/atendimentos/'+firstChoice.atendimentoId&&url.searchParams.get('conversa')===pinned.id&&url.searchParams.get('leitura')==='1')
+   await page.locator('.chat-history').getByText('Mensagem sintética 3',{exact:true}).waitFor()
+   assert.equal(await page.locator('.chat-history').getByText('Mensagem sintética 1',{exact:true}).count(),0)
    assert.equal(associations.listActive(many.id).activeAtendimentoId,beforeChoice)
    await page.goBack()
    await page.waitForURL(origin+'/conversas')
    await page.getByRole('button',{name:'Abrir conversa: Dona Maria',exact:true}).click()
-   await page.waitForURL(url=>url.pathname==='/atendimentos/'+maria.at.id&&url.searchParams.get('conversa')===maria.id)
+   await page.waitForURL(url=>url.pathname==='/atendimentos/'+maria.at.id&&url.searchParams.get('conversa')===navigationId(maria))
    assert.equal(await details.count(),0)
    await page.waitForFunction(()=>document.querySelector('.detail-contact strong')?.textContent==='Maria')
    await page.locator('.chat-history').getByText('Mensagem sintética 1',{exact:true}).waitFor()
@@ -70,6 +90,10 @@ try{
    const composer=page.getByRole('textbox',{name:'Mensagem de texto para o cliente'});await composer.fill('Resposta sintética autorizada')
    page.once('dialog',d=>d.dismiss());await page.locator('.chat-send-text button[type=submit]').click();assert.equal(sends,0)
    page.once('dialog',d=>d.accept());await page.locator('.chat-send-text button[type=submit]').click();await page.waitForFunction(()=>!document.querySelector('#chat-whatsapp-text')?.value);assert.equal(sends,1)
+   await page.locator('.chat-history').getByText('Resposta sintética autorizada',{exact:true}).waitFor()
+   const receipt=db.prepare('SELECT contact_conversation_id FROM contact_period_sends').get()
+   assert.equal(receipt?.contact_conversation_id,navigationId(maria))
+   assert.equal(db.prepare('SELECT count(*) AS n FROM contact_period_reads WHERE contact_conversation_id=?').get(navigationId(maria))?.n,1)
    await page.screenshot({path:artifacts+'/chat-'+width+'.png',fullPage:true})
    await page.getByRole('button',{name:'Dados',exact:true}).click()
    const editor=page.getByRole('form',{name:'Editar Atendimento',exact:true});await editor.waitFor();assert.equal(await editor.locator('.identity-card-heading').filter({hasText:'Pedro'}).count(),1)
@@ -117,7 +141,14 @@ try{
    assert.ok(associations.listActive(maria.id).items.some(l=>l.atendimentoId===maria.at.id))
    const previousContext=runtime.authority.resolveIdentityActive(unknown.jid)
    await page.getByRole('combobox',{name:'Contato da conversa'}).selectOption(unknown.id)
-   await page.getByText('Mensagem sintética 2',{exact:true}).waitFor()
+   const unassignedPeriod=navigationId(unknown,maria.at.id)
+   assert.match(unassignedPeriod,/^[a-f0-9]{32}$/)
+   await page.waitForURL(url=>url.searchParams.get('conversa')===unassignedPeriod&&url.searchParams.get('leitura')==='1')
+   await page.locator('.chat-history').getByText('Nenhuma mensagem retornada',{exact:true}).waitFor()
+   assert.equal(await page.getByText('Mensagem sintética 2',{exact:true}).count(),0)
+   const triage=await ctx.request.get(origin+'/api/chat/conversations/'+unknown.id+'/messages?scope=technical')
+   assert.equal(triage.status(),200)
+   assert.deepEqual((await triage.json()).items.map(item=>item.messageId),['fixture-2'])
    assert.equal(await composer.count(),0)
    assert.equal(runtime.authority.resolveIdentityActive(unknown.jid),previousContext)
    assert.equal(await page.getByText('Mensagem sintética 1',{exact:true}).count(),0)
@@ -130,11 +161,13 @@ try{
    const create=page.getByRole('dialog',{name:'Novo Atendimento',exact:true});await create.waitFor();await create.getByRole('button',{name:'Criar Atendimento',exact:true}).click()
    await create.waitFor({state:'detached'});assert.equal(at.list().total,23)
    await page.goto(origin+`/atendimentos/${many.at.id}?aba=chat`)
-   await page.waitForURL(url=>url.pathname==='/atendimentos/'+many.at.id&&url.searchParams.get('conversa')===many.id)
+   await page.waitForURL(url=>url.pathname==='/atendimentos/'+many.at.id&&url.searchParams.get('conversa')===navigationId(many))
    await page.getByText('Mensagem sintética 3',{exact:true}).waitFor()
+   const otherPeriod=await ctx.request.get(origin+'/api/atendimentos/'+maria.at.id+'/evolution-conversations/'+pinned.id+'/messages?scope=linked')
+   assert.equal(otherPeriod.status(),404)
    const nextAt=associations.listActive(many.id).items.find(l=>l.atendimentoId!==many.at.id)
    await page.getByRole('combobox',{name:'Contexto do Atendimento'}).selectOption(nextAt.atendimentoId)
-   await page.waitForURL('**/atendimentos/'+nextAt.atendimentoId+'?aba=chat&conversa='+many.id)
+   await page.waitForURL('**/atendimentos/'+nextAt.atendimentoId+'?aba=chat&conversa='+navigationId(many,nextAt.atendimentoId))
    await page.waitForFunction(()=>document.querySelector('.detail-contact strong')?.textContent==='Ana Souza')
    await page.getByText('Mensagem sintética 3',{exact:true}).waitFor()
    await page.waitForFunction(()=>document.querySelectorAll('.chat-message').length===1)
@@ -142,12 +175,12 @@ try{
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
    await page.goto(origin+'/funil')
    await page.goto(origin+`/atendimentos/${many.at.id}?aba=chat`)
-   await page.waitForURL(url=>url.searchParams.get('conversa')===many.id)
+   await page.waitForURL(url=>url.searchParams.get('conversa')===navigationId(many))
    await page.goBack()
    await page.waitForURL(origin+'/funil')
    await page.goto(origin+'/conversas')
    await page.getByRole('button',{name:'Abrir conversa: Dona Maria',exact:true}).click()
-   await page.waitForURL(url=>url.pathname==='/atendimentos/'+maria.at.id&&url.searchParams.get('conversa')===maria.id&&url.searchParams.get('leitura')==='1')
+   await page.waitForURL(url=>url.pathname==='/atendimentos/'+maria.at.id&&url.searchParams.get('conversa')===navigationId(maria)&&url.searchParams.get('leitura')==='1')
    await page.getByText('Mensagem sintética 1',{exact:true}).waitFor()
    await page.waitForFunction(()=>document.querySelector('.chat-page')||document.querySelector('.chat-channel-state'));assert.equal(await composer.count(),0)
    assert.equal(runtime.authority.resolveIdentityActive(maria.jid),null)

@@ -212,7 +212,7 @@ export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnau
       setCanReadDocument((raw as {documentReadAvailable?:unknown}).documentReadAvailable===true)
       setCanMedia(!readOnly&&!linkedHistory&&(raw as { mediaSendAvailable?: unknown }).mediaSendAvailable === true)
       contextToken.current=typeof (raw as {contextToken?:unknown}).contextToken==='string'?(raw as {contextToken:string}).contextToken:null
-      setLocalHistory(result.source==='local'&&!contactId&&!readOnly&&!linkedHistory)
+      setLocalHistory(conversationId.length!==32&&result.source==='local'&&!contactId&&!readOnly&&!linkedHistory)
       if(result.nextCursor)cursors.current.set(page+1,result.nextCursor)
       const refreshed:ReadUiMessage[]=[]
       if((!readOnly&&!linkedHistory||contactId&&(raw as {periodScoped?:unknown}).periodScoped===true)&&result.source==='local'&&page===1){
@@ -451,7 +451,7 @@ function ResolvedAtendimentoChat({ atendimentoId, onUnauthorized, children,draft
     void api<{conversationId:string}>(`/api/atendimentos/${encodeURIComponent(atendimentoId)}/evolution-conversation`,{signal:controller.signal})
       .then(result => {
         if (controller.signal.aborted) return
-        if (!/^[0-9a-f-]{36}$/.test(result.conversationId)) throw new Error('Invalid conversation ID')
+        if (!/^(?:[0-9a-f-]{36}|[0-9a-f]{32})$/.test(result.conversationId)) throw new Error('Invalid conversation ID')
         setResolution({state:'linked',id:result.conversationId})
       }).catch(cause => {
         if (controller.signal.aborted) return

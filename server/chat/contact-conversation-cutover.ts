@@ -56,3 +56,27 @@ export function createContactConversationLinks(db:DatabaseSync) {
     BEGIN SELECT RAISE(ABORT,'Contact conversation link is immutable'); END;
   `)
 }
+
+/** Preserve legacy receipts only when the exact transport message has a period. */
+export function createContactPeriodReads(db:DatabaseSync) {
+  db.exec(`
+    CREATE TABLE contact_period_reads (
+      contact_conversation_id TEXT NOT NULL REFERENCES contact_conversations(id) ON DELETE RESTRICT,
+      message_id TEXT NOT NULL,
+      PRIMARY KEY(contact_conversation_id,message_id)
+    );
+    INSERT INTO contact_period_reads
+      SELECT DISTINCT a.contact_conversation_id,m.message_id
+      FROM conversation_message_reads r
+      JOIN chat_provider_conversations p ON p.id=r.conversation_id
+      JOIN chat_conversations t ON t.instance=p.instance AND t.remote_jid=p.remote_jid
+      JOIN chat_messages m ON m.conversation_id=t.id AND m.message_id=r.message_id
+      JOIN contact_conversation_messages a ON a.message_sequence=m.sequence
+      WHERE NOT EXISTS(
+        SELECT 1 FROM chat_messages other
+        LEFT JOIN contact_conversation_messages assignment ON assignment.message_sequence=other.sequence
+        WHERE other.conversation_id=m.conversation_id AND other.message_id=m.message_id
+          AND assignment.contact_conversation_id IS NOT a.contact_conversation_id
+      );
+  `)
+}

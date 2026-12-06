@@ -82,7 +82,7 @@ export function parseConversationList(raw: unknown): ConversationList {
   const seen = new Set<string>()
   const items = data.items.map((value): ConversationRow => {
     const row = record(value)
-    const conversationId = opaqueId(row.conversationId)
+    const conversationId = row.periodScoped===true&&typeof row.conversationId==='string'&&/^[a-f0-9]{32}$/.test(row.conversationId)?row.conversationId:opaqueId(row.conversationId)
     if (seen.has(conversationId)) return invalid()
     seen.add(conversationId)
     let commercial:CommercialConversation|undefined

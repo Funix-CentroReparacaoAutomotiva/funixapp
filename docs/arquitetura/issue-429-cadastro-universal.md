@@ -2,7 +2,7 @@
 
 A primeira etapa parte da `main` em `3fd3e801502ccc6abc3a2b2ef62566ae91a7d761`, com SQLite V37. A V38 adiciona o registro civil e os papéis cadastrais, com a mesma chave usada pela ficha, e disponibiliza pesquisa comercial por fragmento. A migração de identidade técnica, conversas, mensagens e consumidores depende das etapas abaixo.
 
-## DER físico vigente na PR · V44
+## DER físico vigente na PR · V45
 
 As linhas identificadas como derivadas são junções lógicas. As demais representam vínculos por chave ou extensão da chave existente.
 
@@ -19,12 +19,23 @@ erDiagram
     CHAT_MESSAGES ||--o| CONTACT_CONVERSATION_MESSAGES : "message_sequence"
     CONTACT_CONVERSATIONS ||--o{ CONTACT_PERIOD_SENDS : "contact_conversation_id"
     CHAT_SEND_OPERATIONS ||--o| CONTACT_PERIOD_SENDS : "request_id"
+    CONTACT_CONVERSATIONS ||--o{ CONTACT_PERIOD_READS : "contact_conversation_id"
+    CONTACT_CONVERSATIONS ||--o{ CONTACT_CONVERSATION_LINKS : "contact_conversation_id"
+    V20_ASSOCIATIONS ||--o| CONTACT_CONVERSATION_LINKS : "association_id"
+    CONTACT_CONVERSATIONS ||--o{ CONTACT_PERIOD_REVIEWS : "contact_conversation_id"
+    CHAT_MESSAGES ||--o| CONTACT_PERIOD_REVIEWS : "message_sequence"
+    CHAT_MESSAGES ||--o| CHAT_MEDIA_PROOFS : "message_sequence"
+    CONTACT_CHANNEL_REACTIVATIONS ||--o| CONTACT_TECHNICAL_VERIFICATIONS : "approval_id"
+    CONTACT_CHANNEL_REACTIVATIONS ||--o| CONTACT_CHANNEL_REVOCATIONS : "approval_id"
     CUSTOMER_RECORDS ||..o| ENTITY_REGISTRY : "mesmo ID por trigger"
     CUSTOMER_RECORDS ||..o| VEHICLES : "mesmo ID por trigger"
     ENTITY_REGISTRY ||--o{ ENTITY_ROLES : "entity_id"
     ROLES ||--o{ ENTITY_ROLES : "role referencia code"
-    CUSTOMER_RECORDS o|--o{ ATENDIMENTO_REFERENCES : "record_id"
-    ATENDIMENTOS ||--o{ ATENDIMENTO_REFERENCES : "atendimento_id"
+    CUSTOMER_RECORDS o|--o{ ATENDIMENTO_REFERENCE_LINKS : "unresolved_id"
+    ENTITY_REGISTRY o|--o{ ATENDIMENTO_REFERENCE_LINKS : "entity_id"
+    CONTACTS o|--o{ ATENDIMENTO_REFERENCE_LINKS : "contact_id"
+    VEHICLES o|--o{ ATENDIMENTO_REFERENCE_LINKS : "vehicle_id"
+    ATENDIMENTOS ||--o{ ATENDIMENTO_REFERENCE_LINKS : "atendimento_id"
     CUSTOMER_RECORDS ||--o| CONTACT_CHANNEL_CHECKS : "contact_id"
     CHAT_PROVIDER_CONVERSATIONS o|--o{ CONTACT_CHANNEL_CHECKS : "conversation_id"
     CHAT_PROVIDER_CONVERSATIONS o|--o| CUSTOMER_RECORDS : "conversation_id"
@@ -68,7 +79,7 @@ A V39 preserva as atribuições existentes. A ficha de Entidade carrega as opç�
 |---|---|
 | Nome e identificador cadastral | `entity_registry` e `vehicles` guardam Entidades e Veículos. `contacts` guarda Contatos e `customer_records` guarda as chaves legadas. `CustomerRepository`, sugestões e editor de Entidade usam os IDs existentes. |
 | Tipo civil, documento e papéis | `entity_registry.id` é a PK da Entidade. `entity_roles(entity_id, role)` é PK composta. A API autenticada expõe esses dados no detalhe da ficha. Os papéis são declarados na edição. A migração deixa os papéis vazios e o tipo e documento ausentes. |
-| Participação comercial | `atendimento_references(atendimento_id, kind, position)` mantém referências explícitas a pessoa, pagador, contato e veículo. `atendimentos` mantém campos de compatibilidade para os fluxos comerciais e busca. A escolha de destinatário continua no contexto do Atendimento. |
+| Participação comercial | `atendimento_reference_links(atendimento_id, kind, position)` mantém referências explícitas a pessoa, pagador, contato e veículo. `atendimentos` mantém campos de compatibilidade para os fluxos comerciais e busca. A escolha de destinatário continua no contexto do Atendimento. |
 | Disponibilidade do WhatsApp | `contact_channel_checks.contact_id` mantém resultado, telefone, instância, prazo, lease e handle da consulta. `ContactChannels` decide a disponibilidade exibida. A autorização de envio depende dos controles existentes do contato e do contexto. |
 | Titularidade histórica | A V37 encerra o contato com `ownershipEndedAt`, registra o limite de sequência e congela o conjunto de aliases e a revisão de mutações. A pesquisa usa contatos vigentes e, em Conversas, vínculos comerciais ativos para a busca por fragmento. |
 | Identidade, conversa e eventos | `ConversationIdentities`, `ConversationStore`, associações V20, ingestão, mídia, recuperação de aliases e integrações usam handles por instância e JID. `chat_messages.sequence` é a PK e `(conversation_id,message_id)` identifica a projeção técnica. O vínculo de leitura/autorização passa pelos serviços V37. |
@@ -127,16 +138,39 @@ O leitor local usa as atribuições canônicas quando a cobertura coincide com t
 
 O verificador offline `scripts/verify-v19-copy.ts` compara as linhas preservadas e informa contagens de períodos, mensagens atribuídas e sem atribuição, revisões humanas, vínculos fixados e desvinculados e evidências PN/LID em conflito. O relatório usa contagens agregadas e mantém os dois arquivos somente para leitura.
 
+### V45 · Leitura, contexto, envio e indicadores por período
+
+| Tabela | Campos e chaves físicas |
+|---|---|
+| `contact_period_reads` | PK `(contact_conversation_id,message_id)`. FK `contact_conversation_id → contact_conversations.id`. O ID externo só identifica a mensagem dentro do período. Um período pode ter vários recibos de leitura. |
+| `v20_associations` | PK `id`, FKs `conversation_id → v20_conversations.id` e `atendimento_id → atendimentos.id`. Campos `linked_at`, `linked_by`, `link_reason`, `unlinked_at`, `unlinked_by`, `unlink_reason`. Guarda o ciclo de vida auditável do vínculo N:N. |
+| `v20_active_context` | PK/FK `conversation_id → v20_conversations.id`, FK composta `(link_id,conversation_id) → v20_associations(id,conversation_id)`. Reutiliza o mecanismo de seleção e revogação. A operação com ID canônico exige que o vínculo pertença ao período. |
+| `chat_send_operations` | PK `request_id`, `scope`, `digest`, `state`, `message_id`, `created_at`, `updated_at`. O escopo do transporte impede envios simultâneos para o mesmo destinatário, inclusive por IDs diferentes. |
+| `conversation_message_reads` | PK `(conversation_id,message_id)`, FK `conversation_id → chat_provider_conversations.id`. Preserva indicadores anteriores para referências sem cobertura canônica. A V45 copia o recibo só se a mensagem técnica exata tiver atribuição inequívoca. |
+
+A seleção no Chromium falhava porque o teste esperava o UUID técnico depois de o navegador abrir um período de titularidade. O teste verifica o ID gravado no vínculo, a URL completa, a mensagem atribuída no contexto correto, a rejeição em outro Atendimento e a ausência de efeito da leitura sobre o contexto de envio. A fixture também conserva uma mensagem sem atribuição: ela fica visível na triagem técnica autorizada e ausente da visão canônica de outro Atendimento.
+
+A seleção de contexto e os comandos de envio aceitam o período do vínculo. O token de envio no Atendimento inclui esse período. O envio registra o período na reserva idempotente; a leitura canônica inclui o recibo aceito e prefere o evento atribuído quando o provedor o entrega. A leitura local de um período usa atribuições automáticas válidas e revisões humanas. Os leitores de períodos encerrados continuam sujeitos ao recorte V37. O Chat global usa o período em Contatos verificados e na pesquisa de reativados. Os recibos de leitura por período alimentam os contadores onde há atribuição suficiente.
+
+### Dependências residuais e limites do aceite
+
+- `customer_records` guarda chaves para FKs legadas e referências que exigem revisão. `customer_catalog`, `atendimento_references`, `atendimento_catalog_references` e `atendimento_catalog_targets` são interfaces SQL de compatibilidade.
+- `chat_provider_conversations`, aliases PN/LID, `v20_conversations`, `chat_conversations`, `chat_events`, `chat_messages`, `chat_message_state` e `chat_message_mutations` conservam transporte, conteúdo técnico, provas e auditoria. Os vínculos migrados fixam um único período. O seletor e o journal de vínculo V20 preservam revisões, desvínculos e compatibilidade de gravação.
+- Rotas UUID antigas mantêm o escopo V37 de Atendimento vinculado ou triagem técnica autorizada. A abertura canônica consulta somente a atribuição daquele período. A exclusão total do caminho UUID depende de demonstrar equivalência para históricos sem atribuição, modos de leitura somente pelo provedor e integrações existentes.
+- A busca de períodos reativados sem Atendimento e a autorização de envio são operadas pelo Contato. A criação de vínculos e o trabalho de contexto com Atendimentos após reativação ainda precisam de validação integrada em todos os consumidores.
+
 ### Matriz de aceitação desta revisão
 
-| Critério | Estado e evidência |
+| Critério | Evidência e situação |
 |---|---|
-| Cadastros independentes, papéis, múltiplos Contatos, documentos opcionais e LID | Fluxos de cadastro e V37→V44 preservados. Entidades, Veículos, papéis e Contatos têm tabelas físicas próprias. |
-| Relacionamentos físicos de Atendimento | Escrita em `atendimento_reference_links`, com migração de referências válidas e conservação explícita das incompatíveis. |
-| Vínculos N:N por período | Atribuições com evidência fixadas ao período. Testes cobrem leitura canônica HTTP, rejeição em outro Atendimento e desvínculo sem apagar o vínculo histórico. |
-| Histórico, transferência e triagem | Leituras com cobertura equivalente usam a atribuição canônica. Testes preservam os recortes V37, A→B→A, replays, mutações e recebimentos em triagem. |
-| Mídia e notificações | Recuperação no período reativado depende da prova dos bytes e da versão da mensagem. A leitura e os indicadores técnicos preservam o escopo V37 quando não há equivalência. |
-| Substituição integral dos identificadores técnicos | Pendente para certos consumidores de envio, contexto, notificações e históricos com cobertura incompleta. Manter os adaptadores enquanto não se comprovar equivalência. |
+| Entidade transversal, múltiplos papéis e Contatos, CPF/CNPJ opcional, telefone sem conversa e LID | Catálogos independentes e suíte de Entidades, Contatos e inbound. A verificação técnica pode existir sem mensagem. Confirmação de alias exige prova PN/LID. |
+| Vínculos físicos de Atendimento e documentos emitidos | Escrita em `atendimento_reference_links`; referências incompletas mantêm o ID original. Ensaios de migração com snapshots, orçamentos/PDFs e OS e verificações de integridade da suíte. |
+| Conversa N:N e seleção | Chromium testa a conversa com 20 Atendimentos, contatos distintos, escolha sem envio, mudança explícita de contexto e o isolamento por período. O vínculo mantém o ciclo de vida V20 e a identidade canônica fixa. |
+| Transferência, A→B→A, replays e mutações | Casos automatizados de confirmação humana, revalidação, revogação, mudança de aliases, edições/exclusões, concorrência e imutabilidade do período. Atribuição incerta permanece em triagem. |
+| Mídia | Testes de texto e mídia no fluxo ordinário e da prova de bytes no período reativado. Anexos antigos sem prova suficiente continuam indisponíveis nesse período. |
+| Busca por fragmento | Casos HTTP e Chromium para fragmentos nas conversas autorizadas e nos Contatos, inclusive verificados sem Atendimento. Resolução de identidade e envio exigem evidência exata. |
+| Reconciliação e restauração | Ensaio sintético V37→V45 do schema original com 80 tabelas preservadas, 2 mensagens técnicas, 1 atribuição, 1 sem atribuição e 1 vínculo fixado. Reabertura idempotente, restauração da V37 em arquivo separado, `integrity_check` e `foreign_key_check`. No ensaio V44→V45, 94 tabelas preservadas e 1 de 2 recibos copiado para o período. Os dois recibos permaneceram registrados na origem técnica. |
+| Corte integral de consumidores e frentes concorrentes | A visão canônica está nos fluxos descritos acima. Permanecem os adaptadores UUID e pontos de integração documentados. As branches Cilia #410/#425 reservam V37/V38 para dicionário/importação, enquanto a base desta PR usa V37 para titularidade e V38 para Entidades. A #431 ainda usa V39 para titularidade, número reservado a papéis nesta PR. A colisão torna inseguro abrir um SQLite de uma linha na outra. O candidato integrado precisa reconciliar as migrações pela origem antes de qualquer homologação conjunta. |
 
 ## DER de destino
 
@@ -172,5 +206,3 @@ Preservar as chaves de Entidade, Contato, Veículo e Atendimento. Registros téc
 2. Após a etapa cadastral, introduzir mapeamentos estáveis e conversa por período. Projetar só associações com evidência explícita. Apurar proprietários ausentes ou conflitantes, LIDs sem PN, mensagens e anexos sem atribuição verificável, links revogados e lacunas de sequência. Preservar os registros em triagem com acesso restrito. A titularidade inicial vira desconhecida quando faltar evidência.
 3. Testar a transição A→B→A, confirmação repetida, dois operadores concorrentes e falha no meio da transação. Injetar mensagens tardias, replays, edição, exclusão, aliases contraditórios e mídia. Validar leituras genéricas, globais e por Atendimento, inclusive com cache vazio e reinício. Manter o bloqueio V37 enquanto a fronteira de sequência, revisão de mutações e aliases congelados não tiver equivalência demonstrada.
 4. Migrar UI, busca, APIs, ingestão, ERP/MCP e documentos somente após reconciliar rotas, IDs, contagens, FKs, conteúdo, mídia e histórico. Comparar bytes ou hashes dos PDFs já emitidos e snapshots de orçamento e OS. Validar emissão nova com destinatário, pagador e veículo explícitos. Ensaiar a restauração do backup e anotar as gravações posteriores ao ponto de reversão. Retenção e descarte de triagem dependem de decisão da direção.
-
-A V39 cobre cadastro explícito, papéis extensíveis e pesquisa pelos últimos quatro dígitos em contatos ativos e conversas autorizadas. A lista inclui contatos com verificação vigente mesmo sem Atendimento vinculado. A consulta exige correspondência exata na validação de identidade e aplica o controle de leitura técnica. O fragmento é usado somente para filtrar resultados. As V40 e V41 separam fisicamente Entidades, Veículos e Contatos. A reativação isolada e a atribuição por evidência exata estão implementadas. Permanecem as FKs polimórficas legadas de Atendimento e os caminhos de leitura V37. A migração integral ainda depende de manter a equivalência para consumidores e históricos legados sem atribuição suficiente.

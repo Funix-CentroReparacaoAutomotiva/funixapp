@@ -211,9 +211,17 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       FROM contact_conversation_links l JOIN v20_associations a ON a.id=l.association_id
       WHERE l.contact_conversation_id=? AND a.atendimento_id=? AND a.unlinked_at IS NULL`)
       .all(periodId,atendimentoId)
-    if(rows.length!==1)return null
+    if(!rows.length)return null
     const handle=String(rows[0]!.id)
-    return this.linkedHistoryJid(atendimentoId,handle)?handle:null
+    const jid=this.linkedHistoryJid(atendimentoId,handle)
+    if(!jid)return null
+    const handles=this.associationScope(handle)
+    return rows.every(row=>handles.includes(String(row.id)))?handle:null
+  }
+  canonicalActiveJid(atendimentoId:string,periodId:string) {
+    const handle=this.canonicalLinkedHandle(atendimentoId,periodId)
+    const jid=handle?this.providerJid(handle):null
+    return jid&&this.resolveIdentityActive(jid)===atendimentoId?jid:null
   }
   linkedHistoryJid(atendimentoId:string,conversationId:string) {
     const jid=this.technicalHistoryJid(conversationId)
@@ -586,6 +594,10 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       const contact=named(canonical)?canonical:contacts.find(c=>scope.ids.includes(String(c.conversation_id))&&named(c))??canonical,data=contact?JSON.parse(String(contact.data)):null
       const entity=scope.members&&contact?.entity_id?new CustomerRepository(this.db).record(String(contact.entity_id)):null
       const last=messages.find(m=>m.handle===scope.id)
+      const period=contact&&this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_period_reads'").get()
+        ?this.db.prepare('SELECT id FROM contact_conversations WHERE contact_id=? AND instance=?').get(contact.id!,instance)?.id:null
+      const attention=typeof period==='string'&&this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='chat_message_state'").get()
+        ?this.periodAttention(period):null
       const isolated=contacts.some(c=>{
         if(!scope.ids.includes(String(c.conversation_id)))return false
         const period=JSON.parse(String(c.data))
@@ -595,14 +607,28 @@ export class LocalConversationAssociations extends ConversationIdentities implem
         result.set(scope.jid,{phoneNumber:scope.members?.find(j=>j.endsWith('@s.whatsapp.net'))?.split('@')[0]??null,
           names:[{name:'Canal em revisão',entityId:null}],atendimentoCount:new Set(related.map(l=>l.atendimento_id)).size,
           preview:null,profilePhoto:null,unreadCount:Number(unread.find(u=>u.handle===scope.id)?.n??0),
-          lastMessageAt:last?String(last.occurred_at):null})
+          lastMessageAt:attention?.last?String(attention.last):last?String(last.occurred_at):null})
         continue
       }
-      result.set(scope.jid,{phoneNumber:scope.members?.find(j=>j.endsWith('@s.whatsapp.net'))?.split('@')[0]??null,...(contact?{contactId:String(contact.id)}:{}),names:entity&&this.unifiedCustomers?[{name:entity.text,entityId:entity.id}]:conversationNames(data?.nickname??null,null,scope.members?people:[]),atendimentoCount:scope.members?new Set(related.map(l=>l.atendimento_id)).size:0,preview:last?(last.text?String(last.text):'Mídia ou mensagem indisponível'):null,profilePhoto:null,unreadCount:Number(unread.find(u=>u.handle===scope.id)?.n??0),lastMessageAt:last?String(last.occurred_at):null})
+      result.set(scope.jid,{phoneNumber:scope.members?.find(j=>j.endsWith('@s.whatsapp.net'))?.split('@')[0]??null,...(contact?{contactId:String(contact.id)}:{}),names:entity&&this.unifiedCustomers?[{name:entity.text,entityId:entity.id}]:conversationNames(data?.nickname??null,null,scope.members?people:[]),atendimentoCount:scope.members?new Set(related.map(l=>l.atendimento_id)).size:0,preview:attention?.last?(attention.preview?String(attention.preview):'Mídia ou mensagem indisponível'):last?(last.text?String(last.text):'Mídia ou mensagem indisponível'):null,profilePhoto:null,unreadCount:Number(attention?.last?attention.unread:unread.find(u=>u.handle===scope.id)?.n??0),lastMessageAt:attention?.last?String(attention.last):last?String(last.occurred_at):null})
     }
     return result
   }
   projection(jid:string) {return this.projections([jid]).get(jid)!}
+  reservePeriodSend(requestId:string,period:string,kind:string,text:string|null) {
+    this.db.prepare('INSERT INTO contact_period_sends VALUES(?,?,?,?)').run(requestId,period,kind,text)
+  }
+  periodAttention(period:string) {
+    return this.db.prepare(`WITH eligible AS (
+      SELECT m.message_id,m.text,m.occurred_at,m.sequence,m.from_me,r.message_id IS NULL AS unread
+      FROM contact_conversation_messages a JOIN chat_messages m ON m.sequence=a.message_sequence
+      LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id
+      LEFT JOIN contact_period_reads r ON r.contact_conversation_id=a.contact_conversation_id AND r.message_id=m.message_id
+      WHERE a.contact_conversation_id=? AND coalesce(s.deleted,0)=0 AND coalesce(s.content_available,1)=1
+    ) SELECT count(DISTINCT CASE WHEN from_me=0 AND unread THEN message_id END) AS unread,
+      max(occurred_at) AS last,(SELECT text FROM eligible ORDER BY occurred_at DESC,sequence DESC LIMIT 1) AS preview
+      FROM eligible`).get(period)
+  }
   recordAccepted(at:string,jid:string,messageId:string) {
     if(this.members(jid)&&this.links(jid).some(l=>l.atendimento_id===at)){
       const occurredAt=this.now()
@@ -610,7 +636,15 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       recordConfirmedSalesContact(this.db,at,messageId,occurredAt)
     }
   }
-  markRead(jid:string, messages:string[]) {
+  markRead(jid:string, messages:string[], period?:string) {
+    if(period){
+      const insert=this.db.prepare(`INSERT OR IGNORE INTO contact_period_reads
+        SELECT ?,? WHERE EXISTS(SELECT 1 FROM contact_conversation_messages a
+          JOIN chat_messages m ON m.sequence=a.message_sequence
+          WHERE a.contact_conversation_id=? AND m.message_id=?)`)
+      for(const id of messages)insert.run(period,id,period,id)
+      return
+    }
     const id=this.rememberProviderConversation(jid)
     for(const mid of messages)this.db.prepare('INSERT OR IGNORE INTO conversation_message_reads VALUES(?,?)').run(id,mid)
   }

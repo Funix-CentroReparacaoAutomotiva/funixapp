@@ -15,7 +15,7 @@ test('TV01: SQLite, credencial persistente, backup e revogação sem migração 
   const access=()=>new TvAccess(db,()=>time)
   try{
     const schema=()=>db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v
-    assert.equal(schema(),44)
+    assert.equal(schema(),45)
     assert.deepEqual(access().list(),[])
     assert.equal(access().redeem('a'.repeat(64)),null)
     assert.equal(access().authorized('a'.repeat(64)),false)
@@ -24,17 +24,17 @@ test('TV01: SQLite, credencial persistente, backup e revogação sem migração 
     const session=access().redeem(grant.token)!
     assert.ok(session)
     assert.equal(access().redeem(grant.token),null)
-    assert.equal(schema(),44)
+    assert.equal(schema(),45)
     db.close()
     db=openDatabase(path)
     assert.equal(access().authorized(session),true)
-    assert.equal(schema(),44)
+    assert.equal(schema(),45)
     await backupDatabase(db,copy)
     const restored=openDatabase(copy)
     try{
       assert.equal(new TvAccess(restored,()=>time).authorized(session),true)
       assert.equal(restored.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok')
-      assert.equal(restored.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v,44)
+      assert.equal(restored.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v,45)
     }finally{restored.close()}
     time+=tvSessionSeconds*1000
     assert.equal(access().authorized(session),false)
@@ -45,7 +45,7 @@ test('TV01: SQLite, credencial persistente, backup e revogação sem migração 
     db.close()
     db=openDatabase(path)
     assert.equal(access().authorized(renewed),false)
-    assert.equal(schema(),44)
+    assert.equal(schema(),45)
     assert.equal(db.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok')
   }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })

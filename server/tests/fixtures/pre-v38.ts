@@ -8,8 +8,9 @@ export function removeV38FixtureSchema(db:DatabaseSync) {
     DROP TRIGGER IF EXISTS contact_period_link_insert;
     DROP TRIGGER IF EXISTS contact_period_link_reference;
     DROP TRIGGER IF EXISTS contact_period_link_reference_update;
+    DROP TABLE IF EXISTS contact_period_reads;
     DROP TABLE IF EXISTS contact_conversation_links;
-    DELETE FROM schema_migrations WHERE version=44;`)
+    DELETE FROM schema_migrations WHERE version IN (44,45);`)
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()){
     db.exec(`CREATE TEMP TABLE fixture_reference_restore AS SELECT * FROM atendimento_references;
       DROP VIEW atendimento_catalog_targets;

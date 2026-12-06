@@ -206,6 +206,8 @@ export class ContactChannels {
         cast(strftime('%s',o.updated_at) AS INTEGER) AS timestamp,o.updated_at AS chronology
       FROM contact_period_sends s JOIN chat_send_operations o ON o.request_id=s.request_id
       WHERE s.contact_conversation_id=? AND o.state='accepted'
+        AND NOT EXISTS(SELECT 1 FROM contact_conversation_messages a JOIN chat_messages m ON m.sequence=a.message_sequence
+          WHERE a.contact_conversation_id=s.contact_conversation_id AND m.message_id=o.message_id)
       ${reviewed}
       ${automatic}
     ), consistent AS (
@@ -224,7 +226,12 @@ export class ContactChannels {
     }
     return {...item,version:createHash('sha256').update(JSON.stringify(item)).digest('hex')}
   }
-  private periodHistory(conversationId:string,page:number,cursor?:string) {
+  attributedHistory(conversationId:string,page:number,cursor:string|undefined,jid:string) {
+    const history=this.periodHistory(conversationId,page,cursor,jid)
+    this.identities.markRead(jid,history.items.map(item=>item.messageId),conversationId)
+    return history
+  }
+  private periodHistory(conversationId:string,page:number,cursor?:string,jid?:string) {
     let boundary:{time:string;requestId:string}|undefined
     if(cursor){
       try{
@@ -243,7 +250,10 @@ export class ContactChannels {
     const nextCursor=rows.length>50&&last
       ?Buffer.from(JSON.stringify([conversationId,last.chronology,last.request_id])).toString('base64url'):null
     const total=Number(this.db.prepare(`${scope.sql} SELECT count(*) AS n FROM visible`).get(...scope.args)?.n??0)
-    return {conversationId,items:rows.slice(0,50).reverse().map(row=>this.periodItem(row)),
+    const periodItems=rows.slice(0,50).reverse().map(row=>this.periodItem(row))
+    const states=jid&&this.local?.read
+      ?new Map(this.local.store.states(jid,periodItems,undefined,conversationId).map(item=>[item.messageId,item])):null
+    return {conversationId,items:periodItems.map(item=>states?.get(item.messageId)??item),
       page,nextPage:nextCursor?page+1:null,nextCursor,reportedTotal:total,reportedPages:Math.ceil(total/50),
       periodScoped:true,source:'local' as const,historyComplete:'unknown' as const,consistency:'local-keyset' as const}
   }
@@ -365,9 +375,15 @@ export class ContactChannels {
       ORDER BY c.phone_normalized,c.id`).all(fragment)
     return rows.flatMap(row=>{
       const contactId=String(row.id),period=this.reactivated(contactId,false)
+      const selection=period?this.periodSelection(period.conversationId):null
+      const attention=selection?this.db.prepare(`${selection.sql}
+        SELECT max(v.chronology) AS last,count(CASE WHEN v.outgoing=0 AND r.message_id IS NULL THEN 1 END) AS unread
+        FROM visible v LEFT JOIN contact_period_reads r ON r.contact_conversation_id=? AND r.message_id=v.message_id`)
+        .get(...selection.args,period!.conversationId):null
       return period?[{
         conversationId:period.conversationId,periodScoped:true as const,displayName:null,
-        phoneNumber:period.phone.slice(1),updatedAt:null,unreadCount:null,
+        phoneNumber:period.phone.slice(1),updatedAt:typeof attention?.last==='string'?attention.last:null,
+        unreadCount:Number(attention?.unread??0),
         commercial:{contactId,names:[{name:String(row.name??'Sem nome'),entityId:String(row.owner_id)}],
           atendimentoCount:0,preview:null,profilePhoto:null},
       }]:[]
@@ -447,9 +463,12 @@ export class ContactChannels {
   }
   async messages(id:string,conversationId:string,page:number,cursor?:string) {
     const period=this.reactivated(id)
-    if(period?.conversationId===conversationId)
-      return {...this.periodHistory(conversationId,page,cursor),contextToken:period.token,
+    if(period?.conversationId===conversationId){
+      const history=this.periodHistory(conversationId,page,cursor)
+      this.identities.markRead(period.jid,history.items.map(item=>item.messageId),conversationId)
+      return {...history,contextToken:period.token,
         sendTextAvailable:!!this.sender,mediaSendAvailable:!!this.media,mediaReadAvailable:this.canReadPeriodMedia(),documentReadAvailable:this.canReadPeriodMedia()}
+    }
     if(this.previouslyApprovedConversation(id)===conversationId)
       return {...this.periodHistory(conversationId,page,cursor),sendTextAvailable:false,mediaSendAvailable:false,mediaReadAvailable:this.canReadPeriodMedia(),documentReadAvailable:this.canReadPeriodMedia()}
     const status=this.status(id)
@@ -464,10 +483,13 @@ export class ContactChannels {
         sendTextAvailable:false,mediaSendAvailable:false,mediaReadAvailable:false}
     }
     const before=this.context(id,conversationId)
+    if(this.local?.read&&before.periodConversationId===conversationId)
+      return {...this.attributedHistory(conversationId,page,cursor,before.jid),contextToken:before.token,
+        sendTextAvailable:!!this.sender,mediaSendAvailable:!!this.media,mediaReadAvailable:!!this.media&&!!this.provider.findMediaEnvelope}
     if(this.local?.read&&this.local.store.page(before.jid,1).reportedTotal>0){
       const result=this.local.store.page(before.jid,page,cursor)
       if(this.context(id,conversationId).identityToken!==before.identityToken)return conflict()
-      this.local.authority?.markRead(before.jid,result.items.map(m=>m.messageId))
+      this.local.authority?.markRead(before.jid,result.items.map(m=>m.messageId),result.periodConversationId)
       return {...result,conversationId,contextToken:this.context(id,conversationId).token,sendTextAvailable:!!this.sender,mediaSendAvailable:!!this.media,mediaReadAvailable:!!this.media&&!!this.provider.findMediaEnvelope,...this.local.store.health(before.jid)}
     }
     if(cursor)throw new ServiceError(400,'CHAT_INVALID_QUERY','Cursor indisponível nesta fonte.')
@@ -479,20 +501,25 @@ export class ContactChannels {
       page:result.currentPage,nextPage:result.nextPage,reportedTotal:result.reportedTotal,reportedPages:result.reportedPages,
       consistency:'offset-not-snapshot',historyComplete:'unknown',source:'evolution'}
   }
-  states(id:string,conversationId:string,messages:Array<{messageId:string;version?:string}>) {
-    if(this.previouslyApprovedConversation(id)===conversationId){
+  attributedStates(conversationId:string,messages:Array<{messageId:string;version?:string}>,jid?:string) {
+      const states=jid&&this.local?.read
+        ?new Map(this.local.store.states(jid,messages.map(({messageId})=>({messageId})),undefined,conversationId).map(item=>[item.messageId,item])):null
       const scope=this.periodSelection(conversationId)
       const find=this.db.prepare(`${scope.sql} SELECT * FROM visible WHERE message_id=?`)
       const items=messages.flatMap(message=>{
         const row=find.get(...scope.args,message.messageId)
-        const item=this.periodItem(row??{message_id:message.messageId,timestamp:0,kind:'unsupported'})
+        const item=states?.get(message.messageId)??this.periodItem(row??{message_id:message.messageId,timestamp:0,kind:'unsupported'})
         return item.version===message.version?[]:[item]
       })
       return {conversationId,items,page:1,nextPage:null,nextCursor:null,reportedTotal:items.length,reportedPages:items.length?1:0,
         source:'local',consistency:'local-keyset',historyComplete:'unknown'}
-    }
+  }
+  states(id:string,conversationId:string,messages:Array<{messageId:string;version?:string}>) {
+    if(this.previouslyApprovedConversation(id)===conversationId)return this.attributedStates(conversationId,messages)
     if(!this.local?.read)throw new ServiceError(404,'CHAT_STATES_UNAVAILABLE','Histórico local indisponível.')
-    const before=this.context(id,conversationId),items=this.local.store.states(before.jid,messages)
+    const before=this.context(id,conversationId)
+    if(before.periodConversationId===conversationId)return this.attributedStates(conversationId,messages,before.jid)
+    const items=this.local.store.states(before.jid,messages)
     return {conversationId,items,page:1,nextPage:null,nextCursor:null,reportedTotal:items.length,reportedPages:items.length?1:0,source:'local',consistency:'local-keyset',historyComplete:'unknown'}
   }
   async send(id:string,conversationId:string,text:string,command:SendCommand,authorize:()=>void) {
@@ -545,8 +572,9 @@ export class ContactChannels {
     const before=this.context(id,conversationId)
     const localState=()=>{
       if(!this.local?.read)return 'provider'
-      const message=this.local.store.states(before.jid,[{messageId}])[0]
-      if(!message)return 'provider' // A provider-only history remains readable without importing it.
+      const canonical=before.periodConversationId===conversationId
+      const message=this.local.store.states(before.jid,[{messageId}],undefined,canonical?conversationId:undefined)[0]
+      if(!message)return canonical?null:'provider' // A provider-only history remains readable without importing it.
       return ['image','video','audio'].includes(message.kind)?JSON.stringify(message):null
     }
     const expected=localState()
@@ -602,7 +630,9 @@ export class ContactChannels {
       const contact=this.contact(id)
       const name=contact.entityId?this.customers.record(contact.entityId).text:''
       atendimentoId=this.identities.ensureInteraction(current.jid,current.interaction.at,id,current.phone,name,'confirmed_contact_send')
-      preparedToken=this.context(id,conversationId).token
+      const prepared=this.context(id,conversationId)
+      preparedToken=prepared.token
+      if(prepared.periodConversationId)this.identities.reservePeriodSend(command.requestId,prepared.periodConversationId,record.kind,record.text)
     })
   }
 }

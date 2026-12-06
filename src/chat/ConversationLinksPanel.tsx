@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { RequestFailure } from '../api'
-type Linked = { linkId: string; atendimentoId: string; linkedAt: string; name: string; vehicle: string; plate: string }
+type Linked = { periodConversationId?:string;linkId: string; atendimentoId: string; linkedAt: string; name: string; vehicle: string; plate: string }
 type Links = { revision: number; items: Linked[]; activeAtendimentoId: string | null; suggestedAtendimentos?:Candidate[]; atendimentoConflict?:boolean; numberReviewAvailable?:boolean; historyOnly?:boolean }
 type Candidate = { id: string; name: string; vehicle: string; plate: string }
 type List = { items: Candidate[]; total: number }
@@ -110,7 +110,8 @@ export function ConversationLinksPanel({ conversationId, onUnauthorized, onActiv
   async function change(kind: 'link' | 'unlink' | 'context', id: string | null) {
     if (!links || busy) return
     if (kind !== 'context' && !reason.trim()) { setError('Informe o motivo da alteração.'); return }
-    const url = kind === 'context' ? base + '/context' : kind === 'link'
+    const period=kind==='context'?links.items.find(link=>id?link.linkId===id:link.atendimentoId===links.activeAtendimentoId)?.periodConversationId:undefined
+    const url = kind === 'context' ? (period?'/api/chat/conversations/'+period:base) + '/context' : kind === 'link'
       ? base + '/atendimentos' : base + '/atendimentos/' + encodeURIComponent(id!)
     const body = kind === 'context' ? { linkId: id } :
       { expectedRevision: links.revision, requestId: crypto.randomUUID(), reason: reason.trim(),

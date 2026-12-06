@@ -106,7 +106,7 @@ export interface AppOptions {
 }
 
 export function createRequestHandler(options: AppOptions, startBatchWorker?: (tick: () => Promise<boolean>) => void) {
-  const contactChannels=options.evolutionChat?.contacts??new ContactChannels(options.atendimentos.db,{checkNumber:async()=>{throw Error('disabled')},findMessages:async()=>{throw Error('disabled')}},'disabled')
+  const contactChannels=options.evolutionChat?.contacts??new ContactChannels(options.atendimentos.db,{checkNumber:async()=>{throw Error('disabled')},findMessages:async()=>{throw Error('disabled')}},'disabled',undefined,Date.now,undefined,options.conversationRuntime)
   const customerView=(id:string)=>{const r=contactChannels.customers.record(id);return r.kind==='entity'?contactChannels.entity(id):r.kind==='contact'?{...r,whatsapp:contactChannels.status(r.id)}:r}
   const commercial = new CommercialRepository(options.atendimentos.db)
   const chat = new ChatRepository(options.atendimentos.db)
@@ -741,12 +741,43 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const associationRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/(atendimentos)(?:\/([a-f0-9-]{36}))?$/.exec(url.pathname)
         const triageRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/atendimentos\/triagem$/.exec(url.pathname)
         const numberRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/atendimentos\/([a-f0-9-]{36})\/numeracao$/.exec(url.pathname)
-        const contextRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/context$/.exec(url.pathname)
+        const contextRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/context$/.exec(url.pathname)
         const identityRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/identity$/.exec(url.pathname)
+        const periodLinksRoute=/^\/api\/chat\/conversations\/([a-f0-9]{32})\/atendimentos$/.exec(url.pathname)
+        if(periodLinksRoute&&req.method==='GET'){
+          if(url.search)return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
+          const period=periodLinksRoute[1]!
+          const rows=options.atendimentos.db.prepare(`SELECT DISTINCT a.atendimento_id FROM contact_conversation_links p
+            JOIN v20_associations a ON a.id=p.association_id WHERE p.contact_conversation_id=? AND a.unlinked_at IS NULL`).all(period)
+          const authority=options.conversationRuntime?.authority
+          const handle=rows.map(row=>authority?.canonicalLinkedHandle(String(row.atendimento_id),period)).find(Boolean)
+          if(!handle||!authority)return fail(404,'CHAT_NOT_FOUND','Conversa não encontrada.')
+          const links=options.v20Associations.listActive(handle,authority.associationScope(handle))
+          const items=links.items.filter(link=>link.periodConversationId===period&&authority.canonicalLinkedHandle(link.atendimentoId,period))
+          const activeAtendimentoId=items.find(link=>authority.canonicalActiveJid(link.atendimentoId,period))?.atendimentoId??null
+          return send(200,{items,activeAtendimentoId})
+        }
         if (associationRoute || contextRoute || identityRoute || triageRoute || numberRoute) {
           const conversationId = (associationRoute?.[1] ?? contextRoute?.[1] ?? identityRoute?.[1] ?? triageRoute?.[1] ?? numberRoute?.[1])!
           const authority=options.conversationRuntime?.authority
           const contacts=options.evolutionChat.contacts
+          if(contextRoute&&conversationId.length===32){
+            const period=conversationId
+            if(req.method!=='POST'||url.search)return fail(400,'CHAT_INVALID_QUERY','Solicitação inválida.')
+            if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+            if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
+            const input=await readJson(req,2048)
+            if(!input||typeof input!=='object'||Object.keys(input).length!==1||!('linkId' in input)||
+              (input.linkId!==null&&typeof input.linkId!=='string'))
+              return fail(400,'CHAT_INVALID_BODY','Contexto inválido.')
+            const candidates=options.atendimentos.db.prepare(`SELECT a.atendimento_id,a.id FROM contact_conversation_links p
+              JOIN v20_associations a ON a.id=p.association_id WHERE p.contact_conversation_id=? AND a.unlinked_at IS NULL
+              AND (? IS NULL OR a.id=?)`).all(period,input.linkId,input.linkId)
+            const row=candidates.find(candidate=>input.linkId!==null||authority?.canonicalActiveJid(String(candidate.atendimento_id),period))
+            const handle=row?authority?.canonicalLinkedHandle(String(row.atendimento_id),period):null
+            if(!handle||!authority)return fail(404,'CHAT_NOT_FOUND','Conversa ou vínculo não encontrado.')
+            return send(200,{activeAtendimentoId:options.v20Associations.selectAtendimento(handle,input.linkId,authority.associationScope(handle)),conversationId:period})
+          }
           const scope=identityRoute?undefined:(authority?.associationScope(conversationId) ??
             (contacts?.identities.providerJid(conversationId)?contacts.identities.associationScope(conversationId):undefined))
           if (!options.v20Associations.resolveRemoteJid(conversationId, 'funix_comercial')) return fail(404, 'CHAT_NOT_FOUND', 'Conversa não encontrada.')
@@ -762,7 +793,10 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             catch(error){if(!(error instanceof ServiceError)||error.code!=='CHAT_IDENTITY_CONFLICT')throw error;readIdentityBlocked=true}
             const resolution=readIdentityBlocked?undefined:authority?.suggestAtendimentos(conversationId)
             const shortTriage=!!options.conversationRuntime?.read&&!!numberReview?.triageCandidate(conversationId)
-            return send(200, {...options.v20Associations.listActive(conversationId,scope),readIdentityBlocked,
+            const result=options.v20Associations.listActive(conversationId,scope)
+            const items=options.conversationRuntime?.read?result.items:
+              result.items.map(({periodConversationId: _period,...link})=>link)
+            return send(200, {...result,items,readIdentityBlocked,
               ...(numberReview?{numberReviewAvailable:numberReview.available(conversationId),
                 historyOnly:scope?.some(id=>!!(reviewedNumber(options.atendimentos.db,id)||pendingShortNumber(options.atendimentos.db,id)))??false}:{}),
               ...(resolution?{suggestedAtendimentos:resolution.candidates,atendimentoConflict:resolution.conflict,
@@ -811,7 +845,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       // Resolve the current canonical Atendimento after a stale conversation list.
       // The opaque ID is registered by Evolution; no browser-supplied JID or phone.
-      const statesRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36})\/message-states$/.exec(url.pathname)
+      const statesRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/message-states$/.exec(url.pathname)
       if(statesRoute&&options.evolutionChat&&options.conversationRuntime?.read){
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST.')
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
@@ -819,7 +853,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(url.search)return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
         const body=await readJson(req,32*1024) as {messages?:unknown}
         if(!body||Object.keys(body).length!==1||!Array.isArray(body.messages)||body.messages.length<1||body.messages.length>50||body.messages.some(item=>!item||typeof item!=='object'||Array.isArray(item)||Object.keys(item).some(key=>!['messageId','version'].includes(key))||!chatIdentifier(item.messageId,200)||(item.version!==undefined&&(typeof item.version!=='string'||!/^[a-f0-9]{64}$/.test(item.version))))||new Set(body.messages.map(item=>item.messageId)).size!==body.messages.length)return fail(400,'CHAT_INVALID_QUERY','Mensagens inválidas.')
-        try{const result=await options.evolutionChat.messageStates(statesRoute[1]!,statesRoute[2]!,body.messages)
+        try{const result=await options.evolutionChat.messageStates(statesRoute[1]!,statesRoute[2]!,body.messages,contactChannels)
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
           return result?send(200,result):fail(404,'CHAT_NOT_LINKED','Conversa não vinculada.')
         }catch(cause){return providerFailure(cause,'history')}
@@ -855,7 +889,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       // Text-only WhatsApp send. No JID is accepted from the browser:
       // the active Coda mapping and opaque conversation ID select the recipient.
-      const sendEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36})\/send-text$/.exec(url.pathname)
+      const sendEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/send-text$/.exec(url.pathname)
       if (sendEvolutionRoute) {
         if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'Use POST para enviar texto.')
         if (!options.evolutionChat || !(options.codaSync || options.conversationRuntime?.authority) || process.env.FUNIX_EVOLUTION_SEND_ENABLED !== 'true')
@@ -885,7 +919,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         }
       }
       // WhatsApp media: authenticated operator, canonical Coda JID, no public URLs.
-      const mediaSendRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36})\/send-media$/.exec(url.pathname)
+      const mediaSendRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/send-media$/.exec(url.pathname)
       if(mediaSendRoute){
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST.')
         if(!options.evolutionChat||!(options.codaSync || options.conversationRuntime?.authority)||process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')
@@ -926,21 +960,22 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(scope!==null&&scope!=='linked')return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
         const [at,requestedConversation,messageId]=mediaReadRoute?[mediaReadRoute[1]!,mediaReadRoute[2]!,mediaReadRoute[3]!]:['',technicalMediaRoute![1]!,technicalMediaRoute![2]!]
         const runtime=options.conversationRuntime
-        const canonicalHandle=mediaReadRoute&&scope==='linked'?runtime?.authority?.canonicalLinkedHandle(at,requestedConversation):null
+        const period=requestedConversation.length===32?requestedConversation:null
+        const canonicalHandle=period?runtime?.authority?.canonicalLinkedHandle(at,period):null
         if(requestedConversation.length===32&&!canonicalHandle)return fail(404,'CHAT_MEDIA_NOT_FOUND','Mídia indisponível neste Atendimento.')
         const conversation=canonicalHandle??requestedConversation
-        const allowsLinkedRead=technicalMediaRoute?(jid:string)=>!!runtime?.read&&runtime.authority?.technicalHistoryJid(conversation)===jid:scope==='linked'?(jid:string)=>{
+        const allowsLinkedRead=technicalMediaRoute?(jid:string)=>!!runtime?.read&&runtime.authority?.technicalHistoryJid(conversation)===jid:(scope==='linked'||canonicalHandle)?(jid:string)=>{
           if(!runtime?.read||runtime.authority?.linkedHistoryJid(at,conversation)!==jid||
             canonicalHandle&&runtime.authority?.canonicalLinkedHandle(at,requestedConversation)!==conversation)return false
           const ceiling=runtime.authority.ownershipHistoryCeiling(jid)
-          return ceiling===undefined
+          return ceiling===undefined&&(scope==='linked'||runtime.authority.canonicalActiveJid(at,period!)===jid)
         }:undefined
         const page=url.searchParams.get('page')??'1'
         if(!/^[1-9][0-9]{0,3}$/.test(page)||Number(page)>1000)
           return fail(400,'CHAT_INVALID_QUERY','Página inválida.')
         try{
           const result=await options.evolutionChat.mediaForAtendimento(
-            at,conversation,messageId,Number(page),allowsLinkedRead)
+            at,conversation,messageId,Number(page),allowsLinkedRead,canonicalHandle?period!:undefined)
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
           if(!result)return fail(404,'CHAT_MEDIA_NOT_FOUND','Mídia indisponível neste Atendimento.')
           if(result.state==='too_large')return fail(413,'CHAT_MEDIA_TOO_LARGE','Arquivo excede o limite suportado.')
@@ -975,15 +1010,16 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             const runtime=options.conversationRuntime
             const [atendimentoId,requestedId]=[syncedEvolutionRoute[1]!,syncedEvolutionRoute[2]!]
             const authority=runtime?.authority
-            const canonicalHandle=authority?.canonicalLinkedHandle(atendimentoId,requestedId)
+            const period=requestedId.length===32?requestedId:null
+            const canonicalHandle=period?authority?.canonicalLinkedHandle(atendimentoId,period):null
             if(requestedId.length===32&&!canonicalHandle)return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
             const conversationId=canonicalHandle??requestedId
             if(authority){
-              const linked=(jid:string)=>(!canonicalHandle||authority.canonicalLinkedHandle(atendimentoId,requestedId)===conversationId)&&
+              const linked=(jid:string)=>(!canonicalHandle||authority.canonicalLinkedHandle(atendimentoId,period!)===conversationId)&&
                 authority.linkedHistoryJid(atendimentoId,conversationId)===jid
               // Use the configured history source while authorizing against the exact
               // historical link before and after any provider request.
-              const history=await options.evolutionChat.messages(conversationId,Number(page),cursor,linked,true)
+              const history=await options.evolutionChat.messages(conversationId,Number(page),cursor,linked,true,canonicalHandle?period!:undefined,contactChannels)
               if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
               if(!history)return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
               return send(200,{...history,conversationId:requestedId,mediaReadAvailable:history.source==='local'&&(!authority.providerJid(conversationId)||authority.ownershipHistoryCeiling(authority.providerJid(conversationId)!)===undefined)&&options.evolutionChat.supportsMediaRead&&process.env.FUNIX_EVOLUTION_MEDIA_ENABLED==='true'})
@@ -998,7 +1034,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             }
             return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
           }
-          const result = await options.evolutionChat.messagesForAtendimento(syncedEvolutionRoute[1]!, syncedEvolutionRoute[2]!, Number(page),cursor)
+          const result = await options.evolutionChat.messagesForAtendimento(syncedEvolutionRoute[1]!, syncedEvolutionRoute[2]!, Number(page),cursor,contactChannels)
           if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a consulta.')
           return result ? send(200, result) : fail(404, 'CHAT_NOT_LINKED', 'Conversa não vinculada a este Atendimento.')
         } catch (cause) { if(cause instanceof ServiceError)return fail(cause.status,cause.code,cause.message);return providerFailure(cause, 'history') }
@@ -1321,7 +1357,14 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       const withChatIdentity=(atendimento:ReturnType<AtendimentoRepository['get']>)=>{
         const cid=url.searchParams.get('conversa')
-        if(cid&&/^[a-f0-9-]{36}$/.test(cid)&&options.evolutionChat&&options.v20Associations&&
+        if(cid&&/^[a-f0-9]{32}$/.test(cid)){
+          if(options.conversationRuntime?.authority?.canonicalLinkedHandle(atendimento.id,cid)){
+            const period=options.atendimentos.db.prepare(`SELECT json_extract(e.data,'$.text') AS name,c.phone_normalized AS phone
+              FROM contact_conversations p JOIN contacts c ON c.id=p.contact_id
+              JOIN entity_registry e ON e.id=c.owner_entity_id WHERE p.id=?`).get(cid)
+            if(typeof period?.name==='string')atendimento.chatIdentity={conversationId:cid,name:period.name,phone:typeof period.phone==='string'?period.phone:''}
+          }
+        }else if(cid&&/^[a-f0-9-]{36}$/.test(cid)&&options.evolutionChat&&options.v20Associations&&
           options.v20Associations.resolveRemoteJid(cid,'funix_comercial')){
           const identity=new SharedConversationIdentity(options.atendimentos.db,options.evolutionChat.observedConversation)
           const chatIdentity=identity.forAtendimento(cid,atendimento.id)
