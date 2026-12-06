@@ -5,7 +5,7 @@ import {validateMedia,type MediaGateway,type MediaInput} from './evolution-media
 import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {CustomerRepository,pendingShortNumber} from '../customers.ts'
-import {normalizeCustomerPhone as normalizePhone,phoneSearchFragment} from '../phone.ts'
+import {phoneSearchFragment} from '../phone.ts'
 import {ServiceError} from '../errors.ts'
 import {transaction} from '../scenarios.ts'
 import {LocalConversationAssociations} from './local-associations.ts'
@@ -49,17 +49,18 @@ export class ContactChannels {
   }
   private technical(phone:string) {return this.identities.identityJids(phone.slice(1)+'@s.whatsapp.net')}
   private reactivated(id:string,requireFresh=true) {
-    const contact=this.contact(id),phone=normalizePhone(contact.text)
+    const contact=this.contact(id),phone=this.customers.normalizeContactPhone(contact.text)
     if(!phone||!contact.entityId||!this.customers.contactNeedsTransferReview(id)||
       this.customers.contactOwnershipEnded(id)||!this.unique(id,phone))return null
-    const row=this.db.prepare(`SELECT c.id,r.contact_revision,r.provider_instance,r.phone,r.aliases,v.valid_until,v.verified_at,r.id AS approval_id,x.approval_id AS revoked
+    const legacyPhone=!this.customers.storesKnownPhones()
+    const row=this.db.prepare(`SELECT c.id,r.contact_revision,r.provider_instance,${legacyPhone?'r.phone,':''}r.aliases,v.valid_until,v.verified_at,r.id AS approval_id,x.approval_id AS revoked
       FROM contact_conversations c JOIN contact_channel_reactivations r ON r.contact_conversation_id=c.id
       LEFT JOIN contact_technical_verifications v ON v.approval_id=r.id
       LEFT JOIN contact_channel_revocations x ON x.approval_id=r.id
       WHERE c.contact_id=? AND c.instance='funix_comercial'
       ORDER BY r.rowid DESC LIMIT 1`).get(id)
     const members=this.technical(phone)?.slice().sort()
-    if(!row||row.revoked||!members||row.provider_instance!==this.providerInstance||row.phone!==phone||row.contact_revision!==contact.revision||
+    if(!row||row.revoked||!members||row.provider_instance!==this.providerInstance||(legacyPhone&&row.phone!==phone)||row.contact_revision!==contact.revision||
       (requireFresh&&Number(row.valid_until)<=this.now())||row.aliases!==JSON.stringify(members))return null
     const conversationId=String(row.id),jid=phone.slice(1)+'@s.whatsapp.net'
     const token=createHash('sha256').update(JSON.stringify([conversationId,id,contact.entityId,contact.revision,
@@ -68,7 +69,7 @@ export class ContactChannels {
   }
   async reactivate(id:string,revision:number,reason:string,authorize:()=>void) {
     const eligibility=()=>{
-      const contact=this.contact(id),phone=normalizePhone(contact.text)
+      const contact=this.contact(id),phone=this.customers.normalizeContactPhone(contact.text)
       if(contact.revision!==revision||!contact.entityId||!phone||!this.unique(id,phone)||
         this.customers.contactOwnershipEnded(id)||!this.customers.contactNeedsTransferReview(id)||
         !this.customers.channelHasEndedOwnership(phone))return conflict()
@@ -93,8 +94,12 @@ export class ContactChannels {
       }
       const now=this.now()
       const approvalId=randomUUID()
-      this.db.prepare('INSERT INTO contact_channel_reactivations VALUES(?,?,?,?,?,?,?,?,?)')
-        .run(approvalId,conversationId,revision,this.providerInstance,current.phone,JSON.stringify(current.aliases),now,now+86400_000,reason)
+      const legacyPhone=!this.customers.storesKnownPhones()
+      this.db.prepare(`INSERT INTO contact_channel_reactivations
+        (id,contact_conversation_id,contact_revision,provider_instance,${legacyPhone?'phone,':''}aliases,authorized_at,valid_until,reason)
+        VALUES(?,?,?,?,${legacyPhone?'?,':''}?,?,?,?)`)
+        .run(approvalId,conversationId,revision,this.providerInstance,...(legacyPhone?[current.phone]:[]),
+          JSON.stringify(current.aliases),now,now+86400_000,reason)
       this.db.prepare('INSERT INTO contact_technical_verifications VALUES(?,?,?)').run(approvalId,now,now+86400_000)
       return {conversationId}
     })
@@ -389,7 +394,7 @@ export class ContactChannels {
       periodScoped:true,source:'local' as const,historyComplete:'unknown' as const,consistency:'local-keyset' as const}
   }
   status(id:string):ContactAvailability {
-    const c=this.contact(id),phone=normalizePhone(c.text)
+    const c=this.contact(id),phone=this.customers.normalizeContactPhone(c.text)
     if(this.customers.contactOwnershipEnded(id)||this.customers.contactHasCivilRegularization(id)){
       const endedPeriod=this.previouslyApprovedConversation(id)
       if(endedPeriod)return {state:'history_only',checkedAt:null,conversationId:endedPeriod,historyIsolated:true}
@@ -416,7 +421,7 @@ export class ContactChannels {
     const check=this.db.prepare('SELECT * FROM contact_channel_checks WHERE contact_id=?').get(id)
     const checkedAt=check?.checked_at?new Date(Number(check.checked_at)).toISOString():null
     if(!this.unique(id,phone)||!this.technical(phone))return {state:'conflict',checkedAt,conversationId:null}
-    if(!check||check.phone!==phone||check.provider_instance!==this.providerInstance||Number(check.next_check_at)<=this.now())return {state:'pending',checkedAt,conversationId:null}
+    if(!check||(this.customers.storesKnownPhones()?check.contact_revision!==c.revision:check.phone!==phone)||check.provider_instance!==this.providerInstance||Number(check.next_check_at)<=this.now())return {state:'pending',checkedAt,conversationId:null}
     const state=check.state as ContactAvailability['state']
     const periodConversationId=state==='available'&&check.conversation_id?this.canonicalPeriodId(id,'funix_comercial'):null
     return {state,checkedAt,conversationId:state==='available'&&check.conversation_id?String(check.conversation_id):null,
@@ -443,7 +448,7 @@ export class ContactChannels {
       }
       return this.status(id)
     }
-    const c=this.contact(id),phone=normalizePhone(c.text)
+    const c=this.contact(id),phone=this.customers.normalizeContactPhone(c.text)
     if(this.customers.contactNeedsTransferReview(id)||this.customers.contactOwnershipEnded(id)||
       this.customers.contactHasCivilRegularization(id)||phone&&this.customers.channelHasEndedOwnership(phone))return this.status(id)
     if(c.conversationId&&reviewedNumber(this.db,c.conversationId))return this.status(id)
@@ -451,13 +456,20 @@ export class ContactChannels {
     const lease=randomUUID(),time=this.now()
     const acquired=transaction(this.db,()=>{
       const old=this.db.prepare('SELECT * FROM contact_channel_checks WHERE contact_id=?').get(id)
-      if(old&&old.phone===phone&&old.provider_instance===this.providerInstance&&Number(old.next_check_at)>time)return false
+      const useRevision=this.customers.storesKnownPhones()
+      if(old&&(useRevision?old.contact_revision===c.revision:old.phone===phone)&&old.provider_instance===this.providerInstance&&Number(old.next_check_at)>time)return false
       // Global bounded rate + per-number durable lease/cache. No retry loop or background ingestion.
       if(time-this.windowAt>=60_000){this.windowAt=time;this.attempts=0}
       if(this.attempts>=60)return false
       this.attempts++
-      this.db.prepare(`INSERT INTO contact_channel_checks VALUES(?,?,?,'pending',NULL,?,?,NULL)
-        ON CONFLICT(contact_id) DO UPDATE SET phone=excluded.phone,provider_instance=excluded.provider_instance,state='pending',next_check_at=excluded.next_check_at,lease=excluded.lease,conversation_id=NULL`).run(id,phone,this.providerInstance,time+60_000,lease)
+      const checkedValue=useRevision?'contact_revision':'phone'
+      this.db.prepare(`INSERT INTO contact_channel_checks
+        (contact_id,${checkedValue},provider_instance,state,checked_at,next_check_at,lease,conversation_id)
+        VALUES(?,?,?,'pending',NULL,?,?,NULL)
+        ON CONFLICT(contact_id) DO UPDATE SET ${checkedValue}=excluded.${checkedValue},
+          provider_instance=excluded.provider_instance,state='pending',checked_at=NULL,
+          next_check_at=excluded.next_check_at,lease=excluded.lease,conversation_id=NULL`)
+        .run(id,useRevision?c.revision:phone,this.providerInstance,time+60_000,lease)
       return true
     })
     if(!acquired)return this.status(id)
@@ -467,7 +479,7 @@ export class ContactChannels {
       const check=this.db.prepare('SELECT lease FROM contact_channel_checks WHERE contact_id=?').get(id)
       if(check?.lease!==lease)return
       const current=this.contact(id)
-      if(current.revision!==c.revision||normalizePhone(current.text)!==phone){this.db.prepare("UPDATE contact_channel_checks SET state='pending',next_check_at=0,lease=NULL WHERE contact_id=?").run(id);return}
+      if(current.revision!==c.revision||this.customers.normalizeContactPhone(current.text)!==phone){this.db.prepare("UPDATE contact_channel_checks SET state='pending',next_check_at=0,lease=NULL WHERE contact_id=?").run(id);return}
       let conversationId:string|null=null
       const members=this.technical(phone)
       if(!this.unique(id,phone)||!members)state='conflict'
@@ -485,7 +497,10 @@ export class ContactChannels {
         }
       }
       const ttl=state==='available'?7*86400_000:state==='unavailable'?86400_000:state==='conflict'?3600_000:60_000
-      this.db.prepare('UPDATE contact_channel_checks SET state=?,checked_at=?,next_check_at=?,lease=NULL,conversation_id=? WHERE contact_id=? AND lease=?').run(state,this.now(),this.now()+ttl,conversationId,id,lease)
+      const useRevision=this.customers.storesKnownPhones()
+      this.db.prepare(`UPDATE contact_channel_checks SET state=?,checked_at=?,next_check_at=?,lease=NULL,conversation_id=?
+        ${useRevision?',contact_revision=?':''} WHERE contact_id=? AND lease=?`)
+        .run(state,this.now(),this.now()+ttl,conversationId,...(useRevision?[this.contact(id).revision]:[]),id,lease)
     })
     return this.status(id)
   }
@@ -536,6 +551,8 @@ export class ContactChannels {
   searchVerifiedPhones(query:string) {
     const fragment=phoneSearchFragment(query)
     if(!fragment)return []
+    const useRevision=this.customers.storesKnownPhones()
+    const phone=useRevision?'contact.phone_normalized':'check_row.phone'
     const rows=this.db.prepare(`SELECT check_row.contact_id FROM contact_channel_checks check_row
       JOIN ${contactCatalog(this.db)} contact ON contact.id=check_row.contact_id
       WHERE check_row.provider_instance=? AND check_row.state='available'
@@ -543,8 +560,9 @@ export class ContactChannels {
         AND contact.kind='contact' AND contact.entity_id IS NOT NULL
         AND json_extract(contact.data,'$.canonicalContactId') IS NULL
         AND json_extract(contact.data,'$.retiredContact') IS NULL
-        AND instr(check_row.phone,?)>0
-      ORDER BY check_row.phone,check_row.contact_id`).all(this.providerInstance,this.now(),fragment)
+        ${useRevision?'AND check_row.contact_revision=contact.revision':''}
+        AND instr(${phone},?)>0
+      ORDER BY ${phone},check_row.contact_id`).all(this.providerInstance,this.now(),fragment)
     return rows.flatMap(row=>{
       try{
         const contactId=String(row.contact_id)
@@ -567,7 +585,7 @@ export class ContactChannels {
   }
   context(id:string,conversationId?:string) {
     if(this.customers.contactNeedsTransferReview(id))return conflict()
-    const c=this.contact(id),status=this.status(id),phone=normalizePhone(c.text)
+    const c=this.contact(id),status=this.status(id),phone=this.customers.normalizeContactPhone(c.text)
     if(status.state!=='available'||!status.conversationId||!phone)return conflict()
     const periodConversationId=this.canonicalPeriodId(id,'funix_comercial')
     if(conversationId&&status.conversationId!==conversationId&&periodConversationId!==conversationId)return conflict()
@@ -595,7 +613,7 @@ export class ContactChannels {
   allowsExistingSend(id:string,jid:string) {
     const members=this.identities.identityJids(jid)
     const pn=members?.find(member=>member.endsWith('@s.whatsapp.net'))
-    const phone=pn?normalizePhone('+'+pn.split('@')[0]):null
+    const phone=pn?this.customers.normalizeContactPhone('+'+pn.split('@')[0]):null
     if(phone&&(this.customers.channelHasEndedOwnership(phone)||this.customers.phoneMatches(phone).some(c=>this.customers.contactNeedsTransferReview(c.id))))return false
     const plan=this.interaction(jid)
     return this.isOpen(id)&&!plan.blocked&&(!plan.at||plan.at===id)

@@ -46,3 +46,12 @@ export function phoneSearchFragment(value:string) {
   const digits=value.replace(/\D/g,'')
   return digits.length>=4?digits:null
 }
+
+/** A known international number can be stored independently of local dialing rules. */
+export function normalizeKnownContactPhone(raw:string):string|null {
+  const dialable=normalizeCustomerInputPhone(raw)
+  if(dialable)return dialable
+  const compact=raw.trim().replace(/[\s().-]/g,'')
+  if(/^55\d{10}$/.test(compact))return '+'+compact
+  return normalizePhone(raw.trim())
+}

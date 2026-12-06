@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path'
 import { migrate } from './migrations.ts'
 
 /** Explicit target lets historical fixtures and maintenance callers keep their supported schema. */
-export function openDatabase(filename: string, targetVersion:47|48=47) {
+export function openDatabase(filename: string, targetVersion:47|48|49=47) {
   const memory = filename === ':memory:'
   const path = memory ? filename : resolve(filename)
   if (!memory) {

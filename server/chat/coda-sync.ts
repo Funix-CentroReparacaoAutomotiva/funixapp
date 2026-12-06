@@ -114,7 +114,8 @@ export class CodaEventSyncRepository extends ConversationIdentities {
         const normalized = phone ? normalizePhone(phone) : null
         if (phone && !normalized) return invalid()
         const name = event.displayName.trim()
-        const search = [atendimentoId, phone, name].join('\n')
+        const hasLegacySearch = !this.db.prepare('SELECT 1 FROM schema_migrations WHERE version=49').get()
+        const search = [atendimentoId,...(hasLegacySearch?[phone]:[]),name].join('\n')
           .normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR')
         this.db.prepare("INSERT INTO atendimentos(id,phone,phone_normalized,name,search_text,stage,created_at,updated_at) VALUES(?,?,?,?,?,'novo-lead',?,?)")
           .run(atendimentoId,phone,normalized,name,search,at,at)

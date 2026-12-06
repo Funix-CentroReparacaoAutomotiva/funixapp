@@ -2,8 +2,8 @@ import {customerCatalog,contactCatalog,contactChannelCatalog,separatedContactPho
 import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
 import {withConfirmedOwnerChange,registerCustomerInputPhoneFunction} from './customer-identity-schema.ts'
-import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone,phoneSearchFragment} from './phone.ts'
-import {AtendimentoRepository} from './atendimentos.ts'
+import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone,normalizeKnownContactPhone,phoneSearchFragment} from './phone.ts'
+import {AtendimentoRepository,searchText} from './atendimentos.ts'
 import type {Atendimento} from '../shared/contracts.ts'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
@@ -28,6 +28,13 @@ export class CustomerRepository {
   readonly db:DatabaseSync
   constructor(db:DatabaseSync){this.db=db}
   available(){return !!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='customer_records'").get()}
+  storesKnownPhones() {
+    return !!this.db.prepare("SELECT 1 FROM schema_migrations WHERE version=49").get()
+  }
+  normalizeContactPhone(value:string, input=false) {
+    if(this.storesKnownPhones())return normalizeKnownContactPhone(value)
+    return input?normalizeCustomerInputPhone(value):normalizePhone(value)
+  }
   record(id:string):CustomerRecord {
     const record=this.readRecord(id)
     if(record.retiredContact)throw new ServiceError(409,'CONTACT_ARCHIVED','Este telefone foi retirado do cadastro.')
@@ -46,11 +53,11 @@ export class CustomerRepository {
     // Civil regularization and unnumbered/legacy records still need their
     // existing exceptional representation until the structural migration.
     const indexedPhone=!storedPhoneText&&catalog==='customer_catalog'&&r.kind==='contact'?r.phone_normalized:null
-    return {...data,text:data.civilPhone??indexedPhone??data.text,id:String(r.id),kind:r.kind,revision:Number(r.revision),conversationId:r.conversation_id,entityId:r.entity_id}
+    return {...data,text:data.civilPhone??indexedPhone??data.text??'',id:String(r.id),kind:r.kind,revision:Number(r.revision),conversationId:r.conversation_id,entityId:r.entity_id}
   }
   search(kind:string,q:string) {
     if(!['entity','vehicle','contact'].includes(kind)||q.length>150)invalid()
-    const phone=kind==='contact'?normalizeCustomerInputPhone(q):null
+    const phone=kind==='contact'?this.normalizeContactPhone(q,true):null
     if(phone)return this.phoneMatches(phone).slice(0,20)
     const digits=kind==='contact'?phoneSearchFragment(q):null
     if(digits){
@@ -112,7 +119,7 @@ export class CustomerRepository {
     if(result.contact.filter(c=>c.commercialRecipient).length>1)invalid()
     for(const c of result.contact.filter(c=>c.commercialRecipient)){
       const stored=this.record(c.id!)
-      if(!normalizeCustomerInputPhone(stored.text)||!stored.entityId||!result.person.some(p=>p.id===stored.entityId&&(!c.participantKey||p.participantKey===c.participantKey)))
+      if(!this.normalizeContactPhone(stored.text,true)||!stored.entityId||!result.person.some(p=>p.id===stored.entityId&&(!c.participantKey||p.participantKey===c.participantKey)))
         throw new ServiceError(400,'INVALID_COMMERCIAL_RECIPIENT','Selecione um telefone cadastrado de uma Entidade deste Atendimento.')
     }
     return result
@@ -191,7 +198,7 @@ export class CustomerRepository {
   commercialRecipient(atendimentoId:string) {
     const refs=this.references(atendimentoId)
     const candidates=new Map(refs.contact.flatMap(contact=>{
-      if(!contact.id||!contact.entityId||contact.ownershipEndedAt||!normalizeCustomerInputPhone(contact.text))return []
+      if(!contact.id||!contact.entityId||contact.ownershipEndedAt||!this.normalizeContactPhone(contact.text,true))return []
       const person=refs.person.find(person=>person.id===contact.entityId&&
         (!contact.participantKey||person.participantKey===contact.participantKey))
       if(!person?.id)return []
@@ -233,9 +240,9 @@ export class CustomerRepository {
   resolveManualContactReferences(refs:CustomerReferences,previous?:CustomerReferences) {
     refs={...refs,contact:refs.contact.map(ref=>{
       if(ref.id||previous?.contact.some(old=>!old.id&&old.text===ref.text&&old.participantKey===ref.participantKey))return ref
-      const phone=normalizeCustomerInputPhone(ref.text)
+      const phone=this.normalizeContactPhone(ref.text,true)
       if(phone)this.assertNoUnindexedDialingContact(phone)
-      return {...ref,text:canonicalizeCustomerInputPhone(ref.text)}
+      return {...ref,text:this.storesKnownPhones()?phone??ref.text:canonicalizeCustomerInputPhone(ref.text)}
     })}
     if(!refs.person.some(p=>p.participantKey)&&!refs.contact.some(c=>c.participantKey))
       return this.resolveLegacyContactReferences(refs,previous)
@@ -260,7 +267,7 @@ export class CustomerRepository {
         const stored=this.record(c.id)
         // Explicitly selected unowned civil number may be claimed by this
         // participant through the same ownership resolver, never by guessing.
-        if(!stored.entityId&&!stored.conversationId&&normalizePhone(stored.text))return {...c,id:null,text:stored.text}
+        if(!stored.entityId&&!stored.conversationId&&this.normalizeContactPhone(stored.text))return {...c,id:null,text:stored.text}
         return c
       })
       // A selected Contact is authoritative about its owner, not the client key.
@@ -270,7 +277,7 @@ export class CustomerRepository {
           throw new ServiceError(409,'CONTACT_OWNER_CONFLICT','Este telefone pertence a outra pessoa. Adicione essa pessoa separadamente.')
       }
       const knownOwners=new Set(own.flatMap(c=>{
-        const normalized=normalizePhone(c.text)
+        const normalized=this.normalizeContactPhone(c.text)
         const stored=c.id?this.record(c.id):normalized?this.phoneMatches(normalized)[0]:null
         return stored?.entityId?[stored.entityId]:[]
       }))
@@ -281,7 +288,7 @@ export class CustomerRepository {
         const owner=this.record([...knownOwners][0]!)
         selected={id:owner.id,text:owner.text,participantKey:key}
       }
-      if(!selected.id&&!selected.text.trim()&&own.some(c=>!c.id&&!!normalizePhone(c.text))){
+      if(!selected.id&&!selected.text.trim()&&own.some(c=>!c.id&&!!this.normalizeContactPhone(c.text))){
         const owner=this.provisionalChannelOwner('')
         selected={id:owner.id,text:owner.text,participantKey:key}
       }
@@ -301,7 +308,7 @@ export class CustomerRepository {
         const stored=c.id?this.record(c.id):null
         if(stored?.entityId&&owner.id!==stored.entityId)
           throw new ServiceError(409,'CONTACT_OWNER_CONFLICT','Contato fora da pessoa selecionada.')
-        const identity=c.id?'id:'+c.id:normalizePhone(c.text)?'phone:'+normalizePhone(c.text):null
+        const identity=c.id?'id:'+c.id:this.normalizeContactPhone(c.text)?'phone:'+this.normalizeContactPhone(c.text):null
         if(identity&&used.has(identity))continue
         if(identity)used.add(identity)
         phones.push({...c,participantKey:effectiveKey,...(stored?.entityId?{entityId:stored.entityId}:{})})
@@ -341,7 +348,7 @@ export class CustomerRepository {
         if(selected.entityId&&!ownerIds.length&&person.length<=1)selectExistingOwner(selected.entityId)
         return ref
       }
-      const phone=normalizePhone(ref.text)
+      const phone=this.normalizeContactPhone(ref.text)
       if(!phone)return ref
       // Existing unresolved legacy text may survive unrelated edits.
       if(previous?.contact[index]?.id===null&&previous.contact[index]?.text===ref.text)return ref
@@ -377,8 +384,10 @@ export class CustomerRepository {
         )
         INSERT INTO atendimento_reference_links(atendimento_id,kind,position,entity_id,contact_id,vehicle_id,unresolved_id,data)
         SELECT ?,kind,?,entity_id,contact_id,vehicle_id,
-          CASE WHEN coalesce(entity_id,contact_id,vehicle_id) IS NULL THEN id END,?
-        FROM typed WHERE true
+          CASE WHEN coalesce(entity_id,contact_id,vehicle_id) IS NULL THEN id END,
+          CASE WHEN contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM schema_migrations WHERE version=49)
+            THEN json_remove(payload,'$.text','$.id') ELSE payload END
+        FROM typed CROSS JOIN (SELECT ? AS payload) WHERE true
         ON CONFLICT(atendimento_id,kind,position) DO UPDATE SET entity_id=excluded.entity_id,
           contact_id=excluded.contact_id,vehicle_id=excluded.vehicle_id,unresolved_id=excluded.unresolved_id,data=excluded.data`)
         .run(recordId,kind,at,position,data)
@@ -465,7 +474,7 @@ export class CustomerRepository {
     const withReferences=new Set(rows.map(row=>row.atendimento_id))
     return items.map(item=>{
       const fields=withReferences.has(item.id)?this.primaryFields(this.references(item.id),item):null
-      return {...item,...fields,phoneNormalized:normalizePhone(fields?.phone??item.phone)}
+      return {...item,...fields,phoneNormalized:this.normalizeContactPhone(fields?.phone??item.phone)}
     })
   }
 
@@ -499,7 +508,7 @@ export class CustomerRepository {
     return !!this.db.prepare(`SELECT 1 FROM ${contactCatalog(this.db)} WHERE kind='contact'
       AND phone_normalized IS NULL AND json_extract(data,'$.canonicalContactId') IS NULL
       AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL
-      AND id IS NOT ? AND funix_customer_input_phone(json_extract(data,'$.text'))=? LIMIT 1`).get(exceptId??null,phone)
+      AND id IS NOT ? AND ${this.storesKnownPhones()?'funix_known_contact_phone':'funix_customer_input_phone'}(json_extract(data,'$.text'))=? LIMIT 1`).get(exceptId??null,phone)
   }
   private assertNoUnindexedDialingContact(phone:string,exceptId?:string) {
     if(this.hasUnindexedDialingContact(phone,exceptId))
@@ -511,7 +520,7 @@ export class CustomerRepository {
       return this.db.prepare(`SELECT id FROM ${contactCatalog(this.db)} WHERE kind='contact' AND json_extract(data,'$.ownershipEndedAt') IS NULL AND ${cadastralContactPhoneSql(this.db)}=?`).all(phone)
         .map(row=>this.record(String(row.id)))
     return this.db.prepare(`SELECT id,data FROM ${contactCatalog(this.db)} WHERE kind='contact' AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL`).all()
-      .filter(r=>normalizePhone(String(JSON.parse(String(r.data)).text??''))===phone).map(r=>this.record(String(r.id)))
+      .filter(r=>this.normalizeContactPhone(String(JSON.parse(String(r.data)).text??''))===phone).map(r=>this.record(String(r.id)))
   }
   save(raw:unknown,id?:string,participate=false) {
     const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts','retireContacts','registration'])
@@ -522,7 +531,7 @@ export class CustomerRepository {
     if(retireContacts!==undefined&&(!id||!Array.isArray(retireContacts)||retireContacts.length>50||this.record(id).kind!=='entity'))invalid()
     return transaction(this.db,()=>{
       if((id?this.record(id).kind:record.kind)==='contact'&&typeof record.text==='string'&&(!id||this.record(id).text!==record.text)){
-        const phone=normalizeCustomerInputPhone(record.text)
+        const phone=this.normalizeContactPhone(record.text,true)
         if(phone)this.assertNoUnindexedDialingContact(phone,id)
       }
       const saved=this.saveRecord(record,id)
@@ -541,7 +550,7 @@ export class CustomerRepository {
           const old=c.id?this.record(c.id):null
           if(c.transferFrom!==undefined){
             if(!old||typeof c.transferFrom!=='string'||old.entityId!==c.transferFrom||
-              old.entityId===saved.id||c.text!==old.text||!normalizePhone(old.text))return invalid()
+              old.entityId===saved.id||c.text!==old.text||!this.normalizeContactPhone(old.text))return invalid()
             const startsAt=this.retireContact(c.transferFrom,old.id,c.revision)
             const transferred=this.saveRecord({kind:'contact',text:old.text,entityId:saved.id})
             this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_set(data,'$.transferChannelReview',1,'$.ownershipStartedAt',?) WHERE id=?`)
@@ -552,7 +561,7 @@ export class CustomerRepository {
             continue
           }
           if(!old&&typeof c.text==='string'){
-            const normalized=normalizeCustomerInputPhone(c.text)
+            const normalized=this.normalizeContactPhone(c.text,true)
             // A repeated number belonging to this entity is already saved.
             if(normalized&&this.phoneMatches(normalized).some(match=>match.entityId===saved.id))continue
             // A short observed PN is not a confirmed civil phone. Equivalent
@@ -566,15 +575,15 @@ export class CustomerRepository {
           }
           if(old&&(old.kind!=='contact'||old.entityId&&old.entityId!==saved.id))throw new ServiceError(409,'CONTACT_OWNER_CONFLICT','Este número pertence a outro cadastro. Revise a associação antes de continuar.')
           if(typeof c.text==='string'&&c.text!==old?.text){
-            const phone=normalizeCustomerInputPhone(c.text)
+            const phone=this.normalizeContactPhone(c.text,true)
             if(phone)this.assertNoUnindexedDialingContact(phone,c.id)
           }
           if(old&&old.id===c.id&&old.text!==c.text&&(old.conversationId||this.contactNeedsTransferReview(old.id)||this.hasContactReferences(old.id))){
-            const phone=typeof c.text==='string'?normalizeCustomerInputPhone(c.text):null
+            const phone=typeof c.text==='string'?this.normalizeContactPhone(c.text,true):null
             if(!phone)throw new ServiceError(400,'INVALID_CONTACT_PHONE','Informe um telefone completo com DDD ou código de país.')
             if(old.revision!==c.revision)throw new ServiceError(409,'VERSION_CONFLICT','Telefone alterado em outra edição.')
-            if(phone===normalizeCustomerInputPhone(old.text))continue
-            if(old.conversationId&&(!old.text||!!this.readRecord(old.id).civilPhone||pendingShortNumber(this.db,old.conversationId)||
+            if(phone===this.normalizeContactPhone(old.text,true))continue
+            if(!this.storesKnownPhones()&&old.conversationId&&(!old.text||!!this.readRecord(old.id).civilPhone||pendingShortNumber(this.db,old.conversationId)||
               this.db.prepare('SELECT 1 FROM chat_confirmed_short_numbers WHERE contact_id=?').get(old.id))){
               this.regularizeObservedContact(old,phone,c.revision)
             }else{
@@ -720,7 +729,7 @@ export class CustomerRepository {
     const entity=this.provisionalChannelOwner(name)
     const id=randomUUID()
     this.db.prepare(`INSERT INTO ${contactCatalog(this.db)}(id,kind,data,conversation_id,entity_id) VALUES(?,'contact',?,?,?)`)
-      .run(id,JSON.stringify({text:'',channelState:'response_received',...(shortNumberReviewPending?{shortNumberReviewPending:true}:{})}),conversationId,entity.id)
+      .run(id,JSON.stringify({...(this.storesKnownPhones()?{}:{text:''}),channelState:'response_received',...(shortNumberReviewPending?{shortNumberReviewPending:true}:{})}),conversationId,entity.id)
     return {person:entity,contact:this.record(id)}
   }
 
@@ -733,7 +742,7 @@ export class CustomerRepository {
     const members=jid?identities.identityJids(jid):null
     if(!members)throw new ServiceError(409,'CHAT_IDENTITY_CONFLICT','Identidade do canal precisa de revisão.')
     const candidate=members.find(member=>member.endsWith('@s.whatsapp.net'))?.split('@')[0]
-    const phone=candidate?normalizePhone('+'+candidate):null
+    const phone=candidate?this.normalizeContactPhone('+'+candidate):null
     const registered=this.db.prepare(`SELECT c.id FROM ${contactCatalog(this.db)} c JOIN chat_provider_conversations p ON p.id=c.conversation_id
       WHERE c.kind='contact' AND p.instance='funix_comercial' AND p.remote_jid IN (${members.map(()=>'?').join(',')})`).all(...members)
     const ids=new Set([...registered.map(row=>String(row.id)),...(phone?this.phoneMatches(phone).map(match=>match.id):[]),...(preferredId?[preferredId]:[])])
@@ -744,7 +753,7 @@ export class CustomerRepository {
       throw new ServiceError(409,'CONTACT_ARCHIVED','O período deste titular já foi encerrado.')
     const originalJid=contact?.conversationId?identities.providerJid(contact.conversationId):null
     if(contact&&(contact.kind!=='contact'||contact.conversationId&&(!originalJid||!members.includes(originalJid))||
-      contact.text&&normalizePhone(contact.text)!==phone))
+      contact.text&&this.normalizeContactPhone(contact.text)!==phone))
       throw new ServiceError(409,'CHAT_IDENTITY_CONFLICT','Contato incompatível com o canal.')
     if(phone){
       const owner=contact?.entityId?this.record(contact.entityId):this.provisionalChannelOwner(name)
@@ -773,7 +782,7 @@ export class CustomerRepository {
     if(!provisional.conversationId||!handles.includes(provisional.conversationId)||provisional.text||
       !provisional.entityId||provisional.entityId!==canonical.entityId||
       canonical.conversationId&&!handles.includes(canonical.conversationId)||
-      normalizePhone(canonical.text)!==phone)return null
+      this.normalizeContactPhone(canonical.text)!==phone)return null
     const refs=this.db.prepare('SELECT atendimento_id,position,data FROM atendimento_references WHERE record_id=? AND kind=?')
       .all(provisional.id,'contact')
     if(refs.some(ref=>this.db.prepare("SELECT 1 FROM atendimento_references WHERE atendimento_id=? AND kind='contact' AND record_id=?")
@@ -782,8 +791,8 @@ export class CustomerRepository {
       .run(canonical.id,provisional.id)
     const saved=this.bindConfirmedPhone(canonical,phone,canonical.entityId,provisional.conversationId)
     for(const ref of refs){
-      this.db.prepare("UPDATE atendimento_references SET record_id=?,data=? WHERE atendimento_id=? AND kind='contact' AND position=?")
-        .run(saved.id,JSON.stringify({...JSON.parse(String(ref.data)),id:saved.id,text:saved.text}),ref.atendimento_id!,ref.position!)
+      this.writeReference(String(ref.atendimento_id),'contact',Number(ref.position),saved.id,
+        JSON.stringify({...JSON.parse(String(ref.data)),id:saved.id,text:saved.text}))
       this.db.prepare('UPDATE atendimentos SET revision=revision+1 WHERE id=?').run(ref.atendimento_id!)
       this.updateSearch(String(ref.atendimento_id))
     }
@@ -794,8 +803,8 @@ export class CustomerRepository {
     this.assertNoUnindexedDialingContact(phone,existing?.id)
     if(this.channelHasEndedOwnership(phone)||existing&&(this.contactNeedsTransferReview(existing.id)||this.contactOwnershipEnded(existing.id)||this.readRecord(existing.id).civilPhone))
       throw new ServiceError(409,'CONTACT_CHANNEL_CONFLICT','A transferência exige revisão do histórico antes de vincular o WhatsApp.')
-    if(normalizePhone(phone)!==phone||existing?.entityId&&existing.entityId!==entityId&&!this.canReplaceProvisionalOwner(existing.entityId)||
-      existing?.text&&normalizePhone(existing.text)!==phone||this.phoneMatches(phone).some(match=>match.id!==existing?.id))
+    if(this.normalizeContactPhone(phone)!==phone||existing?.entityId&&existing.entityId!==entityId&&!this.canReplaceProvisionalOwner(existing.entityId)||
+      existing?.text&&this.normalizeContactPhone(existing.text)!==phone||this.phoneMatches(phone).some(match=>match.id!==existing?.id))
       throw new ServiceError(409,'CONTACT_PHONE_CONFLICT','O número e a titularidade do Contato precisam de revisão.')
 
     if(!existing){
@@ -805,9 +814,10 @@ export class CustomerRepository {
     }
     const key=this.db.prepare(`SELECT phone_normalized FROM ${contactCatalog(this.db)} WHERE id=?`).get(existing.id)?.phone_normalized
     if(existing.entityId!==entityId||(!existing.conversationId&&conversationId)||!existing.text||key!==phone){
+      const usesColumn=this.storesKnownPhones()
       this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET entity_id=?,conversation_id=COALESCE(conversation_id,?),
-        data=json_set(data,'$.text',?),phone_normalized=?,revision=revision+1 WHERE id=?`)
-        .run(entityId,conversationId,this.readRecord(existing.id,true).text||phone,phone,existing.id)
+        data=${usesColumn?"json_remove(data,'$.text')":"json_set(data,'$.text',?)"},phone_normalized=?,revision=revision+1 WHERE id=?`)
+        .run(entityId,conversationId,...(usesColumn?[]:[this.readRecord(existing.id,true).text||phone]),phone,existing.id)
       // A verified number can complete an already referenced provisional Contact.
       // Refresh derived search values, without modifying frozen documents or ownership.
       if(!existing.text)for(const affected of this.db.prepare('SELECT DISTINCT atendimento_id FROM atendimento_references WHERE record_id=?').all(existing.id)){
@@ -863,14 +873,14 @@ export class CustomerRepository {
         const stored=this.db.prepare('SELECT MAX(position) AS position FROM atendimento_references WHERE atendimento_id=? AND kind=?').get(at,kind)
         if(stored?.position==null){
           const first=rows[0]!
-          this.db.prepare('INSERT INTO atendimento_references VALUES(?,?,?,?,?)').run(at,kind,0,first.id,JSON.stringify(first))
+          this.writeReference(at,kind,0,first.id,JSON.stringify(first))
         }
         write(kind,Number(stored?.position??0)+1,record)
       }
     }
     if(person)append('person',person,legacyIndex)
-    const phone=normalizePhone(contact.text)
-    const same=phone?refs.contact.findIndex(ref=>!ref.id&&normalizePhone(ref.text)===phone):-1
+    const phone=this.normalizeContactPhone(contact.text)
+    const same=phone?refs.contact.findIndex(ref=>!ref.id&&this.normalizeContactPhone(ref.text)===phone):-1
     append('contact',contact,legacyContactIndex??(same<0?undefined:same))
     if(this.groupCanonicalParticipant(at,contact.id))changed=true
     if(changed)this.db.prepare('UPDATE atendimentos SET revision=revision+1 WHERE id=?').run(at)
@@ -879,9 +889,7 @@ export class CustomerRepository {
 
   private updateSearch(at:string) {
     const [record]=this.present([new AtendimentoRepository(this.db).get(at)])
-    const search=[record!.id,record!.phone,record!.name,record!.vehicle,record!.brand,record!.model,record!.plate].join('\n')
-      .normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('pt-BR')
-    this.db.prepare('UPDATE atendimentos SET search_text=? WHERE id=?').run(search,at)
+    this.db.prepare('UPDATE atendimentos SET search_text=? WHERE id=?').run(searchText(record!,!this.storesKnownPhones()),at)
   }
 
   private entityWriteTable() {
@@ -902,18 +910,20 @@ export class CustomerRepository {
     if(kind==='contact'){
       // New Contacts share the same international representation as confirmed inbound phones.
       // Do not rewrite legacy or historical records implicitly during unrelated edits.
-      if(!old)ref.text=normalizeCustomerInputPhone(ref.text)??ref.text
+      if(!old)ref.text=this.normalizeContactPhone(ref.text,true)??ref.text
       else if(ref.text!==old.text){
-        const phone=normalizeCustomerInputPhone(ref.text),previous=normalizePhone(old.text)
+        const phone=this.normalizeContactPhone(ref.text,true),previous=this.normalizeContactPhone(old.text)
         // A presentation-only edit must not look like a change of number or
         // erase technical history. Real new numbers use the canonical input.
         ref.text=phone&&phone===previous?old.text:phone??ref.text
       }
     }
-    const phone=kind==='contact'?normalizePhone(ref.text):null
-    if(old?.transferChannelReview===1&&phone!==normalizePhone(old.text))
+    const phone=kind==='contact'?this.normalizeContactPhone(ref.text):null
+    const storesOnlyColumn=kind==='contact'&&this.storesKnownPhones()
+    if(storesOnlyColumn&&ref.text&&!phone)throw new ServiceError(400,'INVALID_CONTACT_PHONE','Informe um número com DDD ou código de país.')
+    if(old?.transferChannelReview===1&&phone!==this.normalizeContactPhone(old.text))
       throw new ServiceError(409,'CONTACT_HISTORY_PROTECTED','Revise a transferência antes de substituir este telefone.')
-    if(kind==='contact'&&phone&&(phone!==normalizePhone(old?.text??'')||entityId!==old?.entityId)){
+    if(kind==='contact'&&phone&&(phone!==this.normalizeContactPhone(old?.text??'')||entityId!==old?.entityId)){
       if(this.phoneMatches(phone).some(r=>r.id!==id))throw new ServiceError(409,'CONTACT_PHONE_CONFLICT','Número já cadastrado. Selecione o Contato existente; duplicidades exigem revisão.')
     }
     if(old&&(old.conversationId||kind==='contact'&&this.hasContactReferences(old.id))&&old.text!==ref.text)throw new ServiceError(409,'CONTACT_HISTORY_PROTECTED','Contato com histórico: use outra referência para informar outro telefone.')
@@ -930,7 +940,9 @@ export class CustomerRepository {
       return this.record(id!)
     }
     {
-      const key=id??randomUUID(),data=JSON.stringify({...ref,...(old?.channelProvisional===1&&!(kind==='entity'&&ref.text!==old.text&&ref.text!=='Sem nome')?{channelProvisional:1}:{}),nickname:source.nickname??(old as CustomerRecord&{nickname?:string})?.nickname??'',channelState:old?.channelState??'informed',...(old?.transferChannelReview===1?{transferChannelReview:1}:{}),...(old?.ownershipStartedAt?{ownershipStartedAt:old.ownershipStartedAt}:{})})
+      const dataRef:Partial<CustomerReference>={...ref}
+      if(storesOnlyColumn)delete dataRef.text
+      const key=id??randomUUID(),data=JSON.stringify({...dataRef,...(old?.channelProvisional===1&&!(kind==='entity'&&ref.text!==old.text&&ref.text!=='Sem nome')?{channelProvisional:1}:{}),nickname:source.nickname??(old as CustomerRecord&{nickname?:string})?.nickname??'',channelState:old?.channelState??'informed',...(old?.transferChannelReview===1?{transferChannelReview:1}:{}),...(old?.ownershipStartedAt?{ownershipStartedAt:old.ownershipStartedAt}:{})})
       const separate=kind!=='contact'&&customerCatalog(this.db)==='customer_catalog'
       if(separate){
         const table=kind==='entity'?'entity_registry':'vehicles'

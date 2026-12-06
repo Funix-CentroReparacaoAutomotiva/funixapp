@@ -11,7 +11,7 @@ import type { Atendimento, AtendimentoList, AtendimentoStage, DuplicateAtendimen
 import { ServiceError } from './errors.ts'
 import {parseDeliveryDate,deliveryReason,writeDeliveryDate} from './delivery-date.ts'
 
-import {normalizeCustomerPhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone} from './phone.ts'
+import {canonicalizeCustomerInputPhone} from './phone.ts'
 
 const textLimits = { phone: 100, name: 250, vehicle: 250, brand: 150, model: 250, plate: 100, reason: 8000, notes: 8000, rejectionReason: 2000 } as const
 const writable = new Set([...Object.keys(textLimits), 'fabricationYear', 'modelYear', 'stage', 'purpose', 'explicitRefusal', 'references', 'closed', 'deliveryDate', 'deliveryDateReason', 'channel'])
@@ -204,7 +204,7 @@ export class AtendimentoRepository {
       if(manual){
         const draftRefs=references===undefined?undefined:customers.validate(references)
         const draftIdentity=draftRefs?customers.primaryFields(draftRefs):fields
-        const candidatePhone=typeof draftIdentity.phone==='string'?normalizeCustomerInputPhone(draftIdentity.phone):null
+        const candidatePhone=typeof draftIdentity.phone==='string'?customers.normalizeContactPhone(draftIdentity.phone,true):null
         const candidatePlate=typeof draftIdentity.plate==='string'?draftIdentity.plate:''
         const candidates=this.possibleDuplicates({phoneNormalized:candidatePhone,plate:candidatePlate},draftRefs)
         if(candidates.length){
@@ -221,14 +221,14 @@ export class AtendimentoRepository {
       if(refs)Object.assign(fields,references===undefined?this.identityFields(customers,refs):customers.primaryFields(refs))
       const now = new Date().toISOString()
       const record: Atendimento = { id: randomUUID(), phone: '', phoneNormalized: null, name: '', vehicle: '', brand: '', model: '', fabricationYear: null, modelYear: null, plate: '', reason: '', notes: '', stage: 'novo-lead', rejectionReason: '', explicitRefusal: false, createdAt: now, updatedAt: now, revision: 1, ...fields }
-      record.phoneNormalized = normalizeCustomerPhone(record.phone)
+      record.phoneNormalized = customers.normalizeContactPhone(record.phone)
       checkRefusal(record)
       try {
-        this.db.prepare(`INSERT INTO atendimentos(id,phone,phone_normalized,name,vehicle,brand,model,fabrication_year,model_year,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(record.id, record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.fabricationYear, record.modelYear, record.plate, record.reason, record.notes, searchText(record), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, now, now, 1)
+        this.db.prepare(`INSERT INTO atendimentos(id,phone,phone_normalized,name,vehicle,brand,model,fabrication_year,model_year,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(record.id, record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.fabricationYear, record.modelYear, record.plate, record.reason, record.notes, searchText(record,!customers.storesKnownPhones()), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, now, now, 1)
       } catch(error) {
         if(!this.oldSchema(error)) throw error
         if(record.fabricationYear!==null && record.fabricationYear!=='' || record.modelYear!==null && record.modelYear!=='') invalid('Banco antigo não aceita anos independentes; migração necessária.')
-        this.db.prepare(`INSERT INTO atendimentos(id,phone,phone_normalized,name,vehicle,brand,model,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(record.id, record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.plate, record.reason, record.notes, searchText(record), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, now, now, 1)
+        this.db.prepare(`INSERT INTO atendimentos(id,phone,phone_normalized,name,vehicle,brand,model,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(record.id, record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.plate, record.reason, record.notes, searchText(record,!customers.storesKnownPhones()), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, now, now, 1)
       }
       if(record.purpose)this.db.prepare('UPDATE atendimentos SET purpose=? WHERE id=?').run(record.purpose,record.id)
       if(record.deliveryDate)writeDeliveryDate(this.db,record.id,null,record.deliveryDate,dateReason,now,false)
@@ -259,8 +259,10 @@ export class AtendimentoRepository {
       if(manual)refs=customers.resolveManualVehicleReference(refs,previous)
       return manual||refs.person.some(ref=>ref.id)?customers.resolveManualContactReferences(refs,previous):refs
     }
-    if(!manual||!customers.available()||typeof fields.phone!=='string'||!normalizeCustomerInputPhone(fields.phone))return undefined
-    const inputPhone=canonicalizeCustomerInputPhone(fields.phone)
+    if(!manual||!customers.available()||typeof fields.phone!=='string')return undefined
+    const normalized=customers.normalizeContactPhone(fields.phone,true)
+    if(!normalized)return undefined
+    const inputPhone=customers.storesKnownPhones()?normalized:canonicalizeCustomerInputPhone(fields.phone)
     fields.phone=inputPhone
     const person=previous?.person??[]
     if(person[0]?.id&&typeof fields.name==='string'&&fields.name!==person[0].text)
@@ -269,7 +271,7 @@ export class AtendimentoRepository {
     const primary=contact[0]
     return customers.resolveManualContactReferences({
       person:typeof fields.name==='string'&&!person[0]?.id?[{id:null,text:fields.name},...person.slice(1)]:person,
-      contact:[primary?.id&&normalizeCustomerPhone(primary.text)===normalizeCustomerPhone(inputPhone)?primary:{id:null,text:inputPhone},...contact.slice(1)],
+      contact:[primary?.id&&customers.normalizeContactPhone(primary.text)===customers.normalizeContactPhone(inputPhone)?primary:{id:null,text:inputPhone},...contact.slice(1)],
       vehicle:previous?.vehicle??[],payer:previous?.payer??[],
     },previous)
   }
@@ -294,16 +296,16 @@ export class AtendimentoRepository {
     }
     if(refs)Object.assign(fields,references===undefined?this.identityFields(customers,refs):customers.primaryFields(refs,old))
     const record: Atendimento = { ...old, ...fields, revision: revision + 1, updatedAt: new Date().toISOString() }
-    record.phoneNormalized = normalizeCustomerPhone(record.phone)
+    record.phoneNormalized = customers.normalizeContactPhone(record.phone)
     if (fields.purpose && record.purpose!=='commercial' && fields.stage===undefined) record.stage='novo-lead'
     checkRefusal(record)
     let result
     try {
-      result = this.db.prepare(`UPDATE atendimentos SET phone=?,phone_normalized=?,name=?,vehicle=?,brand=?,model=?,fabrication_year=?,model_year=?,plate=?,reason=?,notes=?,search_text=?,stage=?,rejection_reason=?,explicit_refusal=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?`).run(record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.fabricationYear, record.modelYear, record.plate, record.reason, record.notes, searchText(record), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, record.updatedAt, id, revision)
+      result = this.db.prepare(`UPDATE atendimentos SET phone=?,phone_normalized=?,name=?,vehicle=?,brand=?,model=?,fabrication_year=?,model_year=?,plate=?,reason=?,notes=?,search_text=?,stage=?,rejection_reason=?,explicit_refusal=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?`).run(record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.fabricationYear, record.modelYear, record.plate, record.reason, record.notes, searchText(record,!customers.storesKnownPhones()), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, record.updatedAt, id, revision)
     } catch(error) {
       if(!this.oldSchema(error)) throw error
       if(fields.fabricationYear!==undefined || fields.modelYear!==undefined) invalid('Banco antigo não aceita anos independentes; migração necessária.')
-      result = this.db.prepare(`UPDATE atendimentos SET phone=?,phone_normalized=?,name=?,vehicle=?,brand=?,model=?,plate=?,reason=?,notes=?,search_text=?,stage=?,rejection_reason=?,explicit_refusal=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?`).run(record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.plate, record.reason, record.notes, searchText(record), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, record.updatedAt, id, revision)
+      result = this.db.prepare(`UPDATE atendimentos SET phone=?,phone_normalized=?,name=?,vehicle=?,brand=?,model=?,plate=?,reason=?,notes=?,search_text=?,stage=?,rejection_reason=?,explicit_refusal=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?`).run(record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.plate, record.reason, record.notes, searchText(record,!customers.storesKnownPhones()), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, record.updatedAt, id, revision)
     }
     if (!result.changes) throw new ServiceError(409, 'VERSION_CONFLICT', 'Este Atendimento mudou em outra edição. Reabra o registro antes de salvar novamente; seus campos não foram gravados.')
     if(fields.purpose!==undefined)this.db.prepare('UPDATE atendimentos SET purpose=? WHERE id=?').run(record.purpose!,id)
@@ -317,4 +319,6 @@ export class AtendimentoRepository {
 }
 
 function fold(text: string) { return text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR') }
-function searchText(record: Atendimento) { return fold([record.id, record.phone, record.name, record.vehicle, record.brand, record.model, record.plate].join('\n')) }
+export function searchText(record: Atendimento, includeLegacyPhone=false) {
+  return fold([record.id,...(includeLegacyPhone?[record.phone]:[]),record.name,record.vehicle,record.brand,record.model,record.plate].join('\n'))
+}
