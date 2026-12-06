@@ -71,3 +71,7 @@ O descarte dos sete escalares autorizados só é habilitado pelo ensaio com a im
 A recuperação dos Contatos tipados sem proprietário mantém seus IDs e as associações de conversa. A recuperação de um cadastro com bloqueio mantém o bloqueio. Quando um vínculo comercial exato passa a ganhar Contato, o ensaio também impede que esse cadastro autorize envio automaticamente. O vínculo de pagador é preservado como papel separado.
 
 Uma diferença no nono dígito, desacompanhada de evidência de titularidade, permanece no diagnóstico individual. A equivalência nacional/internacional exige um telefone brasileiro já comprovado no vínculo e comparação de todos os dígitos nacionais.
+
+### Decisões finais sobre a cópia auditada
+
+O executor lê da origem as 17 decisões autorizadas, exclusivamente quando o SHA-256 coincide com o da V48 auditada. Confere novamente campos e referências na transação do destino. Em 12 fichas, o telefone legado vai para um Contato provisório sem redefinir a identidade técnica da conversa. Em cinco fichas, saem apenas as atribuições legadas equivalentes. A autorização anterior para os sete escalares permanece restrita à mesma cópia. O relatório divulga somente contagens de descarte.

@@ -1,3 +1,4 @@
+import {auditedAtendimentoDecisions,auditedV48Sha} from '../v49-audited-discard.ts'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
@@ -495,5 +496,44 @@ test('V49 preserves the payer of the audited ficha as a separate role',()=>{
     assert.equal(refs.payer[0]!.id,payer.id)
     assert.notEqual(refs.person[0]!.id,payer.id)
     assert.equal(f.customers.record(refs.contact[0]!.id!).entityId,refs.person[0]!.id)
+  }finally{f.db.close()}
+})
+
+test('V49 applies the audited dispositions only after matching original evidence, preserving technical context',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const runtime=loadConversationRuntime(autonomous,f.db)!
+    const handle=runtime.authority!.rememberProviderConversation(shortJid)
+    const preserve=[52,54,66,67,108,113,117,123,124,125,156,157]
+    const discard=[105,106,120,142,194]
+    const cases=new Map<number,{id:string;phone:string}>()
+    for(const n of [...preserve,...discard]){
+      const phone='+553199999'+String(n).padStart(4,'0')
+      const at=f.at.create({name:'Ficha sintética '+n,phone})
+      cases.set(n,{id:at.id,phone})
+      f.db.prepare('UPDATE atendimento_numbers SET number=? WHERE atendimento_id=?').run(n,at.id)
+      f.customers.writeReference(at.id,'contact',0,null,JSON.stringify({text:phone,marker:'preservar'}))
+    }
+    const a=cases.get(54)!, b=cases.get(194)!
+    const association=randomUUID()
+    seedLegacy(f.db,'customer_association_contact_insert',()=>{
+      f.db.prepare("INSERT INTO v20_associations(id,conversation_id,atendimento_id,linked_at,linked_by,link_reason) VALUES(?,?,?,'2026-01-01','test','test')")
+        .run(association,handle,a.id)
+    })
+    assert.deepEqual(auditedAtendimentoDecisions(f.db,'outro hash'),[])
+    const decisions=auditedAtendimentoDecisions(f.db,auditedV48Sha)
+    f.db.prepare('UPDATE atendimentos SET phone=? WHERE id=?').run(shortPhone,b.id)
+    assert.throws(()=>migrate(f.db,49,undefined,decisions),/Evidência auditada diverge no Atendimento 194/)
+    assert.equal(f.db.prepare('SELECT count(*) AS n FROM contacts').get()?.n,0)
+    f.db.prepare('UPDATE atendimentos SET phone=? WHERE id=?').run(b.phone,b.id)
+    const result=migrate(f.db,49,undefined,decisions) as {preservedAuditedAtendimentos:number;discardedAuditedAtendimentos:number}
+    assert.equal(result.preservedAuditedAtendimentos,12)
+    assert.equal(result.discardedAuditedAtendimentos,5)
+    assert.equal(f.at.get(a.id).phone,a.phone)
+    assert.equal(f.at.get(b.id).phone,'')
+    assert.equal(f.db.prepare('SELECT conversation_id FROM v20_associations WHERE id=?').get(association)?.conversation_id,handle)
+    assert.equal(runtime.authority!.canonicalChannelSendAllowed(shortJid),false)
+    assert.equal(f.db.prepare("SELECT json_extract(data,'$.marker') AS marker FROM atendimento_reference_links WHERE kind='contact' AND atendimento_id=?").get(b.id)?.marker,'preservar')
+    assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{f.db.close()}
 })
