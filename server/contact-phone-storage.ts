@@ -1,6 +1,11 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {registerCustomerPhoneFunction} from './customer-identity-schema.ts'
 
+export const canonicalPhoneCompactionPredicate=(p:string)=>`${p}phone_normalized IS NOT NULL AND json_extract(${p}data,'$.text')=${p}phone_normalized
+    AND json_extract(${p}data,'$.civilPhone') IS NULL AND json_extract(${p}data,'$.ownershipEndedAt') IS NULL
+    AND json_extract(${p}data,'$.canonicalContactId') IS NULL AND json_extract(${p}data,'$.retiredContact') IS NULL
+    AND json_extract(${p}data,'$.shortNumberReviewPending') IS NULL AND json_extract(${p}data,'$.transferChannelReview') IS NULL`
+
 /** Candidate V48 step. Only called explicitly on a synthetic V47 database
  * inside its caller's transaction. Not registered in automatic migrations.
  * The normalized key is physical; the compatibility view reconstructs text.
@@ -16,10 +21,7 @@ export function compactCanonicalContactPhones(db:DatabaseSync) {
   if(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='trigger' AND tbl_name='contacts' AND name IN ('customer_phone_key_insert','customer_phone_key_update')").get()?.n!==2)
     throw Error('Missing V47 canonical phone guards')
   registerCustomerPhoneFunction(db)
-  const eligible=(p:string)=>`${p}phone_normalized IS NOT NULL AND json_extract(${p}data,'$.text')=${p}phone_normalized
-    AND json_extract(${p}data,'$.civilPhone') IS NULL AND json_extract(${p}data,'$.ownershipEndedAt') IS NULL
-    AND json_extract(${p}data,'$.canonicalContactId') IS NULL AND json_extract(${p}data,'$.retiredContact') IS NULL
-    AND json_extract(${p}data,'$.shortNumberReviewPending') IS NULL AND json_extract(${p}data,'$.transferChannelReview') IS NULL`
+  const eligible=canonicalPhoneCompactionPredicate
   const count=Number(db.prepare('SELECT count(*) AS n FROM contacts WHERE '+eligible('')).get()!.n)
   const key=`CASE WHEN json_type(NEW.data,'$.text') IS NULL
     THEN funix_customer_phone(NEW.phone_normalized)

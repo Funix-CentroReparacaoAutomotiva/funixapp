@@ -343,3 +343,7 @@ A função `compactCanonicalContactPhones` remove a chave JSON `text` quando ela
 #### Compatibilidade dos consumidores offline
 
 O inventário em cópia e o contador de números na consolidação legada reconhecem a chave física quando a representação JSON não existe. A consulta de número observado e o inventário devem continuar distinguindo texto legado de número válido. Teste sintético verifica a disponibilidade já confirmada, a busca e a execução do inventário offline em uma cópia após compactação, sem reconsulta ou envio. Seletores do navegador de identidade compartilhada passam a utilizar a máscara visual comum. A candidata permanece isolada e não registrada nas migrações automáticas.
+
+#### Prova offline de preservação da compactação
+
+O verificador existente passa a reconhecer o ensaio V47→V47 compactado pela presença dos gatilhos candidatos. Para contatos, compara o resultado físico esperado de `json_remove(data,'$.text')` exclusivamente nas linhas elegíveis; todos os demais campos e linhas continuam sujeitos à comparação exata. As âncoras físicas e os catálogos separados também são verificados. A prova recusa compactação incompleta, regressão para estrutura anterior ou alteração de outro dado. Teste sintético usa três backups e demonstra rejeição de alteração de apelido. Ainda não autoriza V48 automática ou migração real.

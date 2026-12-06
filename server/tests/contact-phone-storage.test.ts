@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {spawnSync} from 'node:child_process'
 import {hasTextualObservedNumber} from '../chat/short-number-review.ts'
+import {verifyV19Copy} from '../../scripts/verify-v19-copy.ts'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {compactCanonicalContactPhones} from '../contact-phone-storage.ts'
 import {customerInventory} from '../customer-inventory.ts'
@@ -95,5 +96,30 @@ test('compacted contacts remain visible to offline inventory and exact number re
    assert.equal(report.channelConflicts,0)
    assert.equal(report.needsReview,false)
    assert.equal(f.sends(),0)
+ }finally{if(f.db.isTransaction)f.db.exec('ROLLBACK');f.db.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+
+test('offline preservation proof permits only the exact canonical text removal',async()=>{
+ const f=entityContactsFixture(),dir=mkdtempSync(join(tmpdir(),'funix-compaction-proof-'))
+ try{
+   const entity=f.customers.save({kind:'entity',text:'Titular sintético',contacts:[{text:'+5531999990101'}]})
+   const c=f.customers.contacts(entity.id)[0]!
+   const legacy=randomUUID()
+   f.db.prepare("INSERT INTO contacts(id,kind,data,entity_id,phone_normalized) VALUES(?,'contact',?,?,?)")
+     .run(legacy,JSON.stringify({text:'(31) 99999-0202',nickname:'preservar'}),entity.id,'+5531999990202')
+   const before=join(dir,'before.sqlite'),after=join(dir,'after.sqlite'),changed=join(dir,'changed.sqlite')
+   await backup(f.db,before)
+   f.db.exec('BEGIN IMMEDIATE')
+   assert.equal(compactCanonicalContactPhones(f.db).compacted,1)
+   f.db.exec('COMMIT')
+   await backup(f.db,after)
+   const report=verifyV19Copy(before,after)
+   assert.deepEqual(report.contactPhoneCompaction,{compactedContacts:1})
+   assert.ok(report.tables.every(row=>row.preserved))
+   f.db.prepare("UPDATE contacts SET data=json_set(data,'$.nickname','alterado') WHERE id=?").run(c.id)
+   await backup(f.db,changed)
+   assert.throws(()=>verifyV19Copy(before,changed),/V19_COPY_DATA_CHANGED:contacts/)
+   assert.throws(()=>verifyV19Copy(after,before),/V19_COPY_COMPACTION_REGRESSION/)
  }finally{if(f.db.isTransaction)f.db.exec('ROLLBACK');f.db.close();rmSync(dir,{recursive:true,force:true})}
 })

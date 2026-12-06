@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto'
 import {lstatSync,realpathSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
+import {canonicalPhoneCompactionPredicate} from '../server/contact-phone-storage.ts'
 
 const quote=(name:string)=>'"'+name.replaceAll('"','""')+'"'
 function requireCheck(ok:unknown,code:string):asserts ok {if(!ok)throw Error(code)}
@@ -14,8 +15,9 @@ function healthy(db:DatabaseSync){
  requireCheck(versions.length>0&&versions.every((v,i)=>v===i+1),'V19_COPY_VERSION_HISTORY')
  return versions.length
 }
-function fingerprints(db:DatabaseSync,table:string,columns:string[]) {
- const rows=db.prepare(`SELECT ${columns.map(quote).join(',')} FROM ${quote(table)}`);rows.setReadBigInts(true)
+function fingerprints(db:DatabaseSync,table:string,columns:string[],compactExpected=false) {
+ const expected=compactExpected?`CASE WHEN ${canonicalPhoneCompactionPredicate('')} THEN json_remove(data,'$.text') ELSE data END AS data`:null
+ const rows=db.prepare(`SELECT ${columns.map(c=>c==='data'&&expected?expected:quote(c)).join(',')} FROM ${quote(table)}`);rows.setReadBigInts(true)
  const counts=new Map<string,number>()
  for(const row of rows.iterate()){
   const values=columns.map(c=>{const v=row[c];return v instanceof Uint8Array?['blob',Buffer.from(v).toString('hex')]:typeof v==='bigint'?['integer',String(v)]:[typeof v,v]})
@@ -35,6 +37,16 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
    before.exec('BEGIN');after.exec('BEGIN')
    const beforeVersion=healthy(before),afterVersion=healthy(after)
    requireCheck([18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47].includes(beforeVersion)&&[19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47].includes(afterVersion)&&afterVersion>=beforeVersion,'V19_COPY_EXPECTED_SUPPORTED_VERSION')
+   const compacted=(db:DatabaseSync)=>!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_canonical_text_insert'").get()
+   const beforeCompacted=compacted(before),afterCompacted=compacted(after)
+   requireCheck(!beforeCompacted||afterCompacted,'V19_COPY_COMPACTION_REGRESSION')
+   const compaction=afterCompacted&&!beforeCompacted
+   if(compaction)requireCheck(beforeVersion===47&&afterVersion===47,'V19_COPY_COMPACTION_REQUIRES_V47_PAIR')
+   if(afterCompacted){
+     requireCheck(after.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='contact_canonical_text_update'").get(),'V19_COPY_COMPACTION_GUARD_MISSING')
+     requireCheck(!after.prepare('SELECT 1 FROM contacts WHERE '+canonicalPhoneCompactionPredicate('')+' LIMIT 1').get(),'V19_COPY_COMPACTION_INCOMPLETE')
+   }
+   const compactedContacts=compaction?Number(before.prepare('SELECT count(*) AS n FROM contacts WHERE '+canonicalPhoneCompactionPredicate('')).get()!.n):0
    const growing=new Set(['schema_migrations','chat_provider_conversations','v20_conversations','v20_associations'])
    const tables=before.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
    const results=[]
@@ -45,7 +57,11 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
     requireCheck(oldColumns.every(c=>newColumns.includes(c)),'V19_COPY_MISSING_COLUMN:'+table)
     // V19 increments this revision only when promoting a previously explicit historical link.
     const columns=oldColumns.filter(c=>!(beforeVersion===18&&table==='v20_conversations'&&c==='revision')&&!(beforeVersion<25&&afterVersion>=25&&table==='customer_records'&&c==='phone_normalized'))
-    const oldRows=fingerprints(before,table==='customer_records'&&beforeVersion>=40?'customer_catalog':table,columns),newRows=fingerprints(after,table==='customer_records'&&afterVersion>=40?'customer_catalog':table,columns)
+    // For the isolated V47 compaction, compare physical anchors exactly; the
+    // separately checked contacts/entity_registry/vehicles carry all payloads.
+    // Only the exact expected JSON removal is permitted on the contacts table.
+    const physicalAnchors=afterCompacted&&beforeVersion>=41
+    const oldRows=fingerprints(before,table==='customer_records'&&beforeVersion>=40&&!physicalAnchors?'customer_catalog':table,columns,compaction&&table==='contacts'),newRows=fingerprints(after,table==='customer_records'&&afterVersion>=40&&!physicalAnchors?'customer_catalog':table,columns)
     for(const [hash,count]of oldRows)requireCheck((newRows.get(hash)??0)>=count,'V19_COPY_DATA_CHANGED:'+table)
     const oldCount=[...oldRows.values()].reduce((a,b)=>a+b,0),newCount=[...newRows.values()].reduce((a,b)=>a+b,0)
     requireCheck((table==='schema_migrations'||beforeVersion===18&&growing.has(table)||table==='contact_conversations'&&beforeVersion<44&&afterVersion>=44)?newCount>=oldCount:newCount===oldCount,'V19_COPY_UNEXPECTED_ROWS:'+table)
@@ -103,7 +119,7 @@ export function verifyV19Copy(beforePath:string,afterPath:string){
    if(afterVersion>=47)requireCheck(!after.prepare(`SELECT 1 FROM contact_period_send_contexts x
      JOIN contact_period_sends s ON s.request_id=x.request_id JOIN atendimento_conversation_links l ON l.id=x.link_id
      WHERE l.association_id IS NOT NULL OR l.contact_conversation_id<>s.contact_conversation_id LIMIT 1`).get(),'V19_COPY_SEND_PERIOD_MISMATCH')
-   return {readOnly:true,beforeVersion,afterVersion,integrity:true,foreignKeys:true,tables:results,...(canonicalLinks?{canonicalLinks}:{}),...(nativeContexts?{nativeContexts}:{}),...(attribution?{attribution}:{}),limitation:'Comparação de preservação; vínculos promovidos, ambiguidades e contratos externos exigem os casos do roteiro.'}
+   return {readOnly:true,beforeVersion,afterVersion,integrity:true,foreignKeys:true,tables:results,...(compaction?{contactPhoneCompaction:{compactedContacts}}:{}),...(canonicalLinks?{canonicalLinks}:{}),...(nativeContexts?{nativeContexts}:{}),...(attribution?{attribution}:{}),limitation:'Comparação de preservação; vínculos promovidos, ambiguidades e contratos externos exigem os casos do roteiro.'}
   }finally{after.close()}
  }finally{before.close()}
 }
