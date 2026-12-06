@@ -32,10 +32,10 @@ try{
    await page.getByRole('button',{name:'Nova pessoa ou organização'}).click()
    await page.getByRole('textbox',{name:'Nome da Entidade',exact:true}).fill('Pessoa Sintética Alfa')
    for(const [i,p] of [pn1,pn2,pn3].entries()){await page.getByRole('button',{name:'Adicionar telefone',exact:true}).click();await page.getByRole('textbox',{name:'Telefone da Entidade '+(i+1),exact:true}).fill('+'+p)}
-   await page.getByRole('button',{name:'+'+pn3,exact:true}).click()
+   await page.getByRole('button',{name:'(31) 99999-0303',exact:true}).click()
    assert.equal(f.checks.length,0);assert.equal(f.sends(),0)
    await page.getByRole('button',{name:'Salvar pessoa e telefones',exact:true}).click()
-   await page.getByRole('button',{name:'Abrir WhatsApp +'+pn1,exact:true}).waitFor()
+   await page.getByRole('button',{name:'Abrir WhatsApp (31) 99999-0101',exact:true}).waitFor()
    assert.equal(await page.getByText('Sem WhatsApp',{exact:true}).count(),1)
    const entity=f.customers.search('entity','Pessoa Sintética Alfa')[0],savedContacts=f.channels.entity(entity.id).contacts
    assert.equal(savedContacts.length,3)
@@ -43,7 +43,7 @@ try{
    assert.equal(contacts[2].id,existing.id);assert.equal(f.checks.length,3);assert.equal(f.sends(),0)
    assert.equal(f.at.list().total,0)
    await page.screenshot({path:out+'/entity-'+width+'.png',fullPage:true})
-   await page.getByRole('button',{name:'Abrir WhatsApp +'+pn1,exact:true}).click()
+   await page.getByRole('button',{name:'Abrir WhatsApp (31) 99999-0101',exact:true}).click()
    const chat=page.getByRole('dialog',{name:'WhatsApp do Contato'}),draft=chat.getByRole('textbox',{name:'Mensagem de texto para o cliente'})
    await chat.getByText('Histórico sintético do primeiro número',{exact:true}).waitFor()
    assert.equal(await chat.getByText('Histórico sintético do segundo número',{exact:true}).count(),0)

@@ -123,7 +123,7 @@ try{
    const newDraft=page.getByRole('dialog',{name:'Novo Atendimento'})
    await newDraft.getByRole('textbox',{name:'Pessoa de referência',exact:true}).fill('Contato Sintético')
    await newDraft.locator('.smart-suggestions').first().getByRole('button',{name:'Contato Sintético',exact:true}).click()
-   await newDraft.getByRole('region',{name:'Contatos'}).getByText('31999990000',{exact:true}).waitFor()
+   await newDraft.getByRole('region',{name:'Contatos'}).getByText('(31) 99999-0000',{exact:true}).waitFor()
    assert.equal(fixture.atendimentos.list({q:'31999990000'}).total,1)
    await newDraft.getByRole('button',{name:'Criar Atendimento'}).click()
    const selectedWarning=newDraft.getByRole('alert',{name:'Possível Atendimento duplicado'})
