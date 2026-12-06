@@ -906,3 +906,44 @@ test('legacy dialing guard uses civil normalization and ignores only the selecte
   assert.equal(f.sends(),0)
  }finally{f.db.close()}
 })
+
+
+test('new manual Contacts store the same canonical number as inbound Contacts and reuse the same ID',()=>{
+ const f=entityContactsFixture();try{
+  const entity=f.customers.save({kind:'entity',text:'Cadastro manual sintético',contacts:[{text:'(31) 99999-0101'}]})
+  const manual=f.customers.contacts(entity.id)[0]!
+  const stored=f.db.prepare("SELECT phone_normalized,json_extract(data,'$.text') AS text FROM contacts WHERE id=?").get(manual.id)!
+  assert.equal(stored.phone_normalized,phone1);assert.equal(stored.text,phone1);assert.equal(manual.text,phone1)
+  const handle=f.channels.identities.rememberProviderConversation(jid(phone1))
+  const inboundHandle=f.channels.identities.rememberProviderConversation(jid(phone2))
+  f.db.exec('BEGIN IMMEDIATE')
+  let inboundId:string,ownerId:string
+  try{
+   const fromManual=f.customers.resolveChannelContact(handle)
+   assert.equal(fromManual.id,manual.id);assert.equal(fromManual.entityId,entity.id)
+   const fromInbound=f.customers.resolveChannelContact(inboundHandle,undefined,'Cadastro pelo canal')
+   assert.equal(fromInbound.text,phone2);assert.ok(fromInbound.entityId)
+   inboundId=fromInbound.id;ownerId=fromInbound.entityId!
+   f.db.exec('COMMIT')
+  }catch(error){f.db.exec('ROLLBACK');throw error}
+  const owner=f.customers.record(ownerId)
+  f.customers.save({text:owner.text,revision:owner.revision,contacts:[{text:'31 99999-0202'}]},owner.id)
+  assert.deepEqual(f.customers.contacts(owner.id).map(c=>c.id),[inboundId])
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM contacts").get()!.n,2)
+  assert.equal(f.sends(),0)
+ }finally{f.db.close()}
+})
+
+test('Atendimento search resolves non-primary phone from the physical contact catalog',()=>{
+ const f=entityContactsFixture();try{
+  const entity=f.customers.save({kind:'entity',text:'Busca sintética',contacts:[{text:phone1},{text:phone2}]})
+  const [primary,secondary]=f.customers.contacts(entity.id)
+  const saved=f.at.create({references:{person:[{id:entity.id,text:entity.text}],contact:[{id:primary!.id,text:primary!.text},{id:secondary!.id,text:secondary!.text}],vehicle:[],payer:[]}})
+  assert.equal(saved.phone,phone1)
+  assert.equal(f.db.prepare('SELECT phone_normalized FROM customer_records WHERE id=?').get(secondary!.id)?.phone_normalized,null)
+  assert.deepEqual(f.at.list({q:'99999-0202'}).items.map(a=>a.id),[saved.id])
+  assert.deepEqual(f.at.matchingIds(phone2),[saved.id])
+  assert.equal(f.at.list({q:'99999-0999'}).total,0)
+  assert.equal(f.sends(),0)
+ }finally{f.db.close()}
+})

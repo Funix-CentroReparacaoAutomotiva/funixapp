@@ -132,7 +132,7 @@ export class AtendimentoRepository {
     const values: (string|number)[] = [search, digits, `%${digits}%`]
     if (digits&&this.db.prepare("SELECT count(*) AS total FROM sqlite_schema WHERE name IN ('atendimento_references','customer_records')").get()?.total===2) {
       where+=` OR EXISTS (
-        SELECT 1 FROM atendimento_references r JOIN customer_records c ON c.id=r.record_id
+        SELECT 1 FROM atendimento_references r JOIN ${contactCatalog(this.db)} c ON c.id=r.record_id
         WHERE r.atendimento_id=atendimentos.id AND r.kind='contact' AND coalesce(json_extract(c.data,'$.civilPhone'),c.phone_normalized) LIKE ?
       )`
       values.push(`%${digits}%`)

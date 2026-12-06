@@ -882,7 +882,12 @@ export class CustomerRepository {
     const entityId=source.entityId===undefined?old?.entityId??null:source.entityId
     if(entityId!==null&&(kind!=='contact'||typeof entityId!=='string'||this.record(entityId).kind!=='entity'))invalid()
     if(old?.entityId&&entityId!==old.entityId)throw new ServiceError(409,'CONTACT_OWNER_CONFLICT','Transferência de cadastro exige revisão explícita; o vínculo atual foi preservado.')
-    if(kind==='contact'&&ref.text!==old?.text)ref.text=canonicalizeCustomerInputPhone(ref.text)
+    if(kind==='contact'){
+      // New Contacts share the same international representation as confirmed inbound phones.
+      // Do not rewrite legacy or historical records implicitly during unrelated edits.
+      if(!old)ref.text=normalizeCustomerInputPhone(ref.text)??ref.text
+      else if(ref.text!==old.text)ref.text=canonicalizeCustomerInputPhone(ref.text)
+    }
     const phone=kind==='contact'?normalizePhone(ref.text):null
     if(old?.transferChannelReview===1&&phone!==normalizePhone(old.text))
       throw new ServiceError(409,'CONTACT_HISTORY_PROTECTED','Revise a transferência antes de substituir este telefone.')
