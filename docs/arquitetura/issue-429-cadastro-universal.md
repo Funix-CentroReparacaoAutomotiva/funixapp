@@ -379,3 +379,7 @@ A entrada V48 passa a integrar a lista oficial de migrações. `migrate(db,48)` 
 #### Inventário somente leitura da V48
 
 O inventário offline aceita a V48 com histórico de versões contínuo e verifica a mesma linhagem mínima de objetos usada pelo migrador. O teste confere leitura da cópia sem alterações, contagens das chaves e rejeição de recibo V48 sem as estruturas correspondentes. Os utilitários que escrevem dados (normalização histórica, consolidação legada, agrupamento e recuperação) mantêm seus limites anteriores até testes próprios; não devem ser usados sobre V48. A abertura padrão segue V47.
+
+#### Matriz de regressão dos fluxos de Entidades e Contatos
+
+Os cenários de integração existentes de `entity-contacts.test.ts` passam a ser exercitados em V47 e V48 usando a mesma fixture e os mesmos provedores sintéticos. A fixture opta explicitamente por `migrate(db,48)`; o padrão do aplicativo não muda. Dos 38 cenários existentes, 36 são duplicados na V48 (incluindo cadastro manual/canal, consulta, identificação PN/LID, verificação de disponibilidade, envio, revogação, transferência, histórico, contexto comercial e HTTP). A regressão que rebaixa intencionalmente a estrutura para antes da V25 e o teste puro do indicador permanecem únicos. Apenas asserções sobre a representação física redundante são condicionadas à versão: a V48 não persiste `data.text` para contatos compactados. Os contratos públicos continuam idênticos. A matriz ainda necessita de resultado de CI; não constitui ativação em serviço.

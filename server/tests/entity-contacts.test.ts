@@ -1,9 +1,9 @@
 import {removeV25FixtureSchema} from './fixtures/production.ts'
-import {test} from 'node:test'
+import {test as nodeTest} from 'node:test'
 import {whatsappPresence} from '../../shared/customer.ts'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {entityContactsFixture} from './fixtures/entity-contacts.ts'
+import {entityContactsFixture as createFixture} from './fixtures/entity-contacts.ts'
 import {PossibleDuplicateAtendimentoError} from '../atendimentos.ts'
 import {ContactChannels} from '../chat/contact-channels.ts'
 import {participantInventory} from '../customer-inventory.ts'
@@ -13,6 +13,20 @@ import {createApp} from '../app.ts'
 import {parseConversationMessages} from '../../src/chat/evolution-read-model.ts'
 const phone1='+5531999990101',phone2='+5531999990202',jid=(p:string)=>p.slice(1)+'@s.whatsapp.net'
 const code=(value:string)=>(e:unknown)=>(e as {code?:string}).code===value
+
+// Same public contracts in the stable and candidate schemas. Keep the one
+// deliberately downgraded pre-V25 fixture and schema-specific presentation
+// assertions separate; the common cases always run in both versions.
+const v47Only=new Set([
+ 'duplicate legacy phone records remain intact and block new verification; late provider response cannot bind an edited contact',
+ 'cadastral WhatsApp indicator never converts technical uncertainty or historical access into a negative confirmation',
+])
+for(const targetVersion of [47,48] as const){
+ const entityContactsFixture=()=>createFixture({targetVersion})
+ const test=(name:string,run:()=>void|Promise<void>)=>{
+  if(targetVersion===48&&v47Only.has(name))return
+  nodeTest(targetVersion===47?name:'[V48] '+name,run)
+ }
 
 test('standalone Contacts keep the verified handle and Entity name without commercial association services',async()=>{
  const f=entityContactsFixture();try{
@@ -916,7 +930,7 @@ test('new manual Contacts store the same canonical number as inbound Contacts an
   const entity=f.customers.save({kind:'entity',text:'Cadastro manual sintético',contacts:[{text:'(31) 99999-0101'}]})
   const manual=f.customers.contacts(entity.id)[0]!
   const stored=f.db.prepare("SELECT phone_normalized,json_extract(data,'$.text') AS text FROM contacts WHERE id=?").get(manual.id)!
-  assert.equal(stored.phone_normalized,phone1);assert.equal(stored.text,phone1);assert.equal(manual.text,phone1)
+  assert.equal(stored.phone_normalized,phone1);assert.equal(stored.text,targetVersion===48?null:phone1);assert.equal(manual.text,phone1)
   const handle=f.channels.identities.rememberProviderConversation(jid(phone1))
   const inboundHandle=f.channels.identities.rememberProviderConversation(jid(phone2))
   f.db.exec('BEGIN IMMEDIATE')
@@ -966,8 +980,8 @@ test('indexed cadastral phone is the public read authority without rewriting his
   f.customers.save({text:stored.text,revision:stored.revision},id)
   assert.equal(f.customers.record(id).text,phone1)
   const after=f.db.prepare("SELECT json_extract(data,'$.text') AS text,phone_normalized FROM contacts WHERE id=?").get(id)
-  assert.equal(after?.text,legacy);assert.equal(after?.phone_normalized,phone1)
-  assert.equal(JSON.parse(String(before?.data)).text,legacy)
+  assert.equal(after?.text,targetVersion===48?null:legacy);assert.equal(after?.phone_normalized,phone1)
+  assert.equal(JSON.parse(String(before?.data)).text,targetVersion===48?undefined:legacy)
   assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,id)
   assert.equal(f.sends(),0)
  }finally{f.db.close()}
@@ -980,3 +994,5 @@ test('cadastral WhatsApp indicator never converts technical uncertainty or histo
  assert.equal(whatsappPresence({state:'available',checkedAt:null,conversationId:'synthetic'}),true)
  assert.equal(whatsappPresence({state:'unavailable',checkedAt:'2026-01-01T00:00:00.000Z',conversationId:null}),false)
 })
+
+}
