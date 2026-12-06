@@ -126,6 +126,12 @@ export async function normalizeEvolutionEvent(
     }),
   })
   const message = (await provider.findMessages(key.remoteJid)).items[0]!
+  const payload=record.message as Record<string,unknown>|null
+  const mediaNode=payload?.[String(record.messageType)]
+  const digest=mediaNode&&typeof mediaNode==='object'
+    ?(mediaNode as Record<string,unknown>).fileSha256:undefined
+  const sha256=typeof digest==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(digest)&&
+    Buffer.from(digest,'base64').toString('base64')===digest?Buffer.from(digest,'base64').toString('hex'):undefined
   const sender=typeof x.sender==='string'?x.sender.replace(/:\d+@/,'@'):null
   const selfChat=!edited&&message.fromMe&&sender!==null&&(sender===message.remoteJid||sender===message.remoteJidAlt)
   return parseConversationEvent(
@@ -149,7 +155,7 @@ export async function normalizeEvolutionEvent(
         kind: message.kind,
         text: message.text,
         media: message.media
-          ? { mimeType: message.media.mimeType, bytes: message.media.bytes }
+          ? { mimeType: message.media.mimeType, bytes: message.media.bytes, ...(sha256?{sha256}:{}) }
           : null,
         statuses: message.statuses,
       },

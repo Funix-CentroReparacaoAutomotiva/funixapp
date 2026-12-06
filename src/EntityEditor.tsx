@@ -1,38 +1,107 @@
+import {formatPhoneDisplay} from './phone-mask'
 import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {ConversationLinksPanel} from './chat/ConversationLinksPanel'
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {api} from './api'
-import type {CustomerRecord,EntityRecord,EntityContact,EntityContactInput} from '../shared/customer'
+import {whatsappPresence,type CustomerRecord,type EntityRecord,type EntityContact,type EntityContactInput,type EntityRole} from '../shared/customer'
 import {EvolutionAtendimentoChat} from './chat/ChatPanel'
 import './customer-lines.css'
 const unavailable=()=>{}
 const labels={available:'WhatsApp disponível',history_only:'Histórico disponível para leitura',unavailable:'Sem WhatsApp',pending:'Verificação pendente',conflict:'Associação precisa de revisão',incomplete:'Informe o número completo com DDD ou com + e DDI'}
 function readOnlyConversation(contact:EntityContact){
  return contact.whatsapp.state==='history_only'?contact.whatsapp.conversationId:
-   contact.whatsapp.state==='pending'?contact.conversationId:null
+   contact.whatsapp.state==='pending'?(contact.whatsapp.conversationId??contact.conversationId):null
 }
-const contactNumber=(contact:EntityContact)=>contact.text||contact.whatsapp.observedPhone||'Telefone incompleto'
+const contactNumber=(contact:EntityContact)=>formatPhoneDisplay(contact.text||contact.whatsapp.observedPhone)||'Telefone incompleto'
+function WhatsAppPresence({contact}:{contact:EntityContact}){
+ const present=whatsappPresence(contact.whatsapp)
+ const detail=contact.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+formatPhoneDisplay(contact.whatsapp.observedPhone):contact.whatsapp.state==='pending'&&contact.conversationId?'Conversa existente':labels[contact.whatsapp.state]
+ return <><small title={detail}>{present===true?'WhatsApp: SIM':present===false?'WhatsApp: NÃO':'WhatsApp: não confirmado'}</small>{present===null&&<small>{detail}</small>}</>
+}
+type PendingMessage={sequence:number;kind:string;text:string|null;occurred_at:string;content_digest:string}
+function PeriodReview({contactId}:{contactId:string}){
+ const [items,setItems]=useState<PendingMessage[]|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+ const path='/api/customer-records/'+contactId+'/review-whatsapp'
+ const post=(body:unknown)=>api<{items:PendingMessage[]}>(path,{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+ })
+ async function load(){
+   setBusy(true);setError('')
+   try{setItems((await post({})).items)}catch(e){setError((e as Error).message)}finally{setBusy(false)}
+ }
+ async function review(message:PendingMessage){
+   const reason=window.prompt('Confirme que esta mensagem pertence ao titular atual e informe a evidência.')
+   if(!reason?.trim())return
+   setBusy(true);setError('')
+   try{
+     await post({confirmed:true,sequence:message.sequence,version:message.content_digest,reason:reason.trim(),requestId:crypto.randomUUID()})
+     setItems(previous=>previous?.filter(item=>item.sequence!==message.sequence)??null)
+   }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+ }
+ return <details><summary>Triagem de mensagens</summary>
+   <button type="button" disabled={busy} onClick={()=>void load()}>Consultar pendências</button>
+   {items?.length===0&&<p>Nenhuma mensagem pendente.</p>}
+   {items?.map(message=><div key={message.sequence}>
+     <small>{new Date(message.occurred_at).toLocaleString('pt-BR')}</small>
+     <p>{message.kind==='text'?message.text:message.text??'Anexo sem legenda'}</p>
+     <button type="button" disabled={busy} onClick={()=>void review(message)}>Atribuir ao titular atual</button>
+   </div>)}
+   {error&&<p role="alert">{error}</p>}
+ </details>
+}
 export function EntityContacts({contacts,onRefresh,primaryContactId,renderNumber}:{contacts:EntityContact[];onRefresh?:()=>void;primaryContactId?:string|null;renderNumber?:(c:EntityContact)=>ReactNode}) {
- const [chat,setChat]=useState<{contact:EntityContact;conversationId:string;linksEnabled?:boolean;readOnly?:boolean}|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+ const [chat,setChat]=useState<{contact:EntityContact;conversationId:string;linksConversationId?:string;linksEnabled?:boolean;nativePeriod?:boolean;readOnly?:boolean}|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
  const [drafts]=useState(()=>new Map<string,string>())
  async function open(c:EntityContact){setBusy(true);setError('');try{
    const history=readOnlyConversation(c)
    if(history){setChat({contact:c,conversationId:history,readOnly:true});return}
-   const r=await api<{conversationId:string;linksEnabled?:boolean;readOnly?:boolean}>('/api/customer-records/'+c.id+'/open-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});setChat({contact:c,...r})}catch(e){setError((e as Error).message);onRefresh?.()}finally{setBusy(false)}}
- return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<small>{c.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+c.whatsapp.observedPhone:c.whatsapp.state==='pending'&&c.conversationId?'Conversa existente':labels[c.whatsapp.state]}</small></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:null}</div>)}
- {error&&<p role="alert">{error}</p>}{chat&&<ContactChatDialog chat={chat} contacts={contacts.filter(c=>c.whatsapp.state==='available'||readOnlyConversation(c))} onSwitch={open} onClose={()=>setChat(null)} drafts={drafts}/>}
+   const r=await api<{conversationId:string;linksConversationId?:string;linksEnabled?:boolean;nativePeriod?:boolean;readOnly?:boolean}>('/api/customer-records/'+c.id+'/open-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({canonical:true})});setChat({contact:c,...r})}catch(e){setError((e as Error).message);onRefresh?.()}finally{setBusy(false)}}
+ async function reactivate(contact:EntityContact){
+   const reason=window.prompt('Confirme que o número '+contact.text+' pertence ao novo titular. Informe o motivo da reativação.')
+   if(!reason?.trim())return
+   setBusy(true);setError('')
+   try{
+     const result=await api<{conversationId:string}>('/api/customer-records/'+contact.id+'/reactivate-whatsapp',{
+       method:'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({confirmed:true,revision:contact.revision,reason:reason.trim()}),
+     })
+     const verified={...contact,whatsapp:{state:'available' as const,checkedAt:null,conversationId:result.conversationId}}
+     const opened=await api<{conversationId:string;linksEnabled?:boolean;nativePeriod?:boolean}>('/api/customer-records/'+contact.id+'/open-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({canonical:true})})
+      setChat({contact:verified,...opened})
+     onRefresh?.()
+   }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+ }
+ return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<WhatsAppPresence contact={c}/></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:c.whatsapp.transferReview?<button type="button" disabled={busy} onClick={()=>void reactivate(c)}>Reativar WhatsApp</button>:null}{c.whatsapp.state==='pending'&&c.whatsapp.historyIsolated&&
+   <button type="button" disabled={busy} onClick={async()=>{
+     if(c.whatsapp.transferReview){await reactivate(c);return}
+     setBusy(true);setError('')
+     try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}
+     catch(e){setError((e as Error).message)}finally{setBusy(false)}
+   }}>{c.whatsapp.transferReview?'Revalidar titularidade':'Verificar WhatsApp'}</button>}{c.whatsapp.reviewAvailable&&<PeriodReview contactId={c.id}/>}</div>)}
+ {error&&<p role="alert">{error}</p>}{chat&&<ContactChatDialog chat={chat} contacts={contacts.filter(c=>c.whatsapp.state==='available'||readOnlyConversation(c)||c.id===chat.contact.id)} onSwitch={open} onClose={()=>setChat(null)} drafts={drafts}/>}
  </div>
 }
-export function ContactChatDialog({chat,contacts,onSwitch,onClose,drafts}:{chat:{contact:EntityContact;conversationId:string;linksEnabled?:boolean;readOnly?:boolean};contacts:EntityContact[];onSwitch:(c:EntityContact)=>void;onClose:()=>void;drafts:Map<string,string>}){
+export function ContactChatDialog({chat,contacts,onSwitch,onClose,drafts}:{chat:{contact:EntityContact;conversationId:string;linksConversationId?:string;linksEnabled?:boolean;nativePeriod?:boolean;readOnly?:boolean};contacts:EntityContact[];onSwitch:(c:EntityContact)=>void;onClose:()=>void;drafts:Map<string,string>}){
  const ref=useRef<HTMLDialogElement>(null),[sending,setSending]=useState(false),[showLinks,setShowLinks]=useState(false)
  useEffect(()=>{ref.current?.showModal()},[])
  function close(){if(sending)return;if(!drafts.get(chat.contact.id)?.trim()||window.confirm('Fechar o Chat? O rascunho será mantido enquanto este cadastro estiver aberto.'))onClose()}
- return <dialog ref={ref} className="contact-chat-dialog" aria-label="WhatsApp do Contato" onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>e.stopPropagation()}><header><label>Número da conversa<select aria-label="Número da conversa" disabled={sending} value={chat.contact.id} onChange={e=>{const c=contacts.find(c=>c.id===e.target.value);if(c)onSwitch(c)}}>{contacts.map(c=><option key={c.id} value={c.id}>{readOnlyConversation(c)?c.whatsapp.observedPhone??contactNumber(c):contactNumber(c)}</option>)}</select></label><button type="button" aria-label="Fechar Chat do Contato" disabled={sending} onClick={close}>×</button></header>{chat.linksEnabled&&<details onToggle={event=>setShowLinks(event.currentTarget.open)}><summary>Atendimentos desta conversa</summary>{showLinks&&<ConversationLinksPanel key={chat.conversationId} conversationId={chat.conversationId} onUnauthorized={unavailable}/>}</details>}<EvolutionAtendimentoChat key={chat.contact.id+chat.conversationId} atendimentoId="" contactId={chat.readOnly&&!chat.contact.whatsapp.historyIsolated?undefined:chat.contact.id} readOnly={chat.readOnly} contactLinksEnabled={chat.linksEnabled} conversationId={chat.conversationId} onUnauthorized={unavailable} drafts={drafts} onSendBusy={setSending}>{null}</EvolutionAtendimentoChat></dialog>
+ return <dialog ref={ref} className="contact-chat-dialog" aria-label="WhatsApp do Contato" onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>e.stopPropagation()}><header><label>Número da conversa<select aria-label="Número da conversa" disabled={sending} value={chat.contact.id} onChange={e=>{const c=contacts.find(c=>c.id===e.target.value);if(c)onSwitch(c)}}>{contacts.map(c=><option key={c.id} value={c.id}>{readOnlyConversation(c)?formatPhoneDisplay(c.whatsapp.observedPhone)||contactNumber(c):contactNumber(c)}</option>)}</select></label><button type="button" aria-label="Fechar Chat do Contato" disabled={sending} onClick={close}>×</button></header>{chat.linksEnabled&&<details onToggle={event=>setShowLinks(event.currentTarget.open)}><summary>Atendimentos desta conversa</summary>{showLinks&&<ConversationLinksPanel key={chat.conversationId} conversationId={chat.linksConversationId??chat.conversationId} nativeContactId={chat.nativePeriod?chat.contact.id:undefined} onUnauthorized={unavailable}/>}</details>}<EvolutionAtendimentoChat key={chat.contact.id+chat.conversationId} atendimentoId="" contactId={chat.readOnly&&!chat.contact.whatsapp.historyIsolated?undefined:chat.contact.id} readOnly={chat.readOnly} contactLinksEnabled={chat.linksEnabled} conversationId={chat.conversationId} onUnauthorized={unavailable} drafts={drafts} onSendBusy={setSending}>{null}</EvolutionAtendimentoChat></dialog>
 }
 /** One person/organization editor shared by Conversas and Atendimento. Saving is explicit. */
 export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerRecord;onSaved:(r:EntityRecord,addedContactIds:string[])=>void;onClose:()=>void;onLoaded?:(r:EntityRecord)=>void}) {
  const [entity,setEntity]=useState<EntityRecord>({...record,contacts:[]}),[numbers,setNumbers]=useState<EntityContactInput[]>([]),[busy,setBusy]=useState(!!record.id),[failure,setFailure]=useState(''),[loaded,setLoaded]=useState(!record.id),[retired,setRetired]=useState<Array<{id:string;revision:number}>>([])
  useEffect(()=>{if(!record.id)return;const c=new AbortController();void api<EntityRecord>('/api/customer-records/'+record.id,{signal:c.signal}).then(r=>{if(!c.signal.aborted){setEntity(r);setNumbers(r.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));setLoaded(true);onLoaded?.(r)}}).catch(e=>{if(!c.signal.aborted)setFailure((e as Error).message)}).finally(()=>{if(!c.signal.aborted)setBusy(false)});return()=>c.abort()},[record.id])
+ const registration=entity.registration??{personType:null,taxId:null,roles:[]}
+ const updateRegistration=(changes:Partial<NonNullable<EntityRecord['registration']>>)=>
+   setEntity(previous=>({...previous,registration:{...registration,...changes}}))
+ const [roleOptions,setRoleOptions]=useState<EntityRole[]>([])
+ useEffect(()=>{
+   const controller=new AbortController()
+   void api<{items:EntityRole[]}>('/api/entity-roles',{signal:controller.signal}).then(result=>{
+     if(!controller.signal.aborted)setRoleOptions(result.items)
+   }).catch(error=>{if(!controller.signal.aborted)setFailure((error as Error).message)})
+   return ()=>controller.abort()
+ },[])
  async function refresh(){
    if(!entity.id)return
    const refreshed=await api<EntityRecord>('/api/customer-records/'+entity.id)
@@ -46,7 +115,17 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
    }))
  }
 
- return <div className="entity-editor" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><h3>Pessoa ou organização</h3><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label><p>Nome e telefone ficam no mesmo cadastro. Salvar não envia mensagens.</p>
+ return <div className="entity-editor" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><h3>Pessoa ou organização</h3><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label><fieldset disabled={busy||!loaded}>
+   <legend>Dados cadastrais</legend>
+   <label>Tipo de pessoa<select value={registration.personType??''} onChange={event=>{
+     const value=event.target.value
+     updateRegistration({personType:value==='PF'||value==='PJ'?value:null,taxId:null})
+   }}><option value="">Não informado</option><option value="PF">Pessoa física</option><option value="PJ">Pessoa jurídica</option></select></label>
+   {registration.personType&&<label>{registration.personType==='PF'?'CPF':'CNPJ'}<input inputMode={registration.personType==='PF'?'numeric':'text'} maxLength={24}
+     value={registration.taxId??''} onChange={event=>updateRegistration({taxId:event.target.value||null})}/></label>}
+   {roleOptions.map(({code:role,label})=><label key={role}><input type="checkbox" checked={registration.roles.includes(role)}
+     onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{label}</label>)}
+ </fieldset>
  <div aria-label="Números da Entidade">
  <EntityContacts contacts={entity.contacts.filter(c=>numbers.some(n=>n.id===c.id))}
    onRefresh={()=>void refresh().catch(e=>setFailure((e as Error).message))}
@@ -73,7 +152,7 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
      }}/>)}
  </div>
  <button type="button" disabled={busy||!loaded||numbers.length>=50} onClick={()=>setNumbers([...numbers,{text:''}])}>Adicionar telefone</button>
- {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||!entity.text.trim()} onClick={async()=>{setBusy(true);setFailure('');try{const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,contacts:numbers,...(retired.length?{retireContacts:retired}:{})})});setEntity(saved);setRetired([]);setNumbers(saved.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));onSaved(saved,saved.contacts.filter(c=>!entity.contacts.some(old=>old.id===c.id)).map(c=>c.id))}catch(e){setFailure((e as Error).message)}finally{setBusy(false)}}}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
+ {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||!entity.text.trim()} onClick={async()=>{setBusy(true);setFailure('');try{const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,registration,contacts:numbers,...(retired.length?{retireContacts:retired}:{})})});setEntity(saved);setRetired([]);setNumbers(saved.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));onSaved(saved,saved.contacts.filter(c=>!entity.contacts.some(old=>old.id===c.id)).map(c=>c.id))}catch(e){setFailure((e as Error).message)}finally{setBusy(false)}}}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
 
  </div>
 }
@@ -88,7 +167,7 @@ function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSe
  }}>
    <div className="entity-number">
      <label>Telefone {index+1}
-       <input aria-label={'Telefone da Entidade '+(index+1)} inputMode="tel" placeholder="+55…" value={number.text}
+       <input aria-label={'Telefone da Entidade '+(index+1)} inputMode="tel" placeholder="+55…" value={focused&&!readOnly?number.text:formatPhoneDisplay(number.text)}
          disabled={disabled} readOnly={readOnly||!!onSelect&&!!number.id} onChange={e=>onChange({...number,text:e.target.value})}/>
      </label>
      {onRemove&&<button type="button" disabled={disabled} aria-label={'Remover telefone '+(index+1)} onClick={onRemove}>×</button>}
@@ -96,7 +175,7 @@ function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSe
    {number.transferFrom&&<small>Transferência pendente até salvar.</small>}
    {items.length>0&&<div className="smart-suggestions">{items.map(c=>
      <button key={c.id} type="button" onClick={()=>onSelect?.(c)}>
-       {c.text}{c.ownerName?' · '+c.ownerName:''}{c.entityId?' · Transferir':''}
+       {formatPhoneDisplay(c.text)}{c.ownerName?' · '+c.ownerName:''}{c.entityId?' · Transferir':''}
      </button>)}</div>}
  </div>
 }

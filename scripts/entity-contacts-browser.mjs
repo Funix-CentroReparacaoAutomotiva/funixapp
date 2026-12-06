@@ -4,7 +4,8 @@ import {spawn} from 'node:child_process'
 import {chromium} from 'playwright'
 import {entityContactsFixture} from '../server/tests/fixtures/entity-contacts.ts'
 import {createApp} from '../server/app.ts'
-const origin='http://127.0.0.1:5173',out='artifacts/customer-experience/entities',password='synthetic-entity-browser'
+const targetVersion=process.argv.includes('--v48')?48:47
+const origin='http://127.0.0.1:5173',out=targetVersion===48?'artifacts/customer-experience/entities-v48':'artifacts/customer-experience/entities',password='synthetic-entity-browser'
 mkdirSync(out,{recursive:true})
 // Explicit synthetic harness only. The sender injected below records calls and cannot reach WhatsApp.
 process.env.FUNIX_EVOLUTION_SEND_ENABLED='true'
@@ -16,7 +17,7 @@ try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH??(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':'/usr/bin/google-chrome'),args:['--no-sandbox']})
  const results=[]
  for(const width of [320,390,1440]){
-  const f=entityContactsFixture(),pn1='5531999990101',pn2='5531999990202',pn3='5531999990303'
+  const f=entityContactsFixture({targetVersion}),pn1='5531999990101',pn2='5531999990202',pn3='5531999990303'
   f.histories.set(pn1+'@s.whatsapp.net','Histórico sintético do primeiro número')
   f.histories.set(pn2+'@s.whatsapp.net','Histórico sintético do segundo número')
   f.rows.push(pn1+'@s.whatsapp.net',pn2+'@s.whatsapp.net');f.answers.set(pn3,'unavailable')
@@ -32,18 +33,19 @@ try{
    await page.getByRole('button',{name:'Nova pessoa ou organização'}).click()
    await page.getByRole('textbox',{name:'Nome da Entidade',exact:true}).fill('Pessoa Sintética Alfa')
    for(const [i,p] of [pn1,pn2,pn3].entries()){await page.getByRole('button',{name:'Adicionar telefone',exact:true}).click();await page.getByRole('textbox',{name:'Telefone da Entidade '+(i+1),exact:true}).fill('+'+p)}
-   await page.getByRole('button',{name:'+'+pn3,exact:true}).click()
+   await page.getByRole('button',{name:'(31) 99999-0303',exact:true}).click()
    assert.equal(f.checks.length,0);assert.equal(f.sends(),0)
    await page.getByRole('button',{name:'Salvar pessoa e telefones',exact:true}).click()
-   await page.getByRole('button',{name:'Abrir WhatsApp +'+pn1,exact:true}).waitFor()
-   assert.equal(await page.getByText('Sem WhatsApp',{exact:true}).count(),1)
+   await page.getByRole('button',{name:'Abrir WhatsApp (31) 99999-0101',exact:true}).waitFor()
+   assert.equal(await page.getByText('WhatsApp: SIM',{exact:true}).count(),2)
+   assert.equal(await page.getByText('WhatsApp: NÃO',{exact:true}).count(),1)
    const entity=f.customers.search('entity','Pessoa Sintética Alfa')[0],savedContacts=f.channels.entity(entity.id).contacts
    assert.equal(savedContacts.length,3)
    const contacts=[pn1,pn2,pn3].map(pn=>savedContacts.find(c=>c.text==='+'+pn))
    assert.equal(contacts[2].id,existing.id);assert.equal(f.checks.length,3);assert.equal(f.sends(),0)
    assert.equal(f.at.list().total,0)
    await page.screenshot({path:out+'/entity-'+width+'.png',fullPage:true})
-   await page.getByRole('button',{name:'Abrir WhatsApp +'+pn1,exact:true}).click()
+   await page.getByRole('button',{name:'Abrir WhatsApp (31) 99999-0101',exact:true}).click()
    const chat=page.getByRole('dialog',{name:'WhatsApp do Contato'}),draft=chat.getByRole('textbox',{name:'Mensagem de texto para o cliente'})
    await chat.getByText('Histórico sintético do primeiro número',{exact:true}).waitFor()
    assert.equal(await chat.getByText('Histórico sintético do segundo número',{exact:true}).count(),0)
@@ -100,12 +102,12 @@ try{
    const form=page.getByRole('form',{name:'Editar Atendimento'})
    const alpha=form.getByRole('group',{name:'Pessoa 1',exact:true}),beta=form.getByRole('group',{name:'Pessoa 2',exact:true})
    const message={name:'Escrever mensagem opcional',exact:true}
-   await beta.getByText('+5531999990404',{exact:true}).waitFor()
+   await beta.getByText('(31) 99999-0404',{exact:true}).waitFor()
    assert.equal(await alpha.getByRole('button',message).count(),3)
    assert.equal(await beta.getByRole('button',message).count(),1)
    assert.ok(await beta.getByRole('button',message).isEnabled())
    assert.match(await form.innerText(),/Pessoa Sintética Alfa/);assert.match(await form.innerText(),/Pessoa Sintética Beta/)
-   await form.getByRole('combobox',{name:'Destinatário do orçamento'}).selectOption({label:'Pessoa Sintética Beta · +5531999990404'})
+   await form.getByRole('combobox',{name:'Destinatário do orçamento'}).selectOption({label:'Pessoa Sintética Beta · (31) 99999-0404'})
    await page.locator('form[aria-label="Editar Atendimento"][data-save-state="saved"]').waitFor()
    assert.equal(f.at.get(at.id,true).references.contact.find(c=>c.commercialRecipient)?.text,'+5531999990404')
    await page.screenshot({path:out+'/responsibles-'+width+'.png',fullPage:true})
@@ -124,7 +126,7 @@ try{
    await page.getByRole('button',{name:spare.text,exact:true}).click()
    const sparePhone=page.getByRole('textbox',{name:'Telefone da Entidade 1',exact:true})
    await sparePhone.waitFor()
-   assert.equal(await sparePhone.inputValue(),'+5531999990505')
+   assert.equal(await sparePhone.inputValue(),'(31) 99999-0505')
    page.once('dialog',d=>d.accept())
    await page.getByRole('button',{name:'Remover telefone 1',exact:true}).click()
    await page.getByRole('button',{name:'Salvar pessoa e telefones',exact:true}).click()
@@ -137,7 +139,7 @@ try{
    await page.getByRole('button',{name:'Adicionar telefone',exact:true}).click()
    await sparePhone.fill('+5531999990606')
    page.once('dialog',d=>d.accept())
-   await page.getByRole('button',{name:/5531999990606.*Transferir/}).click()
+   await page.getByRole('button',{name:/99999-0606.*Transferir/}).click()
    await page.getByText('Transferência pendente até salvar.',{exact:true}).waitFor()
    await page.getByRole('button',{name:'Salvar pessoa e telefones',exact:true}).click()
    await page.getByText('Associação precisa de revisão',{exact:true}).waitFor()
@@ -152,16 +154,16 @@ try{
    await page.getByRole('button',{name:'Fechar cadastro',exact:true}).click()
    await page.getByRole('textbox',{name:'Buscar Entidades'}).fill(observed.person.text)
    await page.getByRole('button',{name:observed.person.text,exact:true}).click()
-   await page.getByText('Telefone observado no WhatsApp: +553188888888',{exact:true}).waitFor()
+   await page.getByText('Telefone observado no WhatsApp: (31) 8888-8888',{exact:true}).waitFor()
    await sparePhone.fill('+5531999990707')
    await page.getByRole('button',{name:'Salvar pessoa e telefones',exact:true}).click()
    await page.getByRole('button',{name:'Salvar pessoa e telefones',exact:true}).waitFor()
    assert.equal(f.at.get(observedCase.id,true).phone,'+5531999990707')
    assert.equal(f.customers.contacts(observed.person.id)[0].id,observed.contact.id)
    assert.equal(f.customers.record(observed.contact.id).conversationId,observedHandle)
-   await page.getByRole('button',{name:'Abrir WhatsApp +5531999990707',exact:true}).click()
+   await page.getByRole('button',{name:'Abrir WhatsApp (31) 99999-0707',exact:true}).click()
    const scopedHistory=page.getByRole('dialog',{name:'WhatsApp do Contato'})
-   assert.equal(await scopedHistory.getByRole('combobox',{name:'Número da conversa'}).locator('option:checked').innerText(),'+553188888888')
+   assert.equal(await scopedHistory.getByRole('combobox',{name:'Número da conversa'}).locator('option:checked').innerText(),'(31) 8888-8888')
    await scopedHistory.getByText(/recorte histórico deste Contato exige o histórico local/).waitFor()
    assert.equal(await scopedHistory.getByRole('button',{name:'Enviar mensagem',exact:true}).count(),0)
 

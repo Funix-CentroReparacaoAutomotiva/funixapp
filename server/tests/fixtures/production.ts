@@ -1,3 +1,4 @@
+import {removeV38FixtureSchema} from './pre-v38.ts'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import type {BudgetVersion} from '../../../shared/pricing.ts'
@@ -8,6 +9,7 @@ import {operationalScope, WorkOrderRepository} from '../../work-orders.ts'
 // This helper only operates on synthetic, empty ERP fixture tables.
 export function removeV30FixtureSchema(db: DatabaseSync) {
   if (!db.prepare('SELECT 1 FROM schema_migrations WHERE version=30').get()) return
+  removeV38FixtureSchema(db)
   db.exec('DROP TRIGGER IF EXISTS atendimento_assign_number; DROP TABLE IF EXISTS atendimento_numbers; DROP TABLE commercial_work_orders; DELETE FROM schema_migrations WHERE version IN (32,33,34,35,36,37); DROP TRIGGER erp_sales_stage_activity')
   const tables = db.prepare(`SELECT name FROM sqlite_schema
     WHERE type='table' AND name GLOB 'erp_*' ORDER BY rowid DESC`).all()

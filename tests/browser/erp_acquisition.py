@@ -23,7 +23,7 @@ import {BudgetRepository} from './server/tests/fixtures/budget-renderer.ts'
 import {ComponentRepository} from './server/components.ts'
 import {ProductionRepository} from './server/production.ts'
 import {CustomerRepository} from './server/customers.ts'
-const db=openDatabase(process.env.FUNIX_DATABASE_PATH)
+const db=openDatabase(process.env.FUNIX_DATABASE_PATH,48)
 const f=commercialFixture(db)
 new ComponentRepository(db).save(f.at.id,{pieceId:f.item.id,name:'Farol sintético QA',quantity:'1',manualPrice:'20',notes:''})
 identifyForProduction(db,f.at.id)

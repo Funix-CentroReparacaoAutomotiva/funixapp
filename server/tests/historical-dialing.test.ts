@@ -1,6 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {DatabaseSync,backup} from 'node:sqlite'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {execFileSync} from 'node:child_process'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {planHistoricalDialing,applyHistoricalDialing} from '../historical-dialing.ts'
 
@@ -65,4 +71,39 @@ test('historical dialing rejects stale plan and rolls back writes on a failure',
    assert.equal(f.db.prepare('SELECT phone_normalized FROM customer_records WHERE id=?').get(f.safe)!.phone_normalized,null)
    assert.equal(f.db.isTransaction,false)
  }finally{f.db.close()}
+})
+
+
+test('normalization on a V47 copy converts equivalent formats, preserves historical owners and leaves source unchanged',async()=>{
+ const f=seed(),dir=mkdtempSync(join(tmpdir(),'funix-phone-copy-'))
+ try{
+   const formatted=randomUUID(),ended=randomUUID(),candidate=randomUUID(),owner=f.owner.id
+   const insert=f.db.prepare("INSERT INTO contacts(id,kind,data,entity_id,phone_normalized) VALUES(?,'contact',?,?,?)")
+   insert.run(formatted,JSON.stringify({text:'(31) 99999-0404',nickname:'manter'}),owner,'+5531999990404')
+   insert.run(ended,JSON.stringify({text:'(31) 99999-0505',ownershipEndedAt:'2026-01-01T00:00:00.000Z'}),owner,'+5531999990505')
+   insert.run(candidate,JSON.stringify({text:'031999990505'}),owner,null)
+   const source=join(dir,'source.sqlite'),target=join(dir,'target.sqlite')
+   await backup(f.db,source)
+   const cli=fileURLToPath(new URL('../normalize-phones-copy.ts',import.meta.url))
+   const before=f.db.prepare('SELECT id,entity_id,conversation_id FROM contacts ORDER BY id').all()
+   const preview=JSON.parse(execFileSync(process.execPath,[cli,source],{encoding:'utf8'}))
+   assert.deepEqual(preview,{mode:'preview_only',contacts:2,atendimentos:1,deferred:4})
+   const result=JSON.parse(execFileSync(process.execPath,[cli,source,target],{encoding:'utf8'}))
+   assert.deepEqual(result,{mode:'copy_only',contacts:2,atendimentos:1,deferred:4})
+   const original=new DatabaseSync(source,{readOnly:true}),copy=new DatabaseSync(target,{readOnly:true})
+   try{
+     const get=(db:DatabaseSync,id:string)=>db.prepare('SELECT data,phone_normalized,revision FROM contacts WHERE id=?').get(id)
+     assert.equal(JSON.parse(String(get(original,formatted)?.data)).text,'(31) 99999-0404')
+     assert.equal(JSON.parse(String(get(copy,formatted)?.data)).text,'+5531999990404')
+     assert.equal(JSON.parse(String(get(copy,formatted)?.data)).nickname,'manter')
+     assert.equal(get(original,f.safe)?.phone_normalized,null)
+     assert.equal(get(copy,f.safe)?.phone_normalized,'+5531999990101')
+     for(const id of [ended,candidate,f.collision,f.observed])assert.deepEqual(get(copy,id),get(original,id))
+     assert.deepEqual(copy.prepare('SELECT id,entity_id,conversation_id FROM contacts ORDER BY id').all(),before)
+     for(const table of ['chat_messages','v20_associations','contact_conversations','atendimento_conversation_links','contact_period_contexts'])
+       assert.deepEqual(copy.prepare('SELECT * FROM '+table).all(),original.prepare('SELECT * FROM '+table).all())
+     assert.equal(copy.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+     assert.deepEqual(copy.prepare('PRAGMA foreign_key_check').all(),[])
+   }finally{original.close();copy.close()}
+ }finally{f.db.close();rmSync(dir,{recursive:true,force:true})}
 })

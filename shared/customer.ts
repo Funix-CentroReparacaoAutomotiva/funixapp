@@ -39,9 +39,24 @@ export type ContactAvailability = {
   conversationId: string | null
   observedPhone?: string
   historyIsolated?: boolean
+  periodConversationId?: string
+  transferReview?: boolean
+  reviewAvailable?: boolean
+}
+/** Cadastral display only: no verification, expired evidence or history-only access is not a negative result. */
+export function whatsappPresence(availability:ContactAvailability):boolean|null {
+  if(availability.state==='available')return true
+  if(availability.state==='unavailable')return false
+  return null
 }
 export type EntityContact = CustomerRecord & {whatsapp: ContactAvailability}
-export type EntityRecord = CustomerRecord & {contacts: EntityContact[]}
+export type EntityRole = {code:string;label:string}
+export type EntityRegistration = {
+  personType: 'PF' | 'PJ' | null
+  taxId: string | null
+  roles: string[]
+}
+export type EntityRecord = CustomerRecord & {contacts: EntityContact[]; registration?: EntityRegistration}
 export type EntityContactInput = {
   id?: string; text: string; revision?: number
   /** Source owner the operator explicitly confirmed for an unused telephone. */
