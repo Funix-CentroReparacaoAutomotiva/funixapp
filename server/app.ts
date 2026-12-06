@@ -1414,7 +1414,14 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       const withChatIdentity=(atendimento:ReturnType<AtendimentoRepository['get']>)=>{
         const cid=url.searchParams.get('conversa')
-        if(cid&&/^[a-f0-9]{32}$/.test(cid)){
+        if(cid&&nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(cid)){
+          if(contactChannels.linkedReactivatedContact(atendimento.id,cid)){
+            const period=options.atendimentos.db.prepare(`SELECT json_extract(e.data,'$.text') AS name,c.phone_normalized AS phone
+              FROM contact_conversations p JOIN contacts c ON c.id=p.contact_id
+              JOIN entity_registry e ON e.id=c.owner_entity_id WHERE p.id=?`).get(cid)
+            if(typeof period?.name==='string')atendimento.chatIdentity={conversationId:cid,name:period.name,phone:typeof period.phone==='string'?period.phone:''}
+          }
+        }else if(cid&&/^[a-f0-9]{32}$/.test(cid)){
           if(options.conversationRuntime?.authority?.canonicalLinkedHandle(atendimento.id,cid)){
             const period=options.atendimentos.db.prepare(`SELECT json_extract(e.data,'$.text') AS name,c.phone_normalized AS phone
               FROM contact_conversations p JOIN contacts c ON c.id=p.contact_id

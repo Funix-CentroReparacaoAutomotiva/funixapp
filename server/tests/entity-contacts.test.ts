@@ -3,6 +3,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
+import {PossibleDuplicateAtendimentoError} from '../atendimentos.ts'
 import {ContactChannels} from '../chat/contact-channels.ts'
 import {participantInventory} from '../customer-inventory.ts'
 import {createEvolutionChatBridge} from '../chat/evolution-bridge.ts'
@@ -615,6 +616,17 @@ test('explicit reactivation verifies the new owner period and isolates ambiguous
  }finally{f.db.close()}
 })
 
+/** Create the independent synthetic cases through the same duplicate review as production. */
+function createReviewedCase(f:ReturnType<typeof entityContactsFixture>,owner:{id:string;text:string},contact:{id:string;text:string}) {
+ const input={references:{person:[{id:owner.id,text:owner.text}],contact:[{id:contact.id,text:contact.text}],vehicle:[],payer:[]}}
+ try{return f.at.create(input,false,true)}
+ catch(error){
+  if(!(error instanceof PossibleDuplicateAtendimentoError))throw error
+  assert.ok(error.candidates.length>0)
+  return f.at.create({...input,duplicateConfirmation:error.confirmationToken},false,true)
+ }
+}
+
 test('native reactivated Atendimento links preserve period authority and revocation without V20 associations',async()=>{
  const f=entityContactsFixture()
  try{
@@ -625,7 +637,7 @@ test('native reactivated Atendimento links preserve period authority and revocat
   const second=f.customers.save({kind:'entity',text:'Titular B'})
   f.customers.save({text:second.text,revision:second.revision,contacts:[{id:old.id,text:old.text,revision:old.revision,transferFrom:first.id}]},second.id)
   const current=f.customers.contacts(second.id)[0]!
-  const make=()=>f.at.create({references:{person:[{id:second.id,text:second.text}],contact:[{id:current.id,text:current.text}],vehicle:[],payer:[]}},false,true)
+  const make=()=>createReviewedCase(f,second,current)
   const at=make(),other=make()
   const {conversationId}=await f.channels.reactivate(current.id,current.revision,'Titular B confirmado',()=>{})
   const reason='Vínculo comercial explícito',requestId=randomUUID()
@@ -668,7 +680,7 @@ test('HTTP native period links are explicit, readable only by the linked Atendim
   const b=f.customers.save({kind:'entity',text:'Titular B'})
   f.customers.save({text:b.text,revision:b.revision,contacts:[{id:old.id,text:old.text,revision:old.revision,transferFrom:a.id}]},b.id)
   const current=f.customers.contacts(b.id)[0]!
-  const make=()=>f.at.create({references:{person:[{id:b.id,text:b.text}],contact:[{id:current.id,text:current.text}],vehicle:[],payer:[]}},false,true)
+  const make=()=>createReviewedCase(f,b,current)
   const at=make(),other=make()
   const {conversationId}=await f.channels.reactivate(current.id,current.revision,'Titular B confirmado',()=>{})
   const login=await fetch(base+'/api/session',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({password:'synthetic-only'})})

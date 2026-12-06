@@ -473,7 +473,7 @@ export class ContactChannels {
         phoneNumber:period.phone.slice(1),updatedAt:typeof attention?.last==='string'?attention.last:null,
         unreadCount:Number(attention?.unread??0),
         commercial:{contactId,names:[{name:String(row.name??'Sem nome'),entityId:String(row.owner_id)}],
-          atendimentoCount:0,preview:null,profilePhoto:null},
+          atendimentoCount:this.nativePeriodLinks(contactId,period.conversationId).items.length,preview:null,profilePhoto:null},
       }]:[]
     })
   }
