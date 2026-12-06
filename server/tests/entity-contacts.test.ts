@@ -947,3 +947,25 @@ test('Atendimento search resolves non-primary phone from the physical contact ca
   assert.equal(f.sends(),0)
  }finally{f.db.close()}
 })
+
+
+test('indexed cadastral phone is the public read authority without rewriting historical presentation',()=>{
+ const f=entityContactsFixture();try{
+  const owner=f.customers.save({kind:'entity',text:'Pessoa legada sintética'})
+  const id=randomUUID(),legacy='(31) 99999-0101'
+  f.db.prepare("INSERT INTO contacts(id,kind,data,entity_id,phone_normalized) VALUES(?,'contact',?,?,?)").run(id,JSON.stringify({text:legacy,nickname:'preservar'}),owner.id,phone1)
+  const before=f.db.prepare('SELECT data,phone_normalized FROM contacts WHERE id=?').get(id)
+  assert.equal(f.customers.record(id).text,phone1)
+  assert.equal(f.customers.search('contact',legacy)[0]!.text,phone1)
+  const at=f.at.create({references:{person:[{id:owner.id,text:owner.text}],contact:[{id,text:phone1}],vehicle:[],payer:[]}},false,true)
+  assert.equal(at.references!.contact[0]!.text,phone1)
+  const stored=f.customers.record(id)
+  f.customers.save({text:stored.text,revision:stored.revision},id)
+  assert.equal(f.customers.record(id).text,phone1)
+  const after=f.db.prepare("SELECT json_extract(data,'$.text') AS text,phone_normalized FROM contacts WHERE id=?").get(id)
+  assert.equal(after?.text,legacy);assert.equal(after?.phone_normalized,phone1)
+  assert.equal(JSON.parse(String(before?.data)).text,legacy)
+  assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,id)
+  assert.equal(f.sends(),0)
+ }finally{f.db.close()}
+})

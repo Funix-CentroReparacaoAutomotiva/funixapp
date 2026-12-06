@@ -36,11 +36,17 @@ export class CustomerRepository {
     if(canonical.kind!=='contact'||canonical.canonicalContactId||canonical.retiredContact)invalid()
     return canonical
   }
-  private readRecord(id:string):CustomerRecord&{canonicalContactId?:string;channelProvisional?:number;retiredContact?:unknown;transferChannelReview?:number;ownershipEndedAt?:string;ownershipStartedAt?:string;civilPhone?:string} {
-    const r=this.db.prepare(`SELECT * FROM ${customerCatalog(this.db)} WHERE id=?`).get(id)
+  private readRecord(id:string,storedPhoneText=false):CustomerRecord&{canonicalContactId?:string;channelProvisional?:number;retiredContact?:unknown;transferChannelReview?:number;ownershipEndedAt?:string;ownershipStartedAt?:string;civilPhone?:string} {
+    const catalog=customerCatalog(this.db)
+    const r=this.db.prepare(`SELECT * FROM ${catalog} WHERE id=?`).get(id)
     if(!r)throw new ServiceError(404,'NOT_FOUND','Cadastro não encontrado.')
     const data=JSON.parse(String(r.data))
-    return {...data,text:data.civilPhone??data.text,id:String(r.id),kind:r.kind,revision:Number(r.revision),conversationId:r.conversation_id,entityId:r.entity_id}
+    // In the separated cadastral catalog, ordinary complete phones are read
+    // from their indexed key, not from a redundant presentation string.
+    // Civil regularization and unnumbered/legacy records still need their
+    // existing exceptional representation until the structural migration.
+    const indexedPhone=!storedPhoneText&&catalog==='customer_catalog'&&r.kind==='contact'?r.phone_normalized:null
+    return {...data,text:data.civilPhone??indexedPhone??data.text,id:String(r.id),kind:r.kind,revision:Number(r.revision),conversationId:r.conversation_id,entityId:r.entity_id}
   }
   search(kind:string,q:string) {
     if(!['entity','vehicle','contact'].includes(kind)||q.length>150)invalid()
@@ -791,7 +797,7 @@ export class CustomerRepository {
     if(existing.entityId!==entityId||(!existing.conversationId&&conversationId)||!existing.text||key!==phone){
       this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET entity_id=?,conversation_id=COALESCE(conversation_id,?),
         data=json_set(data,'$.text',?),phone_normalized=?,revision=revision+1 WHERE id=?`)
-        .run(entityId,conversationId,existing.text||phone,phone,existing.id)
+        .run(entityId,conversationId,this.readRecord(existing.id,true).text||phone,phone,existing.id)
       // A verified number can complete an already referenced provisional Contact.
       // Refresh derived search values, without modifying frozen documents or ownership.
       if(!existing.text)for(const affected of this.db.prepare('SELECT DISTINCT atendimento_id FROM atendimento_references WHERE record_id=?').all(existing.id)){
@@ -874,7 +880,7 @@ export class CustomerRepository {
 
   private saveRecord(raw:unknown,id?:string) {
     const source=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId'])
-    const old=id?this.readRecord(id):null,kind=old?.kind??source.kind
+    const old=id?this.readRecord(id,true):null,kind=old?.kind??source.kind
     if(old?.canonicalContactId||old?.retiredContact||old?.ownershipEndedAt)throw new ServiceError(409,'CONTACT_ARCHIVED','O Contato foi arquivado. Atualize o cadastro para editar o Contato canônico.')
     if(!['entity','contact','vehicle'].includes(String(kind)))invalid()
     const ref=this.validateReference({id:null,text:source.text, ...(kind==='vehicle'?{brand:source.brand,model:source.model,plate:source.plate,fabricationYear:source.fabricationYear,modelYear:source.modelYear}:{})},kind==='entity'?'person':kind as ReferenceKind)
@@ -887,7 +893,12 @@ export class CustomerRepository {
       // New Contacts share the same international representation as confirmed inbound phones.
       // Do not rewrite legacy or historical records implicitly during unrelated edits.
       if(!old)ref.text=normalizeCustomerInputPhone(ref.text)??ref.text
-      else if(ref.text!==old.text)ref.text=canonicalizeCustomerInputPhone(ref.text)
+      else if(ref.text!==old.text){
+        const phone=normalizeCustomerInputPhone(ref.text),previous=normalizePhone(old.text)
+        // A presentation-only edit must not look like a change of number or
+        // erase technical history. Real new numbers use the canonical input.
+        ref.text=phone&&phone===previous?old.text:phone??ref.text
+      }
     }
     const phone=kind==='contact'?normalizePhone(ref.text):null
     if(old?.transferChannelReview===1&&phone!==normalizePhone(old.text))
