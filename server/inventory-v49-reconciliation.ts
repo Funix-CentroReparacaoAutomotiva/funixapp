@@ -1,3 +1,5 @@
+import {planKnownContactPhones} from './recover-known-contact-phones.ts'
+import {normalizeWithLinkedPhone} from './exact-linked-phone.ts'
 import {DatabaseSync} from 'node:sqlite'
 import {ConversationIdentities} from './chat/conversation-identities.ts'
 import {normalizeKnownContactPhone} from './phone.ts'
@@ -13,18 +15,42 @@ try {
   const all=(sql:string)=>db.prepare(sql).all()
   const identities=new ConversationIdentities(db)
   const provisional=planProvisionalAtendimentoOwners(db)
+  const canal=planKnownContactPhones(db)
+  const linkedEmpty=new Map<string,Set<string>>()
+  const rejectedPending=new Map<string,Set<string>>()
+  const addPending=(atendimento:string,source:string)=>{
+    if(!rejectedPending.has(atendimento))rejectedPending.set(atendimento,new Set())
+    rejectedPending.get(atendimento)!.add(source)
+  }
   const counts=new Map<string,number>()
   const tally=(group:string,facts:unknown)=>{
     const key=JSON.stringify({group,facts})
     counts.set(key,(counts.get(key)??0)+1)
   }
-  for(const row of all(`SELECT 'atendimento.phone' AS source,phone AS value FROM atendimentos
-    UNION ALL SELECT 'atendimento.phone_normalized',phone_normalized FROM atendimentos
-    UNION ALL SELECT 'referencia.text',json_extract(data,'$.text') FROM atendimento_reference_links WHERE kind='contact'`)){
+  for(const row of all(`WITH source_rows AS (
+    SELECT id AS atendimento,'atendimento.phone' AS source,phone AS value,NULL AS contact_id FROM atendimentos
+    UNION ALL SELECT id,'atendimento.phone_normalized',phone_normalized,NULL FROM atendimentos
+    UNION ALL SELECT atendimento_id,'referencia.text',json_extract(data,'$.text'),contact_id
+      FROM atendimento_reference_links WHERE kind='contact'
+  ) SELECT s.*,n.number FROM source_rows s
+    LEFT JOIN atendimento_numbers n ON n.atendimento_id=s.atendimento`)){
     const raw=String(row.value??'').trim()
     if(!raw)continue
     if(isLegacyPhonePlaceholder(raw)){tally('marcador descartável',{source:row.source});continue}
     if(normalizeKnownContactPhone(raw))continue
+    const bound=db.prepare(`SELECT c.id,c.phone_normalized,c.ownership_ended_at,c.owner_entity_id
+      FROM atendimento_reference_links r JOIN contacts c ON c.id=r.contact_id
+      WHERE r.kind='contact' AND r.atendimento_id=?`).all(row.atendimento!)
+    const owners=db.prepare(`SELECT DISTINCT entity_id FROM atendimento_reference_links
+      WHERE kind='person' AND atendimento_id=? AND entity_id IS NOT NULL`).all(row.atendimento!)
+    const linked=row.contact_id?bound.find(c=>c.id===row.contact_id):bound.length===1?bound[0]:undefined
+    const expected=linked&&!linked.ownership_ended_at&&owners.length===1&&owners[0]!.entity_id===linked.owner_entity_id
+      ?canal.recoverable.get(String(linked.id))??(linked.phone_normalized as string|null):null
+    if(normalizeWithLinkedPhone(raw,expected)){
+      tally('valor rejeitado equivalente a telefone vinculado',{source:row.source})
+      continue
+    }
+    addPending(String(row.number??row.atendimento),String(row.source))
     const format=raw.replace(/\d+/g,segment=>'#'.repeat(segment.length))
     // Publish only shape categories, never the masked text or spelling.
     tally('valor rejeitado',{
@@ -57,6 +83,9 @@ try {
       SELECT 1 FROM atendimento_reference_links o WHERE o.atendimento_id=a.id
         AND o.kind='person' AND o.entity_id=c.owner_entity_id
     )`)){
+    const id=String(row.contact_id)
+    if(!linkedEmpty.has(id))linkedEmpty.set(id,new Set())
+    linkedEmpty.get(id)!.add(String(row.number??row.id))
     const own=normalizeKnownContactPhone(String(JSON.parse(String(row.data)).text??''))
     const members=row.instance==='funix_comercial'?identities.identityJids(String(row.remote_jid)):null
     const pn=members?.find(jid=>jid.endsWith('@s.whatsapp.net'))?.split('@')[0]
@@ -74,6 +103,13 @@ try {
   console.log(JSON.stringify({
     version:48,fichasElegiveisParaEntidadeProvisoria:provisional.plans.size,
     fichasSemDecisaoAutomatica:provisional.review,
+    contatosTipadosVaziosDistintos:linkedEmpty.size,
+    recuperaveisPorPNEntreContatosTipadosVazios:[...linkedEmpty.keys()].filter(id=>canal.recoverable.has(id)).length,
+    contatoVazioSemDecisaoAutomatica:[...linkedEmpty].filter(([id])=>!canal.recoverable.has(id))
+      .map(([id,atendimentos])=>({atendimentos:[...atendimentos],decisao:canal.pending.get(id)??'confirmar elegibilidade cadastral e titularidade'})),
+    valoresRejeitadosSemEquivalencia:[...rejectedPending].map(([atendimento,origens])=>({
+      atendimento,origens:[...origens],decisao:'confirmar o telefone por evidência vinculada ou autorizar descarte comprovado'
+    })),
     grupos:[...counts].map(([key,total])=>({...JSON.parse(key),total}))
   },null,2))
 } finally {db.close()}

@@ -48,7 +48,7 @@ export function applyContactPhoneV49(db:DatabaseSync) {
       WHEN NEW.phone_normalized IS NOT funix_known_contact_phone(coalesce(json_extract(NEW.data,'$.text'),NEW.phone_normalized))
       BEGIN SELECT RAISE(ABORT,'Invalid canonical contact phone'); END;
   `)
-  recoverKnownContactPhones(db)
+  const contactsRecoveredFromPN=recoverKnownContactPhones(db)
   db.exec(`
     UPDATE contacts AS c
       SET phone_normalized=funix_known_contact_phone(json_extract(data,'$.text')),
@@ -63,7 +63,7 @@ export function applyContactPhoneV49(db:DatabaseSync) {
               funix_known_contact_phone(json_extract(c.data,'$.text'))));
   `)
   const stats=reconcileAtendimentoPhones(db)
-  reconcileShortNumberReceipts(db)
+  const historicalReceiptsConsolidated=reconcileShortNumberReceipts(db)
   db.exec(`
     DROP TRIGGER customer_ended_contact_immutable;
     DROP TRIGGER customer_archived_contact_update;
@@ -143,7 +143,7 @@ export function applyContactPhoneV49(db:DatabaseSync) {
     updateSearch.run(searchText(atendimentos.get(String(id),true)),id!)
   }
   if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Falha de integridade referencial na consolidação.')
-  return stats
+  return {...stats,contactsRecoveredFromPN,historicalReceiptsConsolidated}
 }
 
 export function assertContactPhoneV49Lineage(db:DatabaseSync) {

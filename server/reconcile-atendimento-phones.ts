@@ -1,3 +1,4 @@
+import {normalizeWithLinkedPhone} from './exact-linked-phone.ts'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {normalizeKnownContactPhone} from './phone.ts'
@@ -6,7 +7,7 @@ import {isLegacyPhonePlaceholder as placeholder,planProvisionalAtendimentoOwners
 
 /** Only explicit ownership and exact number equality authorize a legacy binding. */
 export function reconcileAtendimentoPhones(db:DatabaseSync) {
-  const refs=db.prepare(`SELECT r.position,r.contact_id,r.data,c.phone_normalized,c.owner_entity_id,c.conversation_id
+  const refs=db.prepare(`SELECT r.position,r.contact_id,r.data,c.phone_normalized,c.owner_entity_id,c.conversation_id,c.ownership_ended_at
     FROM atendimento_reference_links r LEFT JOIN contacts c ON c.id=r.contact_id
     WHERE r.atendimento_id=? AND r.kind='contact' ORDER BY r.position`)
   const owners=db.prepare(`SELECT DISTINCT entity_id FROM atendimento_reference_links
@@ -32,8 +33,13 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
   const append=db.prepare(`INSERT INTO atendimento_reference_links(atendimento_id,kind,position,contact_id,data)
     VALUES(?,'contact',?,?,'{}')`)
   const conflicts=new Map<string,number>()
-  const conflict=(reason:string)=>conflicts.set(reason,(conflicts.get(reason)??0)+1)
-  const atendimentos=db.prepare('SELECT id,phone,phone_normalized FROM atendimentos ORDER BY id').all()
+  const blocked=new Map<string,Set<string>>()
+  const conflict=(atendimento:string,category:string,reason:string)=>{
+    conflicts.set(category,(conflicts.get(category)??0)+1)
+    if(!blocked.has(atendimento))blocked.set(atendimento,new Set())
+    blocked.get(atendimento)!.add(reason)
+  }
+  const atendimentos=db.prepare('SELECT a.id,a.phone,a.phone_normalized,n.number FROM atendimentos a LEFT JOIN atendimento_numbers n ON n.atendimento_id=a.id ORDER BY a.id').all()
   const evidence=new Map<string,Set<string|null>>()
   const fill=db.prepare('UPDATE contacts SET phone_normalized=?,revision=revision+1 WHERE id=?')
   for(const at of atendimentos){
@@ -41,7 +47,7 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
     const typed=rows.filter(r=>r.contact_id)
     const ownerRows=owners.all(at.id!)
     for(const row of typed){
-      if(row.phone_normalized||row.conversation_id)continue
+      if(row.phone_normalized||row.conversation_id||row.ownership_ended_at)continue
       const id=String(row.contact_id)
       const values=evidence.get(id)??new Set<string|null>()
       evidence.set(id,values)
@@ -57,7 +63,7 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
     if(phone&&possible.filter(([,other])=>other.has(phone)).length===1&&!byPhone.get(phone)&&!collides(phone,id))
       fill.run(phone,id)
   }
-  const {plans,review}=planProvisionalAtendimentoOwners(db)
+  const {plans,review,pending}=planProvisionalAtendimentoOwners(db)
   const createEntity=db.prepare('INSERT INTO entity_registry(id,data) VALUES(?,?)')
   const bindOwner=db.prepare(`INSERT INTO atendimento_reference_links(atendimento_id,kind,position,entity_id,data)
     VALUES(?,'person',?,?,?)
@@ -68,6 +74,7 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
     const rows=refs.all(at.id!)
     const ownerRows=owners.all(at.id!)
     let owner=ownerRows.length===1?ownerRows[0]!.entity_id:null
+    const identifier=at.number==null?String(at.id):String(at.number)
     const plan=plans.get(String(at.id))
     if(plan){
       owner=randomUUID()
@@ -76,6 +83,10 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
       bindOwner.run(at.id!,plan.position,owner,JSON.stringify({text:plan.name}))
       provisionalOwners++
     }
+    const typed=rows.filter(row=>row.contact_id)
+    const sole=typed.length===1?typed[0]:undefined
+    const independentlyLinked=sole&&owner&&sole.owner_entity_id===owner&&!sole.ownership_ended_at
+      ?String(sole.phone_normalized??'')||null:null
     const represented=new Set<string>()
     const resolve=(phone:string) => {
       if(!owner)return null
@@ -90,9 +101,11 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
     for(const row of rows){
       let raw=String(JSON.parse(String(row.data)).text??'').trim()
       if(raw&&placeholder(raw)){removedPlaceholders++;raw=''}
-      const phone=raw?normalizeKnownContactPhone(raw):null
+      const bound=row.contact_id&&owner&&row.owner_entity_id===owner&&!row.ownership_ended_at
+        ?String(row.phone_normalized??'')||null:null
+      const phone=raw?normalizeWithLinkedPhone(raw,row.contact_id?bound:independentlyLinked):null
       if(row.contact_id){
-        if(raw&&phone!==row.phone_normalized)conflict('referência tipada divergente')
+        if(raw&&phone!==row.phone_normalized)conflict(identifier,'referência tipada divergente','confirmar o telefone do Contato tipado ou corrigir o vínculo da referência')
         else bind.run(row.contact_id,at.id!,row.position!)
         if(typeof row.phone_normalized==='string')represented.add(row.phone_normalized)
         continue
@@ -104,16 +117,16 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
       }
       const contact=phone?resolve(phone):null
       if(contact&&phone){bind.run(contact,at.id!,row.position!);represented.add(phone)}
-      else conflict('referência textual sem vínculo seguro')
+      else conflict(identifier,'referência textual sem vínculo seguro','atribuir a referência textual a um Contato comprovado')
     }
     let raw=String(at.phone??'').trim()
     let key=String(at.phone_normalized??'').trim()
     if(raw&&placeholder(raw)){removedPlaceholders++;raw=''}
     if(key&&placeholder(key)){removedPlaceholders++;key=''}
-    const rawPhone=raw?normalizeKnownContactPhone(raw):null
-    const keyPhone=key?normalizeKnownContactPhone(key):null
+    const rawPhone=raw?normalizeWithLinkedPhone(raw,independentlyLinked):null
+    const keyPhone=key?normalizeWithLinkedPhone(key,independentlyLinked):null
     if(raw&&!rawPhone||key&&!keyPhone||rawPhone&&keyPhone&&rawPhone!==keyPhone){
-      conflict('campos legados inválidos ou divergentes')
+      conflict(identifier,'campos legados inválidos ou divergentes','confirmar o telefone correto ou autorizar o descarte de dado comprovadamente inútil')
       continue
     }
     const phone=rawPhone??keyPhone
@@ -121,9 +134,9 @@ export function reconcileAtendimentoPhones(db:DatabaseSync) {
     // A scalar with an existing typed Contact is not authority to add another.
     const contact=rows.some(row=>row.contact_id)?null:resolve(phone)
     if(contact)append.run(at.id!,Number(rows.at(-1)?.position??-1)+1,contact)
-    else conflict('telefone de Atendimento sem vínculo seguro')
+    else conflict(identifier,'telefone de Atendimento sem vínculo seguro',pending.get(String(at.id))??'confirmar a titularidade do telefone da ficha')
   }
   if(conflicts.size)throw Error('Reconciliação de telefones pendente: '+[...conflicts].map(([reason,count])=>reason+'='+count).join(', ')
-    +(Object.keys(review).length?' | Fichas sem vínculo seguro: '+JSON.stringify(review):''))
+    +(Object.keys(review).length?' | Fichas sem vínculo seguro: '+JSON.stringify(review):'')+' | Decisões: '+JSON.stringify([...blocked].map(([atendimento,motivos])=>({atendimento,motivos:[...motivos]}))))
   return {removedPlaceholders,provisionalOwners,criterion:'Marcadores explícitos de ausência de telefone ou somente pontuação.'}
 }

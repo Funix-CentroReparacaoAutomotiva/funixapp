@@ -5,20 +5,21 @@ import {ConversationIdentities} from './chat/conversation-identities.ts'
 /** Replace the observed number with its exact provider identity, retaining the receipt. */
 export function reconcileShortNumberReceipts(db:DatabaseSync) {
   const identities=new ConversationIdentities(db)
-  let conflicts=0
-  const receipts=db.prepare(`SELECT s.conversation_id,s.observed_phone,s.registered_phone,p.remote_jid,p.instance,c.phone_normalized
+  const conflicts=new Set<string>()
+  const receipts=db.prepare(`SELECT s.conversation_id,s.atendimento_id,n.number,s.observed_phone,s.registered_phone,p.remote_jid,p.instance,c.phone_normalized
     FROM chat_confirmed_short_numbers s JOIN chat_provider_conversations p ON p.id=s.conversation_id
-    JOIN contacts c ON c.id=s.contact_id`).all()
+    JOIN contacts c ON c.id=s.contact_id LEFT JOIN atendimento_numbers n ON n.atendimento_id=s.atendimento_id`).all()
   const reconciled=receipts.flatMap(row=>{
     const members=row.instance==='funix_comercial'?identities.identityJids(String(row.remote_jid)):null
-    const jid=String(row.observed_phone).slice(1)+'@s.whatsapp.net'
-    if(row.phone_normalized!==row.registered_phone||!members?.includes(jid)){
-      conflicts++
+    const observed=String(row.observed_phone)
+    const jid=observed.slice(1)+'@s.whatsapp.net'
+    if(!/^\+[1-9]\d{7,14}$/.test(observed)||row.phone_normalized!==row.registered_phone||!members?.includes(jid)){
+      conflicts.add(String(row.number??row.atendimento_id))
       return []
     }
     return [{conversationId:String(row.conversation_id),instance:String(row.instance),jid}]
   })
-  if(conflicts)throw Error('Recibos de números curtos sem evidência técnica inequívoca: '+conflicts)
+  if(conflicts.size)throw Error('Recibos de números curtos sem evidência técnica inequívoca: '+conflicts.size+' | Confirmar identidade técnica dos Atendimentos: '+[...conflicts].join(', '))
 
   const immutable=db.prepare("SELECT sql FROM sqlite_schema WHERE name='chat_short_number_receipt_update'").get()?.sql
   if(typeof immutable!=='string')throw Error('Guarda de imutabilidade de recibo ausente.')
@@ -37,4 +38,5 @@ export function reconcileShortNumberReceipts(db:DatabaseSync) {
     fix.run(id,conversationId)
   }
   db.exec(immutable)
+  return reconciled.length
 }

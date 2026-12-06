@@ -231,7 +231,7 @@ test('V49 moves exact legacy numbers to Contacts with explicit owners and remove
     const placeholder=f.at.create({name:'Sem telefone'})
     f.db.prepare('UPDATE atendimentos SET phone=? WHERE id=?').run('não informado',placeholder.id)
     assert.deepEqual(migrate(f.db,49),{
-      removedPlaceholders:1,provisionalOwners:0,criterion:'Marcadores explícitos de ausência de telefone ou somente pontuação.',
+      removedPlaceholders:1,provisionalOwners:0,contactsRecoveredFromPN:0,historicalReceiptsConsolidated:0,criterion:'Marcadores explícitos de ausência de telefone ou somente pontuação.',
     })
     const ref=f.at.get(at.id,true).references!.contact[0]!
     assert.equal(f.customers.record(ref.id!).entityId,owner.id)
@@ -248,7 +248,7 @@ test('V49 rolls back if an unmatched legacy value could be part of a phone',()=>
   const f=entityContactsFixture({targetVersion:48})
   try{
     const at=f.at.create({phone:'123',name:'Titular sintético'})
-    assert.throws(()=>migrate(f.db,49),/campos legados inválidos ou divergentes=1/)
+    assert.throws(()=>migrate(f.db,49),/confirmar o telefone correto ou autorizar o descarte/)
     assert.equal(f.db.prepare('SELECT phone FROM atendimentos WHERE id=?').get(at.id)?.phone,'123')
     assert.equal(f.db.prepare('SELECT max(version) AS version FROM schema_migrations').get()?.version,48)
   }finally{f.db.close()}
@@ -324,5 +324,37 @@ test('V49 leaves a shared untyped number for human attribution',()=>{
     f.at.create({name:'Segunda Pessoa Sintética',phone:shortPhone})
     assert.throws(()=>migrate(f.db,49),/telefone presente em outra ficha":2/)
     assert.equal(f.db.prepare('SELECT count(*) AS n FROM entity_registry').get()?.n,0)
+  }finally{f.db.close()}
+})
+
+test('V49 allows homonyms and preserves an absent provisional name',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const name='Pessoa Homônima Sintética'
+    f.customers.save({kind:'entity',text:name})
+    const a=f.at.create({name,phone:shortPhone})
+    const b=f.at.create({name,phone:'+5531999990110'})
+    const c=f.at.create({phone:'+5531999990111'})
+    assert.equal((migrate(f.db,49) as {provisionalOwners:number}).provisionalOwners,3)
+    const owner=(id:string)=>f.at.get(id,true).references!.person[0]!.id!
+    assert.notEqual(owner(a.id),owner(b.id))
+    assert.equal(f.customers.record(owner(c.id)).text,'')
+    assert.equal(f.at.get(c.id).phone,'+5531999990111')
+  }finally{f.db.close()}
+})
+
+test('V49 recognizes rejected text only when all digits match the proven linked phone',()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    const phone='+351912345678'
+    const owner=f.customers.save({kind:'entity',text:'Titular sintético'})
+    const c=f.customers.save({kind:'contact',text:phone,entityId:owner.id})
+    const at=f.at.create({name:owner.text})
+    f.customers.writeReference(at.id,'person',0,owner.id,JSON.stringify({text:owner.text}))
+    f.customers.writeReference(at.id,'contact',0,c.id,JSON.stringify({text:phone.slice(1)}))
+    f.db.prepare('UPDATE atendimentos SET phone=? WHERE id=?').run(phone.slice(1),at.id)
+    migrate(f.db,49)
+    assert.equal(f.at.get(at.id).phone,phone)
+    assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,c.id)
   }finally{f.db.close()}
 })

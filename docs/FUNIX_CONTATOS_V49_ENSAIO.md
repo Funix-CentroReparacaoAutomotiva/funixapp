@@ -27,3 +27,41 @@ node server/inventory-cadastro-schema.ts "$ORIGEM_V48" "$NOVA_COPIA"
 O primeiro comando abre a origem em modo somente leitura, usa a API de backup do SQLite e aplica a V49 apenas no segundo arquivo. Valida integridade e chaves estrangeiras e confere o hash da origem de novo. A saída identifica a quantidade de placeholders descartados e o critério. Se a reconciliação falhar, a transação reverte e a cópia de trabalho fica em V48. O segundo comando compara a estrutura e emite indicadores agregados do Atendimento 332 sem incluir números, JIDs ou mensagens.
 
 Valores válidos vinculados a um Contato são comparados exatamente. Para preencher um Contato existente a partir de Chat, o ensaio exige PN inequívoco, entrada registrada, titular correspondente, vínculo ativo e ausência de conflitos. Telefones de referência sem Contato tipado exigem titular explícito e ausência de concorrência. Valores inválidos com dígitos, atribuição concorrente ou recibos sem evidência técnica exata exigem resolução específica antes de repetir o primeiro comando com outro arquivo de destino.
+
+## Repetição após o diagnóstico real
+
+O novo inventário agrupa Contatos vazios pelo identificador interno antes de somar as fichas. A saída separa a quantidade recuperável via PN e identifica Atendimentos que exigem decisão. A ausência de telefone no Atendimento não impede a recuperação quando o próprio Contato está ligado à conversa inequívoca e o restante das evidências passa pelas mesmas guardas da migração.
+
+A criação de cadastro provisório é revalidada dentro da transação. Nomes iguais entre fichas ou cadastros não conflitam por si só. Um nome confirmado ausente fica vazio. Telefone compartilhado, atribuição concorrente e vínculo comercial não esclarecido continuam impedindo a criação.
+
+No diretório do ensaio anterior, atualize somente o checkout de código para a revisão autorizada. Preserve o arquivo da tentativa anterior. O seguinte roteiro cria um terceiro arquivo de trabalho com nome novo. A montagem da origem é somente leitura.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  DIR=/var/lib/funix-v49-ensaio-UuKfQ8
+  ORIGEM=/var/lib/funix-hml-v48-audit-472lae0w/hml-v48.sqlite
+  SHA256=be50f673915e21e3b4f8a321e9d2868314bd5497d107a46a375a1cec08f97884
+  SAIDA=$(mktemp -d "$DIR/reensaio-XXXXXX")
+  IMG=$(docker inspect -f '{{.Image}}' funix-hml-api-1)
+  printf 'Resultados em %s\n' "$SAIDA"
+
+  node_isolado() {
+    docker run --rm --pull never --network none --read-only \
+      --cap-drop ALL --security-opt no-new-privileges --user 0:0 \
+      -v "$DIR/codigo:/codigo:ro" -v "$ORIGEM:/origem.sqlite:ro" \
+      -v "$SAIDA:/ensaio:rw" -w /codigo --entrypoint node "$IMG" "$@"
+  }
+
+  node_isolado server/inventory-v49-reconciliation.ts /origem.sqlite \
+    | tee "$SAIDA/diagnostico.json"
+  node_isolado server/rehearse-contact-phone-v49.ts \
+    /origem.sqlite /ensaio/hml-v49.sqlite "$SHA256" 2>&1 \
+    | tee "$SAIDA/migracao.log"
+  node_isolado server/inventory-cadastro-schema.ts /origem.sqlite /ensaio/hml-v49.sqlite \
+    > "$SAIDA/inventario-fisico.json"
+)
+```
+
+Se a migração bloquear, o log identifica apenas os Atendimentos pendentes e as decisões necessárias, sem incluir telefone, nome ou JID. Quando o commit da migração conclui com sucesso, o resumo apresenta quantos Contatos foram recuperados via PN e quantos recibos históricos migraram para a referência técnica. O inventário físico final confirma também o caso 332.

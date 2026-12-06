@@ -15,7 +15,6 @@ export function planProvisionalAtendimentoOwners(db:DatabaseSync) {
     json_extract(data,'$.text') AS text
     FROM atendimento_reference_links WHERE kind IN ('person','contact','payer')`).all()
   const claims=new Map<string,Set<string>>()
-  const labels=new Map<string,Set<string>>()
   const evidence=rows.map(row=>{
     const id=String(row.id), name=String(row.name??'').trim()
     const refs=references.filter(r=>r.atendimento_id===row.id)
@@ -23,18 +22,19 @@ export function planProvisionalAtendimentoOwners(db:DatabaseSync) {
     const phones=[row.phone,row.phone_normalized,...refs.filter(r=>r.kind==='contact').map(r=>r.text)]
       .map(value=>String(value??'').trim()).filter(value=>!isLegacyPhonePlaceholder(value))
       .map(normalizeKnownContactPhone)
-    const names=new Set([name,...people.map(p=>String(p.text??'').trim())].filter(Boolean).map(labelKey))
-    for(const [map,keys] of [[claims,phones],[labels,names]] as const){
-      for(const key of keys){
-        if(!key)continue
-        if(!map.has(key))map.set(key,new Set())
-        map.get(key)!.add(id)
-      }
+    const names=new Map<string,string>()
+    for(const label of [name,...people.map(p=>String(p.text??'').trim())]){
+      const key=labelKey(label)
+      if(/\p{L}{2}/u.test(key)&&!/^(?:sem nome|desconhecido|cliente|nao informado|nao cadastrado|n\/?a|teste|anonimo)$/.test(key))
+        names.set(key,label)
     }
-    return {id,name,refs,people,phones:new Set(phones),names}
+    for(const phone of phones){
+      if(!phone)continue
+      if(!claims.has(phone))claims.set(phone,new Set())
+      claims.get(phone)!.add(id)
+    }
+    return {id,refs,people,phones:new Set(phones),names}
   })
-  const existingLabels=new Set(db.prepare("SELECT json_extract(data,'$.text') AS name FROM entity_registry").all()
-    .map(r=>labelKey(String(r.name??''))))
   const commercialTables=['chat_links','v20_associations','atendimento_conversation_links','coda_sync_atendimentos']
   const exists=db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
   const linked=commercialTables.filter(table=>exists.get(table))
@@ -49,23 +49,24 @@ export function planProvisionalAtendimentoOwners(db:DatabaseSync) {
     UNION ALL SELECT 1 FROM chat_confirmed_short_numbers WHERE observed_phone=? OR registered_phone=? LIMIT 1`)
   const plans=new Map<string,{name:string;phone:string;position:number}>()
   const review:Record<string,number>={}
-  for(const {id,name,refs,people,phones,names} of evidence){
+  const pending=new Map<string,string>()
+  for(const {id,refs,people,phones,names} of evidence){
     if(!phones.size||refs.some(r=>r.kind==='contact'&&r.contact_id||r.kind==='person'&&r.entity_id))continue
     const [phone]=phones
-    const key=labelKey(name)
     let reason:string|undefined
     if(!phone||phones.size!==1)reason='valor inválido ou candidatos divergentes'
-    else if(!/\p{L}{2}/u.test(key)||/^(?:sem nome|desconhecido|cliente|nao informado|nao cadastrado|n\/?a|teste|anonimo)$/.test(key)
-      || names.size!==1||people.length>1)reason='nome ausente, genérico ou divergente'
-    else if(existingLabels.has(key)||labels.get(key)?.size!==1)reason='nome também presente em outro cadastro ou ficha'
+    else if(names.size>1||people.length>1)reason='evidências de pessoa divergentes na própria ficha'
     else if(refs.some(r=>r.unresolved_id||r.kind==='payer')||linked.some(q=>q.get(id)))reason='vínculo comercial ou cadastral a esclarecer'
     else if(claims.get(phone)?.size!==1)reason='telefone presente em outra ficha'
     else {
       const jid=phone.slice(1)+'@s.whatsapp.net'
       if(claimed.get(phone,phone,phone,phone,jid,jid,jid,phone,phone))reason='telefone já reivindicado por Contato ou canal'
-      else plans.set(id,{name,phone,position:Number(people[0]?.position??0)})
+      else plans.set(id,{name:[...names.values()][0]??'',phone,position:Number(people[0]?.position??0)})
     }
-    if(reason)review[reason]=(review[reason]??0)+1
+    if(reason){
+      pending.set(id,reason)
+      review[reason]=(review[reason]??0)+1
+    }
   }
-  return {plans,review}
+  return {plans,review,pending}
 }
