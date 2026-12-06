@@ -103,8 +103,8 @@ export function consolidateLegacyCustomers(db:DatabaseSync,apply=false) {
     }
     // Count all ambiguous keys, including contacts without an Atendimento.
     const contactCounts=new Map<string,number>()
-    for(const row of db.prepare(`SELECT data FROM ${contactCatalog(db)} WHERE kind='contact'`).all()){
-      const phone=normalizeLegacyPhone(String(JSON.parse(String(row.data)).text??''))
+    for(const row of db.prepare(`SELECT data,phone_normalized FROM ${contactCatalog(db)} WHERE kind='contact'`).all()){
+      const phone=normalizeLegacyPhone(String(JSON.parse(String(row.data)).text??row.phone_normalized??''))
       if(phone)contactCounts.set(phone,(contactCounts.get(phone)??0)+1)
     }
     for(const count of contactCounts.values())if(count>1){

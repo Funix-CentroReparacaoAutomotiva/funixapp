@@ -1,6 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {backup} from 'node:sqlite'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {spawnSync} from 'node:child_process'
+import {hasTextualObservedNumber} from '../chat/short-number-review.ts'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {compactCanonicalContactPhones} from '../contact-phone-storage.ts'
 import {customerInventory} from '../customer-inventory.ts'
@@ -65,4 +71,29 @@ test('V48 candidate rolls back both storage changes and DDL',()=>{
    assert.equal(f.db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='contact_canonical_text_insert'").get()?.n,0)
    assert.equal(f.customers.record(c.id).text,c.text)
  }finally{if(f.db.isTransaction)f.db.exec('ROLLBACK');f.db.close()}
+})
+
+
+test('compacted contacts remain visible to offline inventory and exact number review',async()=>{
+ const f=entityContactsFixture(),dir=mkdtempSync(join(tmpdir(),'funix-compacted-inventory-'))
+ try{
+   const phone='+5531999990101',owner=f.customers.save({kind:'entity',text:'Titular sintético',contacts:[{text:phone}]})
+   const contact=(await f.channels.verifyEntity(owner.id)).contacts[0]!
+   f.db.exec('BEGIN IMMEDIATE')
+   assert.equal(compactCanonicalContactPhones(f.db).compacted,1)
+   f.db.exec('COMMIT')
+   assert.equal(f.db.prepare("SELECT json_type(data,'$.text') AS t FROM contacts WHERE id=?").get(contact.id)?.t,null)
+   assert.equal(hasTextualObservedNumber(f.db,phone),true)
+   assert.equal(f.channels.status(contact.id).state,'available')
+   const copy=join(dir,'inventory.sqlite')
+   await backup(f.db,copy)
+   const result=spawnSync(process.execPath,['server/inventory-customer-copy.ts',copy],{encoding:'utf8'})
+   assert.equal(result.status,0,result.stderr)
+   const report=JSON.parse(result.stdout)
+   assert.equal(report.differingKeys,0)
+   assert.equal(report.nullKeysWithPhone,0)
+   assert.equal(report.channelConflicts,0)
+   assert.equal(report.needsReview,false)
+   assert.equal(f.sends(),0)
+ }finally{if(f.db.isTransaction)f.db.exec('ROLLBACK');f.db.close();rmSync(dir,{recursive:true,force:true})}
 })

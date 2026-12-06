@@ -42,7 +42,7 @@ try {
       const errors=[]
       page.on('pageerror',error=>errors.push(error.message))
       await page.goto(origin+'/conversas')
-      const row=page.locator('.conversation-row').filter({hasText:'+'+linked[0].pn})
+      const row=page.locator('.conversation-row').filter({hasText:formatPhoneDisplay('+'+linked[0].pn)})
       await row.waitFor()
       if(before){
         assert.match(await row.innerText(),/Sem nome/)
@@ -93,7 +93,7 @@ try {
       await page.goto(origin+'/conversas')
       await page.getByRole('button',{name:'Abrir conversa: Pessoa com nome atualizado'}).waitFor()
       await page.screenshot({path:out+'/conversas-'+width+'.png'})
-      await page.locator('.conversation-row').filter({hasText:'+'+linked[1].pn}).getByRole('button',{name:'Detalhes: 1 Atendimentos'}).click()
+      await page.locator('.conversation-row').filter({hasText:formatPhoneDisplay('+'+linked[1].pn)}).getByRole('button',{name:'Detalhes: 1 Atendimentos'}).click()
       assert.equal(await chat.getByRole('textbox',{name:'Pessoa deste número'}).inputValue(),'Pessoa cadastrada')
       await chat.getByText('Histórico independente 2',{exact:true}).waitFor()
       assert.equal(await chat.getByText('Histórico independente 1',{exact:true}).count(),0)
@@ -103,7 +103,7 @@ try {
       assert.equal(f.at.get(linked[1].at.id,true).phone,'+'+linked[1].pn)
       await chat.getByRole('button',{name:'Fechar detalhes'}).click()
 
-      await page.locator('.conversation-row').filter({hasText:'+'+linked[2].pn}).getByRole('button',{name:'Detalhes: 1 Atendimentos'}).click()
+      await page.locator('.conversation-row').filter({hasText:formatPhoneDisplay('+'+linked[2].pn)}).getByRole('button',{name:'Detalhes: 1 Atendimentos'}).click()
       const person=chat.getByLabel('Pessoa da ficha',{exact:true})
       await person.waitFor()
       assert.equal(await person.inputValue(),'')

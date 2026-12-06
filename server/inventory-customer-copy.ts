@@ -22,7 +22,8 @@ try{
   const contacts=db.prepare(`SELECT id,entity_id,conversation_id,phone_normalized,data FROM ${contactCatalog(db)} WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL`).all()
   const activeContacts=contacts.filter(row=>!JSON.parse(String(row.data)).ownershipEndedAt)
   const nullKeysWithPhone=activeContacts.filter(row=>row.phone_normalized===null&&normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.id)
-  const differingKeys=activeContacts.filter(row=>row.phone_normalized!==null&&row.phone_normalized!==normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??''))).map(row=>row.id)
+  // Compacted contacts no longer store a second copy of the E.164 key.
+  const differingKeys=activeContacts.filter(row=>row.phone_normalized!==null&&row.phone_normalized!==normalizeCustomerPhone(String(JSON.parse(String(row.data)).text??row.phone_normalized))).map(row=>row.id)
   const missingOwners=activeContacts.filter(row=>!row.entity_id).map(row=>row.id)
   const links=db.prepare(`SELECT l.id,l.conversation_id,v.remote_jid,v.instance FROM v20_associations l
     JOIN v20_conversations v ON v.id=l.conversation_id WHERE l.unlinked_at IS NULL ORDER BY l.id`).all()
@@ -43,7 +44,7 @@ try{
     const pn=[...jids].find(jid=>String(jid).endsWith('@s.whatsapp.net'))
     const phone=pn?normalizeCustomerPhone('+'+String(pn).split('@')[0]):null
     const exact=found.length===1?found[0]:undefined
-    const text=exact?String(JSON.parse(String(exact.data)).text??''):''
+    const text=exact?String(JSON.parse(String(exact.data)).text??exact.phone_normalized??''):''
     const identityConflict=edges.some(edge=>aliases.some(other=>other.instance===edge.instance&&
       (other.pn===edge.pn&&other.lid!==edge.lid||other.lid===edge.lid&&other.pn!==edge.pn)))
     const readOnly=exact&&readOnlyContact?.get(link.conversation_id!)
