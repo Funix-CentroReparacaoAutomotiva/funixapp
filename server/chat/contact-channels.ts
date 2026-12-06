@@ -223,7 +223,7 @@ export class ContactChannels {
     const active=historyOnly?null:this.nativeContext(id,conversationId)
     const authorized=active?.atendimentoId===atendimentoId?active:null
     // The commercial token is distinct from the direct Contact token.
-    return {...history,...(authorized?{contextToken:authorized.token}:{}),sendTextAvailable:!!authorized&&!!this.sender,
+    return {...history,nativePeriod:true,...(authorized?{contextToken:authorized.token}:{}),sendTextAvailable:!!authorized&&!!this.sender,
       mediaSendAvailable:!!authorized&&!!this.media,mediaReadAvailable:this.canReadPeriodMedia(),
       documentReadAvailable:this.canReadPeriodMedia()}
   }

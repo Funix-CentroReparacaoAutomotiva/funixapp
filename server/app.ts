@@ -803,6 +803,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||
               !('linkId' in input)||(input.linkId!==null&&(typeof input.linkId!=='string'||!/^[a-f0-9-]{36}$/.test(input.linkId))))
               return fail(400,'CHAT_INVALID_BODY','Contexto inválido.')
+            if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
             return send(200,contactChannels.selectNativeContext(conversationId,input.linkId))
           }
           if(contextRoute&&conversationId.length===32){
@@ -890,7 +891,8 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       // Resolve the current canonical Atendimento after a stale conversation list.
       // The opaque ID is registered by Evolution; no browser-supplied JID or phone.
       const statesRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/message-states$/.exec(url.pathname)
-      if(statesRoute&&options.evolutionChat&&options.conversationRuntime?.read){
+      const nativeStates=!!(statesRoute&&nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(statesRoute[2]!))
+      if(statesRoute&&options.evolutionChat&&(options.conversationRuntime?.read||nativeStates)){
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST.')
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
@@ -898,7 +900,8 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const body=await readJson(req,32*1024) as {messages?:unknown}
         if(!body||Object.keys(body).length!==1||!Array.isArray(body.messages)||body.messages.length<1||body.messages.length>50||body.messages.some(item=>!item||typeof item!=='object'||Array.isArray(item)||Object.keys(item).some(key=>!['messageId','version'].includes(key))||!chatIdentifier(item.messageId,200)||(item.version!==undefined&&(typeof item.version!=='string'||!/^[a-f0-9]{64}$/.test(item.version))))||new Set(body.messages.map(item=>item.messageId)).size!==body.messages.length)return fail(400,'CHAT_INVALID_QUERY','Mensagens inválidas.')
         try{
-          if(nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(statesRoute[2]!)){
+          if(nativeStates){
+            if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
             if(!contactChannels.linkedReactivatedContact(statesRoute[1]!,statesRoute[2]!))return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada.')
             return send(200,contactChannels.attributedStates(statesRoute[2]!,body.messages))
           }

@@ -705,15 +705,25 @@ test('HTTP native period links are explicit, readable only by the linked Atendim
   assert.ok(direct.contextToken)
   const receipt=await f.channels.send(current.id,conversationId,'Somente sintético',{requestId:randomUUID(),contextToken:direct.contextToken},()=>{})
   const response=await get(history(at.id));assert.equal(response.status,200)
-  const saved=await response.json() as {items:{messageId:string}[];contextToken?:string;sendTextAvailable:boolean}
+  const saved=await response.json() as {items:{messageId:string;version:string}[];contextToken?:string;sendTextAvailable:boolean;nativePeriod?:boolean}
+  assert.equal(saved.nativePeriod,true)
   assert.deepEqual(saved.items.map(x=>x.messageId),[receipt.messageId])
   assert.equal(saved.sendTextAvailable,false);assert.equal(saved.contextToken,undefined)
+  const states=(id:string)=>'/api/atendimentos/'+id+'/evolution-conversations/'+conversationId+'/message-states'
+  const stateBody={messages:[{messageId:receipt.messageId,version:saved.items[0]!.version}]}
+  const same=await write(states(at.id),stateBody);assert.equal(same.status,200)
+  assert.deepEqual((await same.json() as {items:unknown[]}).items,[])
+  const refreshed=await write(states(at.id),{messages:[{messageId:receipt.messageId}]});assert.equal(refreshed.status,200)
+  assert.equal((await refreshed.json() as {items:{messageId:string}[]}).items[0]?.messageId,receipt.messageId)
+  assert.equal((await write(states(other.id),stateBody)).status,404)
+  assert.equal((await write(states(at.id),stateBody,'POST','https://wrong.invalid')).status,403)
   assert.equal((await get(history(other.id))).status,404)
   assert.equal((await get('/api/customer-records/'+old.id+'/chat/'+conversationId+'/atendimentos')).status,404)
   const unlink={requestId:randomUUID(),reason:'Desvínculo confirmado'}
   assert.equal((await write(route+'/'+cmd.requestId,unlink,'DELETE')).status,200)
   assert.equal((await write(route+'/'+cmd.requestId,unlink,'DELETE')).status,200)
   assert.equal((await get(history(at.id))).status,404)
+  assert.equal((await write(states(at.id),stateBody)).status,404)
   assert.equal((await f.channels.messages(current.id,conversationId,1)).items[0]?.messageId,receipt.messageId)
   assert.equal(f.sends(),1);assert.equal(f.reads.length,0)
  }finally{await new Promise<void>(r=>app.close(()=>r()));f.db.close()}

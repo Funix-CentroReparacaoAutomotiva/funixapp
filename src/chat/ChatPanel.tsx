@@ -215,7 +215,7 @@ export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnau
       setLocalHistory(conversationId.length!==32&&result.source==='local'&&!contactId&&!readOnly&&!linkedHistory)
       if(result.nextCursor)cursors.current.set(page+1,result.nextCursor)
       const refreshed:ReadUiMessage[]=[]
-      if((!readOnly&&!linkedHistory||contactId&&(raw as {periodScoped?:unknown}).periodScoped===true)&&result.source==='local'&&page===1){
+      if((!readOnly&&!linkedHistory||contactId&&(raw as {periodScoped?:unknown}).periodScoped===true||linkedHistory&&(raw as {nativePeriod?:unknown}).nativePeriod===true)&&result.source==='local'&&page===1){
         const recent=new Set(result.items.map(item=>item.messageId))
         const older=itemsRef.current.filter(item=>!recent.has(item.messageId))
         for(let i=0;i<older.length;i+=50){
