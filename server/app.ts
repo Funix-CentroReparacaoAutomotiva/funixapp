@@ -1139,14 +1139,15 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           if(term.length>150)return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
           const linksEnabled=Boolean(options.v20Associations&&(!options.conversationRuntime||options.conversationRuntime.authority))
           try {
+            const matchingAtendimentos=term&&linksEnabled?options.atendimentos.matchingIds(term):[]
             const jids=term?[
               ...options.evolutionChat.searchVerifiedPhones(term),
               ...(linksEnabled?[
-                ...options.v20Associations!.linkedProviderJids(options.atendimentos.matchingIds(term)),
+                ...options.v20Associations!.linkedProviderJids(matchingAtendimentos),
                 ...options.v20Associations!.searchLinkedPhones(term),
               ]:[]),
             ]:undefined
-            const result = await options.evolutionChat.list(Number(skip),jids,term)
+            const result = await options.evolutionChat.list(Number(skip),jids,term,matchingAtendimentos)
             if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a consulta.')
             return send(200, linksEnabled ? { ...result, linksEnabled: true } : result)
           } catch (cause) { return providerFailure(cause, 'list') }

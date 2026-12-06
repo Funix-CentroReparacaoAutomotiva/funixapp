@@ -797,3 +797,45 @@ test('native period sends require the selected Atendimento and persist the immut
   if(previousMedia===undefined)delete process.env.FUNIX_EVOLUTION_MEDIA_ENABLED;else process.env.FUNIX_EVOLUTION_MEDIA_ENABLED=previousMedia
  }
 })
+
+
+test('global Chat lists reactivated periods and their own activity, including revoked history, without losing technical pagination',async()=>{
+ const f=entityContactsFixture()
+ try{
+  const a=f.customers.save({kind:'entity',text:'Titular anterior',contacts:[{text:phone1}]})
+  const old=(await f.channels.verifyEntity(a.id)).contacts[0]!
+  const b=f.customers.save({kind:'entity',text:'João sintético'})
+  f.customers.save({text:b.text,revision:b.revision,contacts:[{id:old.id,text:old.text,revision:old.revision,transferFrom:a.id}]},b.id)
+  const current=f.customers.contacts(b.id)[0]!
+  const {conversationId}=await f.channels.reactivate(current.id,current.revision,'Titular confirmado',()=>{})
+  const at=createReviewedCase(f,b,current)
+  const link=f.channels.linkReactivatedAtendimento(current.id,conversationId,at.id,at.revision,randomUUID(),'Vínculo confirmado')
+  f.channels.selectNativeContext(conversationId,link.linkId)
+  const history=f.channels.linkedReactivatedHistory(at.id,conversationId,1,undefined,false)!
+  assert.ok(history.contextToken)
+  await f.channels.send(current.id,conversationId,'Prévia do período',{requestId:randomUUID(),contextToken:history.contextToken},()=>{},at.id)
+  f.rows.push(jid(phone1),...Array.from({length:51},(_,i)=>'553198888'+String(i).padStart(4,'0')+'@s.whatsapp.net'))
+  const first=await f.bridge.list(0)
+  assert.equal(first.items.length,50);assert.equal(first.nextSkip,50)
+  const currentRow=first.items.find(row=>row.conversationId===conversationId)!
+  assert.equal(currentRow.periodScoped,true)
+  assert.equal(currentRow.commercial?.contactId,current.id)
+  assert.equal(currentRow.commercial?.preview,'Prévia do período')
+  assert.equal(currentRow.commercial?.atendimentoCount,1)
+  assert.equal(currentRow.atendimentoId,at.id)
+  assert.equal(currentRow.unreadCount,0)
+  const second=await f.bridge.list(50)
+  assert.equal(second.items.length,3);assert.equal(second.nextSkip,null)
+  assert.equal(new Set([...first.items,...second.items].map(row=>row.conversationId)).size,53)
+  assert.deepEqual((await f.bridge.list(0,[],'joao')).items.map(row=>row.conversationId),[conversationId])
+  assert.deepEqual((await f.bridge.list(0,[],'ficha de exemplo',[at.id])).items.map(row=>row.conversationId),[conversationId])
+  assert.deepEqual((await f.bridge.list(0,[],'Titular anterior')).items,[])
+  f.channels.revokePeriod(current.id,'Revogação confirmada')
+  const revoked=(await f.bridge.list(0,[],'0101')).items[0]!
+  assert.equal(revoked.conversationId,conversationId)
+  assert.equal(revoked.commercial?.preview,'Prévia do período')
+  assert.equal(revoked.atendimentoId,null)
+  assert.equal(f.channels.linkedReactivatedHistory(at.id,conversationId,1,undefined,false)?.sendTextAvailable,false)
+  assert.equal(f.sends(),1);assert.equal(f.reads.length,0)
+ }finally{f.db.close()}
+})

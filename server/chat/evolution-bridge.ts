@@ -105,7 +105,7 @@ export function createEvolutionChatBridge(
       const jids=contacts?.searchVerifiedPhones(query)??[]
       return codaSync?jids.filter(jid=>!!canonicalFor(jid)):jids
     },
-    async list(skip: number, linkedJids?: string[], term?:string): Promise<{
+    async list(skip: number, linkedJids?: string[], term?:string,matchingAtendimentos:readonly string[]=[]): Promise<{
       items: Array<{
         conversationId: string
         displayName: string | null
@@ -125,8 +125,10 @@ export function createEvolutionChatBridge(
       const take = 50
       let rows: ReadChat[], sourceCount: number
       let source: 'evolution' | 'local' = 'evolution', providerUnavailable = false
-      const periods=term?contacts?.searchReactivatedPeriods(term)??[]:[]
+      const periods=contacts?.searchReactivatedPeriods(term??'',matchingAtendimentos)??[]
       const periodPage=periods.slice(skip,skip+take)
+      const technicalSkip=Math.max(0,skip-periods.length)
+      const technicalTake=take-periodPage.length
       if (linkedJids) {
         // Search follows saved commercial links without retrieving provider pages.
         const jids=[...new Set(linkedJids.map(jid=>codaSync?.identityJids(jid)?.[0]??jid))]
@@ -137,18 +139,21 @@ export function createEvolutionChatBridge(
         }))
         sourceCount=periods.length+jids.length>skip+take?take:0
         source='local'
+      } else if(technicalTake===0){
+        rows=[];sourceCount=take
+        source=local?.read?'local':'evolution'
       } else {
         try {
-          const result = await provider.findChatsPage({ take, skip })
+          const result = await provider.findChatsPage({ take:technicalTake, skip:technicalSkip })
           rows = result.items
           sourceCount = result.sourceCount
         } catch (error) {
           if (!local?.read) throw error
-          rows = local.store.list(skip)
+          rows = local.store.list(technicalSkip,technicalTake)
           sourceCount = rows.length
           source = 'local'
           providerUnavailable = true
-          if (!rows.length && skip === 0) throw error
+          if (!rows.length && skip === 0&&!periodPage.length) throw error
         }
 
         if (source === 'evolution') {
@@ -164,10 +169,11 @@ export function createEvolutionChatBridge(
         else if(associations)associations.observePhoneAliases(rows)
         else contacts?.identities.rememberProviderAliases(rows, false, 'findChats')
         if (local?.read) {
-          rows = local.store.list(skip)
+          rows = local.store.list(technicalSkip,technicalTake)
           sourceCount = rows.length
           source = 'local'
         }
+        sourceCount+=periodPage.length
       }
       const projections=codaSync?.projections?.(rows.map(r=>r.remoteJid))
       return {

@@ -116,13 +116,13 @@ export class ConversationStore {
       }
     })
   }
-  list(skip = 0) {
+  list(skip = 0,take = 50) {
     return this.db
       .prepare(
         `SELECT c.remote_jid,s.display_name,s.updated_at FROM chat_conversation_coverage s
-    JOIN chat_conversations c ON c.id=s.conversation_id WHERE c.instance=? ORDER BY COALESCE(s.updated_at,'') DESC,c.id LIMIT 50 OFFSET ?`,
+    JOIN chat_conversations c ON c.id=s.conversation_id WHERE c.instance=? ORDER BY COALESCE(s.updated_at,'') DESC,c.id LIMIT ? OFFSET ?`,
       )
-      .all(instance, skip)
+      .all(instance, take, skip)
       .map((r) => ({
         remoteJid: String(r.remote_jid),
         displayName: r.display_name === null ? null : String(r.display_name),

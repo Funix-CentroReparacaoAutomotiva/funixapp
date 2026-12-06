@@ -495,30 +495,42 @@ export class ContactChannels {
     for(let i=0;i<contacts.length;i+=2){const results=await Promise.all(contacts.slice(i,i+2).map(c=>this.verify(c.id)));if(results.some(r=>r.state==='pending'))break}
     return this.entity(id)
   }
-  searchReactivatedPeriods(query:string) {
+  searchReactivatedPeriods(query:string,matchingAtendimentos:readonly string[]=[]) {
     const fragment=phoneSearchFragment(query)
-    if(!fragment||!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_channel_reactivations'").get())return []
-    const rows=this.db.prepare(`SELECT c.id,e.id AS owner_id,json_extract(e.data,'$.text') AS name
+    const term=query.trim()
+    const fold=(value:string)=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+    if(!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_channel_reactivations'").get())return []
+    if(term&&!fragment&&term.length<2&&!matchingAtendimentos.length)return []
+    const rows=this.db.prepare(`SELECT c.id,e.id AS owner_id,json_extract(e.data,'$.text') AS name,c.phone_normalized,p.id AS period_id
       FROM contacts c JOIN entity_registry e ON e.id=c.owner_entity_id
-      JOIN contact_conversations p ON p.contact_id=c.id
-      WHERE c.ownership_ended_at IS NULL AND instr(c.phone_normalized,?)>0
+      JOIN contact_conversations p ON p.contact_id=c.id AND p.instance='funix_comercial'
+      WHERE c.ownership_ended_at IS NULL
         AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)
-      ORDER BY c.phone_normalized,c.id`).all(fragment)
+      ORDER BY c.phone_normalized,c.id`).all()
     return rows.flatMap(row=>{
-      const contactId=String(row.id),period=this.reactivated(contactId,false)
-      const selection=period?this.periodSelection(period.conversationId):null
-      const attention=selection?this.db.prepare(`${selection.sql}
-        SELECT max(v.chronology) AS last,count(CASE WHEN v.outgoing=0 AND r.message_id IS NULL THEN 1 END) AS unread
+      const contactId=String(row.id),conversationId=String(row.period_id),phone=typeof row.phone_normalized==='string'?row.phone_normalized:null
+      const status=this.status(contactId)
+      // The period is already attributed to this exact Contact; an expired or revoked
+      // sending approval must not erase its authorized read-only history.
+      if(status.conversationId!==conversationId||!phone)return []
+      const links=this.nativePeriodLinks(contactId,conversationId)
+      const name=String(row.name??'Sem nome')
+      if(term&&!(fragment?phone.includes(fragment):fold(name).includes(fold(term)))&&
+        !links.items.some(link=>matchingAtendimentos.includes(link.atendimentoId)))return []
+      const selection=this.periodSelection(conversationId)
+      const attention=this.db.prepare(`${selection.sql}
+        SELECT max(v.chronology) AS last,count(CASE WHEN v.outgoing=0 AND r.message_id IS NULL THEN 1 END) AS unread,
+        (SELECT CASE WHEN kind='text' THEN text ELSE NULL END FROM visible ORDER BY chronology DESC,request_id DESC LIMIT 1) AS preview
         FROM visible v LEFT JOIN contact_period_reads r ON r.contact_conversation_id=? AND r.message_id=v.message_id`)
-        .get(...selection.args,period!.conversationId):null
-      return period?[{
-        conversationId:period.conversationId,periodScoped:true as const,displayName:null,
-        phoneNumber:period.phone.slice(1),updatedAt:typeof attention?.last==='string'?attention.last:null,
-        unreadCount:Number(attention?.unread??0),
-        commercial:{contactId,names:[{name:String(row.name??'Sem nome'),entityId:String(row.owner_id)}],
-          atendimentoCount:this.nativePeriodLinks(contactId,period.conversationId).items.length,preview:null,profilePhoto:null},
-      }]:[]
-    })
+        .get(...selection.args,conversationId)
+      return [{
+        conversationId,periodScoped:true as const,displayName:null,
+        phoneNumber:phone.slice(1),updatedAt:typeof attention?.last==='string'?attention.last:null,
+        unreadCount:Number(attention?.unread??0),atendimentoId:links.activeAtendimentoId,
+        commercial:{contactId,names:[{name,entityId:String(row.owner_id)}],
+          atendimentoCount:links.items.length,preview:typeof attention?.preview==='string'?attention.preview.slice(0,16384):null,profilePhoto:null},
+      }]
+    }).sort((a,b)=>(b.updatedAt??'').localeCompare(a.updatedAt??'')||a.conversationId.localeCompare(b.conversationId))
   }
 
   searchVerifiedPhones(query:string) {
