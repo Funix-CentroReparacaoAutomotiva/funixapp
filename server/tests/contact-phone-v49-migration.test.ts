@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {BudgetRepository} from './fixtures/budget-renderer.ts'
+import {commercialFixture} from './fixtures/commercial.ts'
 import {backup, DatabaseSync} from 'node:sqlite'
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -195,5 +198,25 @@ test('V49 reactivation keeps decisions scoped to the new owner and exact aliases
     assert.equal(Object.hasOwn(approval,'phone'),false)
     assert.deepEqual(JSON.parse(String(approval.aliases)),[shortJid])
     assert.equal(f.sends(),0)
+  } finally { f.db.close() }
+})
+
+
+test('V49 preserves issued budget and emission snapshots byte for byte', async () => {
+  const f = entityContactsFixture({targetVersion:48})
+  try {
+    const fixture=commercialFixture(f.db)
+    const budget=new BudgetRepository(f.db)
+    const input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'}} as const
+    const preview=budget.preview(fixture.at.id,input)
+    await budget.emit(fixture.at.id,{...input,previewToken:preview.token,idempotencyKey:randomUUID()})
+    const versions=f.db.prepare('SELECT snapshot,pdf FROM budget_versions')
+    const attempts=f.db.prepare('SELECT snapshot,state FROM budget_emission_attempts')
+    const beforeVersions=versions.all(),beforeAttempts=attempts.all()
+    assert.equal(beforeVersions.length,1)
+    assert.equal(beforeAttempts.length,1)
+    migrate(f.db,49)
+    assert.deepEqual(versions.all(),beforeVersions)
+    assert.deepEqual(attempts.all(),beforeAttempts)
   } finally { f.db.close() }
 })
