@@ -571,6 +571,7 @@ test('explicit reactivation verifies the new owner period and isolates ambiguous
   await assert.rejects(()=>f.channels.reactivate(current.id,current.revision-1,'Titular confirmado',()=>{}),
     code('CONTACT_CHANNEL_CONFLICT'))
   const {conversationId}=await f.channels.reactivate(current.id,current.revision,'Titular confirmado',()=>{})
+  assert.match(conversationId,/^[a-f0-9]{32}$/)
   const search=await f.bridge.list(0,[],'0101')
   assert.deepEqual(search.items.map(row=>[row.conversationId,row.periodScoped,row.commercial?.contactId]),
    [[conversationId,true,current.id]])

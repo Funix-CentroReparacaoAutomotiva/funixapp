@@ -83,7 +83,9 @@ export class ContactChannels {
       const current=eligibility()
       if(current.phone!==before.phone||JSON.stringify(current.aliases)!==JSON.stringify(before.aliases))return conflict()
       const existing=this.db.prepare("SELECT id FROM contact_conversations WHERE contact_id=? AND instance='funix_comercial'").get(id)
-      const conversationId=existing?String(existing.id):randomUUID()
+      // Match the canonical period IDs used by Atendimento and context routes.
+      // Existing period IDs remain stable, including historical UUIDs.
+      const conversationId=existing?String(existing.id):randomUUID().replaceAll('-','')
       if(!existing){
         const handle=this.identities.rememberProviderConversation(current.phone.slice(1)+'@s.whatsapp.net')
         this.db.prepare("INSERT INTO contact_conversations VALUES(?,?,?,'funix_comercial')").run(conversationId,id,handle)
