@@ -3,7 +3,7 @@ import {canonicalPhoneCompactionInventory,compactCanonicalContactPhones} from '.
 import {separateRegularizedContactPhones} from './contact-phone-regularization.ts'
 
 /** Complete V48 transformation. Caller owns the transaction and the version
- * receipt. Not yet registered in migrate(); only the offline rehearsal uses it. */
+ * receipt. Registered for explicit target V48 in migrate(); V47 remains the startup default. */
 export function applyContactPhoneV48(db:DatabaseSync) {
  if(!db.isTransaction)throw Error('V48 requires a caller-owned transaction')
  const inventory=canonicalPhoneCompactionInventory(db)
