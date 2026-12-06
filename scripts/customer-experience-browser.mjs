@@ -198,7 +198,7 @@ try{
    const directForm=page.getByRole('form',{name:'Editar Atendimento',exact:true})
    await directForm.waitFor()
    await directForm.getByText('Cadastro direto sintético',{exact:true}).waitFor()
-   await directForm.getByText('+5531999990199',{exact:true}).waitFor()
+   await directForm.getByText('(31) 99999-0199',{exact:true}).waitFor()
    await page.waitForTimeout(250)
    assert.deepEqual(individualReads,[])
    assert.equal(await directForm.getByText(/observado pelo WhatsApp/i).count(),0)

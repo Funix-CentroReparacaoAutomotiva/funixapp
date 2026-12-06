@@ -1,3 +1,4 @@
+import {formatPhoneDisplay} from '../phone-mask'
 import type {EntityContact} from '../../shared/customer'
 import {EvolutionAtendimentoChat} from './ChatPanel'
 import {ConversationIdentity} from './ConversationIdentity'
@@ -18,8 +19,8 @@ function visibleIdentity(row:ConversationRow){
 }
 const name=(row:ConversationRow)=>visibleIdentity(row).label
 function phoneLine(row:ConversationRow){
- if(row.phoneNumber)return {text:'+'+row.phoneNumber,hint:'Número apresentado ou confirmado pelo canal WhatsApp'}
- if(row.atendimentoPhone)return {text:'Ficha: +'+row.atendimentoPhone,hint:'Número cadastrado no Atendimento; não confirma que seja o número desta conversa WhatsApp'}
+ if(row.phoneNumber)return {text:formatPhoneDisplay('+'+row.phoneNumber),hint:'Número apresentado ou confirmado pelo canal WhatsApp'}
+ if(row.atendimentoPhone)return {text:'Ficha: '+formatPhoneDisplay('+'+row.atendimentoPhone),hint:'Número cadastrado no Atendimento; não confirma que seja o número desta conversa WhatsApp'}
  return {text:'Telefone pendente',hint:'Número do WhatsApp ainda não confirmado'}
 }
 type Links={periodConversationId?:string;sendAtendimentoId?:string|null;readIdentityBlocked?:boolean;suggestedAtendimentos?:{id:string}[];atendimentoConflict?:boolean;canCreateTriage?:boolean;numberReviewAvailable?:boolean;historyOnly?:boolean;items:{periodConversationId?:string;linkId:string;atendimentoId:string;name:string;vehicle:string;plate:string}[]}

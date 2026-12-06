@@ -1,3 +1,4 @@
+import {formatPhoneDisplay} from '../phone-mask'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { RequestFailure } from '../api'
@@ -175,7 +176,7 @@ export function ConversationLinksPanel({ conversationId, nativeContactId, onUnau
       {review&&<fieldset className="ev-number-review">
         <legend>Confirmar número do WhatsApp</legend>
         <p>{review.preview.entityName} · {description(review.candidate)}</p>
-        <p>WhatsApp <strong>{review.preview.observedPhone}</strong><br/>Cadastro <strong>{review.preview.registeredPhone}</strong></p>
+        <p>WhatsApp <strong>{formatPhoneDisplay(review.preview.observedPhone)}</strong><br/>Cadastro <strong>{formatPhoneDisplay(review.preview.registeredPhone)}</strong></p>
         <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event=>setConfirmed(event.target.checked)}/>
           Conferi que os dois números pertencem ao mesmo contato.
         </label>

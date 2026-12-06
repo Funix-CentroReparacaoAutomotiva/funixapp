@@ -1,3 +1,4 @@
+import {formatPhoneDisplay} from '../src/phone-mask.ts'
 import assert from 'node:assert/strict'
 import {existsSync,mkdirSync} from 'node:fs'
 import {spawn} from 'node:child_process'
@@ -72,13 +73,13 @@ try {
       assert.equal(f.customers.search('entity','Pessoa de referência sintética').length,1)
       await chat.getByRole('button',{name:/Abrir Atendimento/}).click()
       await page.locator('.detail-contact').getByText(first.name).waitFor()
-      assert.equal(await page.locator('.detail-phone').innerText(),first.phone)
+      assert.equal(await page.locator('.detail-phone').innerText(),formatPhoneDisplay(first.phone))
       await page.getByText('Histórico independente 1',{exact:true}).waitFor()
       assert.equal(await page.getByText('Falha ao consultar conversa vinculada',{exact:true}).count(),0)
       await page.screenshot({path:out+'/atendimento-'+width+'.png'})
       await page.getByRole('button',{name:'Dados',exact:true}).click()
       const editor=page.getByRole('form',{name:'Editar Atendimento',exact:true})
-      await editor.getByRole('region',{name:'Pessoas',exact:true}).getByText(first.phone,{exact:true}).waitFor()
+      await editor.getByRole('region',{name:'Pessoas',exact:true}).getByText(formatPhoneDisplay(first.phone),{exact:true}).waitFor()
       assert.equal(await editor.getByRole('region',{name:'Contatos',exact:true}).isVisible(),true)
       await page.screenshot({path:out+'/pessoa-e-telefone-'+width+'.png'})
       await editor.getByRole('region',{name:'Pessoas',exact:true}).getByRole('button',{name:'Editar cadastro selecionado'}).first().click()
@@ -117,7 +118,7 @@ try {
       assert.ok(ambiguous.references.person[1].id)
       await chat.getByRole('button',{name:/Abrir Atendimento/}).click()
       await page.locator('.detail-contact').getByText('Pessoa sintética B',{exact:true}).waitFor()
-      assert.equal(await page.locator('.detail-phone').innerText(),'+'+linked[2].pn)
+      assert.equal(await page.locator('.detail-phone').innerText(),formatPhoneDisplay('+'+linked[2].pn))
       await page.getByText('Histórico independente 3',{exact:true}).waitFor()
       assert.equal(await page.getByText('Histórico independente 1',{exact:true}).count(),0)
       assert.equal(f.at.list().total,3)

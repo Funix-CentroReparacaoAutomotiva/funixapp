@@ -1,3 +1,4 @@
+import {formatPhoneDisplay} from './phone-mask'
 import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {EntityEditor} from './EntityEditor'
 import type {EntityRecord,EntityContact} from '../shared/customer'
@@ -152,7 +153,7 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
     onRemove={()=>remove(kind,index,key)}/>
  const commercialOptions=groups.flatMap(group=>group.contacts.filter(({contact})=>
    !!group.person.id&&!!contact.id&&!contact.ownershipEndedAt&&contact.entityId===group.person.id&&!!contact.text.trim()
- ).map(({contact})=>({id:contact.id!,label:group.person.text+' · '+contact.text})))
+ ).map(({contact})=>({id:contact.id!,label:group.person.text+' · '+formatPhoneDisplay(contact.text)})))
  return <div className="customer-lines">
  <section aria-label="Pessoas">
   <header><strong>Cliente</strong><button type="button" disabled={disabled} className="customer-inline-add" onClick={addPerson}>+ Adicionar entidade</button></header>
@@ -188,7 +189,7 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
     <summary>Revisar titular de telefones antigos</summary>
     <p>Estes registros foram preservados. Não pertencem automaticamente à primeira pessoa.</p>
     {unassigned.filter(({contact})=>contact.id||contact.text).map(({contact,index})=>
-      <div key={index}><strong>{contact.text||'Telefone não informado'}</strong>
+      <div key={index}><strong>{formatPhoneDisplay(contact.text)||'Telefone não informado'}</strong>
       {contact.entityId&&<button type="button" disabled={disabled} onClick={async()=>{
         try{
           const owner=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(contact.entityId!))
@@ -280,11 +281,11 @@ function SmartLine({kind,row,disabled,onChange,onEdit,onRemove,onMessage,editLin
      maxLength={7} autoCapitalize="characters" onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>changeVehicle({...row,plate:e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'')})}/></label>
    <div className="vehicle-model-fields"><VehicleIdentityFields row={row} onChange={changeVehicle} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)}/></div>
    <div className="smart-years"><VehicleYear label="Ano de fabricação" year={row.fabricationYear} disabled={disabled} onChange={year=>changeVehicle({...row,fabricationYear:year,modelYear:validModelYear(year,row.modelYear)?row.modelYear:null})}/><ModelYearChoice fabrication={row.fabricationYear} year={row.modelYear} disabled={disabled} onChange={year=>changeVehicle({...row,modelYear:year})}/></div>
- </div>:row.id||locked?<span className={locked?'identity-contact-value':'smart-locked'}>{row.text||(kind==='contact'?'Telefone não informado':'')}{row.ownershipEndedAt&&<small> · titularidade encerrada</small>}</span>:<div className="smart-free"><input aria-label={kind==='contact'?'Telefone':kind==='payer'?'Pagador':'Pessoa de referência'} inputMode={kind==='contact'?'tel':'text'} placeholder={kind==='contact'?'Telefone':kind==='payer'?'Selecionar entidade':'Nome informado'} value={row.text} maxLength={250} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>onChange({...row,text:e.target.value})}/></div>}
+ </div>:row.id||locked?<span className={locked?'identity-contact-value':'smart-locked'}>{(kind==='contact'?formatPhoneDisplay(row.text):row.text)||(kind==='contact'?'Telefone não informado':'')}{row.ownershipEndedAt&&<small> · titularidade encerrada</small>}</span>:<div className="smart-free"><input aria-label={kind==='contact'?'Telefone':kind==='payer'?'Pagador':'Pessoa de referência'} inputMode={kind==='contact'?'tel':'text'} placeholder={kind==='contact'?'Telefone':kind==='payer'?'Selecionar entidade':'Nome informado'} value={kind==='contact'&&!focused?formatPhoneDisplay(row.text):row.text} maxLength={250} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>onChange({...row,text:e.target.value})}/></div>}
 
  {kind==='contact'&&<button type="button" disabled={disabled||!onMessage||!/^\+[1-9]\d{7,14}$/.test(row.text.replace(/[\s().-]/g,''))} aria-label="Escrever mensagem opcional" title="Abrir conversa para o telefone salvo com + e DDI; nenhum envio automático" onClick={()=>onMessage?.(null)}><WorkspaceIcon name="conversas"/></button>}
  {!locked&&(row.id&&kind==='contact'?<button type="button" aria-label="Retirar telefone deste Atendimento" disabled={disabled} onClick={onRemove}>×</button>:row.id&&kind!=='vehicle'?<button type="button" aria-label="Editar cadastro selecionado" disabled={disabled||editing} onClick={()=>void editRecord()}>✎</button>:kind!=='vehicle'?<button type="button" aria-label="Remover linha" disabled={disabled} onClick={onRemove}>×</button>:null)}
- </div>{!locked&&!row.id&&focused&&suggestions.length>0&&<div className="smart-suggestions">{suggestions.map(r=><button key={r.id} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange({id:r.id,text:r.text,...(kind==='contact'?{entityId:r.entityId,...(row.email!==undefined?{email:row.email}:{})}:{}),...(kind==='vehicle'?{brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear}:{})})}}>{r.text}{r.plate?' · '+r.plate:''}{r.ownerName&&<span aria-hidden="true"> · {r.ownerName}</span>}</button>)}</div>}{error&&<p role="alert">{error}</p>}</div>
+ </div>{!locked&&!row.id&&focused&&suggestions.length>0&&<div className="smart-suggestions">{suggestions.map(r=><button key={r.id} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange({id:r.id,text:r.text,...(kind==='contact'?{entityId:r.entityId,...(row.email!==undefined?{email:row.email}:{})}:{}),...(kind==='vehicle'?{brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear}:{})})}}>{kind==='contact'?formatPhoneDisplay(r.text):r.text}{r.plate?' · '+r.plate:''}{r.ownerName&&<span aria-hidden="true"> · {r.ownerName}</span>}</button>)}</div>}{error&&<p role="alert">{error}</p>}</div>
  </div>
 }
 
@@ -326,8 +327,8 @@ function EntityEditModal({person,contacts,onClose,onSaved}:{person:CustomerRefer
  const [loadedEntity,setLoadedEntity]=useState<EntityRecord|null>(null)
  const [selectedNew,setSelectedNew]=useState<string[]>([])
  return <><p className="identity-muted">Corrige o cadastro existente. Os telefones com histórico do WhatsApp mantêm sua identidade.</p>
- {!!contacts.filter(c=>c.id).length&&<details><summary>Contatos vinculados a este Atendimento</summary>{contacts.filter(c=>c.id).map(c=><label key={c.id} className="identity-contact-checkbox"><input type="checkbox" checked={!removed.has(c.id!)} onChange={e=>setRemoved(previous=>{const next=new Set(previous);if(e.target.checked)next.delete(c.id!);else next.add(c.id!);return next})}/>{c.text||'Telefone não informado'}</label>)}<small>Desmarcar retira somente o vínculo desta ficha ao salvar.</small></details>}
- {!!loadedEntity?.contacts.some(c=>!contacts.some(n=>n.id===c.id))&&<details><summary>Vincular outros contatos já cadastrados</summary>{loadedEntity.contacts.filter(c=>!contacts.some(n=>n.id===c.id)).map(c=><label key={c.id} className="identity-contact-checkbox"><input type="checkbox" checked={selectedNew.includes(c.id)} onChange={e=>setSelectedNew(previous=>e.target.checked?[...previous,c.id]:previous.filter(id=>id!==c.id))}/>{c.text||'Telefone não informado'}</label>)}</details>}
+ {!!contacts.filter(c=>c.id).length&&<details><summary>Contatos vinculados a este Atendimento</summary>{contacts.filter(c=>c.id).map(c=><label key={c.id} className="identity-contact-checkbox"><input type="checkbox" checked={!removed.has(c.id!)} onChange={e=>setRemoved(previous=>{const next=new Set(previous);if(e.target.checked)next.delete(c.id!);else next.add(c.id!);return next})}/>{formatPhoneDisplay(c.text)||'Telefone não informado'}</label>)}<small>Desmarcar retira somente o vínculo desta ficha ao salvar.</small></details>}
+ {!!loadedEntity?.contacts.some(c=>!contacts.some(n=>n.id===c.id))&&<details><summary>Vincular outros contatos já cadastrados</summary>{loadedEntity.contacts.filter(c=>!contacts.some(n=>n.id===c.id)).map(c=><label key={c.id} className="identity-contact-checkbox"><input type="checkbox" checked={selectedNew.includes(c.id)} onChange={e=>setSelectedNew(previous=>e.target.checked?[...previous,c.id]:previous.filter(id=>id!==c.id))}/>{formatPhoneDisplay(c.text)||'Telefone não informado'}</label>)}</details>}
  <EntityEditor record={{id:person.id!,kind:'entity',text:person.text,revision:0}} onClose={onClose} onLoaded={setLoadedEntity} onSaved={(r,added)=>onSaved(r,[...added,...selectedNew],removed)}/></>
 }
 function EntitySwapModal({onDiscard,original,persisted,saveState,saveError,onClose,onConfirm}:{original:CustomerReference;persisted:boolean;saveState:SaveState;saveError:string;onDiscard:()=>void;onClose:()=>void;onConfirm:(person:CustomerReference,contacts:CustomerReference[])=>void}){
@@ -362,7 +363,7 @@ function EntitySwapModal({onDiscard,original,persisted,saveState,saveError,onClo
  <label className="customer-field-label">Nome</label><SmartLine kind="person" row={person} editLinkedVehicle={false} disabled={pending||loading} onChange={next=>void selectPerson(next)} onEdit={()=>setPerson({id:null,text:''})} onRemove={()=>void selectPerson({id:null,text:''})}/>
  {!!person.id&&<button type="button" disabled={pending||loading} onClick={()=>void selectPerson({id:null,text:''})}>Escolher outra entidade</button>}
  <label className="customer-field-label">Contato</label><SmartLine kind="contact" row={contact} editLinkedVehicle={false} disabled={pending||loading} onChange={next=>void selectContact(next)} onEdit={()=>{}} onRemove={()=>setContact({id:null,text:''})}/>
- {phones.length>1&&<div className="identity-choice">{phones.map(c=><button key={c.id} type="button" disabled={pending||loading} onClick={()=>setContact({id:c.id,text:c.text,entityId:person.id})}>{c.text}</button>)}</div>}
+ {phones.length>1&&<div className="identity-choice">{phones.map(c=><button key={c.id} type="button" disabled={pending||loading} onClick={()=>setContact({id:c.id,text:c.text,entityId:person.id})}>{formatPhoneDisplay(c.text)}</button>)}</div>}
  {(error||submitted&&saveState==='error')&&<p role="alert">{error||saveError||'Não foi possível salvar.'}</p>}
  <div className="identity-choice"><button type="button" disabled={pending||loading} onClick={submitted?onDiscard:onClose}>{submitted?'Descartar rascunho':'Cancelar'}</button><button type="button" disabled={pending||loading} onClick={confirm}>{pending?'Salvando…':'Confirmar troca de entidade'}</button></div></>
 }

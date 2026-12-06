@@ -1,3 +1,4 @@
+import {formatPhoneDisplay} from './phone-mask'
 import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {ConversationLinksPanel} from './chat/ConversationLinksPanel'
 import {useEffect,useRef,useState,type ReactNode} from 'react'
@@ -11,7 +12,7 @@ function readOnlyConversation(contact:EntityContact){
  return contact.whatsapp.state==='history_only'?contact.whatsapp.conversationId:
    contact.whatsapp.state==='pending'?(contact.whatsapp.conversationId??contact.conversationId):null
 }
-const contactNumber=(contact:EntityContact)=>contact.text||contact.whatsapp.observedPhone||'Telefone incompleto'
+const contactNumber=(contact:EntityContact)=>formatPhoneDisplay(contact.text||contact.whatsapp.observedPhone)||'Telefone incompleto'
 type PendingMessage={sequence:number;kind:string;text:string|null;occurred_at:string;content_digest:string}
 function PeriodReview({contactId}:{contactId:string}){
  const [items,setItems]=useState<PendingMessage[]|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
@@ -65,7 +66,7 @@ export function EntityContacts({contacts,onRefresh,primaryContactId,renderNumber
      onRefresh?.()
    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
  }
- return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<small>{c.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+c.whatsapp.observedPhone:c.whatsapp.state==='pending'&&c.conversationId?'Conversa existente':labels[c.whatsapp.state]}</small></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:c.whatsapp.transferReview?<button type="button" disabled={busy} onClick={()=>void reactivate(c)}>Reativar WhatsApp</button>:null}{c.whatsapp.state==='pending'&&c.whatsapp.historyIsolated&&
+ return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<small>{c.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+formatPhoneDisplay(c.whatsapp.observedPhone):c.whatsapp.state==='pending'&&c.conversationId?'Conversa existente':labels[c.whatsapp.state]}</small></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:c.whatsapp.transferReview?<button type="button" disabled={busy} onClick={()=>void reactivate(c)}>Reativar WhatsApp</button>:null}{c.whatsapp.state==='pending'&&c.whatsapp.historyIsolated&&
    <button type="button" disabled={busy} onClick={async()=>{
      if(c.whatsapp.transferReview){await reactivate(c);return}
      setBusy(true);setError('')
@@ -79,7 +80,7 @@ export function ContactChatDialog({chat,contacts,onSwitch,onClose,drafts}:{chat:
  const ref=useRef<HTMLDialogElement>(null),[sending,setSending]=useState(false),[showLinks,setShowLinks]=useState(false)
  useEffect(()=>{ref.current?.showModal()},[])
  function close(){if(sending)return;if(!drafts.get(chat.contact.id)?.trim()||window.confirm('Fechar o Chat? O rascunho será mantido enquanto este cadastro estiver aberto.'))onClose()}
- return <dialog ref={ref} className="contact-chat-dialog" aria-label="WhatsApp do Contato" onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>e.stopPropagation()}><header><label>Número da conversa<select aria-label="Número da conversa" disabled={sending} value={chat.contact.id} onChange={e=>{const c=contacts.find(c=>c.id===e.target.value);if(c)onSwitch(c)}}>{contacts.map(c=><option key={c.id} value={c.id}>{readOnlyConversation(c)?c.whatsapp.observedPhone??contactNumber(c):contactNumber(c)}</option>)}</select></label><button type="button" aria-label="Fechar Chat do Contato" disabled={sending} onClick={close}>×</button></header>{chat.linksEnabled&&<details onToggle={event=>setShowLinks(event.currentTarget.open)}><summary>Atendimentos desta conversa</summary>{showLinks&&<ConversationLinksPanel key={chat.conversationId} conversationId={chat.linksConversationId??chat.conversationId} nativeContactId={chat.nativePeriod?chat.contact.id:undefined} onUnauthorized={unavailable}/>}</details>}<EvolutionAtendimentoChat key={chat.contact.id+chat.conversationId} atendimentoId="" contactId={chat.readOnly&&!chat.contact.whatsapp.historyIsolated?undefined:chat.contact.id} readOnly={chat.readOnly} contactLinksEnabled={chat.linksEnabled} conversationId={chat.conversationId} onUnauthorized={unavailable} drafts={drafts} onSendBusy={setSending}>{null}</EvolutionAtendimentoChat></dialog>
+ return <dialog ref={ref} className="contact-chat-dialog" aria-label="WhatsApp do Contato" onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>e.stopPropagation()}><header><label>Número da conversa<select aria-label="Número da conversa" disabled={sending} value={chat.contact.id} onChange={e=>{const c=contacts.find(c=>c.id===e.target.value);if(c)onSwitch(c)}}>{contacts.map(c=><option key={c.id} value={c.id}>{readOnlyConversation(c)?formatPhoneDisplay(c.whatsapp.observedPhone)||contactNumber(c):contactNumber(c)}</option>)}</select></label><button type="button" aria-label="Fechar Chat do Contato" disabled={sending} onClick={close}>×</button></header>{chat.linksEnabled&&<details onToggle={event=>setShowLinks(event.currentTarget.open)}><summary>Atendimentos desta conversa</summary>{showLinks&&<ConversationLinksPanel key={chat.conversationId} conversationId={chat.linksConversationId??chat.conversationId} nativeContactId={chat.nativePeriod?chat.contact.id:undefined} onUnauthorized={unavailable}/>}</details>}<EvolutionAtendimentoChat key={chat.contact.id+chat.conversationId} atendimentoId="" contactId={chat.readOnly&&!chat.contact.whatsapp.historyIsolated?undefined:chat.contact.id} readOnly={chat.readOnly} contactLinksEnabled={chat.linksEnabled} conversationId={chat.conversationId} onUnauthorized={unavailable} drafts={drafts} onSendBusy={setSending}>{null}</EvolutionAtendimentoChat></dialog>
 }
 /** One person/organization editor shared by Conversas and Atendimento. Saving is explicit. */
 export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerRecord;onSaved:(r:EntityRecord,addedContactIds:string[])=>void;onClose:()=>void;onLoaded?:(r:EntityRecord)=>void}) {
@@ -161,7 +162,7 @@ function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSe
  }}>
    <div className="entity-number">
      <label>Telefone {index+1}
-       <input aria-label={'Telefone da Entidade '+(index+1)} inputMode="tel" placeholder="+55…" value={number.text}
+       <input aria-label={'Telefone da Entidade '+(index+1)} inputMode="tel" placeholder="+55…" value={focused&&!readOnly?number.text:formatPhoneDisplay(number.text)}
          disabled={disabled} readOnly={readOnly||!!onSelect&&!!number.id} onChange={e=>onChange({...number,text:e.target.value})}/>
      </label>
      {onRemove&&<button type="button" disabled={disabled} aria-label={'Remover telefone '+(index+1)} onClick={onRemove}>×</button>}
@@ -169,7 +170,7 @@ function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSe
    {number.transferFrom&&<small>Transferência pendente até salvar.</small>}
    {items.length>0&&<div className="smart-suggestions">{items.map(c=>
      <button key={c.id} type="button" onClick={()=>onSelect?.(c)}>
-       {c.text}{c.ownerName?' · '+c.ownerName:''}{c.entityId?' · Transferir':''}
+       {formatPhoneDisplay(c.text)}{c.ownerName?' · '+c.ownerName:''}{c.entityId?' · Transferir':''}
      </button>)}</div>}
  </div>
 }
