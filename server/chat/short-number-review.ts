@@ -42,7 +42,7 @@ export function textualNumberTargets(db:DatabaseSync,phone:string) {
 
 export function hasTextualObservedNumber(db:DatabaseSync,phone:string) {
   return !!db.prepare(`SELECT 1 FROM ${contactCatalog(db)} WHERE kind='contact'
-    AND json_extract(data,'$.canonicalContactId') IS NULL AND ${compactPhone("json_extract(data,'$.text')")} IN (?,?,?) LIMIT 1`)
+    AND json_extract(data,'$.canonicalContactId') IS NULL AND ${compactPhone("coalesce(json_extract(data,'$.text'),phone_normalized)")} IN (?,?,?) LIMIT 1`)
     .get(...textualForms(phone))
 }
 

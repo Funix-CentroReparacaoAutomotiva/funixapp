@@ -3,7 +3,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone} from './phone.ts'
 /** Read-only inventory. IDs/counts only: no names, phone numbers, messages or documents in report. */
 export function customerInventory(db:DatabaseSync) {
- const records=db.prepare('SELECT id,kind,data,entity_id,conversation_id FROM '+customerCatalog(db)+' ORDER BY id').all()
+ const records=db.prepare('SELECT id,kind,data,entity_id,conversation_id,phone_normalized FROM '+customerCatalog(db)+' ORDER BY id').all()
  const numbers=new Map<string,string[]>(),incomplete:string[]=[],invalidOwners:string[]=[],technicalReview:string[]=[],regularizedContacts:string[]=[],retiredContacts:string[]=[],transferChannelReview:string[]=[]
  for(const row of records){
   if(row.kind!=='contact')continue
@@ -11,7 +11,7 @@ export function customerInventory(db:DatabaseSync) {
   if(data.retiredContact||data.ownershipEndedAt){retiredContacts.push(String(row.id));continue}
   if(data.transferChannelReview===1)transferChannelReview.push(String(row.id))
   if(data.civilPhone)regularizedContacts.push(String(row.id))
-  const phone=normalizePhone(String(data.civilPhone??data.text??''))
+  const phone=normalizePhone(String(data.civilPhone??data.text??row.phone_normalized??''))
   if(phone)numbers.set(phone,[...(numbers.get(phone)??[]),String(row.id)]);else incomplete.push(String(row.id))
   if(row.entity_id&&!records.some(r=>r.id===row.entity_id&&r.kind==='entity'))invalidOwners.push(String(row.id))
   if(row.conversation_id)technicalReview.push(String(row.id)) // Existing evidence must be revalidated before new contact-scoped sending.
@@ -89,10 +89,10 @@ export function participantInventory(db:DatabaseSync) {
 /** Prospective civil input keys; do not change the V25 key function. IDs only. */
 export function dialingPrefixInventory(db:DatabaseSync) {
  const groups=new Map<string,string[]>(),newlyRecognized:string[]=[],textualAtendimentos:string[]=[]
- for(const row of db.prepare(`SELECT id,data FROM ${contactCatalog(db)} WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL ORDER BY id`).all()){
+ for(const row of db.prepare(`SELECT id,data,phone_normalized FROM ${contactCatalog(db)} WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL ORDER BY id`).all()){
    const data=JSON.parse(String(row.data))
    if(data.retiredContact||data.ownershipEndedAt)continue
-   const raw=String(data.civilPhone??data.text??'')
+   const raw=String(data.civilPhone??data.text??row.phone_normalized??'')
    const phone=normalizeCustomerInputPhone(raw)
    if(!phone)continue
    groups.set(phone,[...(groups.get(phone)??[]),String(row.id)])

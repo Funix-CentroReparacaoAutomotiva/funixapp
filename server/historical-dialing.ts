@@ -25,7 +25,7 @@ export function planHistoricalDialing(db:DatabaseSync):HistoricalDialingPlan {
  const entries:Entry[]=[]
  let candidates=0
  for(const row of rows){
-   const data=JSON.parse(String(row.data)),raw=String(data.text??'')
+   const data=JSON.parse(String(row.data)),raw=String(data.text??row.phone_normalized??'')
    const phone=normalizeCustomerInputPhone(raw)
    if(!phone||raw===phone&&row.phone_normalized===phone)continue
    candidates++

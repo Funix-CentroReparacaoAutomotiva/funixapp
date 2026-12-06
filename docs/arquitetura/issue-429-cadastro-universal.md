@@ -334,3 +334,8 @@ A leitura pública de um Contato comum no catálogo separado usa a chave `phone_
 ### Indicador cadastral WhatsApp
 
 A ficha da Entidade projeta o resultado existente da verificação de canal, sem nova tabela, campo gravado ou chamada externa adicional: `WhatsApp: SIM` para disponibilidade confirmada; `WhatsApp: NÃO` para indisponibilidade confirmada; `WhatsApp: não confirmado` para pendência, conflito, número incompleto ou histórico isolado. O detalhe técnico continua visível nas situações que exigem ação. O indicador não altera autorização, seleção de contexto, prazo de validade, reativação ou envio. Os testes sintéticos cobrem confirmação positiva/negativa, expiração/indisponibilidade do provedor e apresentação em Chromium. A consolidação física V48 continua pendente.
+
+
+### Candidata V48 — compactação física inicial (branch isolada)
+
+A função `compactCanonicalContactPhones` remove a chave JSON `text` quando ela repete exatamente a chave E.164 do Contato ativo comum. A view cadastral recompõe o contrato de leitura sem persistir outra representação. Os guardas continuam recusando chaves divergentes ou não canônicas; novas gravações equivalentes são compactadas por gatilhos. A conversão exclui formatos legados divergentes, períodos encerrados, aliases, retiradas, revisões de número e regularizações civis. Os testes exercitam a alteração real em SQLite sintético, preservação de relações e reversão transacional. Não está inscrita no array automático de migrações e não altera a versão instalada. Antes de integrar, revisar todos os consumidores diretos do JSON, conversão das exceções e formatos legados, compatibilidade do verificador de cópia, migração versionada e testes completos. Nenhum dado real acessado.

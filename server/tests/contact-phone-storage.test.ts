@@ -1,0 +1,68 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {entityContactsFixture} from './fixtures/entity-contacts.ts'
+import {compactCanonicalContactPhones} from '../contact-phone-storage.ts'
+import {customerInventory} from '../customer-inventory.ts'
+import {planHistoricalDialing} from '../historical-dialing.ts'
+
+test('V48 candidate physically removes duplicate canonical phone and keeps read/write compatibility',()=>{
+ const f=entityContactsFixture()
+ try{
+   const phone='+5531999990101',owner=f.customers.save({kind:'entity',text:'Titular sintético',contacts:[{text:phone}]})
+   const contact=f.customers.contacts(owner.id)[0]!
+   const at=f.at.create({references:{person:[{id:owner.id,text:owner.text}],contact:[{id:contact.id,text:phone}],vehicle:[],payer:[]}},false,true)
+   const legacy=randomUUID(),historic=randomUUID(),regularized=randomUUID()
+   const insert=f.db.prepare("INSERT INTO contacts(id,kind,data,entity_id,phone_normalized) VALUES(?,'contact',?,?,?)")
+   insert.run(legacy,JSON.stringify({text:'(31) 99999-0202'}),owner.id,'+5531999990202')
+   insert.run(historic,JSON.stringify({text:'+5531999990303',ownershipEndedAt:'2026-01-01T00:00:00.000Z'}),owner.id,'+5531999990303')
+   insert.run(regularized,JSON.stringify({text:'+5531999990404',civilPhone:'+5531999990505'}),owner.id,'+5531999990404')
+   const row=(id:string)=>f.db.prepare('SELECT * FROM contacts WHERE id=?').get(id)!
+   const saved=[legacy,historic,regularized].map(row)
+   const tables=['atendimentos','atendimento_reference_links','v20_associations','contact_conversations','chat_messages','contact_channel_checks']
+   const snapshot=()=>tables.map(table=>f.db.prepare('SELECT * FROM '+table).all())
+   const before=snapshot(),inventory=customerInventory(f.db)
+   assert.throws(()=>compactCanonicalContactPhones(f.db),/caller-owned/)
+   f.db.exec('BEGIN IMMEDIATE')
+   assert.deepEqual(compactCanonicalContactPhones(f.db),{compacted:1})
+   f.db.exec('COMMIT')
+   assert.equal(JSON.parse(String(row(contact.id).data)).text,undefined)
+   assert.equal(row(contact.id).phone_normalized,phone)
+   assert.equal(row(contact.id).revision,contact.revision)
+   assert.deepEqual([legacy,historic,regularized].map(row),saved)
+   assert.deepEqual(snapshot(),before)
+   assert.deepEqual(customerInventory(f.db),inventory)
+   assert.equal(f.customers.record(contact.id).text,phone)
+   assert.equal(f.at.get(at.id,true).references!.contact[0]!.text,phone)
+   assert.equal(f.customers.search('contact','(31) 99999-0101')[0]?.id,contact.id)
+   assert.equal(f.customers.record(regularized).text,'+5531999990505')
+   const created=f.customers.save({kind:'contact',text:'(31) 99999-0606',entityId:owner.id})
+   assert.equal(created.text,'+5531999990606')
+   assert.equal(JSON.parse(String(row(created.id).data)).text,undefined)
+   const stored=f.customers.save({text:phone,revision:contact.revision},contact.id)
+   assert.equal(stored.text,phone)
+   assert.equal(JSON.parse(String(row(contact.id).data)).text,undefined)
+   assert.throws(()=>insert.run(randomUUID(),JSON.stringify({text:'+5531999990707'}),owner.id,'+5531999990808'),/Invalid canonical contact phone/)
+   assert.throws(()=>insert.run(randomUUID(),'{}',owner.id,'31999990808'),/Invalid canonical contact phone/)
+   assert.equal(planHistoricalDialing(f.db).entries.some(entry=>entry.contactId===contact.id),false)
+   assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
+   assert.equal(f.db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+   assert.equal(f.sends(),0)
+ }finally{if(f.db.isTransaction)f.db.exec('ROLLBACK');f.db.close()}
+})
+
+test('V48 candidate rolls back both storage changes and DDL',()=>{
+ const f=entityContactsFixture()
+ try{
+   const c=f.customers.save({kind:'contact',text:'+5531999990101'})
+   const snapshot=()=>f.db.prepare('SELECT * FROM contacts WHERE id=?').get(c.id)
+   const before=snapshot()
+   f.db.exec('BEGIN IMMEDIATE')
+   compactCanonicalContactPhones(f.db)
+   assert.equal(JSON.parse(String(snapshot()?.data)).text,undefined)
+   f.db.exec('ROLLBACK')
+   assert.deepEqual(snapshot(),before)
+   assert.equal(f.db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='contact_canonical_text_insert'").get()?.n,0)
+   assert.equal(f.customers.record(c.id).text,c.text)
+ }finally{if(f.db.isTransaction)f.db.exec('ROLLBACK');f.db.close()}
+})
