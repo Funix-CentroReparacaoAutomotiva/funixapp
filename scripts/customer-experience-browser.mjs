@@ -10,6 +10,8 @@ import {createEvolutionChatBridge} from '../server/chat/evolution-bridge.ts'
 import {V20AssociationRepository} from '../server/chat/v20-associations.ts'
 import {createApp} from '../server/app.ts'
 import {randomUUID} from 'node:crypto'
+import {entityContactsFixture} from '../server/tests/fixtures/entity-contacts.ts'
+import {ContactChannels} from '../server/chat/contact-channels.ts'
 const origin='http://127.0.0.1:5173',password='synthetic-customer-experience',artifacts='artifacts/customer-experience'
 mkdirSync(artifacts,{recursive:true})
 const vite=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5173','--strictPort'],{stdio:'pipe'})
@@ -187,6 +189,62 @@ try{
    assert.deepEqual(errors,[])
    results.push({width,conversations:3,namesInDetails:20,sends,manualPartial:true,contactReplacement:true,unrelatedEditDraftPreserved:true,contextSwitch:true,chat:true,diagnosis:true,map:true,overflow:false})
   }finally{await ctx.close();await new Promise(r=>app.close(r));db.close();if(prior===undefined)delete process.env.FUNIX_EVOLUTION_SEND_ENABLED;else process.env.FUNIX_EVOLUTION_SEND_ENABLED=prior}
+ }
+ // Dedicated mobile scenario: transferred number, native link and explicit send context.
+ {
+  const f=entityContactsFixture(),runtime=loadConversationRuntime({FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'},f.db)
+  const phone='+5531999990101',jid=phone.slice(1)+'@s.whatsapp.net'
+  let sends=0
+  const sender=async(recipient,text)=>{assert.equal(recipient,jid);assert.equal(text,'Resposta do novo titular');return {messageId:'native-browser-'+(++sends)}}
+  const channels=new ContactChannels(f.db,f.provider,'synthetic-entities',sender,()=>Date.UTC(2026,0,1),undefined,runtime)
+  const previous=f.customers.save({kind:'entity',text:'Titular anterior sintético',contacts:[{text:phone}]})
+  const old=(await channels.verifyEntity(previous.id)).contacts[0]
+  const next=f.customers.save({kind:'entity',text:'Novo titular sintético'})
+  f.customers.save({text:next.text,revision:next.revision,contacts:[{id:old.id,text:old.text,revision:old.revision,transferFrom:previous.id}]},next.id)
+  const current=f.customers.contacts(next.id)[0]
+  const {conversationId}=await channels.reactivate(current.id,current.revision,'Confirmação sintética',()=>{})
+  const at=f.at.create({references:{person:[{id:next.id,text:next.text}],contact:[{id:current.id,text:current.text}],vehicle:[],payer:[]}},false,true)
+  const bridge=createEvolutionChatBridge(f.provider,Date.now,f.links,runtime.authority,sender,undefined,runtime,undefined,channels)
+  const prior=process.env.FUNIX_EVOLUTION_SEND_ENABLED;process.env.FUNIX_EVOLUTION_SEND_ENABLED='true'
+  const app=createApp({atendimentos:f.at,origin,password,voiceProvider:null,evolutionChat:bridge,conversationRuntime:runtime,v20Associations:f.links})
+  await new Promise(r=>app.listen(8787,'127.0.0.1',r))
+  const ctx=await browser.newContext({viewport:{width:390,height:844}})
+  try{
+   assert.equal((await ctx.request.post(origin+'/api/session',{headers:{Origin:origin},data:{password}})).status(),200)
+   const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message))
+   await page.goto(origin+'/conversas')
+   await page.getByRole('button',{name:'Abrir conversa: Novo titular sintético',exact:true}).click()
+   const details=page.getByRole('dialog',{name:'Detalhes da conversa'})
+   await details.getByText('Nenhum Atendimento vinculado.',{exact:true}).waitFor()
+   await details.getByPlaceholder('Nome, telefone ou placa').fill('Novo titular sintético')
+   await details.getByRole('button',{name:'Buscar',exact:true}).click()
+   await details.getByPlaceholder('Ex.: solicitação do cliente').fill('Vínculo sintético confirmado')
+   await details.getByRole('button',{name:'Vincular',exact:true}).click()
+   const open=details.locator('.ev-choice-items').getByRole('button',{name:/Abrir Atendimento/})
+   await open.waitFor()
+   const link=f.db.prepare('SELECT id FROM atendimento_conversation_links WHERE atendimento_id=? AND association_id IS NULL').get(at.id)
+   assert.ok(link)
+   await open.click()
+   await page.waitForURL(url=>url.pathname==='/atendimentos/'+at.id&&url.searchParams.get('conversa')===conversationId&&url.searchParams.get('leitura')==='1')
+   const composer=page.getByRole('textbox',{name:'Mensagem de texto para o cliente'})
+   await page.getByText('Nenhuma mensagem retornada',{exact:true}).waitFor()
+   assert.equal(await composer.count(),0)
+   await page.getByRole('button',{name:'Usar este Atendimento para envio',exact:true}).click()
+   await page.waitForURL(url=>url.searchParams.get('conversa')===conversationId&&url.searchParams.get('leitura')!=='1')
+   await composer.fill('Resposta do novo titular')
+   page.once('dialog',dialog=>dialog.accept())
+   await page.locator('.chat-send-text button[type=submit]').click()
+   await page.locator('.chat-history').getByText('Resposta do novo titular',{exact:true}).waitFor()
+   assert.equal(sends,1)
+   assert.equal(f.db.prepare('SELECT link_id FROM contact_period_send_contexts').get()?.link_id,link.id)
+   await page.screenshot({path:artifacts+'/native-period-390.png',fullPage:true})
+   channels.unlinkReactivatedAtendimento(current.id,conversationId,link.id,randomUUID(),'Desvínculo sintético')
+   const denied=await ctx.request.get(origin+'/api/atendimentos/'+at.id+'/evolution-conversations/'+conversationId+'/messages?scope=linked')
+   assert.equal(denied.status(),404)
+   assert.deepEqual((await channels.messages(current.id,conversationId,1)).items.map(item=>item.text),['Resposta do novo titular'])
+   assert.equal(f.reads.length,0);assert.deepEqual(errors,[])
+   results.push({width:390,nativePeriod:true,explicitLink:true,selectedContext:true,syntheticSends:sends,revokedHistory:true})
+  }finally{await ctx.close();await new Promise(r=>app.close(r));f.db.close();if(prior===undefined)delete process.env.FUNIX_EVOLUTION_SEND_ENABLED;else process.env.FUNIX_EVOLUTION_SEND_ENABLED=prior}
  }
  writeFileSync(artifacts+'/results.json',JSON.stringify(results,null,2));console.log(JSON.stringify(results))
 }finally{await browser?.close();vite.kill('SIGTERM')}

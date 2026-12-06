@@ -2,9 +2,9 @@
 
 A primeira etapa parte da `main` em `3fd3e801502ccc6abc3a2b2ef62566ae91a7d761`, com SQLite V37. A V38 adiciona o registro civil e os papéis cadastrais, com a mesma chave usada pela ficha, e disponibiliza pesquisa comercial por fragmento. A migração de identidade técnica, conversas, mensagens e consumidores depende das etapas abaixo.
 
-## DER físico vigente na PR · V46 (complemento abaixo)
+## DER físico vigente na PR · V47
 
-As linhas identificadas como derivadas são junções lógicas. As demais representam vínculos por chave ou extensão da chave existente.
+As linhas identificadas como derivadas são junções lógicas. As demais representam vínculos por chave ou extensão da chave existente. O desenho acima das fases é atualizado para a V47; `contact_conversation_links` e `canonical_atendimento_conversation_links` são views desde a V46, não tabelas. As seções por versão abaixo preservam o histórico das decisões.
 
 ```mermaid
 erDiagram
@@ -20,8 +20,13 @@ erDiagram
     CONTACT_CONVERSATIONS ||--o{ CONTACT_PERIOD_SENDS : "contact_conversation_id"
     CHAT_SEND_OPERATIONS ||--o| CONTACT_PERIOD_SENDS : "request_id"
     CONTACT_CONVERSATIONS ||--o{ CONTACT_PERIOD_READS : "contact_conversation_id"
-    CONTACT_CONVERSATIONS ||--o{ CONTACT_CONVERSATION_LINKS : "contact_conversation_id"
-    V20_ASSOCIATIONS ||--o| CONTACT_CONVERSATION_LINKS : "association_id"
+    CONTACT_CONVERSATIONS ||--o{ ATENDIMENTO_CONVERSATION_LINKS : "contact_conversation_id"
+    V20_ASSOCIATIONS o|--o| ATENDIMENTO_CONVERSATION_LINKS : "association_id opcional"
+    ATENDIMENTOS o|--o{ ATENDIMENTO_CONVERSATION_LINKS : "atendimento_id nativo"
+    CONTACT_CONVERSATIONS ||--o| CONTACT_PERIOD_CONTEXTS : "contact_conversation_id"
+    ATENDIMENTO_CONVERSATION_LINKS ||--o| CONTACT_PERIOD_CONTEXTS : "link_id"
+    CONTACT_PERIOD_SENDS ||--o| CONTACT_PERIOD_SEND_CONTEXTS : "request_id"
+    ATENDIMENTO_CONVERSATION_LINKS ||--o{ CONTACT_PERIOD_SEND_CONTEXTS : "link_id"
     CONTACT_CONVERSATIONS ||--o{ CONTACT_PERIOD_REVIEWS : "contact_conversation_id"
     CHAT_MESSAGES ||--o| CONTACT_PERIOD_REVIEWS : "message_sequence"
     CHAT_MESSAGES ||--o| CHAT_MEDIA_PROOFS : "message_sequence"
@@ -281,3 +286,18 @@ A listagem global incorpora os períodos reativados do titular atual mesmo sem c
 A revisão identificou que a projeção técnica de um canal transferido ainda apresentava data da última atividade e total de mensagens não lidas do JID compartilhado. Esses indicadores não comprovam titularidade. A entrada técnica em revisão mantém o acesso histórico já autorizado, mas deixa de publicar nome de provedor, prévia, foto, data de atividade, contador bruto e contexto ativo. O acesso direto ao endpoint de foto também é recusado quando há fronteira histórica, inclusive se a transferência ocorrer durante a consulta. A entrada canônica do período atual mantém exclusivamente seus próprios indicadores.
 
 O verificador offline passa a discriminar vínculos nativos ativos/revogados, pins legados, contextos selecionados e reservas de envio por período. Na migração, não admite criação implícita de vínculo nativo ou contexto de envio, e verifica a concordância entre o período da reserva e o vínculo comercial. Os testes sintéticos V37→V47 e V46→V47 verificam esses indicadores; o segundo compara snapshots completos e preserva vínculos e recibos existentes. Novo teste de isolamento de indicadores técnicos e foto. Sem nova versão de schema. Evidências desta revisão dependem da execução da CI; não substituem homologação em cópia representativa autorizada. A ordenação unificada e a avaliação final dos consumidores remanescentes continuam pendentes.
+
+## Matriz de encerramento V47 — revisão independente
+
+A autorização atual da direção exclui a Cilia: não reconciliar nem abrir bancos da trilha Cilia neste escopo. Preservar branches e dados de homologação existentes. Base de migração V37 cadastral, sequência V38–V47. Sem merge ou deploy.
+
+| Critério | Evidência disponível | Limite residual |
+|---|---|---|
+| Cadastro físico e papéis | Catálogos tipados, referências explícitas, testes cadastrais | JSON de domínio e chaves de compatibilidade mantidos; não são segunda autoridade de payload |
+| Titularidade, reativação e mídias | A→B→A, triagem, verificação técnica, prova de bytes e recusas | Não atribuir retroativamente conteúdo ambíguo; retenção ainda não aprovada |
+| Vínculos e contexto de envio | V46/V47: APIs, testes de replay, troca e revogação; teste Chromium móvel acrescentado | Confirmar execução do novo Chromium; não declarar aceite antes da CI |
+| Consumidores e indicadores | V47: listagem, busca e contagem por período reativado, projeção técnica isolada | Caminhos ordinários sem atribuição suficiente continuam no escopo V37; não declarar corte integral; ordenação unificada e inventário de notificações pendentes |
+| Migração e reversão | Testes V37→V47 e V46→V47, verificador read-only, backup e comparação de registros/PDFs | Confirmar CI da revisão e ensaio representativo autorizado; não abrir SQLite Cilia |
+| Homologação | PR draft e testes sintéticos sem fornecedor real | Aprovação específica para ambiente isolado, backup, teste funcional, evidências e reversão |
+
+O cenário Chromium usa apenas fixture sintética, sem WhatsApp real. Exercita descoberta do período atual no Chat global, criação de vínculo pela interface, abertura do Atendimento somente para leitura, seleção explícita, envio sintético atribuído ao vínculo e revogação sem apagar o histórico. As fases anteriores deste documento são registros históricos, não uma declaração de conclusão integral da issue.
