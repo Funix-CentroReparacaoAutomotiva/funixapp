@@ -202,7 +202,7 @@ async def device_case(browser,device,viewport):
   with sqlite3.connect(h.folder/'atendimentos.sqlite')as db:
    assert [row[0] for row in db.execute('SELECT version FROM schema_migrations ORDER BY version')]==list(range(1,46));assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok';assert not db.execute('PRAGMA foreign_key_check').fetchall();assert db.execute('SELECT COUNT(*)FROM budget_versions').fetchone()[0]==total_count
   assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth');assert not h.external and not h.page_errors,(h.external,h.page_errors)
-  h.mark(device+': V45 integrity, foreign keys, no external network/JS errors or horizontal overflow, all synthetic at '+str(viewport['width'])+'px')
+  h.mark(device+': V46 integrity, foreign keys, no external network/JS errors or horizontal overflow, all synthetic at '+str(viewport['width'])+'px')
  except Exception as error:
   if page:
    try:await page.screenshot(path=str(ARTIFACTS/(device+'-failure.png')),timeout=3000)

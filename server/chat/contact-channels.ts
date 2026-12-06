@@ -98,6 +98,55 @@ export class ContactChannels {
       return {conversationId}
     })
   }
+  /** Native commercial link: never create a V20 association for a transferred number. */
+  linkReactivatedAtendimento(id:string,conversationId:string,atendimentoId:string,revision:number,requestId:string,reason:string) {
+    if(!/^[a-f0-9-]{36}$/.test(requestId)||!Number.isSafeInteger(revision)||reason.trim().length<5||reason.length>500)
+      throw new ServiceError(400,'INVALID_REFERENCE','Confirme o vínculo e informe o motivo.')
+    return transaction(this.db,()=>{
+      const prior=this.db.prepare('SELECT * FROM atendimento_conversation_links WHERE id=?').get(requestId)
+      if(prior){
+        if(prior.association_id!==null||prior.contact_conversation_id!==conversationId||prior.atendimento_id!==atendimentoId||
+          prior.link_reason!==reason.trim()||this.previouslyApprovedConversation(id)!==conversationId)return conflict()
+        return {linkId:requestId,conversationId,active:prior.unlinked_at===null}
+      }
+      const period=this.reactivated(id)
+      if(period?.conversationId!==conversationId)return conflict()
+      const contact=this.contact(id)
+      const record=this.db.prepare('SELECT revision FROM atendimentos WHERE id=?').get(atendimentoId)
+      if(!record||record.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Atualize o Atendimento antes de vincular a conversa.')
+      if(!this.db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind='contact' AND contact_id=?").get(atendimentoId,id)||
+        !this.db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind='person' AND entity_id=?").get(atendimentoId,contact.entityId!))return conflict()
+      if(this.db.prepare('SELECT 1 FROM canonical_atendimento_conversation_links WHERE atendimento_id=? AND contact_conversation_id=? AND unlinked_at IS NULL').get(atendimentoId,conversationId))return conflict()
+      this.db.prepare(`INSERT INTO atendimento_conversation_links(id,contact_conversation_id,atendimento_id,linked_at,linked_by,link_reason)
+        VALUES(?,?,?,?,'operator',?)`).run(requestId,conversationId,atendimentoId,new Date(this.now()).toISOString(),reason.trim())
+      return {linkId:requestId,conversationId,active:true}
+    })
+  }
+  unlinkReactivatedAtendimento(id:string,conversationId:string,linkId:string,requestId:string,reason:string) {
+    if(!/^[a-f0-9-]{36}$/.test(requestId)||reason.trim().length<5||reason.length>500)
+      throw new ServiceError(400,'INVALID_REFERENCE','Confirme o desvínculo e informe o motivo.')
+    return transaction(this.db,()=>{
+      if(this.previouslyApprovedConversation(id)!==conversationId)return conflict()
+      const link=this.db.prepare('SELECT * FROM atendimento_conversation_links WHERE id=? AND contact_conversation_id=? AND association_id IS NULL').get(linkId,conversationId)
+      if(!link)return conflict()
+      if(link.unlinked_at!==null){
+        if(link.unlink_request_id!==requestId||link.unlink_reason!==reason.trim())return conflict()
+      }else{
+        if(this.db.prepare('SELECT 1 FROM atendimento_conversation_links WHERE unlink_request_id=?').get(requestId))return conflict()
+        this.db.prepare(`UPDATE atendimento_conversation_links SET unlinked_at=?,unlinked_by='operator',unlink_reason=?,unlink_request_id=?
+          WHERE id=?`).run(new Date(this.now()).toISOString(),reason.trim(),requestId,linkId)
+      }
+      return {linkId,conversationId,active:false}
+    })
+  }
+  /** Authorize history only by an active native link, never by a shared JID. */
+  linkedReactivatedContact(atendimentoId:string,conversationId:string) {
+    const row=this.db.prepare(`SELECT p.contact_id FROM atendimento_conversation_links l
+      JOIN contact_conversations p ON p.id=l.contact_conversation_id
+      WHERE l.association_id IS NULL AND l.atendimento_id=? AND p.id=? AND l.unlinked_at IS NULL
+        AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)`).get(atendimentoId,conversationId)
+    return typeof row?.contact_id==='string'?row.contact_id:null
+  }
   revokePeriod(id:string,reason:string) {
     const period=this.previouslyApprovedConversation(id)
     if(!period)return conflict()

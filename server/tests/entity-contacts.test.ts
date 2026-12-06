@@ -614,3 +614,45 @@ test('explicit reactivation verifies the new owner period and isolates ambiguous
 
  }finally{f.db.close()}
 })
+
+test('native reactivated Atendimento links preserve period authority and revocation without V20 associations',async()=>{
+ const f=entityContactsFixture()
+ try{
+  const first=f.customers.save({kind:'entity',text:'Titular A',contacts:[{text:phone1}]})
+  const old=(await f.channels.verifyEntity(first.id)).contacts[0]!
+  const oldAt=f.at.create({references:{person:[{id:first.id,text:first.text}],contact:[{id:old.id,text:old.text}],vehicle:[],payer:[]}},false,true)
+  const legacy=f.db.prepare('SELECT * FROM v20_associations').all()
+  const second=f.customers.save({kind:'entity',text:'Titular B'})
+  f.customers.save({text:second.text,revision:second.revision,contacts:[{id:old.id,text:old.text,revision:old.revision,transferFrom:first.id}]},second.id)
+  const current=f.customers.contacts(second.id)[0]!
+  const make=()=>f.at.create({references:{person:[{id:second.id,text:second.text}],contact:[{id:current.id,text:current.text}],vehicle:[],payer:[]}},false,true)
+  const at=make(),other=make()
+  const {conversationId}=await f.channels.reactivate(current.id,current.revision,'Titular B confirmado',()=>{})
+  const reason='Vínculo comercial explícito',requestId=randomUUID()
+  assert.throws(()=>f.channels.linkReactivatedAtendimento(current.id,conversationId,oldAt.id,oldAt.revision,randomUUID(),reason),code('CONTACT_CHANNEL_CONFLICT'))
+  const linked=f.channels.linkReactivatedAtendimento(current.id,conversationId,at.id,at.revision,requestId,reason)
+  assert.deepEqual(f.channels.linkReactivatedAtendimento(current.id,conversationId,at.id,at.revision,requestId,reason),linked)
+  assert.equal(f.channels.linkedReactivatedContact(at.id,conversationId),current.id)
+  assert.equal(f.channels.linkedReactivatedContact(oldAt.id,conversationId),null)
+  assert.equal(f.channels.linkedReactivatedContact(other.id,conversationId),null)
+  const linkedOther=f.channels.linkReactivatedAtendimento(current.id,conversationId,other.id,other.revision,randomUUID(),reason)
+  assert.notEqual(linkedOther.linkId,linked.linkId)
+  assert.deepEqual(f.db.prepare('SELECT * FROM v20_associations').all(),legacy)
+  const unlinkId=randomUUID()
+  const revoked=f.channels.unlinkReactivatedAtendimento(current.id,conversationId,linked.linkId,unlinkId,'Desvínculo explícito')
+  assert.deepEqual(f.channels.unlinkReactivatedAtendimento(current.id,conversationId,linked.linkId,unlinkId,'Desvínculo explícito'),revoked)
+  assert.equal(f.channels.linkedReactivatedContact(at.id,conversationId),null)
+  assert.equal(f.channels.linkReactivatedAtendimento(current.id,conversationId,at.id,at.revision,requestId,reason).active,false)
+  assert.equal(f.channels.linkedReactivatedContact(other.id,conversationId),current.id)
+  const a=f.customers.record(first.id)
+  f.customers.save({text:a.text,revision:a.revision,contacts:[{id:current.id,text:current.text,revision:current.revision,transferFrom:second.id}]},a.id)
+  const returning=f.customers.contacts(a.id)[0]!
+  const next=await f.channels.reactivate(returning.id,returning.revision,'Retorno confirmado',()=>{})
+  assert.notEqual(next.conversationId,conversationId)
+  assert.equal(f.channels.linkedReactivatedContact(other.id,next.conversationId),null)
+  assert.equal(f.channels.linkedReactivatedContact(other.id,conversationId),current.id)
+  assert.throws(()=>f.channels.linkReactivatedAtendimento(current.id,conversationId,other.id,other.revision,randomUUID(),reason),code('CONTACT_CHANNEL_CONFLICT'))
+  assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
+  assert.equal(f.sends(),0)
+ }finally{f.db.close()}
+})

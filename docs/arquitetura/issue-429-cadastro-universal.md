@@ -2,7 +2,7 @@
 
 A primeira etapa parte da `main` em `3fd3e801502ccc6abc3a2b2ef62566ae91a7d761`, com SQLite V37. A V38 adiciona o registro civil e os papéis cadastrais, com a mesma chave usada pela ficha, e disponibiliza pesquisa comercial por fragmento. A migração de identidade técnica, conversas, mensagens e consumidores depende das etapas abaixo.
 
-## DER físico vigente na PR · V45
+## DER físico vigente na PR · V46 (complemento abaixo)
 
 As linhas identificadas como derivadas são junções lógicas. As demais representam vínculos por chave ou extensão da chave existente.
 
@@ -206,3 +206,33 @@ Preservar as chaves de Entidade, Contato, Veículo e Atendimento. Registros téc
 2. Após a etapa cadastral, introduzir mapeamentos estáveis e conversa por período. Projetar só associações com evidência explícita. Apurar proprietários ausentes ou conflitantes, LIDs sem PN, mensagens e anexos sem atribuição verificável, links revogados e lacunas de sequência. Preservar os registros em triagem com acesso restrito. A titularidade inicial vira desconhecida quando faltar evidência.
 3. Testar a transição A→B→A, confirmação repetida, dois operadores concorrentes e falha no meio da transação. Injetar mensagens tardias, replays, edição, exclusão, aliases contraditórios e mídia. Validar leituras genéricas, globais e por Atendimento, inclusive com cache vazio e reinício. Manter o bloqueio V37 enquanto a fronteira de sequência, revisão de mutações e aliases congelados não tiver equivalência demonstrada.
 4. Migrar UI, busca, APIs, ingestão, ERP/MCP e documentos somente após reconciliar rotas, IDs, contagens, FKs, conteúdo, mídia e histórico. Comparar bytes ou hashes dos PDFs já emitidos e snapshots de orçamento e OS. Validar emissão nova com destinatário, pagador e veículo explícitos. Ensaiar a restauração do backup e anotar as gravações posteriores ao ponto de reversão. Retenção e descarte de triagem dependem de decisão da direção.
+
+## V46 — Registro canônico de vínculos comerciais
+
+Decisão de escopo: a frente Cilia permanece preservada nas suas branches, fora do aceite desta PR. A sequência cadastral V37–V46 é independente; bancos da trilha Cilia continuam incompatíveis e não devem ser abertos por esta candidata.
+
+A V46 substitui a tabela de fixação `contact_conversation_links` por uma view compatível sobre `atendimento_conversation_links`. A migração conserva cada associação já fixada com o mesmo ID e período. O registro novo admite duas origens mutuamente exclusivas: pin de associação V20 (lifecycle continua na fonte V20, sem cópia) e vínculo nativo (lifecycle persistido no próprio registro, sem associação técnica V20). A view `canonical_atendimento_conversation_links` resolve as duas origens. A unicidade de vínculo nativo ativo impede duplicação por período e Atendimento; os triggers preservam identidade, motivo, origem e revogação. Não há exclusão de vínculo histórico.
+
+```mermaid
+erDiagram
+    CONTACT_CONVERSATIONS ||--o{ ATENDIMENTO_CONVERSATION_LINKS : periodo
+    ATENDIMENTOS o|--o{ ATENDIMENTO_CONVERSATION_LINKS : nativo
+    V20_ASSOCIATIONS o|--o| ATENDIMENTO_CONVERSATION_LINKS : compatibilidade
+    ATENDIMENTO_CONVERSATION_LINKS {
+        string id PK
+        string contact_conversation_id FK
+        string association_id FK,UK
+        string atendimento_id FK
+        string linked_at
+        string linked_by
+        string link_reason
+        string unlinked_at
+        string unlinked_by
+        string unlink_reason
+        string unlink_request_id UK
+    }
+```
+
+O serviço `ContactChannels.linkReactivatedAtendimento` valida a aprovação vigente do período e as referências explícitas do Contato e da Entidade no Atendimento, além da revisão do Atendimento. A chave do pedido é o ID estável do vínculo; replay não ressuscita vínculo revogado. O desvínculo é idempotente e preserva auditoria. `linkedReactivatedContact` resolve somente vínculos nativos ativos do período exato, sem fallback pelo telefone. O teste sintético cobre dois Atendimentos, rejeição de titular anterior, revogação, replay e A→B→A. Não altera a associação V20 anterior nem envia mensagem real.
+
+**Limite desta etapa:** a base persistente e o serviço ainda não foram conectados às rotas e à interface comercial. Não considerar concluídos o vínculo pelo Atendimento, o contexto de envio, os indicadores ou a homologação. A CI e o ensaio cumulativo V37→V46 ainda precisam ser confirmados. A compatibilidade V20 não autoriza o envio por período reativado. O próximo passo é integrar os consumidores ao registro canônico sem ampliar o escopo de leitura V37.

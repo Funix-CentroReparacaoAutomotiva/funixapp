@@ -80,3 +80,78 @@ export function createContactPeriodReads(db:DatabaseSync) {
       );
   `)
 }
+
+/** V46. One registry of canonical links. V20 pins are compatibility records;
+ * native links have their own lifecycle, without a transport-level association.
+ */
+export function createCanonicalAtendimentoLinks(db:DatabaseSync) {
+  db.exec(`
+    CREATE TABLE atendimento_conversation_links (
+      id TEXT PRIMARY KEY NOT NULL,
+      contact_conversation_id TEXT NOT NULL REFERENCES contact_conversations(id) ON DELETE RESTRICT,
+      association_id TEXT UNIQUE REFERENCES v20_associations(id) ON DELETE RESTRICT,
+      atendimento_id TEXT REFERENCES atendimentos(id) ON DELETE RESTRICT,
+      linked_at TEXT,
+      linked_by TEXT,
+      link_reason TEXT,
+      unlinked_at TEXT,
+      unlinked_by TEXT,
+      unlink_reason TEXT,
+      unlink_request_id TEXT UNIQUE,
+      CHECK (
+        (association_id IS NOT NULL AND id=association_id AND atendimento_id IS NULL
+         AND linked_at IS NULL AND linked_by IS NULL AND link_reason IS NULL
+         AND unlinked_at IS NULL AND unlinked_by IS NULL AND unlink_reason IS NULL AND unlink_request_id IS NULL)
+        OR (association_id IS NULL AND atendimento_id IS NOT NULL
+         AND linked_at IS NOT NULL AND linked_by IS NOT NULL AND link_reason IS NOT NULL
+         AND ((unlinked_at IS NULL AND unlinked_by IS NULL AND unlink_reason IS NULL AND unlink_request_id IS NULL)
+           OR (unlinked_at IS NOT NULL AND unlinked_by IS NOT NULL AND unlink_reason IS NOT NULL AND unlink_request_id IS NOT NULL)))
+      )
+    );
+    CREATE UNIQUE INDEX atendimento_conversation_native_active ON atendimento_conversation_links(contact_conversation_id,atendimento_id)
+      WHERE association_id IS NULL AND unlinked_at IS NULL;
+    CREATE INDEX atendimento_conversation_period ON atendimento_conversation_links(contact_conversation_id);
+    INSERT INTO atendimento_conversation_links(id,contact_conversation_id,association_id)
+      SELECT association_id,contact_conversation_id,association_id FROM contact_conversation_links;
+    DROP TABLE contact_conversation_links;
+    CREATE VIEW contact_conversation_links AS
+      SELECT association_id,contact_conversation_id FROM atendimento_conversation_links WHERE association_id IS NOT NULL;
+    CREATE TRIGGER contact_conversation_legacy_pin INSTEAD OF INSERT ON contact_conversation_links
+    BEGIN
+      INSERT INTO atendimento_conversation_links(id,contact_conversation_id,association_id)
+        VALUES(NEW.association_id,NEW.contact_conversation_id,NEW.association_id);
+    END;
+    CREATE TRIGGER contact_conversation_legacy_pin_update INSTEAD OF UPDATE ON contact_conversation_links
+    BEGIN SELECT RAISE(ABORT,'Contact conversation link is immutable'); END;
+    CREATE TRIGGER contact_conversation_legacy_pin_delete INSTEAD OF DELETE ON contact_conversation_links
+    BEGIN SELECT RAISE(ABORT,'Contact conversation link is immutable'); END;
+    CREATE VIEW canonical_atendimento_conversation_links AS
+      SELECT l.id,l.contact_conversation_id,a.atendimento_id,a.linked_at,a.linked_by,a.link_reason,
+        a.unlinked_at,a.unlinked_by,a.unlink_reason,l.association_id
+      FROM atendimento_conversation_links l JOIN v20_associations a ON a.id=l.association_id
+      UNION ALL
+      SELECT id,contact_conversation_id,atendimento_id,linked_at,linked_by,link_reason,
+        unlinked_at,unlinked_by,unlink_reason,association_id
+      FROM atendimento_conversation_links WHERE association_id IS NULL;
+    CREATE TRIGGER atendimento_conversation_native_insert BEFORE INSERT ON atendimento_conversation_links
+    WHEN NEW.association_id IS NULL AND (
+      NOT EXISTS(SELECT 1 FROM contact_conversations p JOIN contacts c ON c.id=p.contact_id
+        JOIN contact_channel_reactivations r ON r.contact_conversation_id=p.id
+        WHERE p.id=NEW.contact_conversation_id AND c.ownership_ended_at IS NULL
+          AND EXISTS(SELECT 1 FROM atendimento_reference_links x WHERE x.atendimento_id=NEW.atendimento_id AND x.contact_id=c.id)
+          AND EXISTS(SELECT 1 FROM atendimento_reference_links x WHERE x.atendimento_id=NEW.atendimento_id AND x.kind='person' AND x.entity_id=c.owner_entity_id))
+      OR EXISTS(SELECT 1 FROM canonical_atendimento_conversation_links x WHERE x.contact_conversation_id=NEW.contact_conversation_id
+        AND x.atendimento_id=NEW.atendimento_id AND x.unlinked_at IS NULL)
+    )
+    BEGIN SELECT RAISE(ABORT,'Canonical native link requires the confirmed period and participant'); END;
+    CREATE TRIGGER atendimento_conversation_immutable BEFORE UPDATE ON atendimento_conversation_links
+    WHEN OLD.association_id IS NOT NULL OR OLD.unlinked_at IS NOT NULL
+      OR NEW.id IS NOT OLD.id OR NEW.contact_conversation_id IS NOT OLD.contact_conversation_id
+      OR NEW.association_id IS NOT OLD.association_id OR NEW.atendimento_id IS NOT OLD.atendimento_id
+      OR NEW.linked_at IS NOT OLD.linked_at OR NEW.linked_by IS NOT OLD.linked_by OR NEW.link_reason IS NOT OLD.link_reason
+      OR NEW.unlinked_at IS NULL
+    BEGIN SELECT RAISE(ABORT,'Canonical conversation link is immutable'); END;
+    CREATE TRIGGER atendimento_conversation_no_delete BEFORE DELETE ON atendimento_conversation_links
+    BEGIN SELECT RAISE(ABORT,'Canonical conversation link is immutable'); END;
+  `)
+}
