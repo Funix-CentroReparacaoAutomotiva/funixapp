@@ -13,7 +13,7 @@ export function entityContactsFixture({unnamed=false}={}) {
  const provider=new EvolutionReadPoc({instance:'funix_comercial',instanceId:'synthetic-entities',timeoutMs:100,transport:async r=>{
   if(offline)throw Error('synthetic offline')
   if(r.path.includes('/whatsappNumbers/')){const n=(r.body.numbers as string[])[0]!;checks.push(n);const state=answers.get(n)??'available';return {status:200,body:[{number:n,jid:(state==='conflict'?'5531999999999':n)+'@s.whatsapp.net',exists:state!=='unavailable'}]}}
-  if(r.path.includes('/findChats/'))return {status:200,body:rows.map(jid=>({remoteJid:jid,pushName:unnamed?undefined:'Provisório sintético',unreadCount:0,updatedAt:null}))}
+  if(r.path.includes('/findChats/'))return {status:200,body:rows.slice(Number(r.body.skip??0),Number(r.body.skip??0)+Number(r.body.take??50)).map(jid=>({remoteJid:jid,pushName:unnamed?undefined:'Provisório sintético',unreadCount:0,updatedAt:null}))}
   const jid=((r.body.where as {key:{remoteJid:string}}).key.remoteJid);reads.push(jid)
   const text=histories.get(jid)
   return {status:200,body:{messages:{currentPage:Number(r.body.page),total:text?1:0,pages:text?1:0,records:text?[{id:'row-'+jid,key:{id:'msg-'+jid,remoteJid:jid,fromMe:false},instanceId:'synthetic-entities',messageTimestamp:1767225600,messageType:'conversation',message:{conversation:text},MessageUpdate:[]}]:[]}}}

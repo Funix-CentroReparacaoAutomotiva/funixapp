@@ -579,7 +579,7 @@ test('signed first outgoing message reuses manual owner and opens one Atendiment
   const quote=await budgets.emit(original.id,{...input,previewToken:budgets.preview(original.id,input).token,idempotencyKey:randomUUID()})
   issueProductionOrder(f.db,original.id,quote.id)
   const snapshot=()=>['atendimentos','atendimento_references','scenarios','budget_versions','budget_document_identity','work_orders','production_experiences']
-    .map(table=>f.db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())
+    .map(table=>f.db.prepare('SELECT * FROM '+table+' ORDER BY '+(table==='atendimento_references'?'atendimento_id,kind,position':'rowid')).all())
   const before=snapshot()
   assert.equal(repo.list().total,1)
   const first=raw('5531999990555','synthetic-outgoing')
@@ -595,9 +595,22 @@ test('signed first outgoing message reuses manual owner and opens one Atendiment
   assert.equal(f.local.authority!.resolveIdentityActive(jid),original.id)
   assert.deepEqual(f.local.authority!.links(jid).map(link=>link.atendimento_id),[original.id])
   assert.equal(f.local.store.page(jid,1).items.length,3)
+  const canonical=f.local.store.page(jid,1).periodConversationId
+  assert.ok(canonical)
+  const handle=f.local.authority!.rememberProviderConversation(jid)
+  const normalPath='/api/atendimentos/'+original.id+'/evolution-conversations/'
+  const compatible=await f.request(normalPath+handle+'/messages?scope=linked','GET',undefined,f.browser)
+  const canonicalResponse=await f.request(normalPath+canonical+'/messages?scope=linked','GET',undefined,f.browser)
+  assert.equal(compatible.status,200)
+  assert.equal(canonicalResponse.status,200)
+  const historical=await compatible.json(),canonicalHistory=await canonicalResponse.json()
+  assert.equal(canonicalHistory.conversationId,canonical)
+  assert.deepEqual(canonicalHistory.items,historical.items)
+  assert.equal((await f.request('/api/atendimentos/'+randomUUID()+'/evolution-conversations/'+canonical+
+   '/messages?scope=linked','GET',undefined,f.browser)).status,404)
   const atendimento=repo.get(original.id,true)
   assert.equal(atendimento.references!.person[0]!.id,owner.id)
-  assert.equal(atendimento.references!.contact[0]!.id,contacts.find(contact=>contact.text.startsWith('('))!.id)
+  assert.equal(atendimento.references!.contact[0]!.id,contacts.find(contact=>contact.text==='+5531999990555')!.id)
   assert.equal(customers.contacts(owner.id).length,2)
   assert.equal((await f.sendEvent(raw('5531999990556','synthetic-other-known-number'))).status,202)
   assert.equal(repo.list().total,2)
@@ -1144,4 +1157,24 @@ test('a textual candidate and a ficha of another owner never resolve silently',a
   assert.equal(customers.record(contact.id).entityId,owner.id)
   assert.equal(f.sends,0)
  }finally{f.db.close()}
+})
+
+test('webhook normalization retains only a canonical media byte proof',async()=>{
+ const before=Buffer.alloc(32,7)
+ const documentMessage={mimetype:'application/pdf',fileLength:8,fileSha256:before.toString('base64'),url:'https://private.invalid'}
+ const request={
+  event:'messages.upsert',instance:'funix_comercial',
+  data:syntheticMessage(1,{
+   messageType:'documentMessage',
+   message:{documentMessage},
+  }),
+ }
+ const expected={instance:'funix_comercial',instanceId:request.data.instanceId}
+ const normalized=await normalizeEvolutionUpsert(request,expected)
+ assert.equal(normalized.message.media?.sha256,before.toString('hex'))
+ assert(!JSON.stringify(normalized).includes('private.invalid'))
+ const invalid={...request,data:{...request.data,message:{documentMessage:{
+  ...documentMessage,fileSha256:'not-a-digest',
+ }}}}
+ assert.equal((await normalizeEvolutionUpsert(invalid,expected)).message.media?.sha256,undefined)
 })

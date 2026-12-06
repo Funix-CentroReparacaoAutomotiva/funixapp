@@ -1,3 +1,4 @@
+import {addEntityRole,listEntityRoles} from './entity-registry.ts'
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
 import {documentPage,documentPagePolicy} from './document-delivery-page.ts'
 import {prepareAiBudgetEmission} from './ai-yard.ts'
@@ -105,7 +106,7 @@ export interface AppOptions {
 }
 
 export function createRequestHandler(options: AppOptions, startBatchWorker?: (tick: () => Promise<boolean>) => void) {
-  const contactChannels=options.evolutionChat?.contacts??new ContactChannels(options.atendimentos.db,{checkNumber:async()=>{throw Error('disabled')},findMessages:async()=>{throw Error('disabled')}},'disabled')
+  const contactChannels=options.evolutionChat?.contacts??new ContactChannels(options.atendimentos.db,{checkNumber:async()=>{throw Error('disabled')},findMessages:async()=>{throw Error('disabled')}},'disabled',undefined,Date.now,undefined,options.conversationRuntime)
   const customerView=(id:string)=>{const r=contactChannels.customers.record(id);return r.kind==='entity'?contactChannels.entity(id):r.kind==='contact'?{...r,whatsapp:contactChannels.status(r.id)}:r}
   const commercial = new CommercialRepository(options.atendimentos.db)
   const chat = new ChatRepository(options.atendimentos.db)
@@ -595,6 +596,32 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,result)
         }finally{res.off('close',cancel)}
       }
+      // Explicit native links are scoped to the confirmed contact period, never to a provider handle.
+      const nativeLinksRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/chat\/([a-f0-9-]{36}|[a-f0-9]{32})\/atendimentos(?:\/([a-f0-9-]{36}))?$/.exec(url.pathname)
+      const nativeLinksEnabled=!!options.v20Associations&&!!options.evolutionChat&&(!options.conversationRuntime||!!options.conversationRuntime.authority)&&
+        !!options.atendimentos.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='atendimento_conversation_links'").get()
+      if(nativeLinksRoute&&nativeLinksEnabled){
+        const [,contactId,periodId,linkId]=nativeLinksRoute
+        if(url.search)return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
+        if(contactChannels.reactivatedPeriodContact(periodId!)!==contactId)return fail(404,'CHAT_NOT_FOUND','Período não encontrado.')
+        if(req.method==='GET'&&!linkId)return send(200,contactChannels.nativePeriodLinks(contactId!,periodId!))
+        if(!(req.method==='POST'&&!linkId||req.method==='DELETE'&&linkId))return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
+        const body=await readJson(req,2048)
+        if(!body||typeof body!=='object'||Array.isArray(body))return fail(400,'INVALID_REFERENCE','Vínculo inválido.')
+        const input=body as Record<string,unknown>
+        if(typeof input.requestId!=='string'||typeof input.reason!=='string')return fail(400,'INVALID_REFERENCE','Confirme o motivo.')
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+        if(req.method==='DELETE'){
+          if(Object.keys(input).some(k=>!['requestId','reason'].includes(k)))return fail(400,'INVALID_REFERENCE','Vínculo inválido.')
+          return send(200,contactChannels.unlinkReactivatedAtendimento(contactId!,periodId!,linkId!,input.requestId,input.reason))
+        }
+        if(Object.keys(input).some(k=>!['atendimentoId','revision','requestId','reason'].includes(k))||
+          typeof input.atendimentoId!=='string'||!/^[a-f0-9-]{36}$/.test(input.atendimentoId)||typeof input.revision!=='number')
+          return fail(400,'INVALID_REFERENCE','Selecione o Atendimento salvo.')
+        return send(200,contactChannels.linkReactivatedAtendimento(contactId!,periodId!,input.atendimentoId,input.revision,input.requestId,input.reason))
+      }
       const prepareConversationRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/prepare-conversation$/.exec(url.pathname)
       if(prepareConversationRoute&&options.conversationRuntime?.authority){
         if(req.method!=='POST'||url.search)return fail(400,'CHAT_INVALID_QUERY','Solicitação inválida.')
@@ -604,14 +631,34 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['contactIndex','revision'].includes(k)))return fail(400,'INVALID_REFERENCE','Contato inválido.')
         const input=body as {contactIndex?:unknown;revision?:unknown}
         if(typeof input.contactIndex!=='number'||typeof input.revision!=='number')return fail(400,'INVALID_REFERENCE','Contato inválido.')
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+        // The saved Contact selects a period, never a transport number. Native
+        // periods must already have an explicit commercial link; opening one
+        // does not select a sending context or create a V20 association.
+        if(nativeLinksEnabled){
+          const at=options.atendimentos.get(prepareConversationRoute[1]!,true)
+          if(at.revision!==input.revision)return fail(409,'VERSION_CONFLICT','Salve e atualize o Atendimento antes de abrir a conversa.')
+          if(!Number.isSafeInteger(input.contactIndex)||input.contactIndex<0||input.contactIndex>=100)
+            return fail(400,'INVALID_REFERENCE','Contato inválido.')
+          const ref=at.references?.contact[input.contactIndex]
+          const period=ref?.id?options.atendimentos.db.prepare(`SELECT p.id FROM contact_conversations p
+            WHERE p.contact_id=? AND p.instance='funix_comercial'
+              AND EXISTS(SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id)`).get(ref.id):null
+          if(typeof period?.id==='string'){
+            if(contactChannels.linkedReactivatedContact(at.id,period.id)!==ref?.id)
+              return fail(409,'CHAT_EXPLICIT_LINK_REQUIRED','Vincule o Atendimento explicitamente pela conversa do Contato.')
+            return send(200,{conversationId:period.id})
+          }
+        }
         return send(200,options.conversationRuntime.authority.prepareConversation(prepareConversationRoute[1]!,input.contactIndex,input.revision))
       }
       const localConversationsRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/conversations$/.exec(url.pathname)
-      if(localConversationsRoute&&(options.conversationRuntime?.authority||options.codaSync&&options.evolutionChat)){
+      if(localConversationsRoute&&(nativeLinksEnabled||options.conversationRuntime?.authority||options.codaSync&&options.evolutionChat)){
         if(req.method!=='GET'||url.search)return fail(400,'CHAT_INVALID_QUERY','Solicitação inválida.')
         options.atendimentos.get(localConversationsRoute[1]!)
         const items=options.conversationRuntime?.authority?.conversationsForAtendimento(localConversationsRoute[1]!)??[]
-        if(items.length||options.conversationRuntime?.authority)return send(200,{items})
+        const nativeItems=nativeLinksEnabled?contactChannels.nativeConversationsForAtendimento(localConversationsRoute[1]!):[]
+        if(items.length||nativeItems.length||options.conversationRuntime?.authority)return send(200,{items:[...items,...nativeItems]})
         const existing=options.evolutionChat?.conversationForAtendimento(localConversationsRoute[1]!)
         return send(200,{items:existing?[{...existing,phone:null}]:[]})
       }
@@ -622,7 +669,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(!photo)return fail(404,'PHOTO_UNAVAILABLE','Foto indisponível.')
         res.writeHead(200,{'Content-Type':photo.mime,'Content-Length':photo.bytes.length,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff'});res.end(photo.bytes);return
       }
-      const contactMediaRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/chat\/([a-f0-9-]{36})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
+      const contactMediaRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/chat\/([a-f0-9-]{36}|[a-f0-9]{32})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
       if(contactMediaRoute){
         if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Use GET.')
         if(process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')return fail(503,'CHAT_MEDIA_DISABLED','Mídias não habilitadas.')
@@ -633,7 +680,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,result)
         }catch(e){if(e instanceof ServiceError)throw e;return fail(503,'CHAT_MEDIA_UNAVAILABLE','Não foi possível recuperar a mídia.')}
       }
-      const contactChannelRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/(verify-whatsapp|open-chat|chat)(?:\/([a-f0-9-]{36})\/(messages|send-text|send-media|message-states))?$/.exec(url.pathname)
+      const contactChannelRoute=/^\/api\/customer-records\/([a-f0-9-]{36})\/(verify-whatsapp|reactivate-whatsapp|review-whatsapp|revoke-whatsapp|open-chat|chat)(?:\/([a-f0-9-]{36}|[a-f0-9]{32})\/(messages|send-text|send-media|message-states))?$/.exec(url.pathname)
       if(contactChannelRoute){
         const [,contactId,action,conversationId,operation]=contactChannelRoute
         if(req.method==='GET'&&action==='chat'&&conversationId&&operation==='messages'){
@@ -658,12 +705,41 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,contactChannels.states(contactId!,conversationId,input.messages))
         }
         if(action==='verify-whatsapp'&&!conversationId&&Object.keys(input).length===0){const result=await contactChannels.verify(contactId!);if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.');return send(200,result)}
-        if(action==='open-chat'&&!conversationId&&Object.keys(input).length===0){
+        if(action==='review-whatsapp'&&!conversationId){
+          if(Object.keys(input).length===0)return send(200,{items:contactChannels.pendingPeriodMessages(contactId!)})
+          if(Object.keys(input).some(k=>!['confirmed','sequence','version','reason','requestId'].includes(k))||
+            input.confirmed!==true||typeof input.sequence!=='number'||!Number.isSafeInteger(input.sequence)||input.sequence<1||
+            typeof input.version!=='string'||!/^[a-f0-9]{64}$/.test(input.version)||
+            typeof input.reason!=='string'||input.reason.trim().length<5||input.reason.trim().length>500||
+            typeof input.requestId!=='string'||!/^[a-f0-9-]{36}$/.test(input.requestId))
+            return fail(400,'INVALID_CONTACT','Confirme a atribuição e informe o motivo.')
+          return send(200,contactChannels.reviewPeriodMessage(contactId!,input.sequence,input.version,input.reason.trim(),input.requestId))
+        }
+        if(action==='revoke-whatsapp'&&!conversationId){
+          if(Object.keys(input).some(k=>!['confirmed','reason'].includes(k))||input.confirmed!==true||
+            typeof input.reason!=='string'||input.reason.trim().length<5||input.reason.trim().length>500)
+            return fail(400,'INVALID_CONTACT','Confirme a revogação e informe o motivo.')
+          return send(200,contactChannels.revokePeriod(contactId!,input.reason.trim()))
+        }
+        if(action==='reactivate-whatsapp'&&!conversationId){
+          if(Object.keys(input).some(k=>!['confirmed','revision','reason'].includes(k))||
+            input.confirmed!==true||typeof input.revision!=='number'||!Number.isSafeInteger(input.revision)||
+            typeof input.reason!=='string'||input.reason.trim().length<5||input.reason.trim().length>500)
+            return fail(400,'INVALID_CONTACT','Confirme a titularidade e informe o motivo.')
+          const result=await contactChannels.reactivate(contactId!,input.revision,input.reason.trim(),()=>{
+            if((sessions.get(cookie)??0)<=now())throw new ServiceError(401,'AUTH_REQUIRED','Sessão encerrada.')
+          })
+          return send(200,result)
+        }
+        if(action==='open-chat'&&!conversationId&&(Object.keys(input).length===0||Object.keys(input).length===1&&input.canonical===true)){
           await contactChannels.verify(contactId!)
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+          const opened=contactChannels.open(contactId!,input.canonical===true)
           return send(200,{
-            conversationId:contactChannels.context(contactId!).conversationId,
-            linksEnabled:!!options.v20Associations&&(!options.conversationRuntime||!!options.conversationRuntime.authority),
+            conversationId:opened.conversationId,
+            ...(input.canonical===true&&opened.linksConversationId?{linksConversationId:opened.linksConversationId}:{}),
+            linksEnabled:opened.isolated?nativeLinksEnabled:!!options.v20Associations&&(!options.conversationRuntime||!!options.conversationRuntime.authority),
+            ...(opened.isolated&&nativeLinksEnabled?{nativePeriod:true}:{}),
           })
         }
         if(action==='chat'&&operation==='send-text'&&conversationId){
@@ -682,6 +758,13 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           }catch(e){if(e instanceof ServiceError)throw e;return fail(502,'CHAT_SEND_UNCERTAIN','Envio não confirmado. Confira a conversa antes de repetir.')}
         }
         return fail(400,'INVALID_CONTACT','Operação inválida.')
+      }
+      if(url.pathname==='/api/entity-roles'){
+        if(req.method==='GET')return send(200,{items:listEntityRoles(options.atendimentos.db)})
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
+        return send(201,addEntityRole(options.atendimentos.db,await readJson(req,4096)))
       }
       const customerRoute=/^\/api\/customer-records(?:\/([a-f0-9-]{36}))?$/.exec(url.pathname)
       if(customerRoute){
@@ -705,12 +788,60 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const associationRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/(atendimentos)(?:\/([a-f0-9-]{36}))?$/.exec(url.pathname)
         const triageRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/atendimentos\/triagem$/.exec(url.pathname)
         const numberRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/atendimentos\/([a-f0-9-]{36})\/numeracao$/.exec(url.pathname)
-        const contextRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/context$/.exec(url.pathname)
+        const contextRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/context$/.exec(url.pathname)
         const identityRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/identity$/.exec(url.pathname)
+        const nativePeriodRoute=/^\/api\/chat\/conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/atendimentos$/.exec(url.pathname)
+        const nativeContact=nativeLinksEnabled&&nativePeriodRoute?contactChannels.reactivatedPeriodContact(nativePeriodRoute[1]!):null
+        if(nativeContact&&nativePeriodRoute){
+          if(req.method!=='GET'||url.search)return fail(405,'METHOD_NOT_ALLOWED','Use o vínculo explícito pelo Contato.')
+          return send(200,contactChannels.nativePeriodLinks(nativeContact,nativePeriodRoute[1]!))
+        }
+        const periodLinksRoute=/^\/api\/chat\/conversations\/([a-f0-9]{32})\/atendimentos$/.exec(url.pathname)
+        if(periodLinksRoute&&req.method==='GET'){
+          if(url.search)return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
+          const period=periodLinksRoute[1]!
+          const rows=options.atendimentos.db.prepare(`SELECT DISTINCT a.atendimento_id FROM contact_conversation_links p
+            JOIN v20_associations a ON a.id=p.association_id WHERE p.contact_conversation_id=? AND a.unlinked_at IS NULL`).all(period)
+          const authority=options.conversationRuntime?.authority
+          const handle=rows.map(row=>authority?.canonicalLinkedHandle(String(row.atendimento_id),period)).find(Boolean)
+          if(!handle||!authority)return fail(404,'CHAT_NOT_FOUND','Conversa não encontrada.')
+          const links=options.v20Associations.listActive(handle,authority.associationScope(handle))
+          const items=links.items.filter(link=>link.periodConversationId===period&&authority.canonicalLinkedHandle(link.atendimentoId,period))
+          const activeAtendimentoId=items.find(link=>authority.canonicalActiveJid(link.atendimentoId,period))?.atendimentoId??null
+          return send(200,{items,activeAtendimentoId})
+        }
         if (associationRoute || contextRoute || identityRoute || triageRoute || numberRoute) {
           const conversationId = (associationRoute?.[1] ?? contextRoute?.[1] ?? identityRoute?.[1] ?? triageRoute?.[1] ?? numberRoute?.[1])!
           const authority=options.conversationRuntime?.authority
           const contacts=options.evolutionChat.contacts
+          if(contextRoute&&nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(conversationId)){
+            if(req.method!=='POST'||url.search)return fail(400,'CHAT_INVALID_QUERY','Solicitação inválida.')
+            if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+            if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
+            const input=await readJson(req,2048)
+            if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||
+              !('linkId' in input)||(input.linkId!==null&&(typeof input.linkId!=='string'||!/^[a-f0-9-]{36}$/.test(input.linkId))))
+              return fail(400,'CHAT_INVALID_BODY','Contexto inválido.')
+            if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+            return send(200,contactChannels.selectNativeContext(conversationId,input.linkId))
+          }
+          if(contextRoute&&conversationId.length===32){
+            const period=conversationId
+            if(req.method!=='POST'||url.search)return fail(400,'CHAT_INVALID_QUERY','Solicitação inválida.')
+            if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+            if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
+            const input=await readJson(req,2048)
+            if(!input||typeof input!=='object'||Object.keys(input).length!==1||!('linkId' in input)||
+              (input.linkId!==null&&typeof input.linkId!=='string'))
+              return fail(400,'CHAT_INVALID_BODY','Contexto inválido.')
+            const candidates=options.atendimentos.db.prepare(`SELECT a.atendimento_id,a.id FROM contact_conversation_links p
+              JOIN v20_associations a ON a.id=p.association_id WHERE p.contact_conversation_id=? AND a.unlinked_at IS NULL
+              AND (? IS NULL OR a.id=?)`).all(period,input.linkId,input.linkId)
+            const row=candidates.find(candidate=>input.linkId!==null||authority?.canonicalActiveJid(String(candidate.atendimento_id),period))
+            const handle=row?authority?.canonicalLinkedHandle(String(row.atendimento_id),period):null
+            if(!handle||!authority)return fail(404,'CHAT_NOT_FOUND','Conversa ou vínculo não encontrado.')
+            return send(200,{activeAtendimentoId:options.v20Associations.selectAtendimento(handle,input.linkId,authority.associationScope(handle)),conversationId:period})
+          }
           const scope=identityRoute?undefined:(authority?.associationScope(conversationId) ??
             (contacts?.identities.providerJid(conversationId)?contacts.identities.associationScope(conversationId):undefined))
           if (!options.v20Associations.resolveRemoteJid(conversationId, 'funix_comercial')) return fail(404, 'CHAT_NOT_FOUND', 'Conversa não encontrada.')
@@ -726,7 +857,10 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             catch(error){if(!(error instanceof ServiceError)||error.code!=='CHAT_IDENTITY_CONFLICT')throw error;readIdentityBlocked=true}
             const resolution=readIdentityBlocked?undefined:authority?.suggestAtendimentos(conversationId)
             const shortTriage=!!options.conversationRuntime?.read&&!!numberReview?.triageCandidate(conversationId)
-            return send(200, {...options.v20Associations.listActive(conversationId,scope),readIdentityBlocked,
+            const result=options.v20Associations.listActive(conversationId,scope)
+            const items=options.conversationRuntime?.read?result.items:
+              result.items.map(({periodConversationId: _period,...link})=>link)
+            return send(200, {...result,items,readIdentityBlocked,
               ...(numberReview?{numberReviewAvailable:numberReview.available(conversationId),
                 historyOnly:scope?.some(id=>!!(reviewedNumber(options.atendimentos.db,id)||pendingShortNumber(options.atendimentos.db,id)))??false}:{}),
               ...(resolution?{suggestedAtendimentos:resolution.candidates,atendimentoConflict:resolution.conflict,
@@ -775,15 +909,22 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       // Resolve the current canonical Atendimento after a stale conversation list.
       // The opaque ID is registered by Evolution; no browser-supplied JID or phone.
-      const statesRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36})\/message-states$/.exec(url.pathname)
-      if(statesRoute&&options.evolutionChat&&options.conversationRuntime?.read){
+      const statesRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/message-states$/.exec(url.pathname)
+      const nativeStates=!!(statesRoute&&nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(statesRoute[2]!))
+      if(statesRoute&&options.evolutionChat&&(options.conversationRuntime?.read||nativeStates)){
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST.')
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
         if(url.search)return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
         const body=await readJson(req,32*1024) as {messages?:unknown}
         if(!body||Object.keys(body).length!==1||!Array.isArray(body.messages)||body.messages.length<1||body.messages.length>50||body.messages.some(item=>!item||typeof item!=='object'||Array.isArray(item)||Object.keys(item).some(key=>!['messageId','version'].includes(key))||!chatIdentifier(item.messageId,200)||(item.version!==undefined&&(typeof item.version!=='string'||!/^[a-f0-9]{64}$/.test(item.version))))||new Set(body.messages.map(item=>item.messageId)).size!==body.messages.length)return fail(400,'CHAT_INVALID_QUERY','Mensagens inválidas.')
-        try{const result=await options.evolutionChat.messageStates(statesRoute[1]!,statesRoute[2]!,body.messages)
+        try{
+          if(nativeStates){
+            if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+            if(!contactChannels.linkedReactivatedContact(statesRoute[1]!,statesRoute[2]!))return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada.')
+            return send(200,contactChannels.attributedStates(statesRoute[2]!,body.messages))
+          }
+          const result=await options.evolutionChat.messageStates(statesRoute[1]!,statesRoute[2]!,body.messages,contactChannels)
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
           return result?send(200,result):fail(404,'CHAT_NOT_LINKED','Conversa não vinculada.')
         }catch(cause){return providerFailure(cause,'history')}
@@ -819,10 +960,11 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       // Text-only WhatsApp send. No JID is accepted from the browser:
       // the active Coda mapping and opaque conversation ID select the recipient.
-      const sendEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36})\/send-text$/.exec(url.pathname)
+      const sendEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/send-text$/.exec(url.pathname)
       if (sendEvolutionRoute) {
         if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'Use POST para enviar texto.')
-        if (!options.evolutionChat || !(options.codaSync || options.conversationRuntime?.authority) || process.env.FUNIX_EVOLUTION_SEND_ENABLED !== 'true')
+        const nativeContactId=nativeLinksEnabled?contactChannels.reactivatedPeriodContact(sendEvolutionRoute[2]!):null
+        if (!options.evolutionChat || !(nativeContactId||options.codaSync || options.conversationRuntime?.authority) || process.env.FUNIX_EVOLUTION_SEND_ENABLED !== 'true')
           return fail(503, 'CHAT_SEND_DISABLED', 'O envio WhatsApp não está habilitado.')
         if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem não autorizada.')
         if (!req.headers['content-type']?.startsWith('application/json')) return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
@@ -837,6 +979,15 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if (!text.trim() || [...text].length > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))
           return fail(400, 'CHAT_SEND_INVALID', 'Mensagem vazia, inválida ou muito longa.')
         try {
+          if(nativeContactId){
+            if(!command.requestId||!command.contextToken)return fail(400,'CHAT_SEND_COMMAND_REQUIRED','Atualize a conversa antes de enviar.')
+            const receipt=await contactChannels.send(nativeContactId,sendEvolutionRoute[2]!,text,
+              {requestId:command.requestId,contextToken:command.contextToken},()=>{
+                if((sessions.get(cookie)??0)<=now())throw new ServiceError(401,'AUTH_REQUIRED','Sessão encerrada.')
+              },sendEvolutionRoute[1]!)
+            if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante o envio. Confira o WhatsApp antes de reenviar.')
+            return send(200,{state:'accepted',messageId:receipt.messageId})
+          }
           const result = await options.evolutionChat.sendTextForAtendimento(sendEvolutionRoute[1]!, sendEvolutionRoute[2]!, text, command.requestId&&command.contextToken?{requestId:command.requestId,contextToken:command.contextToken}:undefined)
           if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante o envio. Confira o WhatsApp antes de reenviar.')
           if (result.state === 'unlinked') return fail(404, 'CHAT_NOT_LINKED', 'Conversa não vinculada ao Atendimento.')
@@ -849,10 +1000,11 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         }
       }
       // WhatsApp media: authenticated operator, canonical Coda JID, no public URLs.
-      const mediaSendRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36})\/send-media$/.exec(url.pathname)
+      const mediaSendRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/send-media$/.exec(url.pathname)
       if(mediaSendRoute){
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST.')
-        if(!options.evolutionChat||!(options.codaSync || options.conversationRuntime?.authority)||process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')
+        const nativeContactId=nativeLinksEnabled?contactChannels.reactivatedPeriodContact(mediaSendRoute[2]!):null
+        if(!options.evolutionChat||!(nativeContactId||options.codaSync || options.conversationRuntime?.authority)||process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')
           return fail(503,'CHAT_MEDIA_DISABLED','Mídias não habilitadas.')
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
@@ -870,6 +1022,15 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         try{validateMedia(item.kind,item.mimeType,item.base64)}
         catch{return fail(400,'CHAT_MEDIA_INVALID','Formato ou tamanho de mídia não suportado.')}
         try{
+          if(nativeContactId){
+            if(typeof data.requestId!=='string'||typeof data.contextToken!=='string')return fail(400,'CHAT_SEND_COMMAND_REQUIRED','Atualize a conversa antes de enviar.')
+            const receipt=await contactChannels.sendMedia(nativeContactId,mediaSendRoute[2]!,item,
+              {requestId:data.requestId,contextToken:data.contextToken},()=>{
+                if((sessions.get(cookie)??0)<=now())throw new ServiceError(401,'AUTH_REQUIRED','Sessão encerrada.')
+              },mediaSendRoute[1]!)
+            if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada; confira o WhatsApp antes de reenviar.')
+            return send(200,{state:'accepted',messageId:receipt.messageId})
+          }
           const result=await options.evolutionChat.sendMediaForAtendimento(mediaSendRoute[1]!,mediaSendRoute[2]!,item,typeof data.requestId==='string'&&typeof data.contextToken==='string'?{requestId:data.requestId,contextToken:data.contextToken}:undefined)
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada; confira o WhatsApp antes de reenviar.')
           if(result.state==='unlinked')return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada ao Atendimento.')
@@ -878,7 +1039,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,{state:'accepted',messageId:result.receipt.messageId})
         }catch(cause){if(cause instanceof ServiceError)return fail(cause.status,cause.code,cause.message);return fail(502,'CHAT_MEDIA_SEND_UNCERTAIN','Envio não confirmado. Confira o WhatsApp antes de tentar outra vez.')}
       }
-      const mediaReadRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
+      const mediaReadRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
       const technicalMediaRoute=/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
       if(mediaReadRoute||technicalMediaRoute){
         if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Use GET.')
@@ -888,19 +1049,36 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
         const scope=url.searchParams.get('scope')
         if(scope!==null&&scope!=='linked')return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
-        const [at,conversation,messageId]=mediaReadRoute?[mediaReadRoute[1]!,mediaReadRoute[2]!,mediaReadRoute[3]!]:['',technicalMediaRoute![1]!,technicalMediaRoute![2]!]
+        const [at,requestedConversation,messageId]=mediaReadRoute?[mediaReadRoute[1]!,mediaReadRoute[2]!,mediaReadRoute[3]!]:['',technicalMediaRoute![1]!,technicalMediaRoute![2]!]
+        if(mediaReadRoute&&nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(requestedConversation)){
+          const contactId=contactChannels.linkedReactivatedContact(at,requestedConversation)
+          if(!contactId)return fail(404,'CHAT_MEDIA_NOT_FOUND','Mídia indisponível neste Atendimento.')
+          const page=url.searchParams.get('page')??'1'
+          if(!/^[1-9][0-9]{0,3}$/.test(page)||Number(page)>1000)return fail(400,'CHAT_INVALID_QUERY','Página inválida.')
+          try{
+            const result=await contactChannels.readMedia(contactId,requestedConversation,messageId,Number(page))
+            if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+            if(contactChannels.linkedReactivatedContact(at,requestedConversation)!==contactId)return fail(404,'CHAT_MEDIA_NOT_FOUND','Mídia indisponível neste Atendimento.')
+            return send(200,result)
+          }catch(cause){if(cause instanceof ServiceError)throw cause;return fail(503,'CHAT_MEDIA_UNAVAILABLE','Não foi possível recuperar a mídia.')}
+        }
         const runtime=options.conversationRuntime
-        const allowsLinkedRead=technicalMediaRoute?(jid:string)=>!!runtime?.read&&runtime.authority?.technicalHistoryJid(conversation)===jid:scope==='linked'?(jid:string)=>{
-          if(!runtime?.read||runtime.authority?.linkedHistoryJid(at,conversation)!==jid)return false
+        const period=requestedConversation.length===32?requestedConversation:null
+        const canonicalHandle=period?runtime?.authority?.canonicalLinkedHandle(at,period):null
+        if(requestedConversation.length===32&&!canonicalHandle)return fail(404,'CHAT_MEDIA_NOT_FOUND','Mídia indisponível neste Atendimento.')
+        const conversation=canonicalHandle??requestedConversation
+        const allowsLinkedRead=technicalMediaRoute?(jid:string)=>!!runtime?.read&&runtime.authority?.technicalHistoryJid(conversation)===jid:(scope==='linked'||canonicalHandle)?(jid:string)=>{
+          if(!runtime?.read||runtime.authority?.linkedHistoryJid(at,conversation)!==jid||
+            canonicalHandle&&runtime.authority?.canonicalLinkedHandle(at,requestedConversation)!==conversation)return false
           const ceiling=runtime.authority.ownershipHistoryCeiling(jid)
-          return ceiling===undefined
+          return ceiling===undefined&&(scope==='linked'||runtime.authority.canonicalActiveJid(at,period!)===jid)
         }:undefined
         const page=url.searchParams.get('page')??'1'
         if(!/^[1-9][0-9]{0,3}$/.test(page)||Number(page)>1000)
           return fail(400,'CHAT_INVALID_QUERY','Página inválida.')
         try{
           const result=await options.evolutionChat.mediaForAtendimento(
-            at,conversation,messageId,Number(page),allowsLinkedRead)
+            at,conversation,messageId,Number(page),allowsLinkedRead,canonicalHandle?period!:undefined)
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
           if(!result)return fail(404,'CHAT_MEDIA_NOT_FOUND','Mídia indisponível neste Atendimento.')
           if(result.state==='too_large')return fail(413,'CHAT_MEDIA_TOO_LARGE','Arquivo excede o limite suportado.')
@@ -918,7 +1096,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       // Authenticated canonical read: a client-supplied conversationId must be
       // confirmed against the current Coda→Atendimento mapping on the server.
-      const syncedEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36})\/messages$/.exec(url.pathname)
+      const syncedEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/messages$/.exec(url.pathname)
       if (syncedEvolutionRoute && options.evolutionChat && (options.codaSync || options.conversationRuntime?.authority || (!options.conversationRuntime && options.v20Associations && options.evolutionChat.contacts))) {
         if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'O Chat está disponível somente para leitura.')
         if ([...url.searchParams.keys()].some(key => !['page','cursor','scope'].includes(key)) || url.searchParams.getAll('page').length > 1 || url.searchParams.getAll('cursor').length>1 || url.searchParams.getAll('scope').length>1)
@@ -931,18 +1109,27 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if (!/^[1-9][0-9]{0,3}$/.test(page) || Number(page) > 1000)
           return fail(400, 'CHAT_INVALID_QUERY', 'Parâmetros inválidos.')
         try {
+          if(nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(syncedEvolutionRoute[2]!)){
+            const result=contactChannels.linkedReactivatedHistory(syncedEvolutionRoute[1]!,syncedEvolutionRoute[2]!,Number(page),cursor,scope==='linked')
+            return result?send(200,result):fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
+          }
           if(scope==='linked'){
             const runtime=options.conversationRuntime
-            const [atendimentoId,conversationId]=[syncedEvolutionRoute[1]!,syncedEvolutionRoute[2]!]
+            const [atendimentoId,requestedId]=[syncedEvolutionRoute[1]!,syncedEvolutionRoute[2]!]
             const authority=runtime?.authority
+            const period=requestedId.length===32?requestedId:null
+            const canonicalHandle=period?authority?.canonicalLinkedHandle(atendimentoId,period):null
+            if(requestedId.length===32&&!canonicalHandle)return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
+            const conversationId=canonicalHandle??requestedId
             if(authority){
-              const linked=(jid:string)=>authority.linkedHistoryJid(atendimentoId,conversationId)===jid
+              const linked=(jid:string)=>(!canonicalHandle||authority.canonicalLinkedHandle(atendimentoId,period!)===conversationId)&&
+                authority.linkedHistoryJid(atendimentoId,conversationId)===jid
               // Use the configured history source while authorizing against the exact
               // historical link before and after any provider request.
-              const history=await options.evolutionChat.messages(conversationId,Number(page),cursor,linked,true)
+              const history=await options.evolutionChat.messages(conversationId,Number(page),cursor,linked,true,canonicalHandle?period!:undefined,contactChannels)
               if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
               if(!history)return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
-              return send(200,{...history,mediaReadAvailable:history.source==='local'&&(!authority.providerJid(conversationId)||authority.ownershipHistoryCeiling(authority.providerJid(conversationId)!)===undefined)&&options.evolutionChat.supportsMediaRead&&process.env.FUNIX_EVOLUTION_MEDIA_ENABLED==='true'})
+              return send(200,{...history,conversationId:requestedId,mediaReadAvailable:history.source==='local'&&(!authority.providerJid(conversationId)||authority.ownershipHistoryCeiling(authority.providerJid(conversationId)!)===undefined)&&options.evolutionChat.supportsMediaRead&&process.env.FUNIX_EVOLUTION_MEDIA_ENABLED==='true'})
             }
             if(options.v20Associations&&!options.codaSync){
               const association=options.v20Associations,bridge=options.evolutionChat
@@ -954,7 +1141,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             }
             return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
           }
-          const result = await options.evolutionChat.messagesForAtendimento(syncedEvolutionRoute[1]!, syncedEvolutionRoute[2]!, Number(page),cursor)
+          const result = await options.evolutionChat.messagesForAtendimento(syncedEvolutionRoute[1]!, syncedEvolutionRoute[2]!, Number(page),cursor,contactChannels)
           if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a consulta.')
           return result ? send(200, result) : fail(404, 'CHAT_NOT_LINKED', 'Conversa não vinculada a este Atendimento.')
         } catch (cause) { if(cause instanceof ServiceError)return fail(cause.status,cause.code,cause.message);return providerFailure(cause, 'history') }
@@ -974,8 +1161,15 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           if(term.length>150)return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
           const linksEnabled=Boolean(options.v20Associations&&(!options.conversationRuntime||options.conversationRuntime.authority))
           try {
-            const jids=term?(linksEnabled?options.v20Associations!.linkedProviderJids(options.atendimentos.matchingIds(term)):[]):undefined
-            const result = await options.evolutionChat.list(Number(skip),jids)
+            const matchingAtendimentos=term&&linksEnabled?options.atendimentos.matchingIds(term):[]
+            const jids=term?[
+              ...options.evolutionChat.searchVerifiedPhones(term),
+              ...(linksEnabled?[
+                ...options.v20Associations!.linkedProviderJids(matchingAtendimentos),
+                ...options.v20Associations!.searchLinkedPhones(term),
+              ]:[]),
+            ]:undefined
+            const result = await options.evolutionChat.list(Number(skip),jids,term,matchingAtendimentos)
             if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a consulta.')
             return send(200, linksEnabled ? { ...result, linksEnabled: true } : result)
           } catch (cause) { return providerFailure(cause, 'list') }
@@ -1271,7 +1465,21 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       const withChatIdentity=(atendimento:ReturnType<AtendimentoRepository['get']>)=>{
         const cid=url.searchParams.get('conversa')
-        if(cid&&/^[a-f0-9-]{36}$/.test(cid)&&options.evolutionChat&&options.v20Associations&&
+        if(cid&&nativeLinksEnabled&&contactChannels.reactivatedPeriodContact(cid)){
+          if(contactChannels.linkedReactivatedContact(atendimento.id,cid)){
+            const period=options.atendimentos.db.prepare(`SELECT json_extract(e.data,'$.text') AS name,c.phone_normalized AS phone
+              FROM contact_conversations p JOIN contacts c ON c.id=p.contact_id
+              JOIN entity_registry e ON e.id=c.owner_entity_id WHERE p.id=?`).get(cid)
+            if(typeof period?.name==='string')atendimento.chatIdentity={conversationId:cid,name:period.name,phone:typeof period.phone==='string'?period.phone:''}
+          }
+        }else if(cid&&/^[a-f0-9]{32}$/.test(cid)){
+          if(options.conversationRuntime?.authority?.canonicalLinkedHandle(atendimento.id,cid)){
+            const period=options.atendimentos.db.prepare(`SELECT json_extract(e.data,'$.text') AS name,c.phone_normalized AS phone
+              FROM contact_conversations p JOIN contacts c ON c.id=p.contact_id
+              JOIN entity_registry e ON e.id=c.owner_entity_id WHERE p.id=?`).get(cid)
+            if(typeof period?.name==='string')atendimento.chatIdentity={conversationId:cid,name:period.name,phone:typeof period.phone==='string'?period.phone:''}
+          }
+        }else if(cid&&/^[a-f0-9-]{36}$/.test(cid)&&options.evolutionChat&&options.v20Associations&&
           options.v20Associations.resolveRemoteJid(cid,'funix_comercial')){
           const identity=new SharedConversationIdentity(options.atendimentos.db,options.evolutionChat.observedConversation)
           const chatIdentity=identity.forAtendimento(cid,atendimento.id)

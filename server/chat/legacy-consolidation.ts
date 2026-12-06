@@ -1,3 +1,4 @@
+import {customerCatalog,contactCatalog} from '../customer-catalog.ts'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {CustomerRepository} from '../customers.ts'
@@ -21,8 +22,8 @@ export function consolidateLegacyCustomers(db:DatabaseSync,apply=false) {
   db.exec('BEGIN IMMEDIATE')
   try {
     const version=Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v)
-    if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37].includes(version))
-      throw Error('Requer cópia do banco V23 a V37.')
+    if(![23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47].includes(version))
+      throw Error('Requer cópia do banco V23 a V47.')
     if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Banco com referências inválidas.')
     if(table('coda_sync_conversation_links')){
       const rows=db.prepare(`SELECT l.remote_jid,l.first_seen_at,a.atendimento_id
@@ -102,7 +103,7 @@ export function consolidateLegacyCustomers(db:DatabaseSync,apply=false) {
     }
     // Count all ambiguous keys, including contacts without an Atendimento.
     const contactCounts=new Map<string,number>()
-    for(const row of db.prepare("SELECT data FROM customer_records WHERE kind='contact'").all()){
+    for(const row of db.prepare(`SELECT data FROM ${contactCatalog(db)} WHERE kind='contact'`).all()){
       const phone=normalizeLegacyPhone(String(JSON.parse(String(row.data)).text??''))
       if(phone)contactCounts.set(phone,(contactCounts.get(phone)??0)+1)
     }
@@ -116,7 +117,7 @@ export function consolidateLegacyCustomers(db:DatabaseSync,apply=false) {
       if(unsafe.has(phone)||ids.length>1||names.size!==1){pending(unsafe.has(phone)?'number_with_unsafe_case':ids.length>1?'distinct_entities':'different_names',list.length);continue}
       const jid=list.find(c=>c.jid)?.jid??null
       const channel=jid?local.rememberProviderConversation(jid):null,scope=channel?local.associationScope(channel):[]
-      const byChannel=scope.length?db.prepare(`SELECT id FROM customer_records WHERE kind='contact'
+      const byChannel=scope.length?db.prepare(`SELECT id FROM ${contactCatalog(db)} WHERE kind='contact'
         AND conversation_id IN (${scope.map(()=>'?').join(',')})`).all(...scope).map(row=>customers.record(String(row.id))):[]
       const byReference=list.flatMap(c=>c.contactId?[customers.record(c.contactId)]:[])
       const matches=[...new Map([...customers.phoneMatches(phone),...byChannel,...byReference].map(c=>[c.id,c])).values()]
@@ -133,7 +134,7 @@ export function consolidateLegacyCustomers(db:DatabaseSync,apply=false) {
         person=owner
       }
       // A name alone does not identify an unrelated existing Entity.
-      if(!person&&db.prepare("SELECT 1 FROM customer_records WHERE kind='entity' AND trim(json_extract(data,'$.text'))=?").get(list[0]!.name)){
+      if(!person&&db.prepare("SELECT 1 FROM "+customerCatalog(db)+" WHERE kind='entity' AND trim(json_extract(data,'$.text'))=?").get(list[0]!.name)){
         pending('same_name_existing_entity',list.length);continue
       }
       const saved=customers.confirmChannelContact(person,list[0]!.name,contact,phone,channel)

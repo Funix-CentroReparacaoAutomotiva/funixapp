@@ -39,3 +39,10 @@ export function normalizeCustomerInputPhone(raw:string):string|null {
 export function canonicalizeCustomerInputPhone(raw:string):string {
   return normalizeCustomerPhone(raw)?raw:normalizeCustomerInputPhone(raw)??raw
 }
+
+/** Display search only. Callers that resolve identities must use exact normalization. */
+export function phoneSearchFragment(value:string) {
+  if(!/^[+\d().\s-]+$/.test(value))return null
+  const digits=value.replace(/\D/g,'')
+  return digits.length>=4?digits:null
+}

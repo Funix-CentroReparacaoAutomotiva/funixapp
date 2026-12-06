@@ -1,6 +1,7 @@
+import {contactCatalog} from './customer-catalog.ts'
 import {createHash} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
-import {normalizeCustomerPhone,normalizeCustomerInputPhone} from './phone.ts'
+import {normalizeCustomerInputPhone} from './phone.ts'
 
 type Entry={contactId:string;phone:string;atendimentos:string[];fingerprint:string}
 export type HistoricalDialingPlan={entries:Entry[];deferred:number}
@@ -11,21 +12,28 @@ const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).d
  * Conservative first batch: no channel evidence; every referencing case
  * must have exactly this person/contact and no conversation history. */
 export function planHistoricalDialing(db:DatabaseSync):HistoricalDialingPlan {
- const rows=db.prepare("SELECT c.* FROM customer_records c WHERE c.kind='contact' AND json_extract(c.data,'$.canonicalContactId') IS NULL ORDER BY c.id").all()
+ const rows=db.prepare(`SELECT c.* FROM ${contactCatalog(db)} c WHERE c.kind='contact' ORDER BY c.id`).all()
+ // Include historic and exceptional civil numbers in the conflict inventory.
+ // Count a given number only once per row, never merge owners by coincidence.
  const groups=new Map<string,number>()
  for(const row of rows){
-   const phone=normalizeCustomerInputPhone(String(JSON.parse(String(row.data)).text??''))
-   if(phone)groups.set(phone,(groups.get(phone)??0)+1)
+   const data=JSON.parse(String(row.data))
+   const phones=new Set([data.text,data.civilPhone,row.phone_normalized].map(value=>normalizeCustomerInputPhone(String(value??''))).filter((phone):phone is string=>!!phone))
+   for(const phone of phones)groups.set(phone,(groups.get(phone)??0)+1)
  }
+ const hasPeriods=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='contact_conversations'").get()
  const entries:Entry[]=[]
  let candidates=0
  for(const row of rows){
    const data=JSON.parse(String(row.data)),raw=String(data.text??'')
    const phone=normalizeCustomerInputPhone(raw)
-   if(!phone||normalizeCustomerPhone(raw))continue
+   if(!phone||raw===phone&&row.phone_normalized===phone)continue
    candidates++
-   if(groups.get(phone)!==1||row.phone_normalized!==null||row.conversation_id||!row.entity_id||data.shortNumberReviewPending||
-     !db.prepare("SELECT 1 FROM customer_records WHERE id=? AND kind='entity'").get(row.entity_id))continue
+   if(groups.get(phone)!==1||row.phone_normalized!==null&&row.phone_normalized!==phone||row.conversation_id||!row.entity_id||
+     data.shortNumberReviewPending||data.civilPhone||data.civilPhoneConfirmedAt||data.canonicalContactId||data.retiredContact||data.ownershipEndedAt||data.transferChannelReview||
+     !db.prepare("SELECT 1 FROM customer_records WHERE id=? AND kind='entity'").get(row.entity_id)||
+     db.prepare('SELECT 1 FROM contact_channel_checks WHERE contact_id=?').get(row.id!)||
+     hasPeriods&&db.prepare('SELECT 1 FROM contact_conversations WHERE contact_id=?').get(row.id!))continue
    const jid=phone.slice(1)+'@s.whatsapp.net'
    if(db.prepare('SELECT 1 FROM chat_provider_conversations WHERE remote_jid=?').get(jid)||
      db.prepare('SELECT 1 FROM v20_conversations WHERE remote_jid=?').get(jid)||
@@ -59,12 +67,14 @@ export function applyHistoricalDialing(db:DatabaseSync,expected:HistoricalDialin
  try{
    const current=planHistoricalDialing(db)
    if(JSON.stringify(current)!==JSON.stringify(expected))throw Error('Plano de normalização desatualizado; gere nova simulação.')
-   const update=db.prepare("UPDATE customer_records SET data=json_set(data,'$.text',?),phone_normalized=?,revision=revision+1 WHERE id=? AND phone_normalized IS NULL")
-   const ref=db.prepare("UPDATE atendimento_references SET data=json_set(data,'$.text',?) WHERE atendimento_id=? AND kind='contact' AND record_id=?")
+   const update=db.prepare(`UPDATE ${contactCatalog(db)} SET data=json_set(data,'$.text',?),phone_normalized=?,revision=revision+1 WHERE id=? AND (phone_normalized IS NULL OR phone_normalized=?)`)
+   const links=db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()
+     ?'atendimento_reference_links':'atendimento_references'
+   const ref=db.prepare(`UPDATE ${links} SET data=json_set(data,'$.text',?) WHERE atendimento_id=? AND kind='contact' AND ${links==='atendimento_reference_links'?'contact_id':'record_id'}=?`)
    const at=db.prepare("UPDATE atendimentos SET phone=?,phone_normalized=?,search_text=search_text||char(10)||?,revision=revision+1 WHERE id=?")
    let atendimentos=0
    for(const entry of current.entries){
-     if(Number(update.run(entry.phone,entry.phone,entry.contactId).changes)!==1)throw Error('Contato alterado durante normalização.')
+     if(Number(update.run(entry.phone,entry.phone,entry.contactId,entry.phone).changes)!==1)throw Error('Contato alterado durante normalização.')
      for(const id of entry.atendimentos){
        if(Number(ref.run(entry.phone,id,entry.contactId).changes)!==1||
          Number(at.run(entry.phone,entry.phone,entry.phone,id).changes)!==1)throw Error('Atendimento alterado durante normalização.')

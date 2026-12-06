@@ -1,3 +1,4 @@
+import {contactCatalog} from '../customer-catalog.ts'
 import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {CustomerRepository} from '../customers.ts'
@@ -40,7 +41,7 @@ export function textualNumberTargets(db:DatabaseSync,phone:string) {
 }
 
 export function hasTextualObservedNumber(db:DatabaseSync,phone:string) {
-  return !!db.prepare(`SELECT 1 FROM customer_records WHERE kind='contact'
+  return !!db.prepare(`SELECT 1 FROM ${contactCatalog(db)} WHERE kind='contact'
     AND json_extract(data,'$.canonicalContactId') IS NULL AND ${compactPhone("json_extract(data,'$.text')")} IN (?,?,?) LIMIT 1`)
     .get(...textualForms(phone))
 }
@@ -71,7 +72,7 @@ export class ShortNumberReview {
       JOIN chat_messages m ON m.conversation_id=c.id WHERE c.instance=? AND c.remote_jid=? LIMIT 1`).get(instance,member))
     if(!observed)return null
     const marks=members.map(()=>'?').join(',')
-    const contacts=this.db.prepare(`SELECT c.id FROM customer_records c JOIN chat_provider_conversations p ON p.id=c.conversation_id
+    const contacts=this.db.prepare(`SELECT c.id FROM ${contactCatalog(this.db)} c JOIN chat_provider_conversations p ON p.id=c.conversation_id
       WHERE c.kind='contact' AND p.instance=? AND p.remote_jid IN (${marks}) LIMIT 2`).all(instance,...members)
     const links=this.db.prepare(`SELECT a.id AS link_id,a.atendimento_id,v.id AS conversation_id,
       EXISTS(SELECT 1 FROM chat_provider_conversations p WHERE p.id=v.id AND p.instance=v.instance AND p.remote_jid=v.remote_jid) AS readable
@@ -164,7 +165,7 @@ export class ShortNumberReview {
     if(!channel)return null
     const registered=textualNumberTargets(this.db,channel.registeredPhone)
     const linked=this.db.prepare(`SELECT DISTINCT r.atendimento_id FROM atendimento_references r
-      JOIN customer_records c ON c.id=r.record_id
+      JOIN ${contactCatalog(this.db)} c ON c.id=r.record_id
       WHERE r.kind='contact' AND c.kind='contact' AND c.phone_normalized=? AND json_extract(c.data,'$.ownershipEndedAt') IS NULL
       AND json_extract(c.data,'$.canonicalContactId') IS NULL`).all(channel.registeredPhone)
     const candidates=channel.link?[String(channel.link.atendimento_id)]:
@@ -199,7 +200,7 @@ export class ShortNumberReview {
       const participant=current.contact&&current.owner?{contact:current.contact,person:current.owner}:
         this.customers.confirmChannelContact(null,current.entityName,null,current.channel.registeredPhone,null)
       if(!current.contact)this.customers.reconcileParticipant(atendimentoId,current.refs,participant.person,participant.contact,current.legacyIndex)
-      this.db.prepare(`UPDATE customer_records SET conversation_id=?,revision=revision+1 WHERE id=? AND conversation_id IS NULL`).run(handle,participant.contact.id)
+      this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET conversation_id=?,revision=revision+1 WHERE id=? AND conversation_id IS NULL`).run(handle,participant.contact.id)
       this.db.prepare(`INSERT INTO chat_confirmed_short_numbers VALUES(?,?,?,?,?,?,?,?,?)`).run(handle,participant.contact.id,participant.person.id,
         atendimentoId,current.channel.observedPhone,current.channel.registeredPhone,requestId,now,reason.trim())
       if(!existing)this.db.prepare(`INSERT INTO v20_associations(id,conversation_id,atendimento_id,linked_at,linked_by,link_reason) VALUES(?,?,?,?,?,?)`)
