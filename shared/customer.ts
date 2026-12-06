@@ -43,6 +43,12 @@ export type ContactAvailability = {
   transferReview?: boolean
   reviewAvailable?: boolean
 }
+/** Cadastral display only: no verification, expired evidence or history-only access is not a negative result. */
+export function whatsappPresence(availability:ContactAvailability):boolean|null {
+  if(availability.state==='available')return true
+  if(availability.state==='unavailable')return false
+  return null
+}
 export type EntityContact = CustomerRecord & {whatsapp: ContactAvailability}
 export type EntityRole = {code:string;label:string}
 export type EntityRegistration = {

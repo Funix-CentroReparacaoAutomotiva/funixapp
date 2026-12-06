@@ -36,7 +36,8 @@ try{
    assert.equal(f.checks.length,0);assert.equal(f.sends(),0)
    await page.getByRole('button',{name:'Salvar pessoa e telefones',exact:true}).click()
    await page.getByRole('button',{name:'Abrir WhatsApp (31) 99999-0101',exact:true}).waitFor()
-   assert.equal(await page.getByText('Sem WhatsApp',{exact:true}).count(),1)
+   assert.equal(await page.getByText('WhatsApp: SIM',{exact:true}).count(),2)
+   assert.equal(await page.getByText('WhatsApp: NÃO',{exact:true}).count(),1)
    const entity=f.customers.search('entity','Pessoa Sintética Alfa')[0],savedContacts=f.channels.entity(entity.id).contacts
    assert.equal(savedContacts.length,3)
    const contacts=[pn1,pn2,pn3].map(pn=>savedContacts.find(c=>c.text==='+'+pn))

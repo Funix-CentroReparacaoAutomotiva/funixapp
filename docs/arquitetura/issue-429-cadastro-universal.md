@@ -329,3 +329,8 @@ Esta preparação não registra a V48 nem torna `phone_normalized` a única repr
 ### Autoridade de leitura durante a transição
 
 A leitura pública de um Contato comum no catálogo separado usa a chave `phone_normalized`. O texto original permanece no armazenamento de compatibilidade e não é reescrito quando se recebe a mesma numeração em outra apresentação. A escrita de um telefone efetivamente novo usa a normalização civil. O caminho de confirmação do canal preserva o texto armazenado quando já existe. Regularizações civis e contatos incompletos mantêm as regras excepcionais anteriores; esta mudança não elimina campos nem registra V48. Teste sintético cobre leitura, busca, vínculo e edição sem troca de número.
+
+
+### Indicador cadastral WhatsApp
+
+A ficha da Entidade projeta o resultado existente da verificação de canal, sem nova tabela, campo gravado ou chamada externa adicional: `WhatsApp: SIM` para disponibilidade confirmada; `WhatsApp: NÃO` para indisponibilidade confirmada; `WhatsApp: não confirmado` para pendência, conflito, número incompleto ou histórico isolado. O detalhe técnico continua visível nas situações que exigem ação. O indicador não altera autorização, seleção de contexto, prazo de validade, reativação ou envio. Os testes sintéticos cobrem confirmação positiva/negativa, expiração/indisponibilidade do provedor e apresentação em Chromium. A consolidação física V48 continua pendente.

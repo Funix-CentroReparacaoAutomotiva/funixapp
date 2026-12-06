@@ -1,5 +1,6 @@
 import {removeV25FixtureSchema} from './fixtures/production.ts'
 import {test} from 'node:test'
+import {whatsappPresence} from '../../shared/customer.ts'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
@@ -142,6 +143,7 @@ test('entity has multiple phones; availability/negative/pending retain all recor
   const entity=f.customers.save({kind:'entity',text:'Pessoa sintética',contacts:[{text:phone1},{text:phone2},{text:'31 9999'}]})
   const result=await f.channels.verifyEntity(entity.id)
   assert.deepEqual(result.contacts.map(c=>c.whatsapp.state),['available','unavailable','incomplete'])
+  assert.deepEqual(result.contacts.map(c=>whatsappPresence(c.whatsapp)),[true,false,null])
   assert.equal(f.sends(),0);assert.equal(f.at.list().total,0);assert.equal(f.db.prepare('SELECT count(*) n FROM v20_associations').get()!.n,0)
   assert.equal(f.db.prepare('SELECT count(*) n FROM chat_messages').get()!.n,0)
   assert.equal(result.contacts[0]!.entityId,entity.id)
@@ -149,6 +151,7 @@ test('entity has multiple phones; availability/negative/pending retain all recor
   f.setOffline(true);f.advance(8*86400_000)
   const pending=await f.channels.verifyEntity(entity.id)
   assert.equal(pending.contacts.length,3);assert.equal(pending.contacts[0]!.whatsapp.state,'pending');assert.equal(pending.contacts[1]!.whatsapp.state,'pending')
+  assert.deepEqual(pending.contacts.map(c=>whatsappPresence(c.whatsapp)),[null,null,null])
  }finally{f.db.close()}
 })
 
@@ -968,4 +971,12 @@ test('indexed cadastral phone is the public read authority without rewriting his
   assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,id)
   assert.equal(f.sends(),0)
  }finally{f.db.close()}
+})
+
+
+test('cadastral WhatsApp indicator never converts technical uncertainty or historical access into a negative confirmation',()=>{
+ for(const state of ['pending','conflict','incomplete','history_only'] as const)
+   assert.equal(whatsappPresence({state,checkedAt:null,conversationId:null}),null)
+ assert.equal(whatsappPresence({state:'available',checkedAt:null,conversationId:'synthetic'}),true)
+ assert.equal(whatsappPresence({state:'unavailable',checkedAt:'2026-01-01T00:00:00.000Z',conversationId:null}),false)
 })

@@ -3,7 +3,7 @@ import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {ConversationLinksPanel} from './chat/ConversationLinksPanel'
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {api} from './api'
-import type {CustomerRecord,EntityRecord,EntityContact,EntityContactInput,EntityRole} from '../shared/customer'
+import {whatsappPresence,type CustomerRecord,type EntityRecord,type EntityContact,type EntityContactInput,type EntityRole} from '../shared/customer'
 import {EvolutionAtendimentoChat} from './chat/ChatPanel'
 import './customer-lines.css'
 const unavailable=()=>{}
@@ -13,6 +13,11 @@ function readOnlyConversation(contact:EntityContact){
    contact.whatsapp.state==='pending'?(contact.whatsapp.conversationId??contact.conversationId):null
 }
 const contactNumber=(contact:EntityContact)=>formatPhoneDisplay(contact.text||contact.whatsapp.observedPhone)||'Telefone incompleto'
+function WhatsAppPresence({contact}:{contact:EntityContact}){
+ const present=whatsappPresence(contact.whatsapp)
+ const detail=contact.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+formatPhoneDisplay(contact.whatsapp.observedPhone):contact.whatsapp.state==='pending'&&contact.conversationId?'Conversa existente':labels[contact.whatsapp.state]
+ return <><small title={detail}>{present===true?'WhatsApp: SIM':present===false?'WhatsApp: NÃO':'WhatsApp: não confirmado'}</small>{present===null&&<small>{detail}</small>}</>
+}
 type PendingMessage={sequence:number;kind:string;text:string|null;occurred_at:string;content_digest:string}
 function PeriodReview({contactId}:{contactId:string}){
  const [items,setItems]=useState<PendingMessage[]|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
@@ -66,7 +71,7 @@ export function EntityContacts({contacts,onRefresh,primaryContactId,renderNumber
      onRefresh?.()
    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
  }
- return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<small>{c.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+formatPhoneDisplay(c.whatsapp.observedPhone):c.whatsapp.state==='pending'&&c.conversationId?'Conversa existente':labels[c.whatsapp.state]}</small></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:c.whatsapp.transferReview?<button type="button" disabled={busy} onClick={()=>void reactivate(c)}>Reativar WhatsApp</button>:null}{c.whatsapp.state==='pending'&&c.whatsapp.historyIsolated&&
+ return <div className="entity-contacts">{contacts.map(c=><div className="entity-contact" key={c.id}><div>{renderNumber?renderNumber(c):<strong>{c.id===primaryContactId?'Telefone principal':contactNumber(c)}</strong>}<WhatsAppPresence contact={c}/></div>{(c.whatsapp.state==='available'||readOnlyConversation(c))?<button type="button" disabled={busy} onClick={()=>void open(c)} aria-label={'Abrir WhatsApp '+contactNumber(c)}>Abrir conversa</button>:c.whatsapp.state==='pending'||c.whatsapp.state==='unavailable'?<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('/api/customer-records/'+c.id+'/verify-whatsapp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});onRefresh?.()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Verificar WhatsApp</button>:c.whatsapp.transferReview?<button type="button" disabled={busy} onClick={()=>void reactivate(c)}>Reativar WhatsApp</button>:null}{c.whatsapp.state==='pending'&&c.whatsapp.historyIsolated&&
    <button type="button" disabled={busy} onClick={async()=>{
      if(c.whatsapp.transferReview){await reactivate(c);return}
      setBusy(true);setError('')
