@@ -14,6 +14,8 @@ export type CustomerReference = {
   /** Explicit selection command, consumed by the Atendimento write. */
   makePrimary?: true
   primaryEligible?: true
+  principalEntity?: true
+  makePrincipalEntity?: true
   ownershipEndedAt?: string
   /** Stable grouping key for a participant draft; never an ownership credential. */
   participantKey?: string

@@ -11,6 +11,7 @@ import {createApp} from '../server/app.ts'
 import {AtendimentoRepository} from '../server/atendimentos.ts'
 import {CustomerRepository} from '../server/customers.ts'
 
+const v51=process.argv.includes('--v51')
 const origin='http://127.0.0.1:5173',password='synthetic-funnel-primary'
 const db=openDatabase(':memory:',49),repo=new AtendimentoRepository(db),customers=new CustomerRepository(db)
 const longName='Ágata '+('Sobrenome sintético muito longo ').repeat(5).trim()
@@ -23,7 +24,12 @@ const lead=(people,options={})=>repo.create({purpose:'commercial',...options, re
   person:people.map(p=>p.person),contact:people.flatMap(p=>p.contact?[p.contact]:[]),
   vehicle:options.plate?[{id:null,text:'Fiat Uno',plate:options.plate}]:[],payer:[],
 }})
-const long=person(longName,'0001'),zoe=person('Zoé Sintética','0002'),other=person('Outra Pessoa','0003')
+const long=person(longName,v51?null:'0001')
+if(v51){
+  const {id,text}=customers.save({kind:'contact',text:'+553188888888',entityId:long.person.id})
+  long.contact={id,text,entityId:long.person.id}
+}
+const zoe=person('Zoé Sintética','0002'),other=person('Outra Pessoa','0003')
 const alpha=lead([long]),missing=lead([person('Sem telefone')])
 lead([zoe],{plate:'ABC1D23'})
 const ambiguous=lead([person('Duas entidades'),other,person('Titular adicional','0004')])
@@ -83,16 +89,16 @@ async function verify(version,features){
       assert.equal(openingRequests.filter(([,p])=>p==='/api/erp/sales/funnel').length,1)
       assert.ok(!openingRequests.some(([,p])=>/evolution|\/atendimentos\/|customer-records/.test(p)),JSON.stringify(openingRequests))
       if(features){
-        const evidence='artifacts/customer-experience/funnel-primary'
+        const evidence='artifacts/customer-experience/funnel-primary-'+(v51?'v51':'v50')
         mkdirSync(evidence,{recursive:true})
         await page.screenshot({path:evidence+'/'+tested.label+'-chips.png'})
         const chip=(label)=>page.locator('.erp-funnel-chip').filter({hasText:label})
         const alphaNumber=repo.get(alpha.id).displayNumber
         const alphaChip=chip(alphaNumber),betaChip=chip('ABC1D23')
-        assert.match(await alphaChip.innerText(),/\(31\) 99900-0001/)
+        assert.match(await alphaChip.innerText(),v51?/\(31\) 8888-8888/:/\(31\) 99900-0001/)
         assert.match(await betaChip.innerText(),/Fiat Uno[\s\S]*Zoé Sintética[\s\S]*99900-0002/)
         assert.equal(await chip(repo.get(missing.id).displayNumber).locator('.erp-funnel-phone').count(),0)
-        assert.match(await chip(repo.get(ambiguous.id).displayNumber).innerText(),/Definir contato/)
+        assert.match(await chip(repo.get(ambiguous.id).displayNumber).innerText(),v51?/Definir entidade/:/Definir contato/)
         const geometry=await alphaChip.locator('.erp-funnel-name').evaluate(el=>({
           scroll:el.scrollWidth,width:el.clientWidth,document:document.documentElement.scrollWidth,viewport:innerWidth,
         }))
@@ -142,6 +148,7 @@ async function verify(version,features){
         if(await data.count())await data.click()
         const editor=page.getByRole('form',{name:'Editar Atendimento',exact:true})
         await editor.getByText('Principal',{exact:true}).waitFor()
+        if(v51)assert.equal(await editor.getByLabel('Identidade principal').innerText(),longName+' · (31) 8888-8888')
         if(tested.label==='desktop-1440'){
           const prompt=editor.getByRole('group',{name:'Tornar este o contato principal?'})
           async function addPhone(phone){
@@ -151,9 +158,17 @@ async function verify(version,features){
             await dialog.getByRole('button',{name:'Adicionar telefone'}).click()
             await dialog.getByRole('textbox',{name:/Telefone da Entidade/}).last().fill(phone)
             await dialog.getByRole('button',{name:'Salvar pessoa e telefones'}).click()
+            if(v51&&phone==='123456'){
+              const warning=page.getByRole('dialog',{name:'Conferência de telefone'})
+              await warning.getByRole('button',{name:'Revisar número'}).click()
+              assert.equal(await dialog.getByRole('textbox',{name:/Telefone da Entidade/}).last().inputValue(),'123456')
+              assert.equal(repo.get(alpha.id,true).references.contact.length,1)
+              await dialog.getByRole('button',{name:'Salvar pessoa e telefones'}).click()
+              await warning.getByRole('button',{name:'Salvar assim mesmo'}).click()
+            }
             await prompt.waitFor()
           }
-          await addPhone('+5531999000010')
+          await addPhone(v51?'123456':'+5531999000010')
           const initialId=await editor.getByLabel('Contato principal',{exact:true}).inputValue()
           await prompt.getByRole('button',{name:'Manter atual'}).click()
           await prompt.waitFor({state:'hidden'})
@@ -173,6 +188,22 @@ async function verify(version,features){
         await page.goBack()
         await page.waitForURL(url=>url.pathname==='/vendas/funil'&&url.searchParams.get('stage')==='novo-lead')
         assert.equal(await sort.inputValue(),'name')
+        if(v51){
+          const recordNumber=repo.get(ambiguous.id).displayNumber
+          await details.filter({hasText:'Definir entidade'}).click()
+          await page.waitForURL(url=>url.pathname==='/atendimentos/'+ambiguous.id)
+          const selection=editor.getByRole('combobox',{name:'Entidade principal'})
+          await selection.selectOption(other.person.id)
+          await page.waitForFunction(()=>document.querySelector('form[aria-label="Editar Atendimento"]')?.getAttribute('data-save-state')==='saved')
+          assert.match(await editor.getByLabel('Identidade principal').innerText(),/Outra Pessoa · \(31\) 99900-0003/)
+          await page.goBack()
+          await page.waitForURL(url=>url.pathname==='/vendas/funil')
+          assert.match(await details.filter({hasText:'Outra Pessoa'}).innerText(),/99900-0003/)
+          await page.getByRole('button',{name:'Todas',exact:true}).click()
+          assert.match(await chip(recordNumber).innerText(),/Outra Pessoa[\s\S]*99900-0003/)
+          // Restore a separate, pre-seeded ambiguous case for the next viewport.
+          db.prepare('UPDATE atendimentos SET primary_entity_id=NULL WHERE id=?').run(ambiguous.id)
+        }
       }
       assert.deepEqual(errors,[])
       reports.push({viewport:tested.label,medianFunnelMs:Number(median(latencies).toFixed(1)),funnelRequests:1,
@@ -187,8 +218,8 @@ try {
     const {AtendimentoRepository:PreviousRepository}=await import(pathToFileURL(resolve(baseline,'server/atendimentos.ts')).href)
     await serve(baseline,previous.createApp,new PreviousRepository(db),()=>verify('V49',false))
   }
-  migrate(db,50)
-  await serve(process.cwd(),createApp,repo,()=>verify('V50',true))
+  migrate(db,v51?51:50)
+  await serve(process.cwd(),createApp,repo,()=>verify(v51?'V51':'V50',true))
 } finally {
   await browser.close()
   db.close()

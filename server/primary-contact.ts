@@ -1,3 +1,4 @@
+import {hasPrincipalEntity} from './primary-entity-v51.ts'
 import {formatPhoneDisplay} from '../shared/phone-display.ts'
 import type {FunnelCard} from '../shared/sales.ts'
 import type { DatabaseSync } from 'node:sqlite'
@@ -63,6 +64,16 @@ export function finishPrimaryContactRewrite(db:DatabaseSync,atendimentoId:string
 export function funnelIdentities(db:DatabaseSync,ids:string[]) {
   const identities=new Map<string,NonNullable<FunnelCard['identity']>>()
   if (!ids.length||!supportsPrimaryContact(db)) return identities
+  if(hasPrincipalEntity(db)){
+    const rows=db.prepare(`SELECT p.* FROM json_each(?) i
+      JOIN atendimento_principal_identity p ON p.id=i.value`).all(JSON.stringify(ids))
+    for(const row of rows)identities.set(String(row.id),{
+      entityId:row.entity_id as string|null,contactId:row.contact_id as string|null,
+      name:String(row.name??''),phone:row.phone_normalized?formatPhoneDisplay(String(row.phone_normalized)):null,
+      needsPrimaryEntity:!!row.needs_entity,needsPrimaryContact:false,
+    })
+    return identities
+  }
   const query=db.prepare(`SELECT a.id, a.name, a.primary_contact_id,
     json_extract(e.data,'$.text') AS owner_name,c.phone_normalized,
     (SELECT count(*) FROM eligible_atendimento_contacts x WHERE x.atendimento_id=a.id) AS candidates,

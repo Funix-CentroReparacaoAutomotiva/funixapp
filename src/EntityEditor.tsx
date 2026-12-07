@@ -1,3 +1,5 @@
+import {PhoneWarning} from './PhoneWarning'
+import type {RequestFailure} from './api'
 import {formatPhoneDisplay} from './phone-mask'
 import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {ConversationLinksPanel} from './chat/ConversationLinksPanel'
@@ -115,6 +117,26 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
    }))
  }
 
+ const [warning,setWarning]=useState(false)
+ const [confirmed,setConfirmed]=useState<string[]>([])
+ async function savePhones(accepted=confirmed){
+   setBusy(true);setFailure('')
+   try{
+     const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{
+       method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,registration,contacts:numbers,
+         ...(accepted.length?{confirmedPhones:accepted}:{}),...(retired.length?{retireContacts:retired}:{})}),
+     })
+     setEntity(saved);setRetired([]);setConfirmed([])
+     setNumbers(saved.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})))
+     onSaved(saved,saved.contacts.filter(c=>!entity.contacts.some(old=>old.id===c.id)).map(c=>c.id))
+   }catch(cause){
+     const error=cause as RequestFailure
+     if(error.code==='ATYPICAL_CONTACT_PHONE')setWarning(true)
+     else setFailure(error.message)
+   }finally{setBusy(false)}
+ }
+
  return <div className="entity-editor" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><h3>Pessoa ou organização</h3><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label><fieldset disabled={busy||!loaded}>
    <legend>Dados cadastrais</legend>
    <label>Tipo de pessoa<select value={registration.personType??''} onChange={event=>{
@@ -152,7 +174,11 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
      }}/>)}
  </div>
  <button type="button" disabled={busy||!loaded||numbers.length>=50} onClick={()=>setNumbers([...numbers,{text:''}])}>Adicionar telefone</button>
- {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||!entity.text.trim()} onClick={async()=>{setBusy(true);setFailure('');try{const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,registration,contacts:numbers,...(retired.length?{retireContacts:retired}:{})})});setEntity(saved);setRetired([]);setNumbers(saved.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));onSaved(saved,saved.contacts.filter(c=>!entity.contacts.some(old=>old.id===c.id)).map(c=>c.id))}catch(e){setFailure((e as Error).message)}finally{setBusy(false)}}}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
+ {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||!entity.text.trim()} onClick={()=>void savePhones()}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
+ {warning&&<PhoneWarning onRevise={()=>setWarning(false)} onAccept={()=>{
+   const accepted=numbers.filter(n=>n.text.trim()&&!entity.contacts.some(c=>c.id===n.id&&c.text===n.text)).map(n=>n.text.trim())
+   setConfirmed(accepted);setWarning(false);void savePhones(accepted)
+ }}/>}
 
  </div>
 }

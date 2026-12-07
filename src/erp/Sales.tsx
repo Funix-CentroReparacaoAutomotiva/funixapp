@@ -119,6 +119,7 @@ function FunnelPreview({card,onClick}:{card:FunnelCard;onClick:()=>void}) {
 
 function FunnelPhone({card}:{card:FunnelCard}) {
   return card.identity?.phone?<span className="erp-funnel-phone">{card.identity.phone}</span>
+    :card.identity?.needsPrimaryEntity?<span>Definir entidade</span>
     :card.identity?.needsPrimaryContact?<span>Definir contato</span>:null
 }
 
@@ -210,7 +211,7 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
               const label=record.plate||record.displayNumber||record.id
               const model=funnelVehicle(record)
               const name=funnelName(card)??'Cliente não identificado'
-              return <button type="button" key={record.id} className={'erp-funnel-chip urgency-'+urgency} aria-label={[label,name,card.identity?.phone,card.identity?.needsPrimaryContact?'Definir contato':null].filter(Boolean).join(' · ')}
+              return <button type="button" key={record.id} className={'erp-funnel-chip urgency-'+urgency} aria-label={[label,name,card.identity?.phone,card.identity?.needsPrimaryEntity?'Definir entidade':card.identity?.needsPrimaryContact?'Definir contato':null].filter(Boolean).join(' · ')}
                 aria-description={urgencyLabels[urgency]} title={urgencyLabels[urgency]} onClick={()=>card.complementary?openComplement(card.complementary.experienceId):openRecord(record.id)}>
                 <strong>{label}</strong>{model&&<span>{model}</span>}<span className="erp-funnel-name" title={name}>{name}</span><FunnelPhone card={card}/>{card.complementary&&<span>Complementar</span>}
               </button>

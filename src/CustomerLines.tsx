@@ -1,3 +1,4 @@
+import type {PrincipalIdentity} from '../shared/contracts'
 import {formatPhoneDisplay} from './phone-mask'
 import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {EntityEditor} from './EntityEditor'
@@ -67,7 +68,7 @@ const plateKey=(p?:string)=>String(p??'').toUpperCase().replace(/[^A-Z0-9]/g,'')
 const completePlate=(p?:string)=>/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(plateKey(p))
 const vehicleLabel=(row:CustomerReference)=>[row.brand,row.model].filter(Boolean).join(' ')||row.text||'Modelo não informado'
 const vehicleYears=(row:CustomerReference)=>[row.fabricationYear||'—',row.modelYear||'—'].join('/')
-export function CustomerLines({value,onChange,disabled,onMessage,editableVehicleId,committed,saveState='saved',saveError='',onDiscard}:{value:CustomerReferences;editableVehicleId?:string|null;committed?:CustomerReferences;saveState?:SaveState;saveError?:string;onDiscard?:()=>void;onChange:(v:CustomerReferences)=>void;disabled:boolean;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
+export function CustomerLines({principal,value,onChange,disabled,onMessage,editableVehicleId,committed,saveState='saved',saveError='',onDiscard}:{principal?:PrincipalIdentity;value:CustomerReferences;editableVehicleId?:string|null;committed?:CustomerReferences;saveState?:SaveState;saveError?:string;onDiscard?:()=>void;onChange:(v:CustomerReferences)=>void;disabled:boolean;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
  const [editing,setEditing]=useState<CustomerRecord|null>(null)
  const dialog=useRef<HTMLDialogElement>(null)
  const identityDialog=useRef<HTMLDialogElement>(null)
@@ -83,6 +84,7 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
  const discardModal=()=>{onDiscard?.();setIdentity(null)}
  const [groupError,setGroupError]=useState('')
  const [newPrimaryOptions,setNewPrimaryOptions]=useState<string[]>([])
+ const [newEntityOptions,setNewEntityOptions]=useState<string[]>([])
  const lastCommitted=useRef(committed)
  useEffect(()=>{
   const previous=lastCommitted.current
@@ -92,6 +94,11 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
   const primary=committed.contact.find(c=>c.primaryContact)
   const added=primary&&before.has(primary.id)
     ?committed.contact.flatMap(c=>c.primaryEligible&&c.id&&!before.has(c.id)?[c.id]:[]):[]
+  const oldEntities=new Set(previous.person.flatMap(p=>p.id?[p.id]:[]))
+  if(committed.person.some(p=>p.principalEntity&&oldEntities.has(p.id!))){
+    const newEntities=committed.person.flatMap(p=>p.id&&!oldEntities.has(p.id)?[p.id]:[])
+    if(newEntities.length)setNewEntityOptions(current=>[...new Set([...current,...newEntities])])
+  }
   if(added.length)setNewPrimaryOptions(current=>[...new Set([...current,...added])])
  },[committed])
 
@@ -113,7 +120,7 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
       const current=latest.current
       if(!current.person.some(p=>p.participantKey===key&&p.id===next.id)||
         current.contact.some(c=>c.participantKey===key&&(c.id||c.text.trim())))return
-      const phones=entity.contacts.filter(contact=>!!contact.text.trim()&&contact.whatsapp.state!=='conflict')
+      const phones=entity.contacts.filter(contact=>!contact.ownershipEndedAt&&(principal||!!contact.text.trim()&&contact.whatsapp.state!=='conflict'))
       if(phones.length!==1)return
       const contact=phones[0]!
       change({...current,contact:[...current.contact.filter(c=>c.participantKey!==key),{id:contact.id,text:contact.text,entityId:entity.id,participantKey:key}]})
@@ -176,9 +183,34 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
     index===selected?{...contact,makePrimary:true}:contact)})
  }
  const additions=primaryOptions.filter(c=>c.id!==primary?.id&&newPrimaryOptions.includes(c.id!))
+ const entities=[...new Map(value.person.flatMap(p=>p.id?[[p.id,p] as const]:[])).values()]
+ const primaryEntity=entities.find(p=>p.makePrincipalEntity)??entities.find(p=>p.principalEntity)
+ const addedEntities=entities.filter(p=>p.id!==primaryEntity?.id&&newEntityOptions.includes(p.id!))
+ function selectEntity(id:string){
+  setNewEntityOptions([]);setNewPrimaryOptions([])
+  change({...value,person:value.person.map(({makePrincipalEntity:_previous,...person})=>
+    person.id===id?{...person,makePrincipalEntity:true}:person)})
+ }
+
  return <div className="customer-lines">
  <section aria-label="Pessoas">
   <header><strong>Cliente</strong><button type="button" disabled={disabled} className="customer-inline-add" onClick={addPerson}>+ Adicionar entidade</button></header>
+  {principal?.entityId&&<div className="identity-muted" aria-label="Identidade principal">
+    <strong>{principal.name||'Entidade sem nome'}</strong>{principal.phone&&<span> · {principal.phone}</span>}
+  </div>}
+  {principal&&addedEntities.length>0&&<div className="identity-choice" role="group" aria-label="Tornar esta a entidade principal?">
+    <span>Tornar esta a entidade principal?</span>
+    <button type="button" onClick={()=>setNewEntityOptions([])}>Manter atual</button>
+    {addedEntities.map(p=><button type="button" key={p.id} disabled={!modalReady} onClick={()=>selectEntity(p.id!)}>
+      Tornar principal{addedEntities.length>1?' · '+p.text:''}
+    </button>)}
+  </div>}
+  {principal&&entities.length>1&&<label>Entidade principal
+    <select aria-label="Entidade principal" value={primaryEntity?.id??''} disabled={!modalReady} onChange={event=>selectEntity(event.target.value)}>
+      <option value="" disabled>Definir entidade</option>
+      {entities.map(p=><option key={p.id} value={p.id!}>{p.text||'Entidade sem nome'}</option>)}
+    </select>
+  </label>}
   {additions.length>0&&<div className="identity-choice" role="group" aria-label="Tornar este o contato principal?">
     <span>Tornar este o contato principal?</span>
     <button type="button" onClick={()=>setNewPrimaryOptions([])}>Manter atual</button>
@@ -275,7 +307,7 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
    <p>Você quer corrigir este cadastro ou vincular outro ao Atendimento?</p>
    <div className="identity-choice"><button type="button" onClick={()=>setIdentity({...identity,mode:'edit'})}>{identity.kind==='vehicle'?'Editar este veículo':'Editar esta entidade'}</button><button type="button" onClick={()=>setIdentity({...identity,mode:'replace'})}>{identity.kind==='vehicle'?'Trocar de veículo':'Trocar de entidade'}</button></div>
    {identity.kind==='person'&&groups.length>1&&<button type="button" onClick={()=>{if(window.confirm('Retirar somente o vínculo desta pessoa e dos seus contatos deste Atendimento?')){const group=groups.find(g=>g.key===identity.key);if(group)remove('person',group.index,group.key);setIdentity(null)}}}>Remover pessoa do Atendimento</button>}
-  </>:identity.kind==='vehicle'?<VehicleModal key={identity.mode} original={identity.row} mode={identity.mode} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={row=>update('vehicle',0,row)}/>:identity.mode==='edit'?<EntityEditModal key={identity.key} person={identity.person} contacts={groups.find(g=>g.key===identity.key)?.contacts.map(c=>c.contact)??[]} onClose={()=>setIdentity(null)} onSaved={(record,added,removed)=>editSavedPerson(identity.key,record,added,removed)}/>:<EntitySwapModal key={identity.key} original={identity.person} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={(person,contacts)=>replacePerson(identity.key,person,contacts)}/>}
+  </>:identity.kind==='vehicle'?<VehicleModal key={identity.mode} original={identity.row} mode={identity.mode} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={row=>update('vehicle',0,row)}/>:identity.mode==='edit'?<EntityEditModal key={identity.key} person={identity.person} contacts={groups.find(g=>g.key===identity.key)?.contacts.map(c=>c.contact)??[]} onClose={()=>setIdentity(null)} onSaved={(record,added,removed)=>editSavedPerson(identity.key,record,added,removed)}/>:<EntitySwapModal cadastralOnly={!!principal} key={identity.key} original={identity.person} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={(person,contacts)=>replacePerson(identity.key,person,contacts)}/>}
  </dialog>}
  {editing&&<dialog className="customer-record-dialog" onKeyDown={e=>e.stopPropagation()} ref={dialog} aria-label="Editar cadastro selecionado" onClose={()=>setEditing(null)}><EntityEditor key={editing.id} record={editing} onClose={()=>setEditing(null)} onSaved={record=>{
   const next=groupedCustomerReferences(latest.current)
@@ -371,7 +403,7 @@ function EntityEditModal({person,contacts,onClose,onSaved}:{person:CustomerRefer
  {!!loadedEntity?.contacts.some(c=>!contacts.some(n=>n.id===c.id))&&<details><summary>Vincular outros contatos já cadastrados</summary>{loadedEntity.contacts.filter(c=>!contacts.some(n=>n.id===c.id)).map(c=><label key={c.id} className="identity-contact-checkbox"><input type="checkbox" checked={selectedNew.includes(c.id)} onChange={e=>setSelectedNew(previous=>e.target.checked?[...previous,c.id]:previous.filter(id=>id!==c.id))}/>{formatPhoneDisplay(c.text)||'Telefone não informado'}</label>)}</details>}
  <EntityEditor record={{id:person.id!,kind:'entity',text:person.text,revision:0}} onClose={onClose} onLoaded={setLoadedEntity} onSaved={(r,added)=>onSaved(r,[...added,...selectedNew],removed)}/></>
 }
-function EntitySwapModal({onDiscard,original,persisted,saveState,saveError,onClose,onConfirm}:{original:CustomerReference;persisted:boolean;saveState:SaveState;saveError:string;onDiscard:()=>void;onClose:()=>void;onConfirm:(person:CustomerReference,contacts:CustomerReference[])=>void}){
+function EntitySwapModal({cadastralOnly,onDiscard,original,persisted,saveState,saveError,onClose,onConfirm}:{cadastralOnly:boolean;original:CustomerReference;persisted:boolean;saveState:SaveState;saveError:string;onDiscard:()=>void;onClose:()=>void;onConfirm:(person:CustomerReference,contacts:CustomerReference[])=>void}){
  const [person,setPerson]=useState<CustomerReference>({id:null,text:''}),[contact,setContact]=useState<CustomerReference>({id:null,text:''})
  const [error,setError]=useState(''),[loading,setLoading]=useState(false),[phones,setPhones]=useState<EntityContact[]>([])
  const {submitted,pending,commit}=useConfirmedModal(persisted,saveState,onClose)
@@ -381,7 +413,7 @@ function EntitySwapModal({onDiscard,original,persisted,saveState,saveError,onClo
   setPerson(next);if(next.id!==person.id){setContact({id:null,text:''});setPhones([])}setError('');setLoading(!!next.id)
   if(!next.id)return
   try{const entity=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(next.id));if(token!==selection.current)return
-   const options=entity.contacts.filter(c=>c.text.trim()&&c.whatsapp.state!=='conflict')
+   const options=entity.contacts.filter(c=>!c.ownershipEndedAt&&(cadastralOnly||c.text.trim()&&c.whatsapp.state!=='conflict'))
    setPhones(options);if(options.length===1){const c=options[0]!;setContact({id:c.id,text:c.text,entityId:entity.id})}
   }catch(e){if(token===selection.current)setError((e as Error).message)}finally{if(token===selection.current)setLoading(false)}
  }
@@ -391,12 +423,12 @@ function EntitySwapModal({onDiscard,original,persisted,saveState,saveError,onClo
   setContact(next)
   if(next.entityId&&!person.id){
    const token=++selection.current;setLoading(true)
-   try{const entity=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(next.entityId));if(token===selection.current){setPerson({id:entity.id,text:entity.text});setPhones(entity.contacts.filter(c=>c.text.trim()&&c.whatsapp.state!=='conflict'))}}catch(e){if(token===selection.current)setError((e as Error).message)}finally{if(token===selection.current)setLoading(false)}
+   try{const entity=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(next.entityId));if(token===selection.current){setPerson({id:entity.id,text:entity.text});setPhones(entity.contacts.filter(c=>!c.ownershipEndedAt&&(cadastralOnly||c.text.trim()&&c.whatsapp.state!=='conflict')))}}catch(e){if(token===selection.current)setError((e as Error).message)}finally{if(token===selection.current)setLoading(false)}
   }
  }
  function confirm(){
   if(person.id===original.id||contact.entityId===original.id){setError('Para corrigir esta entidade, use Editar. Selecione outra entidade para trocar.');return}
-  if(!person.id&&(!person.text.trim()||!contact.text.trim())){setError('Informe nome e telefone da nova entidade ou selecione um cadastro existente.');return}
+  if(!person.id&&(!person.text.trim()||!cadastralOnly&&!contact.text.trim())){setError(cadastralOnly?'Informe o nome da nova entidade ou selecione um cadastro existente.':'Informe nome e telefone da nova entidade ou selecione um cadastro existente.');return}
   commit(()=>onConfirm(persisted?{...person,replaceEntity:true}:person,[contact]))
  }
  return <><header><h3>Trocar entidade</h3></header><p className="identity-muted">Vincula outra pessoa ou organização. O cadastro e o histórico de conversas anteriores são preservados.</p>

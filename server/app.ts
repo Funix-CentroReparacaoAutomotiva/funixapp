@@ -1,3 +1,4 @@
+import {hasPrincipalEntity} from './primary-entity-v51.ts'
 import {addEntityRole,listEntityRoles} from './entity-registry.ts'
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
 import {documentPage,documentPagePolicy} from './document-delivery-page.ts'
@@ -775,8 +776,10 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
         if(req.method==='POST'&&!id || req.method==='PATCH'&&id){
           const saved=customers.save(await readJson(req,32768),id)
-          if(saved.kind==='entity')await contactChannels.verifyEntity(saved.id)
-          else if(saved.kind==='contact')await contactChannels.verify(saved.id)
+          if(!hasPrincipalEntity(options.atendimentos.db)){
+            if(saved.kind==='entity')await contactChannels.verifyEntity(saved.id)
+            else if(saved.kind==='contact')await contactChannels.verify(saved.id)
+          }
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Cadastro salvo; a sessão encerrou durante a verificação. Entre novamente para consultá-lo.')
           return send(id?200:201,customerView(saved.id))
         }

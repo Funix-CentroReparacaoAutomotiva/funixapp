@@ -1,3 +1,4 @@
+import {normalizeCadastralPhone} from './phone.ts'
 import type {DatabaseSync} from 'node:sqlite'
 import {normalizeCustomerPhone,normalizeCustomerInputPhone,normalizeKnownContactPhone} from './phone.ts'
 
@@ -20,6 +21,7 @@ export function registerCustomerPhoneFunction(db:DatabaseSync) {
   })
   db.function('funix_customer_phone',{deterministic:true},value=>typeof value==='string'?normalizeCustomerPhone(value):null)
   db.function('funix_known_contact_phone',{deterministic:true},value=>typeof value==='string'?normalizeKnownContactPhone(value):null)
+  db.function('funix_cadastral_phone',{deterministic:true},value=>typeof value==='string'?normalizeCadastralPhone(value):null)
   registerCustomerInputPhoneFunction(db)
 }
 

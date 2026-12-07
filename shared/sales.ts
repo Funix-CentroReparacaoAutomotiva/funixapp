@@ -22,7 +22,7 @@ export type SalesActivity = {
   content: string
 }
 export type FunnelCard = {
-  identity?: { name:string; phone:string|null; needsPrimaryContact:boolean }
+  identity?: import('./contracts.ts').PrincipalIdentity
   complementary?:{experienceId:string;budgetIds:string[]}
   record: Atendimento
   context: SalesContext

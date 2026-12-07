@@ -1,3 +1,6 @@
+import {hasPrincipalEntity,updatePrincipalChoices} from './primary-entity-v51.ts'
+import {funnelIdentities} from './primary-contact.ts'
+import {checkNewPhone,confirmedPhones} from './phone-confirmation.ts'
 import {isDeepStrictEqual} from 'node:util'
 import {finishPrimaryContactRewrite} from './primary-contact.ts'
 import {contactCatalog} from './customer-catalog.ts'
@@ -15,8 +18,8 @@ import {parseDeliveryDate,deliveryReason,writeDeliveryDate} from './delivery-dat
 
 import {canonicalizeCustomerInputPhone} from './phone.ts'
 
-const textLimits = { phone: 100, name: 250, vehicle: 250, brand: 150, model: 250, plate: 100, reason: 8000, notes: 8000, rejectionReason: 2000 } as const
-const writable = new Set([...Object.keys(textLimits), 'fabricationYear', 'modelYear', 'stage', 'purpose', 'explicitRefusal', 'references', 'closed', 'deliveryDate', 'deliveryDateReason', 'channel'])
+const textLimits = { phone: 250, name: 250, vehicle: 250, brand: 150, model: 250, plate: 100, reason: 8000, notes: 8000, rejectionReason: 2000 } as const
+const writable = new Set([...Object.keys(textLimits), 'fabricationYear', 'modelYear', 'stage', 'purpose', 'explicitRefusal', 'references', 'confirmedPhones', 'closed', 'deliveryDate', 'deliveryDateReason', 'channel'])
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 function invalid(message: string): never { throw new ServiceError(400, 'INVALID_ATENDIMENTO', message) }
@@ -72,7 +75,7 @@ function validate(input: unknown, patch: boolean) {
   }
   if(source.closed!==undefined){if(typeof source.closed!=='boolean')invalid('Encerramento inválido.')}
   if (patch && source.closed===undefined && source.references===undefined && channel===undefined && !Object.keys(output).length) invalid('Informe ao menos um campo para atualizar.')
-  return { fields: output, channel, dateReason, revision: Number(source.revision), references: source.references, closed: source.closed as boolean|undefined, duplicateConfirmation:source.duplicateConfirmation as string|undefined }
+  return { fields: output, confirmation:confirmedPhones(source.confirmedPhones), channel, dateReason, revision: Number(source.revision), references: source.references, closed: source.closed as boolean|undefined, duplicateConfirmation:source.duplicateConfirmation as string|undefined }
 }
 
 function map(row: Record<string, SQLOutputValue>): Atendimento {
@@ -158,6 +161,7 @@ export class AtendimentoRepository {
     const record=map(row)
     const customers=new CustomerRepository(this.db)
     if(includeReferences && customers.available())record.references=customers.references(id)
+    if(includeReferences&&hasPrincipalEntity(this.db))record.principalIdentity=funnelIdentities(this.db,[id]).get(id)
     if(includeReferences&&this.hasOriginTable()){
       const metadata=this.db.prepare('SELECT origin,channel FROM erp_experience_origin WHERE atendimento_id=?').get(id)
       if(metadata){record.origin=metadata.origin as Atendimento['origin'];record.channel=String(metadata.channel??'')}
@@ -199,7 +203,7 @@ export class AtendimentoRepository {
   }
 
   create(input: unknown, inTransaction = false, manual = false): Atendimento {
-    const { fields, channel, references, closed, dateReason, duplicateConfirmation } = validate(input, false)
+    const { fields, confirmation, channel, references, closed, dateReason, duplicateConfirmation } = validate(input, false)
     if(duplicateConfirmation&&!manual)invalid('Confirmação de duplicidade indisponível para criação automática.')
     const customers=new CustomerRepository(this.db)
     if (!inTransaction) this.db.exec('BEGIN IMMEDIATE')
@@ -222,7 +226,7 @@ export class AtendimentoRepository {
             throw new PossibleDuplicateAtendimentoError(candidates,confirmationToken)
         }
       }
-      const {refs}=this.manualReferences(customers,fields,references,manual)
+      const {refs}=this.manualReferences(customers,fields,references,manual,confirmation)
       if(refs)Object.assign(fields,references===undefined?this.identityFields(customers,refs):customers.primaryFields(refs))
       const now = new Date().toISOString()
       const record: Atendimento = { id: randomUUID(), phone: '', phoneNormalized: null, name: '', vehicle: '', brand: '', model: '', fabricationYear: null, modelYear: null, plate: '', reason: '', notes: '', stage: 'novo-lead', rejectionReason: '', explicitRefusal: false, createdAt: now, updatedAt: now, revision: 1, ...fields }
@@ -259,22 +263,29 @@ export class AtendimentoRepository {
     return {name,phone}
   }
 
-  private manualReferences(customers:CustomerRepository,fields:Record<string,unknown>,references:unknown,manual:boolean,previous?:CustomerReferences):{refs?:CustomerReferences;primaryOnly?:string} {
+  private manualReferences(customers:CustomerRepository,fields:Record<string,unknown>,references:unknown,manual:boolean,confirmation:string[],previous?:CustomerReferences):{refs?:CustomerReferences;choiceOnly?:{contact?:string;entity?:string}} {
     if(references!==undefined){
       let refs=customers.validate(references)
+      if(manual&&hasPrincipalEntity(this.db))for(const contact of refs.contact)
+        if(!contact.id&&!previous?.contact.some(c=>!c.id&&c.text===contact.text))checkNewPhone(contact.text,confirmation)
       const selected=refs.contact.find(ref=>ref.makePrimary)
-      if(selected&&previous){
-        const withoutSelection={...refs,contact:refs.contact.map(({makePrimary:_command,...contact})=>contact)}
+      const entity=refs.person.find(ref=>ref.makePrincipalEntity)
+      if((selected||entity)&&previous){
+        const withoutSelection={...refs,contact:refs.contact.map(({makePrimary:_command,...contact})=>contact),person:refs.person.map(({makePrincipalEntity:_command,...person})=>person)}
         if(isDeepStrictEqual(withoutSelection,customers.validate(previous)))
-          return {refs:previous,primaryOnly:selected.id!}
+          return {refs:previous,choiceOnly:{contact:selected?.id??undefined,entity:entity?.id??undefined}}
       }
       if(manual)refs=customers.resolveManualVehicleReference(refs,previous)
       const resolved=manual||customers.storesKnownPhones()||refs.person.some(ref=>ref.id)?customers.resolveManualContactReferences(refs,previous):refs
+      if(entity&&!resolved.person.some(ref=>ref.id===entity.id&&ref.makePrincipalEntity))invalid('Entidade principal inválida.')
       if(selected&&!resolved.contact.some(ref=>ref.id===selected.id&&ref.makePrimary))invalid('Contato principal inválido.')
       return {refs:resolved}
     }
+    if(manual&&hasPrincipalEntity(this.db)&&!previous&&typeof fields.name==='string'&&fields.name&&!fields.phone)
+      return {refs:customers.resolveManualContactReferences({person:[{id:null,text:fields.name}],contact:[],vehicle:[],payer:[]})}
     if((!manual&&!customers.storesKnownPhones())||!customers.available()||typeof fields.phone!=='string')return {}
-    const normalized=customers.normalizeContactPhone(fields.phone,true)
+    if(manual&&hasPrincipalEntity(this.db)&&!previous?.contact.some(c=>c.text===fields.phone))checkNewPhone(fields.phone,confirmation)
+    const normalized=manual?customers.cadastralPhone(fields.phone):customers.normalizeContactPhone(fields.phone,true)
     if(!normalized){
       if(customers.storesKnownPhones()){
         if(fields.phone.trim())invalid('Telefone inválido.')
@@ -298,13 +309,13 @@ export class AtendimentoRepository {
   }
 
   private updateRecord(id: string, input: unknown, manual:boolean): Atendimento {
-    const { fields, channel, revision, references, closed, dateReason } = validate(input, true)
+    const { fields, confirmation, channel, revision, references, closed, dateReason } = validate(input, true)
     const customers=new CustomerRepository(this.db)
     const old=this.get(id)
     if(old.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Este Atendimento mudou em outra edição. Reabra o registro antes de salvar novamente; seus campos não foram gravados.')
     const previous=customers.available()?customers.references(id):undefined
     const previousContacts=previous?.contact??[]
-    const {refs,primaryOnly}=this.manualReferences(customers,fields,references,manual,previous)
+    const {refs,choiceOnly}=this.manualReferences(customers,fields,references,manual,confirmation,previous)
     if(manual&&references!==undefined&&refs&&previous&&this.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='production_experiences'").get()){
       const experience=this.db.prepare("SELECT vehicle_json,customer_json FROM production_experiences WHERE atendimento_id=?").get(id)
       if(experience){
@@ -334,7 +345,10 @@ export class AtendimentoRepository {
     if(fields.deliveryDate!==undefined)writeDeliveryDate(this.db,id,old.deliveryDate??null,record.deliveryDate??null,dateReason,record.updatedAt,false)
     if(closed!==undefined)this.db.prepare('UPDATE atendimentos SET closed_at=? WHERE id=?').run(closed?record.updatedAt:null,id)
     this.saveChannel(id,channel)
-    if(primaryOnly)finishPrimaryContactRewrite(this.db,id,null,primaryOnly)
+    if(choiceOnly){
+      if(hasPrincipalEntity(this.db))updatePrincipalChoices(this.db,id,choiceOnly.entity,choiceOnly.contact)
+      else finishPrimaryContactRewrite(this.db,id,null,choiceOnly.contact)
+    }
     else if(refs)customers.saveReferences(id,refs,previousContacts)
     else if(customers.available()){customers.applyLegacyFields(id,fields,manual);customers.invalidateContactContexts(id,previousContacts,customers.references(id).contact)}
     return this.get(id)

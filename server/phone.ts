@@ -55,3 +55,16 @@ export function normalizeKnownContactPhone(raw:string):string|null {
   if(/^55\d{10}$/.test(compact))return '+'+compact
   return normalizePhone(raw.trim())
 }
+
+/** Store known values using the existing national/international conventions.
+ * For atypical values, strip only visual separators from an unambiguous number. */
+export function normalizeCadastralPhone(raw:string):string|null {
+  const value=raw.trim()
+  if(!/\d/.test(value)||value.length>250||/[\p{Cc}\p{Cf}]/u.test(value))return null
+  const compact=/^[+\d\s().-]+$/.test(value)?value.replace(/[\s().-]/g,''):value
+  return normalizeCustomerPhone(value)??normalizePhone(value)??(/^55\d{10}$/.test(compact)?'+'+compact:compact)
+}
+
+export function atypicalPhone(raw:string) {
+  return !!normalizeCadastralPhone(raw)&&!normalizeCustomerPhone(raw)
+}
