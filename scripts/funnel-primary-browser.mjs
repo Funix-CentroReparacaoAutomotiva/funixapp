@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict'
+import {spawn} from 'node:child_process'
+import {existsSync,mkdirSync} from 'node:fs'
+import {setTimeout as delay} from 'node:timers/promises'
+import {pathToFileURL} from 'node:url'
+import {resolve} from 'node:path'
+import {chromium,devices} from 'playwright'
+import {openDatabase} from '../server/database.ts'
+import {migrate} from '../server/migrations.ts'
+import {createApp} from '../server/app.ts'
+import {AtendimentoRepository} from '../server/atendimentos.ts'
+import {CustomerRepository} from '../server/customers.ts'
+
+const origin='http://127.0.0.1:5173',password='synthetic-funnel-primary'
+const db=openDatabase(':memory:',49),repo=new AtendimentoRepository(db),customers=new CustomerRepository(db)
+const longName='Ágata '+('Sobrenome sintético muito longo ').repeat(5).trim()
+const person=(text,n)=>{
+  const {id}=customers.save({kind:'entity',text,contacts:n?[{text:'+553199900'+n}]:[]})
+  const c=customers.contacts(id)[0]
+  return {person:{id,text},contact:c?{id:c.id,text:c.text,entityId:id}:null}
+}
+const lead=(people,options={})=>repo.create({purpose:'commercial',...options, references:{
+  person:people.map(p=>p.person),contact:people.flatMap(p=>p.contact?[p.contact]:[]),
+  vehicle:options.plate?[{id:null,text:'Fiat Uno',plate:options.plate}]:[],payer:[],
+}})
+const long=person(longName,'0001'),zoe=person('Zoé Sintética','0002'),other=person('Outra Pessoa','0003')
+const alpha=lead([long]),missing=lead([person('Sem telefone')])
+lead([zoe],{plate:'ABC1D23'})
+const ambiguous=lead([person('Duas entidades'),other,person('Titular adicional','0004')])
+db.prepare("INSERT INTO erp_sales_context VALUES(?,'Equipe sintética',NULL,'','',1)").run(alpha.id)
+for(let i=0;i<120;i++)lead([person('Pessoa sintética '+i,i%3?String(i+100).padStart(4,'0'):null)],{
+  stage:['aguardando-dados','em-negociacao','morno','frio'][i%4],
+})
+const baseline=process.env.FUNIX_BASELINE_DIR
+const browser=await chromium.launch({executablePath:process.env.CHROME_PATH??(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':'/usr/bin/google-chrome'),args:['--no-sandbox']})
+function median(values){return values.sort((a,b)=>a-b)[Math.floor(values.length/2)]}
+async function serve(directory,appFactory,repository,run){
+  const build=spawn(process.execPath,['node_modules/vite/bin/vite.js','build'],{cwd:directory,stdio:'inherit'})
+  const buildCode=await new Promise((ok,fail)=>{build.once('exit',ok);build.once('error',fail)})
+  assert.equal(buildCode,0)
+  const vite=spawn(process.execPath,['node_modules/vite/bin/vite.js','preview','--host','127.0.0.1','--port','5173','--strictPort'],{cwd:directory,stdio:'inherit'})
+  const app=appFactory({atendimentos:repository,origin,password,voiceProvider:null})
+  try {
+    await new Promise((ok,fail)=>app.listen(8787,'127.0.0.1',ok).once('error',fail))
+    for(let i=0;;i++){
+      try{if((await fetch(origin)).ok)break}catch{}
+      if(i===100||vite.exitCode!==null)throw new Error('Vite indisponível')
+      await delay(100)
+    }
+    await run()
+  } finally {
+    const exited=new Promise(ok=>vite.once('exit',ok))
+    vite.kill()
+    await new Promise(ok=>app.close(ok))
+    if(vite.exitCode===null)await exited
+  }
+}
+async function verify(version,features){
+  const reports=[]
+  for(const tested of [{label:'mobile-390',options:{...devices['Pixel 7'],viewport:{width:390,height:844}}},{label:'mobile-320',options:{...devices['Pixel 7'],viewport:{width:320,height:720}}},{label:'desktop-1440',options:{viewport:{width:1440,height:960}}}]){
+    const context=await browser.newContext(tested.options)
+    try {
+      context.setDefaultTimeout(10000)
+      const login=await context.request.post(origin+'/api/session',{headers:{Origin:origin},data:{password}})
+      assert.equal(login.status(),200)
+      const page=await context.newPage(),errors=[],requests=[]
+      page.on('pageerror',error=>errors.push(error.message))
+      page.on('request',request=>{const url=new URL(request.url());if(url.pathname.startsWith('/api/'))requests.push([request.method(),url.pathname])})
+      const latencies=[]
+      let openingRequests=[]
+      for(let i=0;i<6;i++){
+        requests.length=0
+        const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/erp/sales/funnel')
+        await page.goto(origin+'/vendas/funil')
+        const received=await response
+        assert.equal(received.status(),200)
+        assert.equal((await received.json()).cards.length,124)
+        const timing=received.request().timing()
+        if(i)latencies.push(timing.responseEnd-timing.requestStart)
+        await page.locator('.erp-funnel-chip').first().waitFor()
+        openingRequests=[...requests]
+      }
+      assert.equal(openingRequests.filter(([,p])=>p==='/api/erp/sales/funnel').length,1)
+      assert.ok(!openingRequests.some(([,p])=>/evolution|\/atendimentos\/|customer-records/.test(p)),JSON.stringify(openingRequests))
+      if(features){
+        const evidence='artifacts/customer-experience/funnel-primary'
+        mkdirSync(evidence,{recursive:true})
+        await page.screenshot({path:evidence+'/'+tested.label+'-chips.png'})
+        const chip=(label)=>page.locator('.erp-funnel-chip').filter({hasText:label})
+        const alphaNumber=repo.get(alpha.id).displayNumber
+        const alphaChip=chip(alphaNumber),betaChip=chip('ABC1D23')
+        assert.match(await alphaChip.innerText(),/\(31\) 99900-0001/)
+        assert.match(await betaChip.innerText(),/Fiat Uno[\s\S]*Zoé Sintética[\s\S]*99900-0002/)
+        assert.equal(await chip(repo.get(missing.id).displayNumber).locator('.erp-funnel-phone').count(),0)
+        assert.match(await chip(repo.get(ambiguous.id).displayNumber).innerText(),/Definir contato/)
+        const geometry=await alphaChip.locator('.erp-funnel-name').evaluate(el=>({
+          scroll:el.scrollWidth,width:el.clientWidth,document:document.documentElement.scrollWidth,viewport:innerWidth,
+        }))
+        assert.ok(geometry.scroll>geometry.width,JSON.stringify(geometry))
+        assert.ok(geometry.document<=geometry.viewport,JSON.stringify(geometry))
+        const sort=page.getByLabel('Ordenar',{exact:true})
+        const lane=page.getByRole('region',{name:'Novo contato',exact:true})
+        const order=async(selector)=>lane.locator(selector).allTextContents()
+        const initial=await order('.erp-funnel-chip')
+        requests.length=0
+        for(const key of ['age','contact','followup','value','name','vehicle','plate','number','activity']){
+          await sort.selectOption(key)
+          await page.getByRole('button',{name:/Inverter ordem/}).click()
+        }
+        await sort.selectOption('name')
+        assert.match((await order('.erp-funnel-chip'))[0],/Ágata/)
+        await page.getByRole('button',{name:/Inverter ordem/}).click()
+        assert.match((await order('.erp-funnel-chip'))[0],/Zoé/)
+        assert.deepEqual(requests,[])
+        await sort.selectOption('')
+        assert.deepEqual(await order('.erp-funnel-chip'),initial)
+        await sort.selectOption('name')
+        await page.getByRole('button',{name:/Inverter ordem/}).click()
+        await page.getByRole('button',{name:'Novo contato',exact:true}).click()
+        const details=lane.locator('.erp-sales-card')
+        await details.first().waitFor()
+        assert.match(await details.first().innerText(),/Zoé Sintética[\s\S]*99900-0002/)
+        await page.getByRole('button',{name:/Inverter ordem/}).click()
+        assert.match(await details.first().innerText(),/Ágata/)
+        await page.screenshot({path:evidence+'/'+tested.label+'-cards.png'})
+        await page.getByRole('button',{name:'Filtros',exact:true}).click()
+        await page.getByLabel('Vendedor',{exact:true}).selectOption('Equipe sintética')
+        await page.getByRole('button',{name:'Aplicar filtros'}).click()
+        await details.first().waitFor()
+        assert.equal(await details.count(),1)
+        assert.equal(await sort.inputValue(),'name')
+        await page.getByRole('button',{name:'Filtros (1)',exact:true}).click()
+        await page.getByRole('button',{name:'Limpar filtros'}).click()
+        await details.first().waitFor()
+        assert.equal(await sort.inputValue(),'name')
+        await page.reload()
+        await details.first().waitFor()
+        assert.equal(await sort.inputValue(),'name')
+        await details.first().click()
+        await page.waitForURL(url=>url.pathname==='/atendimentos/'+alpha.id)
+        const data=page.getByRole('button',{name:'Dados',exact:true})
+        if(await data.count())await data.click()
+        const editor=page.getByRole('form',{name:'Editar Atendimento',exact:true})
+        await editor.getByText('Principal',{exact:true}).waitFor()
+        if(tested.label==='desktop-1440'){
+          const prompt=editor.getByRole('group',{name:'Tornar este o contato principal?'})
+          async function addPhone(phone){
+            await editor.getByRole('button',{name:'Editar cadastro selecionado'}).click()
+            await page.getByRole('button',{name:'Editar esta entidade'}).click()
+            const dialog=page.getByRole('dialog',{name:'Editar cadastro selecionado'})
+            await dialog.getByRole('button',{name:'Adicionar telefone'}).click()
+            await dialog.getByRole('textbox',{name:/Telefone da Entidade/}).last().fill(phone)
+            await dialog.getByRole('button',{name:'Salvar pessoa e telefones'}).click()
+            await prompt.waitFor()
+          }
+          await addPhone('+5531999000010')
+          const initialId=await editor.getByLabel('Contato principal',{exact:true}).inputValue()
+          await prompt.getByRole('button',{name:'Manter atual'}).click()
+          await prompt.waitFor({state:'hidden'})
+          assert.equal(await editor.getByLabel('Contato principal',{exact:true}).inputValue(),initialId)
+          const newContact=repo.get(alpha.id,true).references.contact.find(c=>c.id!==initialId)
+          await editor.getByLabel('Contato principal',{exact:true}).selectOption(newContact.id)
+          await page.waitForFunction(()=>document.querySelector('form[aria-label="Editar Atendimento"]')?.getAttribute('data-save-state')==='saved')
+          assert.equal(repo.get(alpha.id,true).references.contact.find(c=>c.primaryContact).id,newContact.id)
+          await page.reload()
+          await editor.getByLabel('Contato principal',{exact:true}).waitFor()
+          assert.equal(await editor.getByLabel('Contato principal',{exact:true}).inputValue(),newContact.id)
+          await addPhone('+5531999000011')
+          await prompt.getByRole('button',{name:'Tornar principal',exact:true}).click()
+          await page.waitForFunction(()=>document.querySelector('form[aria-label="Editar Atendimento"]')?.getAttribute('data-save-state')==='saved')
+          assert.equal(repo.get(alpha.id,true).references.contact.find(c=>c.primaryContact).text,'+5531999000011')
+        }
+        await page.goBack()
+        await page.waitForURL(url=>url.pathname==='/vendas/funil'&&url.searchParams.get('stage')==='novo-lead')
+        assert.equal(await sort.inputValue(),'name')
+      }
+      assert.deepEqual(errors,[])
+      reports.push({viewport:tested.label,medianFunnelMs:Number(median(latencies).toFixed(1)),funnelRequests:1,
+        totalApiRequests:openingRequests.length,records:124})
+    } finally {await context.close()}
+  }
+  console.log(JSON.stringify({version,reports}))
+}
+try {
+  if(baseline){
+    const previous=await import(pathToFileURL(resolve(baseline,'server/app.ts')).href)
+    const {AtendimentoRepository:PreviousRepository}=await import(pathToFileURL(resolve(baseline,'server/atendimentos.ts')).href)
+    await serve(baseline,previous.createApp,new PreviousRepository(db),()=>verify('V49',false))
+  }
+  migrate(db,50)
+  await serve(process.cwd(),createApp,repo,()=>verify('V50',true))
+} finally {
+  await browser.close()
+  db.close()
+}

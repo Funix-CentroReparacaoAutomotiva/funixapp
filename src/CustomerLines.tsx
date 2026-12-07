@@ -82,6 +82,19 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
  const modalReady=(!committed||saveState==='saved')&&!disabled
  const discardModal=()=>{onDiscard?.();setIdentity(null)}
  const [groupError,setGroupError]=useState('')
+ const [newPrimaryOptions,setNewPrimaryOptions]=useState<string[]>([])
+ const lastCommitted=useRef(committed)
+ useEffect(()=>{
+  const previous=lastCommitted.current
+  lastCommitted.current=committed
+  if(!committed||!previous)return
+  const before=new Set(previous.contact.filter(c=>c.primaryEligible).map(c=>c.id))
+  const primary=committed.contact.find(c=>c.primaryContact)
+  const added=primary&&before.has(primary.id)
+    ?committed.contact.flatMap(c=>c.primaryEligible&&c.id&&!before.has(c.id)?[c.id]:[]):[]
+  if(added.length)setNewPrimaryOptions(current=>[...new Set([...current,...added])])
+ },[committed])
+
  function change(next:CustomerReferences){latest.current=next;onChange(next)}
  function update(kind:ReferenceKind,index:number,next:CustomerReference,participantKey?:string){
   setGroupError('')
@@ -154,9 +167,33 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
  const commercialOptions=groups.flatMap(group=>group.contacts.filter(({contact})=>
    !!group.person.id&&!!contact.id&&!contact.ownershipEndedAt&&contact.entityId===group.person.id&&!!contact.text.trim()
  ).map(({contact})=>({id:contact.id!,label:group.person.text+' · '+formatPhoneDisplay(contact.text)})))
+ const primaryOptions=[...new Map(value.contact.flatMap(c=>c.primaryEligible&&c.id?[[c.id,c] as const]:[])).values()]
+ const primary=value.contact.find(c=>c.makePrimary)??value.contact.find(c=>c.primaryContact)
+ function selectPrimary(id:string) {
+  setNewPrimaryOptions([])
+  const selected=value.contact.findIndex(c=>c.id===id)
+  change({...value,contact:value.contact.map(({makePrimary:_previous,...contact},index)=>
+    index===selected?{...contact,makePrimary:true}:contact)})
+ }
+ const additions=primaryOptions.filter(c=>c.id!==primary?.id&&newPrimaryOptions.includes(c.id!))
  return <div className="customer-lines">
  <section aria-label="Pessoas">
   <header><strong>Cliente</strong><button type="button" disabled={disabled} className="customer-inline-add" onClick={addPerson}>+ Adicionar entidade</button></header>
+  {additions.length>0&&<div className="identity-choice" role="group" aria-label="Tornar este o contato principal?">
+    <span>Tornar este o contato principal?</span>
+    <button type="button" onClick={()=>setNewPrimaryOptions([])}>Manter atual</button>
+    {additions.map(c=><button key={c.id} type="button" disabled={!modalReady} onClick={()=>selectPrimary(c.id!)}>
+      Tornar principal{additions.length>1?' · '+formatPhoneDisplay(c.text):''}
+    </button>)}
+  </div>}
+  {primaryOptions.length>1&&<label>Contato principal
+    <select aria-label="Contato principal" value={primary?.id??''} disabled={!modalReady} onChange={event=>selectPrimary(event.target.value)}>
+      <option value="" disabled>Definir contato</option>
+      {primaryOptions.map(c=><option key={c.id} value={c.id!}>
+        {[value.person.find(person=>person.id===c.entityId)?.text,formatPhoneDisplay(c.text)].filter(Boolean).join(' · ')}
+      </option>)}
+    </select>
+  </label>}
   {commercialOptions.length>1&&<label>Destinatário do orçamento
     <select value={value.contact.find(c=>c.commercialRecipient)?.id??''} disabled={disabled}
       onChange={event=>{
@@ -175,7 +212,10 @@ export function CustomerLines({value,onChange,disabled,onMessage,editableVehicle
     return <div className="customer-primary participant-block" key={g.key} role="group" aria-label={'Pessoa '+(g.index+1)}>
       {closed?<div className="identity-card-heading"><strong>{g.person.text||'Entidade sem nome'}</strong><button type="button" disabled={!modalReady} aria-label="Editar cadastro selecionado" title="Editar ou trocar entidade" onClick={()=>setIdentity({kind:'person',mode:'choice',key:g.key,person:g.person})}>✎</button></div>:<div><label className="customer-field-label">Nome</label>{line('person',g.person,g.index,g.key)}</div>}
       <div className="participant-contacts" role="region" aria-label="Contatos"><label className="customer-field-label">Contato</label>
-        {g.contacts.length?g.contacts.map(({contact,index})=>line('contact',contact,index,g.key,closed)):
+        {g.contacts.length?g.contacts.map(({contact,index})=><div key={index}>
+          {line('contact',contact,index,g.key,closed)}
+          {contact===primary&&<small className="identity-muted">Principal</small>}
+        </div>):
           closed?<span className="identity-muted">Nenhum contato vinculado</span>:<input className="first-contact-input" aria-label="Telefone" placeholder="Telefone" inputMode="tel" value="" disabled={disabled} onChange={e=>{
             const grouped=groupedCustomerReferences(value)
             const person=grouped.person.length?grouped.person:[{id:null,text:'',participantKey:g.key}]

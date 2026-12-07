@@ -9,6 +9,11 @@ export type CustomerReference = {
   email?: string
   /** Explicit selection for commercial documents on this Atendimento. */
   commercialRecipient?: true
+  /** Server projection of the current selection; ignored on write. */
+  primaryContact?: true
+  /** Explicit selection command, consumed by the Atendimento write. */
+  makePrimary?: true
+  primaryEligible?: true
   ownershipEndedAt?: string
   /** Stable grouping key for a participant draft; never an ownership credential. */
   participantKey?: string

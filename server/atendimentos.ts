@@ -1,3 +1,5 @@
+import {isDeepStrictEqual} from 'node:util'
+import {finishPrimaryContactRewrite} from './primary-contact.ts'
 import {contactCatalog} from './customer-catalog.ts'
 import type {CustomerReferences} from '../shared/customer.ts'
 import { salesChannels } from '../shared/sales.ts'
@@ -220,7 +222,7 @@ export class AtendimentoRepository {
             throw new PossibleDuplicateAtendimentoError(candidates,confirmationToken)
         }
       }
-      const refs=this.manualReferences(customers,fields,references,manual)
+      const {refs}=this.manualReferences(customers,fields,references,manual)
       if(refs)Object.assign(fields,references===undefined?this.identityFields(customers,refs):customers.primaryFields(refs))
       const now = new Date().toISOString()
       const record: Atendimento = { id: randomUUID(), phone: '', phoneNormalized: null, name: '', vehicle: '', brand: '', model: '', fabricationYear: null, modelYear: null, plate: '', reason: '', notes: '', stage: 'novo-lead', rejectionReason: '', explicitRefusal: false, createdAt: now, updatedAt: now, revision: 1, ...fields }
@@ -257,13 +259,21 @@ export class AtendimentoRepository {
     return {name,phone}
   }
 
-  private manualReferences(customers:CustomerRepository,fields:Record<string,unknown>,references:unknown,manual:boolean,previous?:CustomerReferences) {
+  private manualReferences(customers:CustomerRepository,fields:Record<string,unknown>,references:unknown,manual:boolean,previous?:CustomerReferences):{refs?:CustomerReferences;primaryOnly?:string} {
     if(references!==undefined){
       let refs=customers.validate(references)
+      const selected=refs.contact.find(ref=>ref.makePrimary)
+      if(selected&&previous){
+        const withoutSelection={...refs,contact:refs.contact.map(({makePrimary:_command,...contact})=>contact)}
+        if(isDeepStrictEqual(withoutSelection,customers.validate(previous)))
+          return {refs:previous,primaryOnly:selected.id!}
+      }
       if(manual)refs=customers.resolveManualVehicleReference(refs,previous)
-      return manual||customers.storesKnownPhones()||refs.person.some(ref=>ref.id)?customers.resolveManualContactReferences(refs,previous):refs
+      const resolved=manual||customers.storesKnownPhones()||refs.person.some(ref=>ref.id)?customers.resolveManualContactReferences(refs,previous):refs
+      if(selected&&!resolved.contact.some(ref=>ref.id===selected.id&&ref.makePrimary))invalid('Contato principal inválido.')
+      return {refs:resolved}
     }
-    if((!manual&&!customers.storesKnownPhones())||!customers.available()||typeof fields.phone!=='string')return undefined
+    if((!manual&&!customers.storesKnownPhones())||!customers.available()||typeof fields.phone!=='string')return {}
     const normalized=customers.normalizeContactPhone(fields.phone,true)
     if(!normalized){
       if(customers.storesKnownPhones()){
@@ -271,7 +281,7 @@ export class AtendimentoRepository {
         if(previous?.contact.some(ref=>ref.id))
           throw new ServiceError(409,'SHARED_CUSTOMER_REFERENCE','Remova o vínculo na seleção de Contatos do Atendimento.')
       }
-      return undefined
+      return {}
     }
     const inputPhone=customers.storesKnownPhones()?normalized:canonicalizeCustomerInputPhone(fields.phone)
     fields.phone=inputPhone
@@ -280,11 +290,11 @@ export class AtendimentoRepository {
       throw new ServiceError(409,'SHARED_CUSTOMER_REFERENCE','Edite o titular no cadastro compartilhado.')
     const contact=previous?.contact??[]
     const primary=contact[0]
-    return customers.resolveManualContactReferences({
+    return {refs:customers.resolveManualContactReferences({
       person:typeof fields.name==='string'&&!person[0]?.id?[{id:null,text:fields.name},...person.slice(1)]:person,
       contact:[primary?.id&&customers.normalizeContactPhone(primary.text)===customers.normalizeContactPhone(inputPhone)?primary:{id:null,text:inputPhone},...contact.slice(1)],
       vehicle:previous?.vehicle??[],payer:previous?.payer??[],
-    },previous)
+    },previous)}
   }
 
   private updateRecord(id: string, input: unknown, manual:boolean): Atendimento {
@@ -294,7 +304,7 @@ export class AtendimentoRepository {
     if(old.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Este Atendimento mudou em outra edição. Reabra o registro antes de salvar novamente; seus campos não foram gravados.')
     const previous=customers.available()?customers.references(id):undefined
     const previousContacts=previous?.contact??[]
-    const refs=this.manualReferences(customers,fields,references,manual,previous)
+    const {refs,primaryOnly}=this.manualReferences(customers,fields,references,manual,previous)
     if(manual&&references!==undefined&&refs&&previous&&this.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='production_experiences'").get()){
       const experience=this.db.prepare("SELECT vehicle_json,customer_json FROM production_experiences WHERE atendimento_id=?").get(id)
       if(experience){
@@ -324,7 +334,8 @@ export class AtendimentoRepository {
     if(fields.deliveryDate!==undefined)writeDeliveryDate(this.db,id,old.deliveryDate??null,record.deliveryDate??null,dateReason,record.updatedAt,false)
     if(closed!==undefined)this.db.prepare('UPDATE atendimentos SET closed_at=? WHERE id=?').run(closed?record.updatedAt:null,id)
     this.saveChannel(id,channel)
-    if(refs)customers.saveReferences(id,refs,previousContacts)
+    if(primaryOnly)finishPrimaryContactRewrite(this.db,id,null,primaryOnly)
+    else if(refs)customers.saveReferences(id,refs,previousContacts)
     else if(customers.available()){customers.applyLegacyFields(id,fields,manual);customers.invalidateContactContexts(id,previousContacts,customers.references(id).contact)}
     return this.get(id)
   }

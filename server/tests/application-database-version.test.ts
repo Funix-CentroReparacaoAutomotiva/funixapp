@@ -7,7 +7,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {openDatabase} from '../database.ts'
 import {CustomerRepository} from '../customers.ts'
 
-test('application startup retains V48 and opens a prepared V49 without downgrading or migrating automatically', () => {
+test('application startup retains V48 and upgrades only a prepared V49 to V50', () => {
   const dir=mkdtempSync(join(tmpdir(),'funix-app-schema-'))
   const filename=join(dir,'synthetic.sqlite')
   try {
@@ -29,7 +29,7 @@ test('application startup retains V48 and opens a prepared V49 without downgradi
     } finally { prepared.close() }
     const app=openDatabase(filename,'application')
     try {
-      assert.equal(app.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,49)
+      assert.equal(app.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,50)
       assert.equal(app.prepare("SELECT 1 FROM pragma_table_info('atendimentos') WHERE name='phone'").get(),undefined)
       assert.equal(new CustomerRepository(app).record(contactId).text,'+553188888888')
       assert.deepEqual(app.prepare('PRAGMA foreign_key_check').all(),[])
@@ -44,11 +44,11 @@ test('application startup refuses a database newer than the supported schema', (
   try {
     const future=openDatabase(filename,49)
     try {
-      future.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(50,?)').run('2026-01-01')
+      future.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(51,?)').run('2026-01-01')
     } finally { future.close() }
     assert.throws(()=>openDatabase(filename,'application'),/Banco de versão mais recente/)
     const check=new DatabaseSync(filename,{readOnly:true})
-    try { assert.equal(check.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,50) }
+    try { assert.equal(check.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,51) }
     finally { check.close() }
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })
