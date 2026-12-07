@@ -62,8 +62,8 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
   const phoneValues=(draft:Draft)=>draft.references
     ?draft.references.contact.filter(c=>!c.id&&c.text.trim()).map(c=>c.text.trim())
     :draft.phone?.trim()?[draft.phone.trim()]:[]
-  const finishingIdentity=(target:EventTarget)=>target instanceof HTMLInputElement&&
-    (target.inputMode==='tel'||!!principal&&target.getAttribute('aria-label')==='Pessoa de referência')
+  const finishingIdentity=(target:EventTarget)=>!!principal&&target instanceof HTMLInputElement&&
+    (target.inputMode==='tel'||target.getAttribute('aria-label')==='Pessoa de referência')
   function captureWarning(error:RequestFailure,draft:Draft) {
     if(error.code!=='ATYPICAL_CONTACT_PHONE')return false
     setPhoneWarning(phoneValues(draft))
