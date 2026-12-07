@@ -301,5 +301,5 @@
 .erp-funnel-order select { max-width: min(50vw, 13rem); min-height: 36px; }
 .erp-sales .erp-funnel-chip { max-width: min(100%, 15rem); }
 .erp-funnel-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.erp-funnel-phone { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.erp-funnel-phone { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .erp-sales-card-top .erp-funnel-name { flex: 1 1 10rem; }
