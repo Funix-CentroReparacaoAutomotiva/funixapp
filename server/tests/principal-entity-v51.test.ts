@@ -139,3 +139,16 @@ test('synthetic inbound preserves the known PN without a manual confirmation or 
     assert.equal(f.detail(records[0]!.id).principalIdentity?.phone,'(31) 99999-0142')
   }finally{f.db.close()}
 })
+
+test('an overlapping autosave reuses the entity already created for the same participant',()=>{
+  const f=fixture()
+  try{
+    const pending={id:null,text:'Pessoa em edição',participantKey:'synthetic-draft'}
+    const record=f.at.create({references:f.refs([pending])},false,true)
+    const original=f.detail(record.id).principalIdentity?.entityId
+    assert.ok(original)
+    f.update(record.id,f.refs([pending]))
+    assert.equal(f.detail(record.id).principalIdentity?.entityId,original)
+    assert.equal(f.db.prepare('SELECT count(*) AS total FROM entity_registry').get()?.total,1)
+  }finally{f.db.close()}
+})

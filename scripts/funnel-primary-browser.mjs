@@ -203,6 +203,18 @@ async function verify(version,features){
           assert.match(await chip(recordNumber).innerText(),/Outra Pessoa[\s\S]*99900-0003/)
           // Restore a separate, pre-seeded ambiguous case for the next viewport.
           db.prepare('UPDATE atendimentos SET primary_entity_id=NULL WHERE id=?').run(ambiguous.id)
+          if(tested.label==='desktop-1440'){
+            await page.getByRole('button',{name:'+ Novo Atendimento',exact:true}).click()
+            const draft=page.getByRole('form',{name:'Novo Atendimento',exact:true})
+            await draft.getByRole('textbox',{name:'Pessoa de referência',exact:true}).fill('Criação sintética')
+            await draft.getByRole('textbox',{name:'Telefone',exact:true}).fill('12345')
+            await draft.getByRole('button',{name:'Criar Atendimento',exact:true}).click()
+            const warning=page.getByRole('dialog',{name:'Conferência de telefone'})
+            await warning.getByRole('button',{name:'Salvar assim mesmo'}).click()
+            await page.waitForURL(/\/atendimentos\/[0-9a-f-]+/)
+            const id=new URL(page.url()).pathname.split('/').at(-1)
+            assert.equal(repo.get(id,true).principalIdentity?.phone,'12345')
+          }
         }
       }
       assert.deepEqual(errors,[])

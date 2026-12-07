@@ -56,12 +56,14 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
   const [baseline,setBaseline] = useState(initial)
   const [principal,setPrincipal]=useState(record?.principalIdentity)
   const [phoneWarning,setPhoneWarning]=useState<string[]|null>(null)
-  const [phoneEditing,setPhoneEditing]=useState(false)
+  const [identityEditing,setIdentityEditing]=useState(false)
   const [phoneRevisionRequired,setPhoneRevisionRequired]=useState(false)
   const acceptedPhones=useRef<string[]>([])
   const phoneValues=(draft:Draft)=>draft.references
     ?draft.references.contact.filter(c=>!c.id&&c.text.trim()).map(c=>c.text.trim())
     :draft.phone?.trim()?[draft.phone.trim()]:[]
+  const finishingIdentity=(target:EventTarget)=>target instanceof HTMLInputElement&&
+    (target.inputMode==='tel'||!!principal&&target.getAttribute('aria-label')==='Pessoa de referência')
   function captureWarning(error:RequestFailure,draft:Draft) {
     if(error.code!=='ATYPICAL_CONTACT_PHONE')return false
     setPhoneWarning(phoneValues(draft))
@@ -173,11 +175,11 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
     } finally {inFlight.current=false;setBusy(false);onBusy(false)}
   }
   useEffect(()=>{
-    if(!record || !dirty || conflict || failure || busy || reauth || phoneEditing || phoneWarning || phoneRevisionRequired)return
+    if(!record || !dirty || conflict || failure || busy || reauth || identityEditing || phoneWarning || phoneRevisionRequired)return
     const timer=window.setTimeout(()=>{void persistEdit()},750)
     return()=>window.clearTimeout(timer)
     // A atualização do baseline após uma resposta aciona nova gravação se houve digitação durante o PATCH.
-  },[fields,baseline,record?.id,conflict,failure,busy,reauth,phoneEditing,phoneWarning,phoneRevisionRequired])
+  },[fields,baseline,record?.id,conflict,failure,busy,reauth,identityEditing,phoneWarning,phoneRevisionRequired])
 
   async function createAtendimento(confirmationToken?:string) {
     if (busy || conflict) return
@@ -207,8 +209,8 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
     await createAtendimento()
   }
   return <>{reauth&&<section className="commercial-reauth"><p>Entre novamente. Suas alterações foram preservadas.</p><Login session={{authenticated:false,configured:true}} error="" refresh={()=>{}} onSession={()=>{setReauth(false);setFailure('')}}/></section>}<form className={'at-form'+(inline?' at-form-inline':'')} onSubmit={save} inert={reauth}
-    onFocusCapture={event=>{if(event.target instanceof HTMLInputElement&&event.target.inputMode==='tel')setPhoneEditing(true)}}
-    onBlurCapture={event=>{if(event.target instanceof HTMLInputElement&&event.target.inputMode==='tel')setPhoneEditing(false)}} data-save-state={failure||conflict?'error':busy?'saving':dirty?'pending':'saved'} aria-label={record ? 'Editar Atendimento' : 'Novo Atendimento'}>
+    onFocusCapture={event=>{if(finishingIdentity(event.target))setIdentityEditing(true)}}
+    onBlurCapture={event=>{if(finishingIdentity(event.target))setIdentityEditing(false)}} data-save-state={failure||conflict?'error':busy?'saving':dirty?'pending':'saved'} aria-label={record ? 'Editar Atendimento' : 'Novo Atendimento'}>
     <div className="at-form-scroll">{!inline&&<p className="at-form-hint">Comece com as informações disponíveis. Nenhum cadastro completo é obrigatório.</p>}
       {phoneWarning&&<PhoneWarning onRevise={()=>{setPhoneWarning(null);setPhoneRevisionRequired(true)}} onAccept={()=>{
         acceptedPhones.current=[...new Set([...acceptedPhones.current,...phoneWarning])]

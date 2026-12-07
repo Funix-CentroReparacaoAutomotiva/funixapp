@@ -270,7 +270,12 @@ export class CustomerRepository {
     // Incoming WhatsApp and older clients may have appended a canonical
     // participant since the last grouped edit. Adopt only explicit ownership;
     // retain unmatched historical rows for review and never infer by position.
-    const groupedPeople=refs.person.map(p=>p.participantKey?p:{...p,participantKey:randomUUID()})
+    const v51=hasPrincipalEntity(this.db)
+    const groupedPeople=refs.person.map(person=>{
+      if(!person.participantKey)return {...person,participantKey:randomUUID()}
+      const saved=v51&&!person.id?previous?.person.find(p=>p.id&&p.participantKey===person.participantKey&&p.text===person.text):undefined
+      return saved?{...person,id:saved.id}:person
+    })
     const groupedPhones=refs.contact.map(c=>{
       if(c.participantKey||!c.id)return c
       const owner=this.record(c.id).entityId
