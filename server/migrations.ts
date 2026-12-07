@@ -1,3 +1,4 @@
+import {addPrimaryContact} from './primary-contact.ts'
 import type {AuditedAtendimentoDecisions,AuditedContactTexts} from './v49-audited-discard.ts'
 import {applyContactPhoneV49,assertContactPhoneV49Lineage} from './contact-phone-v49.ts'
 import {applyContactPhoneV48,assertContactPhoneV48Lineage} from './contact-phone-v48.ts'
@@ -417,12 +418,13 @@ const migrations: { version: number; apply: (db: DatabaseSync) => unknown }[] = 
   {version:47,apply:createNativePeriodContexts},
   {version:48,apply:applyContactPhoneV48},
   {version:49,apply:applyContactPhoneV49},
+  {version:50,apply:addPrimaryContact},
 ]
 
 // V48 is registered, but deliberately not the startup default until its
 // compatibility suite is approved. Only explicit development callers opt in.
-export function migrate(db: DatabaseSync, targetVersion:47|48|49=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts) {
-  if(targetVersion!==47&&targetVersion!==48&&targetVersion!==49)throw Error('Versão de migração não suportada.')
+export function migrate(db: DatabaseSync, targetVersion:47|48|49|50=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts) {
+  if(targetVersion!==47&&targetVersion!==48&&targetVersion!==49&&targetVersion!==50)throw Error('Versão de migração não suportada.')
   registerCustomerPhoneFunction(db)
   // Serialize discovery and upgrades too: concurrent startups must not both apply V2.
   db.exec('BEGIN IMMEDIATE')

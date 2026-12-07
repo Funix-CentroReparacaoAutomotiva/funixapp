@@ -114,6 +114,18 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
       const current=fieldsRef.current
       const referencesUnchanged=JSON.stringify(current.references)===JSON.stringify(snapshot.references)
       let next=referencesUnchanged&&saved.references?{...current,...identity}:current
+      if(!referencesUnchanged&&next.references&&saved.references){
+        const acknowledged=snapshot.references?.contact.find(c=>c.makePrimary)?.id
+        const actual=new Map(saved.references.contact.map(c=>[c.id,c]))
+        next={...next,references:{...next.references,contact:next.references.contact.map(contact=>{
+          const savedContact=contact.id?actual.get(contact.id):undefined
+          const {makePrimary,primaryContact:_primaryContact,primaryEligible:_primaryEligible,...draftContact}=contact
+          return {...draftContact,
+            ...(makePrimary&&contact.id!==acknowledged?{makePrimary}:{}),
+            ...(savedContact?.primaryContact?{primaryContact:true as const}:{}),
+            ...(savedContact?.primaryEligible?{primaryEligible:true as const}:{})}
+        })}}
+      }
       const currentVehicle=current.references?.vehicle[0]
       const savedVehicle=saved.references?.vehicle[0]
       if(!referencesUnchanged&&current.references&&currentVehicle?.editVehicle&&savedVehicle?.id&&

@@ -1,3 +1,4 @@
+import {funnelName,funnelSorts,funnelVehicle,sortFunnelCards,type FunnelSort} from '../../shared/funnel-sort'
 import AcquisitionComponents from './AcquisitionComponents'
 import { useTaskRecord } from './task-record'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -57,11 +58,8 @@ function ReadStatus({read}:{read:{error:string;loading:boolean}}) {
 function WriteStatus({write}:{write:{failure:string;status:string}}) {
   return <>{write.failure&&<p role="alert">{write.failure}</p>}{write.status&&<p role="status">{write.status}</p>}</>
 }
-function humanName(record:Atendimento) {
-  return record.name||record.references?.person[0]?.text||'Cliente não identificado'
-}
 function recordVehicle(record:Atendimento) {
-  return [record.vehicle||[record.brand,record.model].filter(Boolean).join(' '),record.plate].filter(Boolean).join(' · ')||'Veículo a identificar'
+  return [funnelVehicle(record),record.plate].filter(Boolean).join(' · ')||'Veículo a identificar'
 }
 type RecordEditCallbacks={onDirty:(value:boolean)=>void;onBusy:(value:boolean)=>void}
 type CommentEntry={id:string;source:string;kind:'comment'|'note'|'event';body:string;occurredAt:string;author:string|null;attachments:{name:string;type:string;data:string}[]}
@@ -108,14 +106,20 @@ function FunnelPreview({card,onClick}:{card:FunnelCard;onClick:()=>void}) {
   const {record,context}=card,amount=record.commercialValue
   const value=amount?(amount.min===amount.max?money(amount.min):money(amount.min)+' a '+money(amount.max)):null
   return <button type="button" className={'erp-sales-card'+(card.overdue?' erp-sales-overdue':'')} onClick={onClick}>
-    <div className="erp-sales-card-top"><strong>{humanName(record)}</strong>{value&&<b>{value}</b>}</div>
+    <div className="erp-sales-card-top"><strong className="erp-funnel-name" title={funnelName(card)??undefined}>{funnelName(card)??'Cliente não identificado'}</strong>{value&&<b>{value}</b>}</div>
     <span>{recordVehicle(record)}</span>
+    <FunnelPhone card={card}/>
     {card.complementary&&<span className="erp-sales-classification-badge">Complementar</span>}
     {card.lane==='triage'&&<span className="erp-sales-classification-badge">A classificar</span>}
     <span>Última atividade · {dateLabel(card.lastActivityAt)}</span>
     <span className={card.overdue?'erp-sales-alert':''}>{card.overdue?'Retorno vencido':'Próximo contato'} · {dateLabel(card.nextContactAt)}</span>
     {(context.channel||context.origin)&&<span>{[context.channel,context.origin].filter(Boolean).join(' · ')}</span>}
   </button>
+}
+
+function FunnelPhone({card}:{card:FunnelCard}) {
+  return card.identity?.phone?<span className="erp-funnel-phone">{card.identity.phone}</span>
+    :card.identity?.needsPrimaryContact?<span>Definir contato</span>:null
 }
 
 const extraLanes=[{id:'triage',label:'A classificar'},{id:'non-commercial',label:'Não comercial'}]
@@ -129,6 +133,9 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
   const [showFilters,setShowFilters]=useState(false)
   const query=new URLSearchParams(search)
   const stage=query.get('stage')??''
+  const sortKey=query.get('ordenar')
+  const sort=sortKey&&Object.hasOwn(funnelSorts,sortKey)?sortKey as FunnelSort:null
+  const reverse=query.get('sentido')==='inverso'
   const apiQuery=new URLSearchParams([...query].filter(([key,value])=>['q','owner','channel','origin'].includes(key)&&value))
   apiQuery.sort()
   const read=useRead<{cards:FunnelCard[];stages:SalesStage[];owners:string[];channels:string[];origins:string[]}>(endpoint+'/funnel?'+apiQuery)
@@ -136,7 +143,7 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
   const extra=extraLanes.find(lane=>lane.id===stage)
   const filtered=Boolean(apiQuery.size||stage)
   const lanes=(extra?[extra]:stages.filter(lane=>!stage||lane.id===stage)).map(lane=>({
-    ...lane,cards:(read.data?.cards??[]).filter(card=>extra?card.lane===extra.id:cardStage(card)===lane.id),
+    ...lane,cards:sortFunnelCards((read.data?.cards??[]).filter(card=>extra?card.lane===extra.id:cardStage(card)===lane.id),sort,reverse),
   })).filter(lane=>!filtered||lane.cards.length)
   const quickStages=[{id:'',label:'Todas'},...stages.filter(lane=>lane.id!=='rejeitados')]
   const filterFields=[
@@ -161,6 +168,14 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
           onClick={()=>setShowFilters(!showFilters)}>
           <WorkspaceIcon name="filter"/> {appliedFilters?`Filtros (${appliedFilters})`:'Filtros'}
         </button>
+        <label className="erp-funnel-order">Ordenar
+          <select aria-label="Ordenar" value={sort??''} onChange={event=>updateFilters({ordenar:event.target.value,sentido:''})}>
+            <option value="">Padrão</option>
+            {Object.entries(funnelSorts).map(([key,option])=><option value={key} key={key}>{option.label}</option>)}
+          </select>
+        </label>
+        {sort&&<button type="button" className="erp-funnel-more" aria-label={'Inverter ordem, atual: '+funnelSorts[sort].directions[reverse?1:0]}
+          onClick={()=>updateFilters({sentido:reverse?'':'inverso'})}>{funnelSorts[sort].directions[reverse?1:0]}</button>}
         {otherStage&&<span>{otherStage.label}</span>}
       </div>
     </div>
@@ -193,10 +208,11 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
               const {record}=card
               const urgency=chipUrgency(card)
               const label=record.plate||record.displayNumber||record.id
-              const model=[record.brand,record.model].filter(Boolean).join(' ')||record.vehicle
-              return <button type="button" key={record.id} className={'erp-funnel-chip urgency-'+urgency} aria-label={label+' · '+humanName(record)}
+              const model=funnelVehicle(record)
+              const name=funnelName(card)??'Cliente não identificado'
+              return <button type="button" key={record.id} className={'erp-funnel-chip urgency-'+urgency} aria-label={[label,name,card.identity?.phone,card.identity?.needsPrimaryContact?'Definir contato':null].filter(Boolean).join(' · ')}
                 aria-description={urgencyLabels[urgency]} title={urgencyLabels[urgency]} onClick={()=>card.complementary?openComplement(card.complementary.experienceId):openRecord(record.id)}>
-                <strong>{label}</strong>{model&&<span>{model}</span>}{card.complementary&&<span>Complementar</span>}
+                <strong>{label}</strong>{model&&<span>{model}</span>}<span className="erp-funnel-name" title={name}>{name}</span><FunnelPhone card={card}/>{card.complementary&&<span>Complementar</span>}
               </button>
             })}</div>}
         </section>

@@ -1,3 +1,4 @@
+import {finishPrimaryContactRewrite,supportsPrimaryContact} from './primary-contact.ts'
 import {customerCatalog,contactCatalog,contactChannelCatalog,separatedContactPhones,cadastralContactPhoneSql} from './customer-catalog.ts'
 import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
@@ -70,12 +71,16 @@ export class CustomerRepository {
     return this.db.prepare("SELECT id FROM "+customerCatalog(this.db)+" WHERE kind=? AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL AND data LIKE ? ESCAPE '\\' ORDER BY id LIMIT 20").all(kind,'%'+q.replace(/[\\%_]/g,'\\$&')+'%').map(r=>this.record(String(r.id)))
   }
   validateReference(raw:unknown,kind:ReferenceKind):CustomerReference {
-    const r=inputObject(raw,['id','text','brand','model','plate','fabricationYear','modelYear','entityId','participantKey','payerType','email','commercialRecipient','ownershipEndedAt','vehicleRevision','editVehicle','replaceVehicle','replaceEntity'])
+    const r=inputObject(raw,['id','text','brand','model','plate','fabricationYear','modelYear','entityId','participantKey','payerType','email','commercialRecipient','primaryContact','primaryEligible','makePrimary','ownershipEndedAt','vehicleRevision','editVehicle','replaceVehicle','replaceEntity'])
     if(r.id!==null&&(typeof r.id!=='string'||r.id.length>100))invalid()
     if(typeof r.text!=='string'||r.text.length>250)invalid()
     const result:CustomerReference={id:r.id as string|null,text:String(r.text).trim()}
     if(r.payerType!==undefined){if(kind!=='payer'||!['Particular','Terceiro','Associação','Seguradora'].includes(String(r.payerType)))return invalid();result.payerType=r.payerType as CustomerReference['payerType']}
     if(r.participantKey!==undefined){if((kind!=='person'&&kind!=='contact')||typeof r.participantKey!=='string'||!/^[a-zA-Z0-9:_-]{1,120}$/.test(r.participantKey))return invalid();result.participantKey=r.participantKey}
+    if(r.makePrimary!==undefined){
+      if(kind!=='contact'||r.makePrimary!==true||!result.id||!supportsPrimaryContact(this.db))return invalid()
+      result.makePrimary=true
+    }
     if(r.commercialRecipient!==undefined){
       if(kind!=='contact'||r.commercialRecipient!==true||!result.id)return invalid()
       result.commercialRecipient=true
@@ -116,7 +121,7 @@ export class CustomerRepository {
   validate(raw:unknown):CustomerReferences {
     const source=inputObject(raw,[...kinds]),result={} as CustomerReferences
     for(const kind of kinds){if(!Array.isArray(source[kind])||source[kind].length>100)invalid();result[kind]=(source[kind] as unknown[]).map(r=>this.validateReference(r,kind))}
-    if(result.contact.filter(c=>c.commercialRecipient).length>1)invalid()
+    if(result.contact.filter(c=>c.commercialRecipient).length>1||result.contact.filter(c=>c.makePrimary).length>1)invalid()
     for(const c of result.contact.filter(c=>c.commercialRecipient)){
       const stored=this.record(c.id!)
       if(!this.normalizeContactPhone(stored.text,true)||!stored.entityId||!result.person.some(p=>p.id===stored.entityId&&(!c.participantKey||p.participantKey===c.participantKey)))
@@ -190,13 +195,13 @@ export class CustomerRepository {
         !reference.participantKey&&!!first.id&&first.id===record.entityId
       return !reference.participantKey&&(!!record.entityId||refs.person.length<=1)
     })
-    const old=previous?this.references(previous.id).vehicle[0]:undefined,next=refs.vehicle[0]
+    const old=previous?this.references(previous.id,false).vehicle[0]:undefined,next=refs.vehicle[0]
     const unchanged=!!previous&&!next?.id&&old?.id===next?.id&&old?.text===next?.text&&old?.brand===next?.brand&&old?.model===next?.model&&(old?.plate??'')===(next?.plate??'')&&(old?.fabricationYear??null)===(next?.fabricationYear??null)&&(old?.modelYear??null)===(next?.modelYear??null)
     const vehicleFields=unchanged?{vehicle:previous.vehicle,model:previous.model,brand:previous.brand,plate:previous.plate,fabricationYear:previous.fabricationYear,modelYear:previous.modelYear}:{vehicle:vehicle?.text??'',model:vehicle?.model??vehicle?.text??'',brand:vehicle?.brand??'',plate:vehicle?.plate??'',fabricationYear:vehicle?.fabricationYear??null,modelYear:vehicle?.modelYear??null}
     return {name:person?.text??'',phone:(selected?.id?this.record(selected.id).text:selected?.text)??'',...vehicleFields}
   }
   commercialRecipient(atendimentoId:string) {
-    const refs=this.references(atendimentoId)
+    const refs=this.references(atendimentoId,false)
     const candidates=new Map(refs.contact.flatMap(contact=>{
       if(!contact.id||!contact.entityId||contact.ownershipEndedAt||!this.normalizeContactPhone(contact.text,true))return []
       const person=refs.person.find(person=>person.id===contact.entityId&&
@@ -401,7 +406,9 @@ export class CustomerRepository {
       .run(at,kind,position,recordId,data)
   }
 
-  saveReferences(at:string,refs:CustomerReferences,previous=this.references(at).contact) {
+  saveReferences(at:string,refs:CustomerReferences,previous=this.references(at,false).contact) {
+    const primaryEnabled=supportsPrimaryContact(this.db)
+    const primary=primaryEnabled?this.db.prepare('SELECT primary_contact_id FROM atendimentos WHERE id=?').get(at)?.primary_contact_id as string|null:null
     this.invalidateContactContexts(at,previous,refs.contact)
     const table=this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()
       ?'atendimento_reference_links':'atendimento_references'
@@ -412,6 +419,7 @@ export class CustomerRepository {
         throw new ServiceError(409,'CONTACT_ARCHIVED','Escolha um Contato ativo para um novo vínculo.')
       const data={...(r.email===undefined&&prior?.email?{...r,email:prior.email}:r)}
       delete data.replaceVehicle;delete data.replaceEntity
+      delete data.makePrimary;delete data.primaryContact;delete data.primaryEligible
       // With a linked Contact the owner and closed period come from its record.
       if(kind==='contact'&&r.id){delete data.entityId;delete data.ownershipEndedAt}
       this.writeReference(at,kind,i,r.id,JSON.stringify(data))
@@ -428,6 +436,7 @@ export class CustomerRepository {
         this.db.prepare('UPDATE v20_conversations SET revision=revision+1 WHERE id=?').run(cid)
       }
     })
+    if(primaryEnabled)finishPrimaryContactRewrite(this.db,at,primary,refs.contact.find(r=>r.makePrimary)?.id??undefined)
     this.updateSearch(at)
   }
   private hasConversationReference(conversationId:string,at:string) {
@@ -451,7 +460,7 @@ export class CustomerRepository {
         AND c.remote_jid IN (${members.map(()=>'?').join(',')}) LIMIT 1`).get(at,...members)
   }
 
-  references(at:string):CustomerReferences {
+  references(at:string,projectPrimary=true):CustomerReferences {
     const row=this.db.prepare('SELECT * FROM atendimentos WHERE id=?').get(at)!
     const refs:CustomerReferences={person:[{id:null,text:String(row.name)}],contact:[{id:null,text:String(row.phone??'')}],vehicle:[{id:null,text:String(row.vehicle),plate:String(row.plate),fabricationYear:row.fabrication_year as string|null,modelYear:row.model_year as string|null}],payer:[]}
     const hasTypedTargets=!!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_catalog_targets'").get()
@@ -468,6 +477,14 @@ export class CustomerRepository {
           FROM atendimento_catalog_references WHERE atendimento_id=? ORDER BY position`).all(at)
         :this.db.prepare('SELECT kind,data,record_id FROM atendimento_references WHERE atendimento_id=? ORDER BY position').all(at)
     for(const kind of kinds){const rows=stored.filter(r=>r.kind===kind);if(rows.length)refs[kind]=rows.map(r=>{const data=JSON.parse(String(r.data));if(!r.record_id)return kind==='contact'?{id:null,text:'',...data}:data;const found=this.record(String(r.record_id));return {id:found.id,text:found.text,...(data.participantKey?{participantKey:data.participantKey}:{}),...(kind==='payer'&&data.payerType?{payerType:data.payerType}:{}),...(kind==='contact'&&found.entityId?{entityId:found.entityId}:{}),...(kind==='contact'&&data.email?{email:data.email}:{}),...(kind==='contact'&&data.commercialRecipient===true?{commercialRecipient:true as const}:{}),...(kind==='contact'&&found.ownershipEndedAt?{ownershipEndedAt:found.ownershipEndedAt}:{}),...(kind==='vehicle'?{brand:found.brand,model:found.model,plate:found.plate,fabricationYear:found.fabricationYear,modelYear:found.modelYear,vehicleRevision:found.revision}:{})}})}
+    if (projectPrimary&&Object.hasOwn(row,'primary_contact_id')) {
+      const eligible=new Set(this.db.prepare('SELECT contact_id FROM eligible_atendimento_contacts WHERE atendimento_id=?').all(at).map(r=>r.contact_id))
+      for (const contact of refs.contact) if (eligible.has(contact.id)) {
+        contact.primaryEligible=true
+      }
+      const primary=refs.contact.find(c=>c.primaryEligible&&c.id===row.primary_contact_id)
+      if(primary)primary.primaryContact=true
+    }
     return refs
   }
   present(items:Atendimento[]):Atendimento[] {
@@ -476,7 +493,7 @@ export class CustomerRepository {
       WHERE atendimento_id IN (${items.map(()=>'?').join(',')})`).all(...items.map(i=>i.id))
     const withReferences=new Set(rows.map(row=>row.atendimento_id))
     return items.map(item=>{
-      const fields=withReferences.has(item.id)?this.primaryFields(this.references(item.id),item):null
+      const fields=withReferences.has(item.id)?this.primaryFields(item.references??this.references(item.id,false),item):null
       return {...item,...fields,phoneNormalized:this.normalizeContactPhone(fields?.phone??item.phone)}
     })
   }
@@ -846,13 +863,12 @@ export class CustomerRepository {
     const pd=JSON.parse(String(person.data))
     const key=pd.participantKey??'entity:'+contact.entityId
     if(rows.some(r=>r.kind==='person'&&r.position!==person.position&&JSON.parse(String(r.data)).participantKey===key))return false
-    const write=this.db.prepare('UPDATE atendimento_references SET data=? WHERE atendimento_id=? AND kind=? AND position=?')
     let changed=false
     for(const row of rows){
       if(row!==person&&!(row.kind==='contact'&&row.record_id&&this.record(String(row.record_id)).entityId===contact.entityId))continue
       const data=JSON.parse(String(row.data))
       if(data.participantKey===key)continue
-      write.run(JSON.stringify({...data,participantKey:key}),at,row.kind!,row.position!)
+      this.writeReference(at,row.kind as 'person'|'contact',Number(row.position),row.record_id as string|null,JSON.stringify({...data,participantKey:key}))
       changed=true
     }
     return changed
