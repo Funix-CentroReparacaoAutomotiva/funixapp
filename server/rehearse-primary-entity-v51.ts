@@ -72,11 +72,25 @@ try{
         FROM eligible_atendimento_contacts WHERE phone_normalized IS NOT NULL GROUP BY atendimento_id
       ) SELECT count(*) FILTER (WHERE total=1 AND excluded>0) AS unicosExcluidos,
         count(*) FILTER (WHERE total>1 AND excluded>0) AS multiplosAfetados FROM candidates`).get()
+      const oldPreference=original.prepare('SELECT primary_contact_id FROM atendimentos WHERE id=?')
+      const multiple=working.prepare(`SELECT n.atendimento_id,n.number,p.entity_id,p.contact_id,p.phone_normalized,p.needs_entity
+        FROM atendimento_numbers n JOIN atendimento_principal_identity p ON p.id=n.atendimento_id
+        JOIN eligible_atendimento_contacts e ON e.atendimento_id=n.atendimento_id
+        WHERE e.phone_normalized IS NOT NULL GROUP BY n.number
+        HAVING count(*)>1 AND sum(funix_customer_phone(e.phone_normalized) IS NULL)>0
+        ORDER BY n.number`).all().map(row=>{
+          const prior=oldPreference.get(row.atendimento_id!)?.primary_contact_id
+          return {atendimento:row.number,requerEscolha:!!row.needs_entity,temPrincipal:!!row.contact_id,
+            temTelefone:!!row.phone_normalized,
+            preferenciaV50Preservada:!!prior&&!!working.prepare(
+              'SELECT 1 FROM atendimento_contact_choices WHERE atendimento_id=? AND contact_id=?'
+            ).get(row.atendimento_id!,prior)}
+        })
       const integrity=working.prepare('PRAGMA integrity_check').get()?.integrity_check
       const foreignKeyViolations=working.prepare('PRAGMA foreign_key_check').all().length
       const duplicatePhoneGroups=working.prepare(`SELECT count(*) AS total FROM
         (SELECT phone_normalized FROM contacts WHERE ownership_ended_at IS NULL AND phone_normalized IS NOT NULL GROUP BY phone_normalized HAVING count(*)>1)`).get()?.total
-      console.log(JSON.stringify({before:50,after:version(working),oldCount,counts,affected,cases,preserved,integrity,foreignKeyViolations,duplicatePhoneGroups},null,2))
+      console.log(JSON.stringify({before:50,after:version(working),oldCount,counts,affected,multiple,cases,preserved,integrity,foreignKeyViolations,duplicatePhoneGroups},null,2))
       if(integrity!=='ok'||foreignKeyViolations||duplicatePhoneGroups||cases.some(c=>!c.principalRecuperado))process.exitCode=1
     }finally{working.close()}
   }finally{original.close()}
