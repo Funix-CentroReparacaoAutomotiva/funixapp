@@ -22,7 +22,7 @@ export function inventoryV51Schema(db:DatabaseSync){
     const columns=db.prepare('SELECT * FROM pragma_table_xinfo(?) ORDER BY cid').all(o.name)
     const foreignKeys=db.prepare('SELECT * FROM pragma_foreign_key_list(?) ORDER BY id,seq').all(o.name)
     const indexes=db.prepare('SELECT * FROM pragma_index_list(?) ORDER BY name').all(o.name).map(i=>({
-      ...i,columns:db.prepare('SELECT * FROM pragma_index_xinfo(?) ORDER BY seqno').all(String(i.name))
+      ...i,name:String(i.name),columns:db.prepare('SELECT * FROM pragma_index_xinfo(?) ORDER BY seqno').all(String(i.name))
     }))
     const rows=Number(db.prepare('SELECT count(*) AS n FROM '+ident(o.name)).get()?.n)
     return {name:o.name,internal:o.name.startsWith('sqlite_'),rows,columns,foreignKeys,indexes}
