@@ -120,7 +120,7 @@ function LegacyChatPanel({ atendimentoId, onUnauthorized, children }: { atendime
   </div>
 }
 
-/** Canonical Coda-linked read-only projection. The server verifies BOTH IDs. */
+/** Canonical Atendimento-linked read-only projection. The server verifies BOTH IDs. */
 export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnauthorized, contactId, contactLinksEnabled, drafts, draftKey, onSendBusy, readOnly, linkedHistory, onTechnicalHistory }: {
   atendimentoId: string; conversationId: string; onUnauthorized: () => void; children: ReactNode; contactId?:string; contactLinksEnabled?:boolean; readOnly?:boolean; linkedHistory?:boolean; drafts?:Map<string,string>; draftKey?:string; onSendBusy?:(busy:boolean)=>void; onTechnicalHistory?:(available:boolean)=>void
 }) {
@@ -139,7 +139,7 @@ export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnau
   const [sending, setSending] = useState(false)
   const [sendNotice, setSendNotice] = useState('')
   const [sendFailure, setSendFailure] = useState('')
-  // A single active Atendimento is polled: no Coda writes, webhook or new infrastructure.
+  // A single active Atendimento is polled: no webhook or new infrastructure.
   // Evolution pagination uses offsets, not snapshots; keep already loaded history.
   const AUTO_REFRESH_MS = 20_000
   const request = useRef<AbortController | null>(null)
@@ -440,7 +440,7 @@ export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnau
     </form>}
   </div>
 }
-/** Resolve the server-confirmed Coda context when opening an Atendimento directly from Funil. */
+/** Resolve the server-confirmed Atendimento context when opening an Atendimento directly from Funil. */
 function ResolvedAtendimentoChat({ atendimentoId, onUnauthorized, children,drafts }: {
   atendimentoId: string; onUnauthorized: () => void; children: ReactNode; drafts?:Map<string,string>
 }) {

@@ -8,7 +8,6 @@ import { EvolutionReadPoc } from '../experimental/evolution-read/client.ts'
 import { createEvolutionTextSender } from './evolution-send.ts'
 import { createMediaGateway } from './evolution-media.ts'
 import type { V20AssociationRepository } from './v20-associations.ts'
-import type { CodaEventSyncRepository } from './coda-sync.ts'
 
 /**
  * Existing VPS only. Operator explicitly controls opt-in; no automatic env discovery.
@@ -21,7 +20,6 @@ const EXISTING_INSTANCE = 'funix_comercial'
 export function loadEvolutionChat(
   env: NodeJS.ProcessEnv,
   associations?: V20AssociationRepository,
-  codaSync?: CodaEventSyncRepository,
   local?: ConversationRuntime,
   db?:DatabaseSync,
 ): EvolutionChatBridge | undefined {
@@ -49,7 +47,7 @@ export function loadEvolutionChat(
   const media = env.FUNIX_EVOLUTION_MEDIA_ENABLED === 'true'
     ? createMediaGateway({ origin: EXISTING_INTERNAL_ORIGIN, apiKey: key, instance: EXISTING_INSTANCE })
     : undefined
-  const contacts=db?new ContactChannels(db,provider,instanceId,sender,Date.now,media,local,local?.authority?undefined:codaSync):undefined
+  const contacts=db?new ContactChannels(db,provider,instanceId,sender,Date.now,media,local):undefined
   if(contacts&&!local)contacts.sends.recoverInterrupted()
-  return createEvolutionChatBridge(provider, Date.now, associations, local?.authority ?? codaSync, sender, media, local, createProfilePhotoGateway({origin:EXISTING_INTERNAL_ORIGIN,apiKey:key,instance:EXISTING_INSTANCE}),contacts)
+  return createEvolutionChatBridge(provider, Date.now, associations, local?.authority, sender, media, local, createProfilePhotoGateway({origin:EXISTING_INTERNAL_ORIGIN,apiKey:key,instance:EXISTING_INSTANCE}),contacts)
 }

@@ -2,10 +2,11 @@
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve, sep } from 'node:path'
+import {V20AssociationRepository} from '../../chat/v20-associations.ts'
+import {localChatLink} from './local-chat-link.ts'
 import { createApp } from '../../app.ts'
 import { openDatabase } from '../../database.ts'
 import { AtendimentoRepository } from '../../atendimentos.ts'
-import { createCodaEventSchema, CodaEventSyncRepository } from '../../chat/coda-sync.ts'
 import { loadConversationRuntime } from '../../chat/conversation-runtime.ts'
 import { createEvolutionChatBridge } from '../../chat/evolution-bridge.ts'
 
@@ -18,8 +19,6 @@ if (
 )
   throw Error('SYNTHETIC_FIXTURE_REQUIRES_TEMP_DIRECTORY')
 const db = openDatabase(path)
-createCodaEventSchema(db)
-const identities = new CodaEventSyncRepository(db)
 const runtime = loadConversationRuntime(
   {
     FUNIX_CHAT_LOCAL_ENABLED: 'true',
@@ -27,9 +26,9 @@ const runtime = loadConversationRuntime(
     FUNIX_EVOLUTION_READ_ENABLED: 'true',
   },
   db,
-  identities,
 )!
-const pn = '000000000001@s.whatsapp.net',
+const identities=runtime.authority!
+const pn = '5531999990147@s.whatsapp.net',
   lid = 'browser-synthetic@lid'
 for (let n = 1; n <= 125; n++)
   runtime.store.ingest(
@@ -51,17 +50,7 @@ for (let n = 1; n <= 125; n++)
       },
     }),
   )
-const atendimentoId = identities.sync({
-  version: 1,
-  source: 'coda',
-  eventId: 'fixture:coda',
-  codaRowId: 'i-BROWSER_LOCAL',
-  instance: 'funix_comercial',
-  remoteJid: pn,
-  phoneE164: null,
-  displayName: 'Cliente Sintético Local',
-  occurredAt: 100,
-}).atendimentoId
+const atendimentoId=localChatLink(db,identities,lid,'Cliente Sintético Local')
 runtime.store.observeChats([
   {
     remoteJid: lid,
@@ -97,7 +86,7 @@ const app = createApp({
   voiceProvider: null,
   evolutionChat: bridge,
   conversationRuntime: runtime,
-  codaSync: { repo: identities, secret: key },
+  v20Associations: new V20AssociationRepository(db),
   whatsappIngest: {
     enabled: true,
     config: {

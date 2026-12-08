@@ -5,8 +5,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import {localChatLink} from './fixtures/local-chat-link.ts'
+import {ConversationIdentities,createConversationIdentitySchema} from '../chat/conversation-identities.ts'
 import { openDatabase } from '../database.ts'
-import { createCodaEventSchema, CodaEventSyncRepository } from '../chat/coda-sync.ts'
 import { loadConversationRuntime } from '../chat/conversation-runtime.ts'
 import { createEvolutionChatBridge } from '../chat/evolution-bridge.ts'
 import { deliverConversationEvent } from '../chat/conversation-relay.ts'
@@ -14,21 +15,19 @@ import { parseConversationEvent } from '../chat/conversation-event.ts'
 import { EvolutionReadPoc } from '../experimental/evolution-read/client.ts'
 import { syntheticMessage, INSTANCE, envelope } from './fixtures/evolution-read.ts'
 
-const PN = '000000000001@s.whatsapp.net',
+const PN = '5531999990147@s.whatsapp.net',
   LID = 'local-synthetic@lid'
 function fixture(path = ':memory:', read = true) {
   const db = openDatabase(path)
-  createCodaEventSchema(db)
-  const identities = new CodaEventSyncRepository(db),
-    local = loadConversationRuntime(
+  const local = loadConversationRuntime(
       {
         FUNIX_CHAT_LOCAL_ENABLED: 'true',
         FUNIX_CHAT_LOCAL_READ_ENABLED: read ? 'true' : 'false',
         FUNIX_EVOLUTION_READ_ENABLED: 'true',
       },
       db,
-      identities,
     )!
+  const identities=local.authority!
   let fail = false,
     after: undefined | (() => void),
     calls = 0,
@@ -110,18 +109,12 @@ function fixture(path = ':memory:', read = true) {
     },
     ...overrides,
   })
-  const confirm = (row = 'i-LOCAL_A', at = 100) =>
-    identities.sync({
-      version: 1,
-      source: 'coda',
-      instance: 'funix_comercial',
-      eventId: `${row}:${at}`,
-      codaRowId: row,
-      remoteJid: PN,
-      phoneE164: null,
-      displayName: 'Sintético',
-      occurredAt: at,
-    }).atendimentoId
+  const fichas=new Map<string,string>()
+  const confirm=(row='i-LOCAL_A', _at=100) => {
+    const id=localChatLink(db,identities,PN,'Sintético',fichas.get(row))
+    fichas.set(row,id)
+    return id
+  }
   return {
     db,
     identities,
@@ -152,7 +145,7 @@ function fixture(path = ':memory:', read = true) {
 const code = (value: string) => (error: unknown) =>
   !!error && typeof error === 'object' && 'code' in error && error.code === value
 
-test('local pending event is durable/idempotent without Atendimento; late ERP confirmation opens same local conversation offline', async () => {
+test('local pending event is durable/idempotent without Atendimento; local operator link opens same local conversation offline', async () => {
   const f = fixture()
   try {
     const raw = JSON.stringify(f.event()),
@@ -175,11 +168,11 @@ test('local pending event is durable/idempotent without Atendimento; late ERP co
   }
 })
 
-test('exact quarantined replay recovers only after a newer ERP confirmation, retains receipt and creates no duplicate Atendimento', () => {
+test('exact quarantined replay recovers only after local context selection, retains receipt and creates no duplicate Atendimento', () => {
   const f = fixture()
   try {
     f.confirm()
-    assert.throws(() => f.confirm('i-LOCAL_B'), code('CODA_SYNC_CONFLICT'))
+    f.db.prepare('INSERT INTO chat_local_context_holds VALUES(?,?)').run(f.identities.rememberProviderConversation(PN),'confirmed_local_context_conflict')
     const raw = JSON.stringify(f.event()),
       receipt = f.local.store.ingest(raw)
     assert.equal(receipt.disposition, 'quarantined')
@@ -210,7 +203,7 @@ test('recovery of an old quarantined event cannot undo a later deletion', () => 
   const f = fixture()
   try {
     f.confirm()
-    assert.throws(() => f.confirm('i-LOCAL_B'), code('CODA_SYNC_CONFLICT'))
+    f.db.prepare('INSERT INTO chat_local_context_holds VALUES(?,?)').run(f.identities.rememberProviderConversation(PN),'confirmed_local_context_conflict')
     const raw = JSON.stringify(f.event())
     f.local.store.ingest(raw)
     f.confirm('i-LOCAL_A', 101)
@@ -609,8 +602,8 @@ test('identity upgrade retains four-column evidence and adds provenance without 
       LID,
       '2026-01-01T00:00:00.000Z',
     )
-    createCodaEventSchema(db)
-    const identities = new CodaEventSyncRepository(db)
+    createConversationIdentitySchema(db)
+    const identities = new ConversationIdentities(db)
     assert.deepEqual(identities.identityJids(PN), [LID, PN])
     identities.rememberProviderAliases(
       [{ remoteJid: LID, remoteJidAlt: PN, messageId: 'proof-message' }],
@@ -756,7 +749,7 @@ test('healthy provider page cannot hide an independently received conversation f
           message: {
             ...f.event(4).message,
             remoteJid: 'independent@lid',
-            remoteJidAlt: '000000000002@s.whatsapp.net',
+            remoteJidAlt: '5531999990247@s.whatsapp.net',
           },
         }),
       ),
@@ -824,7 +817,7 @@ test('rendered older message refresh returns edits/deletions outside newest page
           message: {
             ...f.event(68).message,
             remoteJid: 'another@lid',
-            remoteJidAlt: '000000000002@s.whatsapp.net',
+            remoteJidAlt: '5531999990247@s.whatsapp.net',
           },
         }),
       ),

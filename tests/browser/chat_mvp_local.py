@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 import time
+import uuid
 from pathlib import Path
 from playwright.async_api import async_playwright, expect
 from m1_atendimentos import Harness, ROOT, ORIGIN, API
@@ -84,24 +85,29 @@ async def case(browser, width):
                 except AssertionError:
                     if attempt == 2:
                         raise
-        mutation = {"schemaVersion": 2, "instance": "funix_comercial", "eventId": "browser:older-edit", "occurredAt": "2026-11-13T00:00:00.000Z", "type": "message.edit", "message": {"remoteJid": "browser-synthetic@lid", "remoteJidAlt": "000000000001@s.whatsapp.net", "messageId": "fixture-1", "timestamp": 1700000001, "fromMe": False, "kind": "text", "text": "Mensagem antiga editada ao vivo", "media": None}}
+        mutation = {"schemaVersion": 2, "instance": "funix_comercial", "eventId": "browser:older-edit", "occurredAt": "2026-11-13T00:00:00.000Z", "type": "message.edit", "message": {"remoteJid": "browser-synthetic@lid", "remoteJidAlt": "5531999990147@s.whatsapp.net", "messageId": "fixture-1", "timestamp": 1700000001, "fromMe": False, "kind": "text", "text": "Mensagem antiga editada ao vivo", "media": None}}
         await receive_event(mutation)
         await advance_until(lambda: expect(page.get_by_text("Mensagem antiga editada ao vivo", exact=True)).to_be_visible(timeout=1500))
-        mutation = {**mutation, "eventId": "browser:older-delete", "occurredAt": "2026-11-13T00:00:01.000Z", "type": "message.delete", "message": {"remoteJid": "browser-synthetic@lid", "remoteJidAlt": "000000000001@s.whatsapp.net", "messageId": "fixture-1"}}
+        mutation = {**mutation, "eventId": "browser:older-delete", "occurredAt": "2026-11-13T00:00:01.000Z", "type": "message.delete", "message": {"remoteJid": "browser-synthetic@lid", "remoteJidAlt": "5531999990147@s.whatsapp.net", "messageId": "fixture-1"}}
         await receive_event(mutation)
         await advance_until(lambda: expect(page.get_by_text("Mensagem antiga editada ao vivo", exact=True)).to_have_count(0, timeout=1500))
         assert await page.locator(".chat-message").count() == 125
         h.mark(f"{width}px: edit/delete older than newest page updates already-rendered history")
 
-        # A newer signed ERP event changes canonical context while the old Chat remains open.
-        body = json.dumps({"version": 1, "source": "coda", "eventId": "browser:changed", "codaRowId": "i-BROWSER_NEXT", "instance": "funix_comercial", "remoteJid": "000000000001@s.whatsapp.net", "phoneE164": None, "displayName": "Outro Atendimento Sintético", "occurredAt": 200}, separators=(",", ":"))
-        stamp = str(int(time.time()))
-        signature = hmac.new(bytes([1])*32, ("coda-sync-v1\n" + stamp + "\n" + body).encode(), hashlib.sha256).hexdigest()
-        response = await context.request.post(ORIGIN + "/api/integrations/coda/atendimentos", data=body, headers={"Content-Type": "application/json", "x-funix-timestamp": stamp, "x-funix-signature": "sha256=" + signature})
-        assert response.status == 202
+        # Withdraw the exact association through the local operator API.
+        endpoint = ORIGIN + f"/api/chat/conversations/{meta['conversationId']}/atendimentos"
+        links = await context.request.get(endpoint)
+        assert links.ok
+        saved_links = await links.json()
+        assert len(saved_links["items"]) == 1
+        link_id = saved_links["items"][0]["linkId"]
+        response = await context.request.delete(endpoint + f"/{link_id}", headers={"Origin": ORIGIN}, data={
+            "requestId": str(uuid.uuid4()), "expectedRevision": saved_links["revision"], "reason": "Teste sintético de desvínculo",
+        })
+        assert response.ok
         await advance_until(lambda: expect(page.locator(".chat-message")).to_have_count(0, timeout=1500))
         await expect(page.locator(".chat-composer-row")).to_have_count(0)
-        h.mark(f"{width}px: signed ERP context change removes cached history and composer")
+        h.mark(f"{width}px: unlinking through the local operator API removes cached history and composer")
         assert not h.external and not h.page_errors, (h.external, h.page_errors)
         await page.screenshot(path=str(ARTIFACTS / f"{width}-local-chat.png"))
     finally:

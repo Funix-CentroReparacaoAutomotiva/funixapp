@@ -100,19 +100,6 @@ test('provider-only PN/LID conflicts are durable across pages and never override
  }finally{f.db.close()}
 })
 
-test('divergent explicit N:N and canonical Atendimento mappings suppress commercial fallback without changing either mapping',async()=>{
- const {conversationPhoneFixture}=await import('./fixtures/conversation-phone-list.ts'),{createCodaEventSchema,CodaEventSyncRepository}=await import('../chat/coda-sync.ts'),f=conversationPhoneFixture()
- try{
-  createCodaEventSchema(f.db);const authority=new CodaEventSyncRepository(f.db),jid='divergent-ficha@lid'
-  const canonical=authority.sync({version:1,source:'coda',eventId:'synthetic-divergent',codaRowId:'i-synthetic-row',instance:'funix_comercial',remoteJid:jid,phoneE164:'+5531999990808',displayName:'Ficha canônica sintética',occurredAt:1794144000})
-  const other=f.addAt('+5531999990707');f.addChat(jid,'Canal com divergência');f.link(jid,other.id)
-  const bridge=createEvolutionChatBridge(f.provider,Date.now,f.links,authority),row=(await bridge.list(0)).items[0]!
-  assert.equal(row.atendimentoId,canonical.atendimentoId);assert.equal(row.phoneNumber,null);assert.equal(row.atendimentoPhone,null)
-  assert.equal(authority.resolveIdentityActive(jid),canonical.atendimentoId)
-  assert.equal(f.links.listActive(f.links.rememberConversation('funix_comercial',jid).conversationId).items[0]!.atendimentoId,other.id)
- }finally{f.db.close()}
-})
-
 test('the installed bootstrap factory reaches the phone projection with local storage and legacy authority absent (offline transport)',()=>{
  const script=`
   import assert from 'node:assert/strict';

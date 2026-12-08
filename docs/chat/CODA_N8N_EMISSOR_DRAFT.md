@@ -1,5 +1,7 @@
 # FUNIX — proposta de emissor n8n Coda → FunixApp (somente desenvolvimento)
 
+> Registro histórico. A Issue #447 retirou este fluxo e suas instruções de operação.
+
 Estado: documentação de implementação, **não instalada no n8n**; nenhuma configuração, execução ou deploy de produção.
 
 ## Workflow consultado, somente leitura

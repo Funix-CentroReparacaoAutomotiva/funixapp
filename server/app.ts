@@ -58,10 +58,6 @@ import { readMessages } from './chat/read.ts'
 import type { EvolutionChatBridge } from './chat/evolution-bridge.ts'
 import { validateMedia, type MediaKind, type MediaInput } from './chat/evolution-media.ts'
 import type { V20AssociationRepository } from './chat/v20-associations.ts'
-import { createCodaSyncEndpoint } from './chat/coda-sync-endpoint.ts'
-import type { CodaSyncEndpointOptions } from './chat/coda-sync-endpoint.ts'
-import { createDevelopmentSourceIntake, type DevelopmentSourceIntakeConfig } from './chat/coda-source-endpoint-dev.ts'
-import { createDevelopmentDecisionIntake, type DevelopmentDecisionIntakeConfig } from './chat/coda-decision-endpoint-dev.ts'
 import { UpdatePackageRepository } from './update-packages.ts'
 import { createUpdatePackageIngest } from './update-packages-ingest.ts'
 import { hasUpdatePackageSchema } from './update-packages-schema.ts'
@@ -88,9 +84,6 @@ export interface AppOptions {
   evolutionChat?: EvolutionChatBridge // explicit opt-in injection; never auto-configured
   v20Associations?: V20AssociationRepository // independent opt-in: never read legacy chat_links
   whatsappIngest?: IngestOptions
-  codaSync?: Omit<CodaSyncEndpointOptions, 'now'> // separately gated machine-to-machine intake
-  sourceLedger?: Omit<DevelopmentSourceIntakeConfig, 'now'> // OFF by default; immutable source only
-  decisionLedger?: Omit<DevelopmentDecisionIntakeConfig, 'now'> // same HMAC trust domain, separate signature prefix
   experienceAdvisor?:ExperienceAdvisor|null // isolated provider injection
   voiceProvider?:VoiceProvider|null
   voiceProcessingMs?:number // injectable timeout for deterministic local tests
@@ -164,9 +157,6 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   if (batches) startBatchWorker?.(() => batches.tick())
   const experienceCopilot=createExperienceCopilot(options.atendimentos.db,options.experienceAdvisor===undefined?openAIExperienceAdvisor():options.experienceAdvisor??undefined,now)
   const ingest = createIngestEndpoint(chat, options.whatsappIngest, now, options.conversationRuntime?.store, options.conversationRuntime?.providerIdentity)
-  const codaIntake = options.codaSync && (!options.conversationRuntime?.authority||options.codaSync.repo.usesCanonicalCatalog()) ? createCodaSyncEndpoint({ ...options.codaSync, now }) : null
-  const sourceIntake = options.sourceLedger ? createDevelopmentSourceIntake({ ...options.sourceLedger, now }) : null
-  const decisionIntake = options.decisionLedger ? createDevelopmentDecisionIntake({...options.decisionLedger,now}) : null
   const origin = options.origin ?? 'http://127.0.0.1:5173'
   const secure = new URL(origin).protocol === 'https:'
   const cookieName = 'funix_session'
@@ -247,21 +237,6 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       if (!url.pathname.startsWith('/api/')) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
       if (url.pathname === '/api/integrations/whatsapp/events') return send(202, await ingest(req, res, url))
-      if (url.pathname === '/api/integrations/whatsapp/confirmed-decision') {
-        if (!decisionIntake) return fail(404,'NOT_FOUND','Rota não encontrada.')
-        const result=await decisionIntake(req,res,url)
-        return send(result.status,{state:result.state})
-      }
-      if (url.pathname === '/api/integrations/whatsapp/source-ledger') {
-        if (!sourceIntake) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
-        const result = await sourceIntake(req,res,url)
-        return send(result.status, { state:result.state })
-      }
-      if (url.pathname === '/api/integrations/coda/atendimentos') {
-        if (!codaIntake) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
-        const result = await codaIntake(req, res, url)
-        return send(result.status, { atendimentoId: result.atendimentoId, state: result.state })
-      }
       if (url.pathname === '/api/integrations/updates/packages') {
         const result=await updatesIngest(req,res)
         return send(202,result)
@@ -279,6 +254,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const result=await gmailCandidateIngest(req,res)
         return send(202,result)
       }
+      if (url.pathname.startsWith('/api/integrations/')) return fail(404, 'NOT_FOUND', 'Rota não encontrada.')
       if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { status: 'ok', source: { system: 'app', storage: 'sqlite' }, capabilities: { atendimentos: true, messages: false, ai: false, erp: false } })
       if (req.method === 'GET' && url.pathname === '/api/ready') {
         if (!configured) return fail(503, 'AUTH_NOT_CONFIGURED', 'O acesso ainda não foi configurado.')
@@ -654,7 +630,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         return send(200,options.conversationRuntime.authority.prepareConversation(prepareConversationRoute[1]!,input.contactIndex,input.revision))
       }
       const localConversationsRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/conversations$/.exec(url.pathname)
-      if(localConversationsRoute&&(nativeLinksEnabled||options.conversationRuntime?.authority||options.codaSync&&options.evolutionChat)){
+      if(localConversationsRoute&&(nativeLinksEnabled||options.conversationRuntime?.authority)){
         if(req.method!=='GET'||url.search)return fail(400,'CHAT_INVALID_QUERY','Solicitação inválida.')
         options.atendimentos.get(localConversationsRoute[1]!)
         const items=options.conversationRuntime?.authority?.conversationsForAtendimento(localConversationsRoute[1]!)??[]
@@ -946,28 +922,28 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         }catch(cause){return providerFailure(cause,'history')}
       }
       const activeContextRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/active-atendimento$/.exec(url.pathname)
-      if (activeContextRoute && options.evolutionChat && (options.codaSync || options.conversationRuntime?.authority)) {
+      if (activeContextRoute && options.evolutionChat && (options.conversationRuntime?.authority)) {
         if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
         if (url.search) return fail(400, 'CHAT_INVALID_QUERY', 'Parâmetros inválidos.')
         const atendimentoId = options.evolutionChat.activeAtendimentoForConversation(activeContextRoute[1]!)
         return send(200, { atendimentoId, ...(options.conversationRuntime?{state:options.evolutionChat.conversationState(activeContextRoute[1]!)}:{}) })
       }
-      // Resolve the unique active Coda-linked conversation for direct Funil navigation.
+      // Resolve the unique active linked conversation for direct Funil navigation.
       // Returns opaque IDs only; the caller must already hold a valid FUNIX session.
       const canonicalConversationRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversation$/.exec(url.pathname)
-      if (canonicalConversationRoute && options.evolutionChat && (options.codaSync || options.conversationRuntime?.authority)) {
+      if (canonicalConversationRoute && options.evolutionChat && (options.conversationRuntime?.authority)) {
         if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
         if (url.search) return fail(400, 'CHAT_INVALID_QUERY', 'Parâmetros inválidos.')
         const conversation = options.evolutionChat.conversationForAtendimento(canonicalConversationRoute[1]!)
         return conversation ? send(200, conversation) : fail(404, 'CHAT_NOT_LINKED', 'Nenhuma conversa canônica única vinculada.')
       }
       // Text-only WhatsApp send. No JID is accepted from the browser:
-      // the active Coda mapping and opaque conversation ID select the recipient.
+      // the active mapping and opaque conversation ID select the recipient.
       const sendEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/send-text$/.exec(url.pathname)
       if (sendEvolutionRoute) {
         if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'Use POST para enviar texto.')
         const nativeContactId=nativeLinksEnabled?contactChannels.reactivatedPeriodContact(sendEvolutionRoute[2]!):null
-        if (!options.evolutionChat || !(nativeContactId||options.codaSync || options.conversationRuntime?.authority) || process.env.FUNIX_EVOLUTION_SEND_ENABLED !== 'true')
+        if (!options.evolutionChat || !(nativeContactId||options.conversationRuntime?.authority) || process.env.FUNIX_EVOLUTION_SEND_ENABLED !== 'true')
           return fail(503, 'CHAT_SEND_DISABLED', 'O envio WhatsApp não está habilitado.')
         if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem não autorizada.')
         if (!req.headers['content-type']?.startsWith('application/json')) return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
@@ -1002,12 +978,12 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return fail(502, 'CHAT_SEND_UNCERTAIN', 'Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.')
         }
       }
-      // WhatsApp media: authenticated operator, canonical Coda JID, no public URLs.
+      // WhatsApp media: authenticated operator, canonical JID, no public URLs.
       const mediaSendRoute=/^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/send-media$/.exec(url.pathname)
       if(mediaSendRoute){
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST.')
         const nativeContactId=nativeLinksEnabled?contactChannels.reactivatedPeriodContact(mediaSendRoute[2]!):null
-        if(!options.evolutionChat||!(nativeContactId||options.codaSync || options.conversationRuntime?.authority)||process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')
+        if(!options.evolutionChat||!(nativeContactId||options.conversationRuntime?.authority)||process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')
           return fail(503,'CHAT_MEDIA_DISABLED','Mídias não habilitadas.')
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
@@ -1046,7 +1022,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       const technicalMediaRoute=/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/messages\/([A-Za-z0-9_:-]{1,200})\/media$/.exec(url.pathname)
       if(mediaReadRoute||technicalMediaRoute){
         if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Use GET.')
-        if(!options.evolutionChat||!(options.codaSync || options.conversationRuntime?.authority)||process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')
+        if(!options.evolutionChat||!(options.conversationRuntime?.authority)||process.env.FUNIX_EVOLUTION_MEDIA_ENABLED!=='true')
           return fail(503,'CHAT_MEDIA_DISABLED','Mídias não habilitadas.')
         if([...url.searchParams.keys()].some(key=>!['page','scope'].includes(key))||url.searchParams.getAll('page').length>1||url.searchParams.getAll('scope').length>1)
           return fail(400,'CHAT_INVALID_QUERY','Parâmetros inválidos.')
@@ -1098,9 +1074,9 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         }
       }
       // Authenticated canonical read: a client-supplied conversationId must be
-      // confirmed against the current Coda→Atendimento mapping on the server.
+      // confirmed against the current conversation-to-Atendimento mapping on the server.
       const syncedEvolutionRoute = /^\/api\/atendimentos\/([a-f0-9-]{36})\/evolution-conversations\/([a-f0-9-]{36}|[a-f0-9]{32})\/messages$/.exec(url.pathname)
-      if (syncedEvolutionRoute && options.evolutionChat && (options.codaSync || options.conversationRuntime?.authority || (!options.conversationRuntime && options.v20Associations && options.evolutionChat.contacts))) {
+      if (syncedEvolutionRoute && options.evolutionChat && (options.conversationRuntime?.authority || (!options.conversationRuntime && options.v20Associations && options.evolutionChat.contacts))) {
         if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'O Chat está disponível somente para leitura.')
         if ([...url.searchParams.keys()].some(key => !['page','cursor','scope'].includes(key)) || url.searchParams.getAll('page').length > 1 || url.searchParams.getAll('cursor').length>1 || url.searchParams.getAll('scope').length>1)
           return fail(400, 'CHAT_INVALID_QUERY', 'Parâmetros inválidos.')
@@ -1134,7 +1110,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
               if(!history)return fail(404,'CHAT_NOT_LINKED','Conversa não vinculada a este Atendimento.')
               return send(200,{...history,conversationId:requestedId,mediaReadAvailable:history.source==='local'&&(!authority.providerJid(conversationId)||authority.ownershipHistoryCeiling(authority.providerJid(conversationId)!)===undefined)&&options.evolutionChat.supportsMediaRead&&process.env.FUNIX_EVOLUTION_MEDIA_ENABLED==='true'})
             }
-            if(options.v20Associations&&!options.codaSync){
+            if(options.v20Associations){
               const association=options.v20Associations,bridge=options.evolutionChat
               const scope=bridge.contacts?.identities.associationScope(conversationId)
               const linked=()=>association.listActive(conversationId,scope).items.some(link=>link.atendimentoId===atendimentoId)
@@ -1257,7 +1233,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body,true))
       }
       if (url.pathname === '/api/workspace' || url.pathname.startsWith('/api/experiencias')) {
-        return fail(req.method === 'GET' ? 410 : 405, 'FEATURE_UNAVAILABLE', 'Esta função operacional não pertence ao MVP Comercial. Nenhum acesso ao Coda foi realizado.')
+        return fail(req.method === 'GET' ? 410 : 405, 'FEATURE_UNAVAILABLE', 'Esta função operacional não pertence ao MVP Comercial.')
       }
       if(url.pathname==='/api/recomendacoes'){
         if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Consulta somente leitura.')

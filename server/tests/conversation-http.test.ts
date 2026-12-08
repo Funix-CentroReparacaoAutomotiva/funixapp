@@ -14,7 +14,6 @@ import { migrate } from '../migrations.ts'
 import { AtendimentoRepository } from '../atendimentos.ts'
 import { CustomerRepository } from '../customers.ts'
 import { V20AssociationRepository } from '../chat/v20-associations.ts'
-import { CodaEventSyncRepository, createCodaEventSchema } from '../chat/coda-sync.ts'
 import { loadConversationRuntime } from '../chat/conversation-runtime.ts'
 import { createEvolutionChatBridge } from '../chat/evolution-bridge.ts'
 import { normalizeEvolutionUpsert } from '../chat/evolution-normalize.ts'
@@ -27,9 +26,7 @@ const PN = '000000000001@s.whatsapp.net',
   password = 'synthetic-operator-password'
 async function fixture(autonomous=false,withMedia=false,cutover?:string) {
   const db = openDatabase(':memory:')
-  createCodaEventSchema(db)
-  const repo = new CodaEventSyncRepository(db),
-    local = loadConversationRuntime(
+  const local = loadConversationRuntime(
       {
         FUNIX_CHAT_LOCAL_ENABLED: 'true',
         FUNIX_CHAT_LOCAL_READ_ENABLED: 'true',
@@ -37,7 +34,6 @@ async function fixture(autonomous=false,withMedia=false,cutover?:string) {
         ...(autonomous?{FUNIX_CHAT_AUTONOMOUS_ENABLED:'true',FUNIX_CHAT_AUTONOMOUS_SINCE:cutover}:{}),
       },
       db,
-      repo,
     )!
   local.providerIdentity = { instance: 'funix_comercial', instanceId: INSTANCE }
   let providerHistory:MessagePage|(() => Promise<MessagePage>)|undefined
@@ -55,7 +51,7 @@ async function fixture(autonomous=false,withMedia=false,cutover?:string) {
     },
     Date.now,
     undefined,
-    local.authority??repo,
+    local.authority,
     async () => {
       sends++
       return { messageId: 'receipt-1' }
@@ -85,7 +81,7 @@ async function fixture(autonomous=false,withMedia=false,cutover?:string) {
         ],
       },
     },
-    ...(autonomous?{v20Associations:new V20AssociationRepository(db)}:{codaSync:{repo,secret}}),
+    v20Associations:new V20AssociationRepository(db),
     voiceProvider: null,
   })
   async function request(
@@ -141,7 +137,6 @@ async function fixture(autonomous=false,withMedia=false,cutover?:string) {
   )
   return {
     db,
-    repo,
     local,
     bridge,
     request,
@@ -157,93 +152,6 @@ async function fixture(autonomous=false,withMedia=false,cutover?:string) {
     },
   }
 }
-
-test('v2 signed HTTP chain: ACK after durable pending message, ERP later, local history offline, strict/replayed sends and generic quarantine', async () => {
-  const old = process.env.FUNIX_EVOLUTION_SEND_ENABLED
-  process.env.FUNIX_EVOLUTION_SEND_ENABLED = 'true'
-  const f = await fixture()
-  try {
-    assert.equal((await f.sendEvent(f.event, true)).status, 401)
-    assert.equal(Number(f.db.prepare('SELECT COUNT(*) AS n FROM chat_events').get()!.n), 0)
-    const delivered = await f.sendEvent(f.event)
-    assert.equal(delivered.status, 202)
-    const receipt = await delivered.json()
-    assert.equal(receipt.state, 'persisted')
-    assert.equal(receipt.disposition, 'pending')
-    assert.deepEqual(await (await f.sendEvent(f.event)).json(), receipt)
-    assert.equal(Number(f.db.prepare('SELECT COUNT(*) AS n FROM atendimentos').get()!.n), 0)
-    const id = f.repo.sync({
-      version: 1,
-      source: 'coda',
-      eventId: 'coda:confirmed',
-      codaRowId: 'i-HTTP_A',
-      instance: 'funix_comercial',
-      remoteJid: PN,
-      phoneE164: null,
-      displayName: 'Sintético',
-      occurredAt: 100,
-    }).atendimentoId
-    const handle = f.repo.rememberProviderConversation(LID),
-      base = `/api/atendimentos/${id}/evolution-conversations/${handle}`
-    assert.equal((await f.request(base + '/messages')).status, 401)
-    const page = await (await f.request(base + '/messages', 'GET', undefined, f.browser)).json()
-    assert.equal(page.source, 'local')
-    assert.equal(page.items[0].text, 'Synthetic 1')
-    assert.equal(f.reads, 0)
-    assert.equal(
-      (await f.request(base + '/send-text', 'POST', { text: 'synthetic' }, f.browser)).status,
-      400,
-    )
-    const command = { text: 'synthetic', requestId: randomUUID(), contextToken: page.contextToken }
-    assert.equal((await f.request(base + '/send-text', 'POST', command, f.browser)).status, 200)
-    assert.equal((await f.request(base + '/send-text', 'POST', command, f.browser)).status, 200)
-    assert.equal(f.sends, 1)
-    assert.equal(
-      (await f.request(base + '/send-text', 'POST', { ...command, text: 'modified' }, f.browser))
-        .status,
-      409,
-    )
-    assert.equal(
-      (await f.request(base + '/sync-history', 'POST', { page: 1 }, { cookie: f.browser.cookie }))
-        .status,
-      403,
-    )
-    assert.equal(
-      (await f.request(base + '/sync-history', 'POST', { page: 1 }, f.browser)).status,
-      503,
-    )
-    assert.equal((await f.request(base + '/messages', 'GET', undefined, f.browser)).status, 200)
-    f.repo.rememberProviderAliases([{ remoteJid: 'collision@lid', remoteJidAlt: PN }])
-    assert.equal(
-      (
-        await f.request(
-          '/api/chat/conversations/' + handle + '/messages',
-          'GET',
-          undefined,
-          f.browser,
-        )
-      ).status,
-      404,
-    )
-    assert.equal((await f.request(base + '/messages', 'GET', undefined, f.browser)).status, 404)
-    assert.equal(
-      (
-        await f.request(
-          base + '/send-text',
-          'POST',
-          { ...command, requestId: randomUUID() },
-          f.browser,
-        )
-      ).status,
-      404,
-    )
-    assert.equal(f.sends, 1)
-  } finally {
-    f.db.close()
-    if (old === undefined) delete process.env.FUNIX_EVOLUTION_SEND_ENABLED
-    else process.env.FUNIX_EVOLUTION_SEND_ENABLED = old
-  }
-})
 
 test('v2 signed HTTP storage failure never ACKs; exact retry commits once after recovery', async () => {
   const f = await fixture()

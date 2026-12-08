@@ -1,5 +1,7 @@
 # Inventário ERP FUNIX — investigação em leitura
 
+> Registro histórico. A Issue #447 retirou este fluxo e suas instruções de operação.
+
 Data: 21/10/2026. Nenhuma tabela, linha, fórmula, página, automação ou botão produtivo foi alterado ou executado.
 
 Este inventário do Coda é complementado por `INTEGRACOES.md`: ali o conector n8n comprovou workflows ativos e histórico de execução. Isso não estabelece credenciais para o processo Node. Os arquivos intermediários mencionados abaixo ficam no diretório de trabalho e não integram o aplicativo ou o pacote de código.

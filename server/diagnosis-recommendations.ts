@@ -3,7 +3,7 @@ import{createHash}from'node:crypto'
 import type{DatabaseSync}from'node:sqlite'
 import{DIAGNOSIS_INTENSITIES}from'../shared/commercial.ts'
 import type{DiagnosisRecommendation,DiagnosisIntensity}from'../shared/commercial.ts'
-import{DOCUMENT,TABLES,sourceId}from'./coda-import-source.ts'
+import{DOCUMENT,TABLES,sourceId}from'./catalog-source-ids.ts'
 import{invalid}from'./scenarios.ts'
 export const RECOMMENDATIONS_FORMAT='funix-diagnosis-recommendations-v1'
 type Rule={id:string;source_table:string;source_row_id:string;diagnosis_id:string;intensity:DiagnosisIntensity;service_id:string;dimension_id:string;selected_by_default:0|1;status:'valid'|'pending';reason:string|null}

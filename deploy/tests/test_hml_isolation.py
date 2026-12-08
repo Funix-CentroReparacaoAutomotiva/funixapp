@@ -90,7 +90,7 @@ class IsolationTest(unittest.TestCase):
 
     def test_external_credentials_and_enabled_features(self):
         env = self.config["services"]["api"]["environment"]
-        for key,value in (("CODA_API_TOKEN","synthetic"),("HTTPS_PROXY","https://example.invalid"),
+        for key,value in (("UNAPPROVED_TOKEN","synthetic"),("HTTPS_PROXY","https://example.invalid"),
                           ("FUNIX_QUOTE_ENABLED","true"),("FUNIX_QUOTE_DISCOVERY_V2","true"),
                           ("FUNIX_NEW_NOT_REVIEWED","nonempty")):
             with self.subTest(key=key):
