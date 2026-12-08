@@ -158,6 +158,41 @@ test('pátio pela API usa conciliação sem escrita e lote confirmado emite orç
     assert.equal(after.items[0].status,'presente')
     assert.equal(after.items[0].candidates[0].budgets[0].state,'authorized')
     assert.equal(db.prepare('SELECT count(*) AS n FROM work_orders').get()?.n,1)
+    const vehicle=after.items[0].candidates[0]
+    const exitAction={id:'departure',group:'QA',operation:'experiencia.registrar_saida',arguments:{
+      experienceId:vehicle.experienceId,revision:vehicle.movementRevision,plate,
+      departureEvidence:'Operador sintético conferiu a saída física',originalDepartureAt:'2026-12-03T10:00:00.000Z'}}
+    const beforeFinish=await call(aiBatchPath,'lote.preparar',{id:randomUUID(),actions:[exitAction]})
+    const approve=(plan:{id:string;digest:string})=>fetch(base+'/api/ia/lotes/aprovacao',{method:'POST',
+      headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify({action:'aprovar',id:plan.id,digest:plan.digest})})
+    assert.equal((await approve(beforeFinish)).status,409)
+    const refusal=await fetch(base+'/api/ia/lotes/aprovacao',{method:'POST',
+      headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify({action:'recusar',id:beforeFinish.id,digest:beforeFinish.digest})})
+    assert.equal(refusal.status,200)
+    const refused=await refusal.json()
+    assert.equal(refused.data.refused,true)
+    assert.equal(refused.data.actions[0].errorCode,'AI_BATCH_HUMAN_REFUSED')
+    assert.equal((await approve(beforeFinish)).status,409)
+
+    const finished=await fetch(base+'/api/erp/workshop/movement',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},
+      body:JSON.stringify({action:'phase',phase:'finished',experienceId:vehicle.experienceId,revision:vehicle.movementRevision,
+        note:'Conclusão técnica confirmada por operador sintético',operator:'Operador QA',requestId:randomUUID()})})
+    assert.equal(finished.status,200,await finished.text())
+    const ready=await call(aiToolsPath,'oficina.conciliar_patio',{plates:[plate]})
+    const exit=await call(aiBatchPath,'lote.preparar',{id:randomUUID(),actions:[{...exitAction,arguments:{
+      ...exitAction.arguments,revision:ready.items[0].candidates[0].movementRevision}}]})
+    assert.equal((await approve(exit)).status,200)
+    for(let i=0;i<80;i++){
+      end=await call(aiBatchPath,'lote.consultar',{id:exit.id})
+      if(end.state==='complete')break
+      await new Promise(resolve=>setTimeout(resolve,30))
+    }
+    assert.deepEqual(end.counts,{pending:0,applied:1,failed:0,skipped:0},JSON.stringify(end))
+    const departed=await call(aiToolsPath,'oficina.conciliar_patio',{plates:[plate]})
+    assert.equal(departed.items[0].status,'saida-registrada')
+    assert.equal(departed.items[0].candidates[0].originalDepartureAt,exitAction.arguments.originalDepartureAt)
+    assert.equal(departed.items[0].candidates[0].budgets[0].state,'authorized')
+
   }finally{app.close();await once(app,'close');db.close();rmSync(dir,{recursive:true,force:true})}
 })
 

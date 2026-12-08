@@ -1,5 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite'
-import {AtendimentoRepository} from './atendimentos.ts'
+import {normalizedPlate,AtendimentoRepository} from './atendimentos.ts'
+import {listWorkshopVehicles} from './erp/workshop.ts'
 import {BudgetRepository} from './budgets.ts'
 import {CommercialRepository} from './commercial.ts'
 import {ScenarioRepository} from './scenarios.ts'
@@ -20,6 +21,7 @@ const titles:Record<string,string>={
   'os.autorizar_tecnicamente':'Autorizar tecnicamente a ordem de serviço',
   'experiencia.criar':'Criar experiência / agendamento',
   'experiencia.registrar_entrada':'Registrar entrada física',
+  'experiencia.registrar_saida':'Registrar saída física',
   'financeiro.recebimento.registrar':'Registrar recebimento',
   'financeiro.recebimento.pendencia':'Registrar pendência de recebimento',
   'cenario.criar':'Criar cenário de orçamento',
@@ -29,7 +31,7 @@ const titles:Record<string,string>={
   'tarefas.criar':'Criar tarefa interna',
   'tarefas.editar':'Editar tarefa interna',
 }
-export function businessReview(db:DatabaseSync,action:ReviewAction):Review{
+export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now()):Review{
   const args=action.arguments??{},fields=object(args.fields)
   const result:Review={title:titles[action.operation]??action.operation,target:'',facts:[],complete:false}
   if(!action.arguments)return result
@@ -41,6 +43,25 @@ export function businessReview(db:DatabaseSync,action:ReviewAction):Review{
     if(at){
       const record=new AtendimentoRepository(db).get(at)
       result.target=[record.displayNumber,record.vehicle||[record.brand,record.model].filter(Boolean).join(' '),record.plate].filter(Boolean).join(' · ')
+    }
+    if(action.operation==='experiencia.registrar_saida'&&!result.warning){
+      const vehicle=listWorkshopVehicles(db,now).find(v=>v.experienceId===args.experienceId)
+      if(!vehicle)return {...result,warning:'Experiência não encontrada. Confira a movimentação no ERP.'}
+      const record=new AtendimentoRepository(db).get(vehicle.atendimentoId,true)
+      result.target=[record.displayNumber,vehicle.plate,record.vehicle].filter(Boolean).join(' · ')
+      result.facts.push('Evidência para conferência: '+text(args.departureEvidence),
+        'Data original: '+(text(args.originalDepartureAt)||'desconhecida'),
+        'Efeito: registrar a saída do pátio e preservar o fechamento comercial e financeiro.')
+      if(!vehicle.present||vehicle.phase!=='finished'||vehicle.blocked||vehicle.requiresClassification||
+         vehicle.revision!==args.revision||normalizedPlate(vehicle.plate)!==normalizedPlate(text(args.plate)))
+        return {...result,warning:'Presença, identificação, conclusão técnica, impedimentos ou revisão exigem conferência.'}
+      const original=args.originalDepartureAt
+      const evidence=text(args.departureEvidence)
+      if(evidence.trim().length<5||evidence.length>1000||
+         (original!=null&&(typeof original!=='string'||!Number.isFinite(Date.parse(original))||
+          new Date(original).toISOString()!==original||Date.parse(original)>now)))
+        return {...result,warning:'Confira a evidência de saída e a data original, quando conhecida.'}
+      return {...result,complete:true}
     }
     if(action.operation==='orcamento.emitir'&&at&&!result.warning){
       // When called during approval, reuse the outer transaction so the token

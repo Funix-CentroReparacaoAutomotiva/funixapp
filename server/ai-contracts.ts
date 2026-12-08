@@ -1,3 +1,4 @@
+import {workshopPhases} from '../shared/erp.ts'
 // Discovery metadata for the supervised connector. The operation handlers remain
 // authoritative; this metadata never grants scopes or replaces input validation.
 // Metadata covers existing direct and batch operations; domain handlers remain authoritative.
@@ -257,6 +258,7 @@ const additionalArguments:Record<string,string[]> = {
   'orcamento.emitir':['atendimentoId','scenarioId','negotiation','previewToken','expectedAtendimentoRevision'],
   'orcamento.registrar_consentimento':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource'],
   'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','budgetIds','parties','scheduledEntry','deliveryDate'],
+  'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence','originalDepartureAt'],
   'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note'],
   'os.autorizar_tecnicamente':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','reason','technicalConfirmed'],
 }
@@ -375,6 +377,7 @@ const requiredArguments:Record<string,string[]> = {
   'orcamento.emitir':['atendimentoId','scenarioId','previewToken','expectedAtendimentoRevision'],
   'orcamento.registrar_consentimento':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource'],
   'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','budgetIds'],
+  'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence'],
   'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed'],
   'os.autorizar_tecnicamente':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','technicalConfirmed'],
   'cadastro.salvar':['kind','fields'],'cadastro.atendimento.completar':['id','revision','references'],
@@ -392,6 +395,7 @@ const operationNotes:Record<string,string> = {
   'orcamento.emitir':'Use prévia oficial válida, revisão e negociação idênticas; emissão por lote.',
   'orcamento.registrar_consentimento':'Exige aceite real da versão e valor, com origem verificável; não inferir consentimento.',
   'os.autorizar_tecnicamente':'Somente após autorização técnica real do responsável; aprovação de lote não substitui evidência técnica.',
+  'experiencia.registrar_saida':'Exige saída confirmada com evidência verificável pelo supervisor, veículo finalizado e sem impedimentos. Ausência de foto ou inventário não basta. Informe data original quando conhecida. Não quita nem encerra comercialmente.',
   'experiencia.registrar_entrada':'Presença física confirmada, não inferida de agendamento.',
   'financeiro.recebimento.registrar':'Registra recebimento efetivamente confirmado; não realiza pagamento ou transferência.',
 }
@@ -460,7 +464,23 @@ export function pilotCapability(name:string) {
   return Object.hasOwn(aiPilotCapabilities,name) ? aiPilotCapabilities[name as PilotName] : undefined
 }
 
+export const observableWorkshopPhases=workshopPhases.map(phase=>phase.id)
+  .filter(phase=>phase!=='scheduled'&&phase!=='finished'&&phase!=='departed')
+
 export function describeAiOperation(name:string,delegated=false) {
+  if(name==='atendimento.rejeitar_duplicado')return {
+    arguments:{id:{...recordId,description:'Atendimento duplicado a encerrar administrativamente.'},revision:{type:'integer',minimum:1},
+      canonicalId:{...recordId,description:'Atendimento principal a preservar.'},canonicalRevision:{type:'integer',minimum:1},
+      plate:{type:'string',description:'Placa confirmada, sem inferir identidade a partir da foto.'}},
+    requiredArguments:['id','revision','canonicalId','canonicalRevision','plate'],
+    notes:'Move o duplicado para Rejeitados no Funil por motivo administrativo, sem registrar recusa. Preserva conversa e histórico. Releia ambos os registros e a conciliação antes de prosseguir.',
+  }
+  if(name==='oficina.fase.registrar')return {
+    arguments:{experienceId:recordId,revision:{type:'integer',minimum:0},
+      phase:{type:'string',enum:observableWorkshopPhases},note:{type:'string',maxLength:1000}},
+    requiredArguments:['experienceId','revision','phase'],
+    notes:'Registra a fase informada de veículo com presença já confirmada. Preserva impedimentos e não registra entrada, conclusão, saída ou autorização técnica.',
+  }
   if(delegated&&name==='orcamento.emitir')return {
     arguments:{atendimentoId:recordId,scenarioId:recordId,negotiation:{type:'object',allowedFields:['mode','value','acknowledgeResidual','valueIncludesComponents']},previewToken:{type:'string',pattern:'^[a-f0-9]{64}$'},expectedAtendimentoRevision:{type:'integer',minimum:1},expectedTotal:{type:'string',pattern:'^\\d{1,12}(?:\\.\\d{1,2})?$'}},
     requiredArguments:['atendimentoId','scenarioId','previewToken','expectedAtendimentoRevision','expectedTotal'],

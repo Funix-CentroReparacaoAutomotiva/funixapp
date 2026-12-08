@@ -112,3 +112,52 @@ node deploy/funix-ai-audit.mjs /var/lib/funix/app-data/funix.sqlite /var/lib/fun
 | Prova MCP direta [#414](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/414) | Suspender. Está em PR separada, fora da main. |
 
 Referências de origem: [#392](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/392), [#394](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/394), [#403](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/403), [#406](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/406), [#407](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/407), [#412](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/412), [#415](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/415) e [#417](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/417).
+
+## Continuação da #422 — conciliação de pátio em V51
+
+A conciliação consulta a placa do vínculo atual de Veículo, mantém as fichas
+históricas visíveis e distingue duplicidade ativa de ficha já regularizada.
+Ausência no inventário é uma divergência para conferir. Em uma ronda, releia
+cada escrita e a visão final do pátio, identifique o que ficou pendente e conte
+aprovações e perguntas separadamente.
+
+| Operação candidata | Autoridade e condições |
+| --- | --- |
+| `atendimento.rejeitar_duplicado` | Concessão delegada exata, retorno cifrado e gate cadastral em PROD. Exige dois Atendimentos comerciais ativos da placa confirmada, revisões atuais e vínculos cadastrais correspondentes. Bloqueia documento emitido, emissão em andamento, Experiência ou OS no duplicado. |
+| `oficina.fase.registrar` | Concessão delegada exata e retorno cifrado. Registra fase observada em veículo presente e classificado, com revisão de movimentação. Fases de entrada física, conclusão e saída ficam fora desta competência. |
+| `experiencia.registrar_saida` | Lote supervisionado, com evidência da saída para conferência humana e plano vinculado ao digest. Exige presença, conclusão técnica registrada, placa e revisão atuais e ausência de impedimento. A data conhecida da saída e o instante de registro ficam separados na auditoria. |
+
+A baixa administrativa aparece em **Rejeitados** com o Atendimento principal
+identificado. O servidor preserva a etapa comercial anterior, a conversa e a
+composição. O encerramento usa a estrutura existente e não conta como recusa do
+cliente na conversão. Uma sessão humana autorizada pode reabrir a ficha pela
+ação existente no orçamento. Reavalie o pátio depois de reabrir.
+
+Consentimento, entrada física, autorização técnica e recebimento ocorrido
+continuam sujeitos aos contratos atuais. Use o orçamento oficial, sua versão e
+a evidência aplicável. Cilia pode fornecer originais e evidência em etapa futura.
+Divergências de identidade, pagador, escopo, valores ou autoria exigem conferência.
+A entrega não instala adaptadores Cilia, não executa migração e não aplica a #451.
+
+### Validação e reversão
+
+Os ensaios sintéticos cobrem HTTP com retorno cifrado, catálogo gerado, V51,
+placa cadastral atual com cópia legada divergente, duplicidade, revisão, replay,
+revogação, orçamento/PDF preservados, agendamento, fase observada e releitura.
+O teste de inventário tem 17 placas, uma presença comprovada e 16 casos sem
+Atendimento. O ensaio separado de saída confere a recusa autenticada do plano e
+a aprovação do novo plano após conclusão técnica. Foram necessários zero cliques
+nas duas novas rotinas delegadas e uma aprovação no fluxo de saída apto.
+
+A HML compartilhada respondeu `404 NOT_FOUND` na descoberta. Falta o ensaio
+integral pelo ChatGPT móvel com 17 veículos, quatro presenças digitais, três
+saídas, casos Cilia e dois pagadores. Retorno por retrabalho vinculado à OS de
+origem também permanece pendente.
+
+Para reverter a exposição, revogue apenas as concessões exatas candidatas no
+ambiente autorizado. A API relê a credencial e rejeita inclusive replay com a
+concessão removida. Retire os adaptadores candidatos da descoberta na próxima
+publicação autorizada. Para saída supervisionada, recuse planos ainda em
+rascunho pelo ERP e confira recibos de planos já decididos. Preserve a revisão
+compatível com V51 na reversão de binário e trate dados gravados pelo fluxo
+operacional, com auditoria.

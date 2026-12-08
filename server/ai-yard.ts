@@ -1,5 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository, normalizedPlate} from './atendimentos.ts'
+import {customerCatalog} from './customer-catalog.ts'
 import {handleWorkshop, listWorkshopVehicles} from './erp/workshop.ts'
 import {ServiceError} from './errors.ts'
 import type {ProductionRepository} from './production.ts'
@@ -17,7 +18,7 @@ export function reconcileAiYard(db: DatabaseSync, production: ProductionReposito
   const yard = listWorkshopVehicles(db,now)
   const atendimentos=new AtendimentoRepository(db)
   const casesByPlate = new Map<string,Array<{id:string,revision:number,stage:string,closed:boolean}>>()
-  for (const row of db.prepare("SELECT id, plate, revision, stage, closed_at FROM atendimentos WHERE plate<>'' ORDER BY id").all()) {
+  for (const row of yardCases(db)) {
     const plate = normalizedPlate(String(row.plate))
     if (!physical.has(plate)) continue
     const cases=casesByPlate.get(plate)??[]
@@ -43,16 +44,20 @@ export function reconcileAiYard(db: DatabaseSync, production: ProductionReposito
         const timing=v?db.prepare(`SELECT change_json FROM ai_tool_mutations WHERE record_id=?
           AND operation='experiencia.registrar_entrada' ORDER BY occurred_at DESC LIMIT 1`).get(v.experienceId):undefined
         const arrival=timing?JSON.parse(String(timing.change_json)) as Record<string,unknown>:null
+        const departure=v?db.prepare(`SELECT change_json FROM ai_tool_mutations WHERE record_id=?
+          AND operation='experiencia.registrar_saida' ORDER BY occurred_at DESC LIMIT 1`).get(v.experienceId):undefined
+        const exit=departure?JSON.parse(String(departure.change_json)) as Record<string,unknown>:null
         return {...item, displayNumber:record.displayNumber,brand:record.brand,model:record.model||record.vehicle,
           fabricationYear:record.fabricationYear,modelYear:record.modelYear,purpose:record.purpose,
           originalArrivalAt:arrival?.originalArrivalAt??null,presenceConfirmedAt:arrival?.presenceConfirmedAt??null,
           entryRecordedAt:arrival?.recordedAt??v?.enteredAt??null,experienceId:overview.experience?.id??null,experienceRevision:overview.experience?.revision??null,
+          originalDepartureAt:exit?.originalDepartureAt??null,departureRecordedAt:exit?.recordedAt??v?.departedAt??null,
           movementRevision:v?.revision??null,present:v?.present??false,enteredAt:v?.enteredAt??null,departedAt:v?.departedAt??null,
           phase:v?.phase??null,blocked:v?.blocked??false,deliveryDate:overview.deliveryDate,
           budgets:overview.budgets.map(b=>({id:b.id,total:b.total,state:b.state,workOrderNumber:b.workOrderNumber,workOrderStatus:b.workOrderStatus}))}
       })
       const first=matches[0]
-      const status=cases.length>1?'duplicado':!first?'sem-atendimento':first.closed||first.stage==='rejeitados'?'atendimento-encerrado':
+      const status=candidates.length>1?'duplicado':!first?'sem-atendimento':first.closed||first.stage==='rejeitados'?'atendimento-encerrado':
         !first.experienceId?'sem-experiencia':first.present?'presente':first.departedAt?'saida-registrada':'entrada-pendente'
       const nextAction={duplicado:'conferir-vinculos','sem-atendimento':'cadastrar-atendimento','atendimento-encerrado':'revisar-comercialmente',
         'sem-experiencia':'conferir-orcamento-e-experiencia',presente:'conferir-os','saida-registrada':'verificar-movimentacao','entrada-pendente':'confirmar-presenca-e-entrada'}[status]
@@ -69,20 +74,56 @@ export const yardBudgetEmission = 'orcamento.emitir'
 
 export const yardBatchOperations = [
   'patio.atendimento.criar','orcamento.registrar_consentimento','experiencia.criar',
-  'experiencia.registrar_entrada','os.autorizar_tecnicamente',
+  'experiencia.registrar_entrada','experiencia.registrar_saida','os.autorizar_tecnicamente',
 ] as const
 
 const invalid = (message: string): never => {throw new ServiceError(400,'AI_INPUT_INVALID',message)}
 const conflict = (message: string): never => {throw new ServiceError(409,'AI_YARD_CONFLICT',message)}
 const id = (value:unknown) => typeof value==='string'&&/^[a-zA-Z0-9_:-]{1,100}$/.test(value) ? value : invalid('Informe o identificador do registro.')
 const plateOf = (value:unknown) => typeof value==='string'&&validPlateInput.test(value)&&plateFormat.test(normalizedPlate(value)) ? normalizedPlate(value) : invalid('Informe uma placa válida.')
+function yardCases(db:DatabaseSync) {
+  return db.prepare(`SELECT a.id,a.revision,a.stage,a.closed_at,
+    coalesce(json_extract(v.data,'$.plate'),json_extract(r.data,'$.plate'),a.plate) AS plate
+    FROM atendimentos a
+    LEFT JOIN atendimento_references r ON r.atendimento_id=a.id AND r.kind='vehicle' AND r.position=0
+    LEFT JOIN ${customerCatalog(db)} v ON v.id=r.record_id AND v.kind='vehicle'
+    ORDER BY a.id`).all()
+}
+
 function activeCases(db:DatabaseSync,plate:string) {
-  return db.prepare("SELECT id,plate FROM atendimentos WHERE closed_at IS NULL AND stage<>'rejeitados' AND plate<>''").all()
-    .filter(row=>normalizedPlate(String(row.plate))===plate)
+  return yardCases(db).filter(row=>row.closed_at===null&&row.stage!=='rejeitados'&&normalizedPlate(String(row.plate))===plate)
 }
 
 export function executeAiYardWrite(db:DatabaseSync,production:ProductionRepository,operation:string,input:unknown,actor:string,now:()=>number,requestId:string) {
   const atendimentos=new AtendimentoRepository(db)
+  if (operation==='atendimento.rejeitar_duplicado') {
+    const args=inputObject(input,['id','revision','canonicalId','canonicalRevision','plate'])
+    const plate=plateOf(args.plate)
+    const duplicate=atendimentos.get(id(args.id),true)
+    const canonical=atendimentos.get(id(args.canonicalId),true)
+    if (duplicate.revision!==args.revision || canonical.revision!==args.canonicalRevision)
+      throw new ServiceError(409,'VERSION_CONFLICT','Releia os dois Atendimentos antes de regularizar a duplicidade.')
+    const active=activeCases(db,plate)
+    if (duplicate.id===canonical.id || active.length!==2 ||
+        !active.some(row=>row.id===duplicate.id) || !active.some(row=>row.id===canonical.id) ||
+        (duplicate.purpose && duplicate.purpose!=='commercial') ||
+        (canonical.purpose && canonical.purpose!=='commercial'))
+      return conflict('A regularização exige dois Atendimentos comerciais ativos para a placa confirmada.')
+    for (const kind of ['vehicle','person'] as const) {
+      const left=duplicate.references?.[kind]??[],right=canonical.references?.[kind]??[]
+      const same=left.length===right.length && left.every(ref=>ref.id && right.some(other=>other.id===ref.id))
+      if (!same) return conflict('Os vínculos cadastrais divergem ou exigem conferência humana.')
+    }
+    if (db.prepare(`SELECT 1 FROM budget_versions WHERE atendimento_id=?
+      UNION ALL SELECT 1 FROM budget_emission_attempts WHERE atendimento_id=? AND state='rendering'
+      UNION ALL SELECT 1 FROM production_experiences WHERE atendimento_id=?
+      UNION ALL SELECT 1 FROM work_orders WHERE atendimento_id=?`).get(duplicate.id,duplicate.id,duplicate.id,duplicate.id))
+      return conflict('O Atendimento duplicado tem documento, emissão em andamento ou vínculo operacional e exige tratamento humano.')
+    const data=atendimentos.rejectDuplicate(duplicate,canonical,new Date(now()).toISOString())
+    return {id:duplicate.id,data,change:{kind:'administrative_duplicate',canonicalId:canonical.id,
+      canonicalRevision:canonical.revision,before:{stage:duplicate.stage,closedAt:null,revision:duplicate.revision},
+      after:{stage:data.stage,closedAt:data.closedAt,revision:data.revision,explicitRefusal:data.explicitRefusal}}}
+  }
   if (operation==='patio.atendimento.criar') {
     const args=inputObject(input,['plate','name','vehicle','brand','model','fabricationYear','modelYear','reason','references'])
     const plate=plateOf(args.plate)
@@ -91,6 +132,27 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
     const record=atendimentos.create({...args,plate,purpose:'commercial'},true,true)
     if (normalizedPlate(record.plate)!==plate) return conflict('A placa cadastrada diverge da placa confirmada no plano.')
     return {id:record.id,data:record,change:{revision:record.revision,plate}}
+  }
+  if (operation==='experiencia.registrar_saida') {
+    const args=inputObject(input,['experienceId','revision','plate','departureEvidence','originalDepartureAt'])
+    const experienceId=id(args.experienceId),plate=plateOf(args.plate)
+    const evidence=args.departureEvidence
+    if(typeof evidence!=='string'||evidence.trim().length<5||evidence.length>1000)
+      return invalid('Informe a evidência da saída física confirmada para conferência do supervisor.')
+    const clock=now(),recordedAt=new Date(clock).toISOString()
+    const original=args.originalDepartureAt??null
+    if(original!==null&&(typeof original!=='string'||!Number.isFinite(Date.parse(original))||
+       new Date(original).toISOString()!==original||original>recordedAt))
+      return invalid('Informe a data original conhecida em ISO 8601, ou deixe em branco quando desconhecida.')
+    const yard=listWorkshopVehicles(db,clock),v=yard.find(item=>item.experienceId===experienceId)
+    if(!v||normalizedPlate(v.plate)!==plate||v.requiresClassification||
+       activeCases(db,plate).some(row=>row.id!==v.atendimentoId)||
+       yard.some(item=>item.experienceId!==experienceId&&item.present&&normalizedPlate(item.plate)===plate))
+      return conflict('O veículo tem vínculo conflitante ou classificação pendente.')
+    const data=handleWorkshop({db,now:()=>clock,method:'POST',path:'/movement',query:new URLSearchParams(),participate:true,
+      body:{experienceId,requestId,revision:args.revision,action:'departure',operator:'IA:'+actor,note:evidence}})
+    return {id:experienceId,data,change:{experienceId,before:{present:v.present,revision:v.revision,phase:v.phase},
+      after:{present:false,phase:'departed',departedAt:recordedAt},departureEvidence:evidence,originalDepartureAt:original,recordedAt}}
   }
   if (operation==='experiencia.registrar_entrada') {
     const args=inputObject(input,['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note'])
@@ -120,7 +182,7 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
   }
   if (operation==='experiencia.criar') {
     const args=inputObject(input,['atendimentoId','expectedAtendimentoRevision','budgetIds','parties','scheduledEntry','deliveryDate'])
-    const at=id(args.atendimentoId),record=atendimentos.get(at)
+    const at=id(args.atendimentoId),record=atendimentos.get(at,true)
     const plate=plateOf(record.plate)
     if (record.closedAt || record.stage==='rejeitados' || activeCases(db,plate).some(row=>row.id!==at) ||
         listWorkshopVehicles(db,now()).some(v=>v.present&&normalizedPlate(v.plate)===plate))

@@ -11,7 +11,7 @@ import{initializeFinancialSettings}from'./financial-initialization.ts'
 import{initializeVehicleComposition}from'./default-vehicle-composition.ts'
 import {createHash,randomUUID} from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import { ATENDIMENTO_PURPOSES, ATENDIMENTO_STAGES } from '../shared/contracts.ts'
+import { ATENDIMENTO_PURPOSES, ATENDIMENTO_STAGES, administrativeDuplicatePrefix, isAdministrativeDuplicate } from '../shared/contracts.ts'
 import type { Atendimento, AtendimentoList, AtendimentoStage, DuplicateAtendimento } from '../shared/contracts.ts'
 import { ServiceError } from './errors.ts'
 import {parseDeliveryDate,deliveryReason,writeDeliveryDate} from './delivery-date.ts'
@@ -231,6 +231,7 @@ export class AtendimentoRepository {
       const now = new Date().toISOString()
       const record: Atendimento = { id: randomUUID(), phone: '', phoneNormalized: null, name: '', vehicle: '', brand: '', model: '', fabricationYear: null, modelYear: null, plate: '', reason: '', notes: '', stage: 'novo-lead', rejectionReason: '', explicitRefusal: false, createdAt: now, updatedAt: now, revision: 1, ...fields }
       record.phoneNormalized = customers.normalizeContactPhone(record.phone)
+      if(record.rejectionReason.startsWith(administrativeDuplicatePrefix))invalid('Motivo reservado à regularização de duplicidade.')
       checkRefusal(record)
       try {
         const legacy=!customers.storesKnownPhones()
@@ -308,6 +309,16 @@ export class AtendimentoRepository {
     },previous)}
   }
 
+  rejectDuplicate(duplicate: Atendimento, canonical: Atendimento, occurredAt: string) {
+    if(!this.db.isTransaction)throw new Error('A regularização exige transação com auditoria.')
+    const result=this.db.prepare(`UPDATE atendimentos SET closed_at=?, explicit_refusal=0,
+      rejection_reason=?, updated_at=?, revision=revision+1 WHERE id=? AND revision=?`)
+      .run(occurredAt,administrativeDuplicatePrefix+(canonical.displayNumber??canonical.id),
+        occurredAt,duplicate.id,duplicate.revision)
+    if(!result.changes)throw new ServiceError(409,'VERSION_CONFLICT','Releia o Atendimento antes de regularizar.')
+    return this.get(duplicate.id,true)
+  }
+
   private updateRecord(id: string, input: unknown, manual:boolean): Atendimento {
     const { fields, confirmation, channel, revision, references, closed, dateReason } = validate(input, true)
     const customers=new CustomerRepository(this.db)
@@ -330,6 +341,10 @@ export class AtendimentoRepository {
     const record: Atendimento = { ...old, ...fields, revision: revision + 1, updatedAt: new Date().toISOString() }
     record.phoneNormalized = customers.normalizeContactPhone(record.phone)
     if (fields.purpose && record.purpose!=='commercial' && fields.stage===undefined) record.stage='novo-lead'
+    if(fields.rejectionReason?.toString().startsWith(administrativeDuplicatePrefix)&&
+       (!isAdministrativeDuplicate(old)||fields.rejectionReason!==old.rejectionReason||closed===true))
+      invalid('Motivo reservado à regularização de duplicidade.')
+    if(isAdministrativeDuplicate(old)&&closed===false&&record.rejectionReason===old.rejectionReason)record.rejectionReason=''
     checkRefusal(record)
     let result
     try {
