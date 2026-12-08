@@ -1,3 +1,4 @@
+import {contactCatalog} from '../customer-catalog.ts'
 import type {DatabaseSync} from 'node:sqlite'
 
 export function installHistoryBoundaries(db:DatabaseSync) {
@@ -32,7 +33,7 @@ export function captureHistoryBoundary(db:DatabaseSync,members:string[]|null) {
 }
 
 export function readHistoryBoundary(db:DatabaseSync,members:string[]) {
-  const rows=db.prepare(`SELECT c.data FROM customer_records c JOIN chat_provider_conversations p ON p.id=c.conversation_id
+  const rows=db.prepare(`SELECT c.data FROM ${contactCatalog(db)} c JOIN chat_provider_conversations p ON p.id=c.conversation_id
     WHERE p.instance='funix_comercial' AND p.remote_jid IN (${members.map(()=>'?').join(',')})
     AND (json_extract(c.data,'$.ownershipEndedAt') IS NOT NULL OR json_extract(c.data,'$.civilPhone') IS NOT NULL)`).all(...members)
   if(!rows.length)return undefined

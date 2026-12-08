@@ -26,3 +26,5 @@ export function phoneCursorPosition(formatted: string, digitsBeforeCaret: number
   }
   return formatted.length
 }
+
+export {formatPhoneDisplay} from '../shared/phone-display.ts'

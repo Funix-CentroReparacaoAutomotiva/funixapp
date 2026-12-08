@@ -1,3 +1,14 @@
+import type {V49ProductionPreservation} from './v49-production-preservation.ts'
+import {applyPrimaryEntityV51} from './primary-entity-v51.ts'
+import {addPrimaryContact} from './primary-contact.ts'
+import type {AuditedAtendimentoDecisions,AuditedContactTexts} from './v49-audited-discard.ts'
+import {applyContactPhoneV49,assertContactPhoneV49Lineage} from './contact-phone-v49.ts'
+import {applyContactPhoneV48,assertContactPhoneV48Lineage} from './contact-phone-v48.ts'
+import {createContactConversationLinks,createContactPeriodReads,createCanonicalAtendimentoLinks,createNativePeriodContexts} from './chat/contact-conversation-cutover.ts'
+import {addTypedContactCutover,cutOverAtendimentoReferences} from './contact-cutover.ts'
+import {createContactHistorySchema} from './chat/contact-history-schema.ts'
+import {separateEntityAndVehicleCatalogs,separateContactCatalog} from './customer-catalog.ts'
+import {createEntityRegistry,createEntityRoleCatalog} from './entity-registry.ts'
 import {migrateAcquisition,migrateAcquisitionWorkflow,migrateComponentPayers} from './erp/acquisition.ts'
 import { migrateOperationalErp } from './erp/index.ts'
 import {createContactLifecycleSchema,createCustomerIdentitySchema,createShortNumberReviewSchema,registerCustomerPhoneFunction} from './customer-identity-schema.ts'
@@ -9,7 +20,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { hierarchyPieces } from './hierarchy.ts'
 import { createChatSchema } from './chat/schema.ts'
 
-const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
+const migrations: { version: number; apply: (db: DatabaseSync) => unknown }[] = [
   { version: 1, apply: db => db.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version INTEGER PRIMARY KEY,
@@ -397,9 +408,26 @@ const migrations: { version: number; apply: (db: DatabaseSync) => void }[] = [
   {version:35,apply:migrateAcquisitionWorkflow},
   {version:36,apply:migrateComponentPayers},
   {version:37,apply:createContactLifecycleSchema},
+  {version:38,apply:createEntityRegistry},
+  {version:39,apply:createEntityRoleCatalog},
+  {version:40,apply:separateEntityAndVehicleCatalogs},
+  {version:41,apply:db=>{separateContactCatalog(db);createContactHistorySchema(db)}},
+  {version:42,apply:addTypedContactCutover},
+  {version:43,apply:cutOverAtendimentoReferences},
+  {version:44,apply:createContactConversationLinks},
+  {version:45,apply:createContactPeriodReads},
+  {version:46,apply:createCanonicalAtendimentoLinks},
+  {version:47,apply:createNativePeriodContexts},
+  {version:48,apply:applyContactPhoneV48},
+  {version:49,apply:applyContactPhoneV49},
+  {version:50,apply:addPrimaryContact},
+  {version:51,apply:applyPrimaryEntityV51},
 ]
 
-export function migrate(db: DatabaseSync) {
+// V48 is registered, but deliberately not the startup default until its
+// compatibility suite is approved. Only explicit development callers opt in.
+export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts,production?:V49ProductionPreservation) {
+  if(targetVersion!==47&&targetVersion!==48&&targetVersion!==49&&targetVersion!==50&&targetVersion!==51)throw Error('Versão de migração não suportada.')
   registerCustomerPhoneFunction(db)
   // Serialize discovery and upgrades too: concurrent startups must not both apply V2.
   db.exec('BEGIN IMMEDIATE')
@@ -410,21 +438,27 @@ export function migrate(db: DatabaseSync) {
       if (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().length) throw new Error('O arquivo SQLite não pertence a este aplicativo.')
     } else {
       applied = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => Number(row.version))
-      if (applied.some(version => version > migrations.length)) throw new Error('Banco de versão mais recente; restaure o aplicativo compatível.')
+      if (applied.some(version => version > targetVersion)) throw new Error('Banco de versão mais recente; restaure o aplicativo compatível.')
       if (!applied.length || applied.some((version, index) => version !== index + 1)) throw new Error('Histórico de migrações inconsistente; banco preservado.')
+      if(applied.includes(49))assertContactPhoneV49Lineage(db)
+      else if(applied.includes(48))assertContactPhoneV48Lineage(db)
       if(applied.includes(37)&&!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_ended_contact_immutable'").get())
         throw Error('A versão 37 deste banco pertence a outra trilha de migrações. Use uma revisão compatível.')
       if(applied.includes(25)&&!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_contact_owner_transfer'").get())
         throw Error('Cópia V25 de uma revisão preliminar. Refaça o ensaio a partir da cópia V23/V24 preservada.')
     }
-    for (const migration of migrations.slice(applied.length)) {
-      migration.apply(db)
+    let finalReport:unknown
+    for (const migration of migrations.slice(applied.length,targetVersion)) {
+      if(migration.version===41)createShortNumberReviewSchema(db)
+      finalReport=migration.version===49?applyContactPhoneV49(db,auditedDiscard,auditedDecisions,auditedTexts,production):migration.apply(db)
       db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?,?)').run(migration.version, new Date().toISOString())
     }
     createShortNumberReviewSchema(db)
     db.exec('COMMIT')
+    return finalReport
   } catch (error) {
-    db.exec('ROLLBACK')
+    // Some SQLite failures already end the transaction. Preserve their error.
+    if(db.isTransaction)db.exec('ROLLBACK')
     throw error
   }
 }

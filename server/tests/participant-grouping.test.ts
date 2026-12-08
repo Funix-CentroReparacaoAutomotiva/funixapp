@@ -70,7 +70,7 @@ test('legacy grouping rejects a stale plan and rolls back partial writes on fail
   const fresh=planParticipantGrouping(f.db)
   const snapshot=f.db.prepare('SELECT * FROM atendimento_references ORDER BY atendimento_id,kind,position').all()
   const revision=f.at.get(f.safe).revision
-  f.db.exec("CREATE TRIGGER grouping_test_failure BEFORE UPDATE ON atendimento_references WHEN NEW.kind='contact' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
+  f.db.exec("CREATE TRIGGER grouping_test_failure BEFORE UPDATE ON atendimento_reference_links WHEN NEW.kind='contact' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
   assert.throws(()=>applyParticipantGrouping(f.db,fresh),/synthetic failure/)
   assert.deepEqual(f.db.prepare('SELECT * FROM atendimento_references ORDER BY atendimento_id,kind,position').all(),snapshot)
   assert.equal(f.at.get(f.safe).revision,revision)

@@ -1,3 +1,4 @@
+import {customerCatalog} from './customer-catalog.ts'
 import {createHash} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {participantInventory} from './customer-inventory.ts'
@@ -18,7 +19,7 @@ export function planParticipantGrouping(db:DatabaseSync):ParticipantGroupingPlan
  const inventory=participantInventory(db)
  const mismatch=new Set(inventory.primaryMismatch)
  const entries:Entry[]=[]
- const read=db.prepare("SELECT r.kind,r.position,r.record_id,r.data,c.kind AS registered_kind,c.entity_id,c.data AS registered_data FROM atendimento_references r LEFT JOIN customer_records c ON c.id=r.record_id WHERE r.atendimento_id=? AND r.kind IN ('person','contact') ORDER BY r.kind,r.position")
+ const read=db.prepare("SELECT r.kind,r.position,r.record_id,r.data,c.kind AS registered_kind,c.entity_id,c.data AS registered_data FROM atendimento_references r LEFT JOIN "+customerCatalog(db)+" c ON c.id=r.record_id WHERE r.atendimento_id=? AND r.kind IN ('person','contact') ORDER BY r.kind,r.position")
  for(const atendimentoId of inventory.groupingCandidates){
    if(mismatch.has(atendimentoId))continue
    const rows=read.all(atendimentoId)
@@ -65,7 +66,9 @@ export function applyParticipantGrouping(db:DatabaseSync,expected:ParticipantGro
  try{
    const current=planParticipantGrouping(db)
    if(JSON.stringify(current)!==JSON.stringify(expected))throw Error('Plano de agrupamento desatualizado; gere novo inventário.')
-   const update=db.prepare("UPDATE atendimento_references SET data=json_set(data,'$.participantKey',?) WHERE atendimento_id=? AND kind=? AND position=?")
+   const links=db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()
+     ?'atendimento_reference_links':'atendimento_references'
+   const update=db.prepare(`UPDATE ${links} SET data=json_set(data,'$.participantKey',?) WHERE atendimento_id=? AND kind=? AND position=?`)
    let references=0
    for(const entry of current.entries){
      for(const change of entry.changes){

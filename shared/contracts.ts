@@ -65,6 +65,7 @@ export interface Atendimento {
   chatIdentity?: {name:string;phone:string;conversationId:string;observedPhone?:string}
   closedAt?: string | null
   references?: CustomerReferences
+  principalIdentity?: PrincipalIdentity
   lastContactAt?: string | null
   commercialValue?: {min: string; max: string} | null
   id: string
@@ -106,7 +107,9 @@ export interface AtendimentoList {
   stages: typeof ATENDIMENTO_STAGES
 }
 
-export type AtendimentoInput = {closed?:boolean;deliveryDateReason?:string;acquisitionSource?:'manual'|'whatsapp'|'email'|'association'|'insurer'} & Partial<Pick<Atendimento, 'phone' | 'references' |
+export type AtendimentoInput = {confirmedPhones?:string[];closed?:boolean;deliveryDateReason?:string;acquisitionSource?:'manual'|'whatsapp'|'email'|'association'|'insurer'} & Partial<Pick<Atendimento, 'phone' | 'references' |
   'name' | 'channel' | 'vehicle' | 'brand' | 'model' | 'fabricationYear' | 'modelYear' | 'deliveryDate' | 'plate' | 'reason' | 'notes' | 'purpose' | 'stage' | 'rejectionReason' | 'explicitRefusal'>>
 
 export type AtendimentoPatch = Partial<AtendimentoInput> & { revision: number }
+
+export type PrincipalIdentity = {name:string;phone:string|null;needsPrimaryContact:boolean;entityId?:string|null;contactId?:string|null;needsPrimaryEntity?:boolean}

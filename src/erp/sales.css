@@ -296,3 +296,13 @@
 .erp-tracking-filtered-cards {display:grid;gap:.35rem;grid-template-columns:repeat(auto-fill,minmax(min(16rem,100%),1fr))}
 .erp-tracking-filtered-cards .erp-sales-mobile-list-header{grid-column:1/-1}
 @media(max-width:760px){.erp-tracking-flow{gap:2px}.erp-tracking-flow .erp-sales-lane{padding:1px}.erp-tracking-phase-name{font-size:clamp(.52rem,2.25vw,.68rem)}.erp-tracking-phase strong{font-size:1.1rem}.erp-tracking-flow .erp-tracking-all{align-self:stretch}.erp-tracking-filtered-cards{grid-template-columns:1fr}}
+
+.erp-funnel-order { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; }
+.erp-funnel-order select { max-width: min(50vw, 13rem); min-height: 36px; }
+.erp-sales .erp-funnel-chip { max-width: min(100%, 15rem); }
+.erp-funnel-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.erp-funnel-phone { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.erp-sales .erp-funnel-chip .erp-funnel-name { font-size: .875rem; font-weight: 700; }
+.erp-sales .erp-funnel-chip .erp-funnel-phone { font-size: .78rem; }
+.erp-funnel-chip .erp-funnel-vehicle { font-size: .72rem; }
+.erp-sales-card-top .erp-funnel-name { flex: 1 1 10rem; }

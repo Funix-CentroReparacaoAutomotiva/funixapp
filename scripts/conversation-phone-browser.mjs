@@ -37,7 +37,7 @@ try{
    await page.goto(origin+'/conversas');const wire=await(await response).json()
    await page.locator('.conversation-row').last().waitFor();assert.equal(await page.locator('.conversation-row').count(),7)
    const row=name=>page.locator('.conversation-row').filter({has:page.locator('.conversation-names').filter({hasText:name})})
-   const expected={'Contato principal':'Ficha: +5531999990404','PN divergente':'+5531999990505','Sem número':'Telefone pendente','Duas fichas':'Telefone pendente','Sem vínculo':'Telefone pendente','PN confirmado':'+5531999990808','Conflito':'Telefone pendente'}
+   const expected={'Contato principal':'Ficha: (31) 99999-0404','PN divergente':'(31) 99999-0505','Sem número':'Telefone pendente','Duas fichas':'Telefone pendente','Sem vínculo':'Telefone pendente','PN confirmado':'(31) 99999-0808','Conflito':'Telefone pendente'}
    for(const[name,text]of Object.entries(expected))assert.equal(await row(name).locator('.conversation-phone').innerText(),text)
    assert.equal(wire.source,'evolution');const dto=wire.items.find(r=>r.displayName==='Contato principal');assert.equal(dto.phoneNumber,null);assert.equal(dto.atendimentoPhone,'5531999990404')
    assert.equal(wire.items.find(r=>r.displayName==='PN divergente').atendimentoPhone,'5531999990707')
@@ -58,11 +58,11 @@ try{
     assert.deepEqual(filtered.items.map(item=>item.conversationId).sort(),expectedIds(names))
     await page.waitForFunction(count=>document.querySelectorAll('.conversation-row').length===count,names.length)
    }
-   await page.goto(origin+'/atendimentos/'+a.id+'?aba=diagnosticos');await page.waitForFunction(()=>document.querySelector('.detail-phone')?.textContent==='+5531999990404')
+   await page.goto(origin+'/atendimentos/'+a.id+'?aba=diagnosticos');await page.waitForFunction(()=>document.querySelector('.detail-phone')?.textContent==='(31) 99999-0404')
    await page.goto(origin+'/conversas');await row('Contato principal').waitFor()
-   assert.equal(await row('Contato principal').locator('.conversation-phone').innerText(),'Ficha: +5531999990404')
+   assert.equal(await row('Contato principal').locator('.conversation-phone').innerText(),'Ficha: (31) 99999-0404')
    await page.getByRole('button',{name:'Atualizar',exact:true}).click();await page.getByText('Carregando conversas…',{exact:true}).waitFor({state:'hidden'})
-   assert.equal(await row('Contato principal').locator('.conversation-phone').innerText(),'Ficha: +5531999990404')
+   assert.equal(await row('Contato principal').locator('.conversation-phone').innerText(),'Ficha: (31) 99999-0404')
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
    assert.deepEqual(errors,[]);assert.deepEqual(external,[])
    assert.deepEqual(f.db.prepare('SELECT * FROM v20_associations ORDER BY id').all(),linksBefore)

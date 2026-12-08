@@ -1,3 +1,4 @@
+import {formatPhoneDisplay} from './phone-mask'
 import {ATENDIMENTO_PURPOSES} from '../shared/contracts'
 import {money} from './money'
 import {contactUrgency, hoursSinceContact} from './funnel-urgency'
@@ -54,7 +55,7 @@ export function RecordButton({ item, list = false, onOpen }: {item: Atendimento;
   const value=item.commercialValue,amount=value?value.min===value.max?money(value.min):money(value.min)+'–'+money(value.max):'—'
   return <button type="button" className={(list?'fh-row':'fh-card')+' funnel-compact urgency-'+urgency} onClick={()=>onOpen(item)}>
    <span className="funnel-first"><strong>{title}</strong><span title={item.lastContactAt?'Último contato: '+item.lastContactAt:'Horário do último contato desconhecido'} aria-label={hours===null?'Horário do último contato desconhecido':'Último contato há '+age}>{age}</span></span>
-   <span className="funnel-phone">{item.phone||'Sem telefone'}</span>
+   <span className="funnel-phone">{formatPhoneDisplay(item.phone)||'Sem telefone'}</span>
    <span className="funnel-last"><span><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" style={{width:13,height:13,verticalAlign:'middle'}}><path d="m5 10 2-5h10l2 5M3 10h18v8H3zM6 18v3m12-3v3M6 14h2m8 0h2"/></svg> {vehicle}{item.plate?' · '+item.plate:''}</span>{item.purpose&&item.purpose!=='commercial'?<b>{ATENDIMENTO_PURPOSES[item.purpose]}</b>:<b title={'Faixa entre cenários calculados: '+amount}>{amount}</b>}</span>
   </button>
 }

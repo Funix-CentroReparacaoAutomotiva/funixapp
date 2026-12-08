@@ -1,3 +1,4 @@
+import {PhoneWarning} from './PhoneWarning'
 import {CustomerLines} from './CustomerLines'
 import type {CustomerReferences} from '../shared/customer'
 import {participantGroups,contactSelectionKey} from '../shared/customer'
@@ -53,6 +54,21 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
   const [conflict, setConflict] = useState(false)
   const [duplicates,setDuplicates] = useState<{items:DuplicateAtendimento[];confirmationToken:string}|null>(null)
   const [baseline,setBaseline] = useState(initial)
+  const [principal,setPrincipal]=useState(record?.principalIdentity)
+  const [phoneWarning,setPhoneWarning]=useState<string[]|null>(null)
+  const [identityEditing,setIdentityEditing]=useState(false)
+  const [phoneRevisionRequired,setPhoneRevisionRequired]=useState(false)
+  const acceptedPhones=useRef<string[]>([])
+  const phoneValues=(draft:Draft)=>draft.references
+    ?draft.references.contact.filter(c=>!c.id&&c.text.trim()).map(c=>c.text.trim())
+    :draft.phone?.trim()?[draft.phone.trim()]:[]
+  const finishingIdentity=(target:EventTarget)=>!!principal&&target instanceof HTMLInputElement&&
+    (target.inputMode==='tel'||target.getAttribute('aria-label')==='Pessoa de referência')
+  function captureWarning(error:RequestFailure,draft:Draft) {
+    if(error.code!=='ATYPICAL_CONTACT_PHONE')return false
+    setPhoneWarning(phoneValues(draft))
+    return true
+  }
   const revisionRef=useRef(record?.revision??0)
   const salesRevisionRef=useRef(inline?.context.revision??0)
   const fieldsRef=useRef(fields)
@@ -66,12 +82,12 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
     if(record.revision===revisionRef.current&&inline.context.revision===salesRevisionRef.current)return
     revisionRef.current=record.revision;salesRevisionRef.current=inline.context.revision
     const fresh=initialFields(record,inline)
-    setBaseline(fresh);fieldsRef.current=fresh;setFields(fresh)
+    setBaseline(fresh);fieldsRef.current=fresh;setFields(fresh);setPrincipal(record.principalIdentity)
   },[record,inline,dirty])
 
 
   function setDraft(updater:(previous:Draft)=>Draft) {
-    setFailure('');setDuplicates(null)
+    setFailure('');setDuplicates(null);setPhoneWarning(null);setPhoneRevisionRequired(false)
     // Marca edição imediatamente para proteger navegação no mesmo evento de input.
     onDirty(true)
     if(!conflict)setFailure('')
@@ -87,7 +103,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
   // Um PATCH por vez. A revisão usada é a última confirmada pelo servidor.
   // Edições novas durante o PATCH permanecem no rascunho e são enviadas depois.
   async function persistEdit() {
-    if (!record || inFlight.current || conflict || reauth || !dirty) return
+    if (!record || inFlight.current || conflict || reauth || !dirty || phoneWarning || phoneRevisionRequired) return
     const snapshot=fieldsRef.current
     if (!validVehicleYear(snapshot.fabricationYear??'') ||
         !validVehicleYear(snapshot.modelYear??'') ||
@@ -96,7 +112,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
     setBusy(true);onBusy(true);setFailure('')
     try {
       const {nextContactAt,...identityFields}=snapshot
-      const patch={...identityFields,channel:snapshot.channel!==baseline.channel?snapshot.channel:undefined,
+      const patch={...identityFields,...(acceptedPhones.current.length?{confirmedPhones:acceptedPhones.current}:{}),channel:snapshot.channel!==baseline.channel?snapshot.channel:undefined,
         closed:snapshot.closed!==baseline.closed?snapshot.closed:undefined,revision:revisionRef.current}
       let saved:Atendimento
       if(inline){
@@ -109,11 +125,30 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
         method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)
       })
       revisionRef.current=saved.revision
+      setPrincipal(saved.principalIdentity)
       const identity={references:saved.references,name:saved.name,phone:saved.phone,vehicle:saved.vehicle,brand:saved.brand,model:saved.model,plate:saved.plate,fabricationYear:saved.fabricationYear,modelYear:saved.modelYear}
       const canonical=saved.references?{...snapshot,...identity}:snapshot
       const current=fieldsRef.current
       const referencesUnchanged=JSON.stringify(current.references)===JSON.stringify(snapshot.references)
       let next=referencesUnchanged&&saved.references?{...current,...identity}:current
+      if(!referencesUnchanged&&next.references&&saved.references){
+        const acknowledged=snapshot.references?.contact.find(c=>c.makePrimary)?.id
+        const actual=new Map(saved.references.contact.map(c=>[c.id,c]))
+        const entityCommand=snapshot.references?.person.find(p=>p.makePrincipalEntity)?.id
+        const principalEntity=saved.references.person.find(p=>p.principalEntity)?.id
+        const person=next.references.person.map(({makePrincipalEntity,principalEntity:_principal,...draftPerson})=>({
+          ...draftPerson,...(makePrincipalEntity&&draftPerson.id!==entityCommand?{makePrincipalEntity}:{}),
+          ...(principalEntity&&draftPerson.id===principalEntity?{principalEntity:true as const}:{}),
+        }))
+        next={...next,references:{...next.references,person,contact:next.references.contact.map(contact=>{
+          const savedContact=contact.id?actual.get(contact.id):undefined
+          const {makePrimary,primaryContact:_primaryContact,primaryEligible:_primaryEligible,...draftContact}=contact
+          return {...draftContact,
+            ...(makePrimary&&contact.id!==acknowledged?{makePrimary}:{}),
+            ...(savedContact?.primaryContact?{primaryContact:true as const}:{}),
+            ...(savedContact?.primaryEligible?{primaryEligible:true as const}:{})}
+        })}}
+      }
       const currentVehicle=current.references?.vehicle[0]
       const savedVehicle=saved.references?.vehicle[0]
       if(!referencesUnchanged&&current.references&&currentVehicle?.editVehicle&&savedVehicle?.id&&
@@ -131,6 +166,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
       onAutoSaved?.(saved,contactSelectionKey(saved.references?.contact)!==contactSelectionKey(baseline.references?.contact))
     } catch(cause) {
       const error=cause as RequestFailure
+      if(captureWarning(error,snapshot))return
       setFailure(error.code==='VERSION_CONFLICT'
         ? 'Conflito: este Atendimento foi atualizado em outra aba. Suas alterações permanecem aqui. Copie os dados antes de reabrir.'
         : 'Não foi possível salvar automaticamente. Suas alterações permanecem no formulário. '+error.message)
@@ -139,11 +175,11 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
     } finally {inFlight.current=false;setBusy(false);onBusy(false)}
   }
   useEffect(()=>{
-    if(!record || !dirty || conflict || failure || busy || reauth)return
+    if(!record || !dirty || conflict || failure || busy || reauth || identityEditing || phoneWarning || phoneRevisionRequired)return
     const timer=window.setTimeout(()=>{void persistEdit()},750)
     return()=>window.clearTimeout(timer)
     // A atualização do baseline após uma resposta aciona nova gravação se houve digitação durante o PATCH.
-  },[fields,baseline,record?.id,conflict,failure,busy,reauth])
+  },[fields,baseline,record?.id,conflict,failure,busy,reauth,identityEditing,phoneWarning,phoneRevisionRequired])
 
   async function createAtendimento(confirmationToken?:string) {
     if (busy || conflict) return
@@ -153,11 +189,12 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
     try {
       const saved = await api<Atendimento>('/api/atendimentos', {
         method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({...snapshot,...(confirmationToken?{duplicateConfirmation:confirmationToken}:{})})
+        body:JSON.stringify({...snapshot,...(acceptedPhones.current.length?{confirmedPhones:acceptedPhones.current}:{}),...(confirmationToken?{duplicateConfirmation:confirmationToken}:{})})
       })
       setDuplicates(null);onDirty(false);onSaved(saved)
     } catch (cause) {
       const error=cause as RequestFailure
+      if(captureWarning(error,snapshot))return
       if(error.code==='ATENDIMENTO_DUPLICATE_REVIEW'&&error.candidates?.length&&error.confirmationToken){
         setDuplicates({items:error.candidates,confirmationToken:error.confirmationToken})
       } else {
@@ -171,9 +208,16 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
     if(record){await persistEdit();return}
     await createAtendimento()
   }
-  return <>{reauth&&<section className="commercial-reauth"><p>Entre novamente. Suas alterações foram preservadas.</p><Login session={{authenticated:false,configured:true}} error="" refresh={()=>{}} onSession={()=>{setReauth(false);setFailure('')}}/></section>}<form className={'at-form'+(inline?' at-form-inline':'')} onSubmit={save} inert={reauth} data-save-state={failure||conflict?'error':busy?'saving':dirty?'pending':'saved'} aria-label={record ? 'Editar Atendimento' : 'Novo Atendimento'}>
+  return <>{reauth&&<section className="commercial-reauth"><p>Entre novamente. Suas alterações foram preservadas.</p><Login session={{authenticated:false,configured:true}} error="" refresh={()=>{}} onSession={()=>{setReauth(false);setFailure('')}}/></section>}<form className={'at-form'+(inline?' at-form-inline':'')} onSubmit={save} inert={reauth}
+    onFocusCapture={event=>{if(finishingIdentity(event.target))setIdentityEditing(true)}}
+    onBlurCapture={event=>{if(finishingIdentity(event.target))setIdentityEditing(false)}} data-save-state={failure||conflict?'error':busy?'saving':dirty?'pending':'saved'} aria-label={record ? 'Editar Atendimento' : 'Novo Atendimento'}>
     <div className="at-form-scroll">{!inline&&<p className="at-form-hint">Comece com as informações disponíveis. Nenhum cadastro completo é obrigatório.</p>}
-      <CustomerLines onDiscard={discardIdentityDraft} committed={record?baseline.references:undefined} saveState={failure||conflict?'error':busy?'saving':dirty?'pending':'saved'} saveError={failure} editableVehicleId={record?baseline.references?.vehicle[0]?.id:undefined} value={fields.references!} disabled={busy&&!record} onMessage={record?async(cid,index)=>{if(dirty||busy){setFailure('Aguarde o salvamento antes de abrir a conversa.');return}void cid;try{const result=await api<{conversationId:string}>(`/api/atendimentos/${record.id}/prepare-conversation`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contactIndex:index,revision:revisionRef.current})});onMessage?.(result.conversationId)}catch(e){setFailure((e as Error).message)}}:undefined} onChange={(references:CustomerReferences)=>setDraft(previous=>({...previous,references,name:references.person[0]?.text??'',phone:participantGroups(references).groups[0]?.contacts[0]?.contact.text??'',vehicle:references.vehicle[0]?.text??'',brand:references.vehicle[0]?.brand??'',model:references.vehicle[0]?.model??'',plate:references.vehicle[0]?.plate??'',fabricationYear:references.vehicle[0]?.fabricationYear??'',modelYear:references.vehicle[0]?.modelYear??''}))}/>
+      {phoneWarning&&<PhoneWarning onRevise={()=>{setPhoneWarning(null);setPhoneRevisionRequired(true)}} onAccept={()=>{
+        acceptedPhones.current=[...new Set([...acceptedPhones.current,...phoneWarning])]
+        setPhoneWarning(null);setPhoneRevisionRequired(false)
+        if(!record)void createAtendimento()
+      }}/>}
+      <CustomerLines principal={principal} onDiscard={discardIdentityDraft} committed={record?baseline.references:undefined} saveState={failure||conflict||phoneRevisionRequired?'error':busy?'saving':dirty?'pending':'saved'} saveError={failure} editableVehicleId={record?baseline.references?.vehicle[0]?.id:undefined} value={fields.references!} disabled={busy&&!record} onMessage={record?async(cid,index)=>{if(dirty||busy){setFailure('Aguarde o salvamento antes de abrir a conversa.');return}void cid;try{const result=await api<{conversationId:string}>(`/api/atendimentos/${record.id}/prepare-conversation`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contactIndex:index,revision:revisionRef.current})});onMessage?.(result.conversationId)}catch(e){setFailure((e as Error).message)}}:undefined} onChange={(references:CustomerReferences)=>setDraft(previous=>({...previous,references,name:references.person[0]?.text??'',phone:participantGroups(references).groups[0]?.contacts[0]?.contact.text??'',vehicle:references.vehicle[0]?.text??'',brand:references.vehicle[0]?.brand??'',model:references.vehicle[0]?.model??'',plate:references.vehicle[0]?.plate??'',fabricationYear:references.vehicle[0]?.fabricationYear??'',modelYear:references.vehicle[0]?.modelYear??''}))}/>
       <section className="at-customer-context" aria-label="Dados comerciais">
         <h3>Dados comerciais</h3>
         <div className="at-field"><label htmlFor="at-channel">Canal de aquisição</label><select id="at-channel" value={inline&&fields.purpose==='non_commercial'?'non_commercial':fields.channel??''} disabled={busy&&!record} onChange={event=>{

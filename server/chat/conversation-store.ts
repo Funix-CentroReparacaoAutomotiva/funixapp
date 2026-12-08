@@ -116,13 +116,13 @@ export class ConversationStore {
       }
     })
   }
-  list(skip = 0) {
+  list(skip = 0,take = 50) {
     return this.db
       .prepare(
         `SELECT c.remote_jid,s.display_name,s.updated_at FROM chat_conversation_coverage s
-    JOIN chat_conversations c ON c.id=s.conversation_id WHERE c.instance=? ORDER BY COALESCE(s.updated_at,'') DESC,c.id LIMIT 50 OFFSET ?`,
+    JOIN chat_conversations c ON c.id=s.conversation_id WHERE c.instance=? ORDER BY COALESCE(s.updated_at,'') DESC,c.id LIMIT ? OFFSET ?`,
       )
-      .all(instance, skip)
+      .all(instance, take, skip)
       .map((r) => ({
         remoteJid: String(r.remote_jid),
         displayName: r.display_name === null ? null : String(r.display_name),
@@ -293,7 +293,9 @@ export class ConversationStore {
     if (Date.parse(e.occurredAt) > Date.parse(this.now()) + 300000)
       throw new ServiceError(422, 'CHAT_FUTURE_EVENT', 'Horário do evento inválido.')
     return this.transaction(() => {
-      const digest = hash({ ...e, displayName: undefined }),
+      const digest = hash({ ...e, displayName: undefined, message:{
+        ...e.message, ...(e.message.media?{media:{...e.message.media,sha256:undefined}}:{})
+      } }),
         prior = this.db
           .prepare('SELECT * FROM chat_events WHERE instance=? AND event_id=?')
           .get(instance, e.eventId)
@@ -353,7 +355,7 @@ export class ConversationStore {
             LIMIT 1`).get(instance,this.autonomousSince,e.message.messageId,...members,...members)
           newMessage = e.occurredAt >= this.autonomousSince && !accepted
         }
-        this.apply(e, id)
+        this.apply(e, id, true)
         this.identities.inbound?.(e,newMessage,!!this.autonomousSince && e.type==='message.upsert' && e.message.timestamp!=null &&
           new Date(e.message.timestamp*1000).toISOString()>=this.autonomousSince)
         if (identity === 'context_conflict') disposition = 'pending'
@@ -391,7 +393,7 @@ export class ConversationStore {
       return { receiptId, eventId: e.eventId, state: 'persisted', disposition }
     })
   }
-  private apply(e: ConversationEvent, id: string) {
+  private apply(e: ConversationEvent, id: string, allowProof=false) {
     const m = e.message,
       prior = this.db
         .prepare('SELECT * FROM chat_message_state WHERE conversation_id=? AND message_id=?')
@@ -428,6 +430,10 @@ export class ConversationStore {
             available: false as const,
           }
         : null
+      const proof=allowProof&&e.type==='message.upsert'&&m.media?.sha256&&!prior&&
+        !this.db.prepare('SELECT 1 FROM chat_messages WHERE conversation_id=? AND message_id=?').get(id,m.messageId)
+        && this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='chat_media_proofs'").get()
+        ?m.media.sha256:null
       this.write(
         m.remoteJid,
         {
@@ -442,6 +448,11 @@ export class ConversationStore {
         e.occurredAt,
         e.type,
       )
+      if(proof)this.db.prepare(`INSERT INTO chat_media_proofs(message_sequence,sha256,mutation_revision)
+        SELECT m.sequence,?,coalesce(u.revision,0) FROM chat_messages m
+        LEFT JOIN chat_message_mutations u ON u.message_sequence=m.sequence
+        WHERE m.conversation_id=? AND m.message_id=?`).run(proof,id,m.messageId)
+
     }
     this.db
       .prepare(
@@ -518,7 +529,7 @@ export class ConversationStore {
     }
   }
   /** Refresh only rendered messages, including edits/deletions outside the newest page. */
-  states(jid: string, known: Array<{ messageId: string; version?: string }>, ownershipCeiling?: number) {
+  states(jid: string, known: Array<{ messageId: string; version?: string }>, ownershipCeiling?: number, requestedPeriod?: string) {
     const members = this.identities.identityJids(jid)
     if (!members) throw new EvolutionReadError('CONFLICT')
     const boundary=ownershipCeiling===undefined?undefined:readHistoryBoundary(this.db,members)
@@ -526,19 +537,23 @@ export class ConversationStore {
     if(!proven.length||!known.length)return []
     const scope = proven.map(() => '?').join(','),
       ids = known.map(() => '?').join(',')
-    const base = `FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id WHERE c.instance=? AND c.remote_jid IN (${scope}) AND m.message_id IN (${ids}) AND m.sequence<=?`
-    const args = [instance, ...proven, ...known.map((item) => item.messageId), ownershipCeiling??Number.MAX_SAFE_INTEGER]
+    const base = `FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id WHERE c.instance=? AND c.remote_jid IN (${scope}) AND m.message_id IN (${ids})`
+    const parameters=[instance,...proven,...known.map(item=>item.messageId)]
+    const limit=ownershipCeiling??Number.MAX_SAFE_INTEGER
+    const period=requestedPeriod??this.coveredPeriod(base,parameters,limit)
+    const readingScope=`${base} AND m.sequence<=?${period?' AND EXISTS(SELECT 1 FROM contact_conversation_messages a WHERE a.message_sequence=m.sequence AND a.contact_conversation_id=?)':''}`
+    const args=period?[...parameters,limit,period]:[...parameters,limit]
     if (
       this.db
         .prepare(
-          `SELECT 1 ${base} AND COALESCE(s.content_available,1)=1 GROUP BY m.message_id,COALESCE(s.revision_at,'') HAVING COUNT(DISTINCT json_array(m.from_me,m.kind,m.text,m.occurred_at))>1 LIMIT 1`,
+          `SELECT 1 ${readingScope} AND COALESCE(s.content_available,1)=1 GROUP BY m.message_id,COALESCE(s.revision_at,'') HAVING COUNT(DISTINCT json_array(m.from_me,m.kind,m.text,m.occurred_at))>1 LIMIT 1`,
         )
         .get(...args)
     )
       throw new EvolutionReadError('CONFLICT')
     const rows = this.db
       .prepare(
-        `WITH ranked AS (SELECT m.*,s.statuses,s.deleted,s.revision_at,s.content_available,ROW_NUMBER() OVER(PARTITION BY m.message_id ORDER BY COALESCE(s.revision_at,'') DESC,COALESCE(s.content_available,1) ASC,m.sequence DESC) AS n ${base}) SELECT * FROM ranked WHERE n=1`,
+        `WITH ranked AS (SELECT m.*,s.statuses,s.deleted,s.revision_at,s.content_available,ROW_NUMBER() OVER(PARTITION BY m.message_id ORDER BY COALESCE(s.revision_at,'') DESC,COALESCE(s.content_available,1) ASC,m.sequence DESC) AS n ${readingScope}) SELECT * FROM ranked WHERE n=1`,
       )
       .all(...args)
     const versions = new Map(known.map((item) => [item.messageId, item.version]))
@@ -560,12 +575,25 @@ export class ConversationStore {
       (!boundary||this.historyContentAvailable(messageId,boundary,members))
   }
 
-  page(jid: string, page: number, cursor?: string, ownershipCeiling?: number) {
+  private coveredPeriod(base:string,parameters:Array<string|number>,limitSequence:number) {
+    if(!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_conversation_messages'").get())return null
+    // Keep the proven V37 scope for incomplete histories. A canonical lookup is
+    // equivalent only if every eligible technical row belongs to one period.
+    const coverage=this.db.prepare(`SELECT count(*) AS total,count(a.message_sequence) AS assigned,
+      count(DISTINCT a.contact_conversation_id) AS periods,min(a.contact_conversation_id) AS period
+      FROM (SELECT m.sequence ${base} AND m.sequence<=?) eligible
+      LEFT JOIN contact_conversation_messages a ON a.message_sequence=eligible.sequence`)
+      .get(...parameters,limitSequence)
+    return coverage?.periods===1&&coverage.total===coverage.assigned&&typeof coverage.period==='string'
+      ?coverage.period:null
+  }
+
+  page(jid: string, page: number, cursor?: string, ownershipCeiling?: number, requestedPeriod?: string) {
     const members = this.identities.identityJids(jid)
     if (!members) throw new EvolutionReadError('CONFLICT')
     const boundary=ownershipCeiling===undefined?undefined:readHistoryBoundary(this.db,members)
     const token = this.identities.contextToken(jid),
-      scope = hash([members, token, ownershipCeiling, boundary])
+      scope = hash(requestedPeriod?[members,token,ownershipCeiling,boundary,requestedPeriod]:[members,token,ownershipCeiling,boundary])
     const proven=boundary?.members??members
     const placeholders = proven.map(() => '?').join(',')
     const base = `FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id LEFT JOIN chat_message_state s ON s.conversation_id=m.conversation_id AND s.message_id=m.message_id WHERE c.instance=? AND c.remote_jid IN (${placeholders})`
@@ -604,26 +632,30 @@ export class ConversationStore {
       limitSequence = Math.min(x[3],ownershipCeiling??ceiling)
     } else if (page !== 1)
       throw new ServiceError(400, 'CHAT_CURSOR_REQUIRED', 'Atualize a conversa antes de paginar.')
+    const period=requestedPeriod??this.coveredPeriod(base,[instance,...proven],limitSequence)
+    const readingScope=period?`${base} AND EXISTS(SELECT 1 FROM contact_conversation_messages a
+      WHERE a.message_sequence=m.sequence AND a.contact_conversation_id=?)`:base
+    const readingParameters=period?[instance,...proven,period]:[instance,...proven]
     const sameVersionConflict = this.db
       .prepare(
-        `SELECT 1 ${base} AND m.sequence<=? AND COALESCE(s.content_available,1)=1 GROUP BY m.message_id,COALESCE(s.revision_at,'') HAVING COUNT(DISTINCT json_array(m.from_me,m.kind,m.text,m.occurred_at))>1 LIMIT 1`,
+        `SELECT 1 ${readingScope} AND m.sequence<=? AND COALESCE(s.content_available,1)=1 GROUP BY m.message_id,COALESCE(s.revision_at,'') HAVING COUNT(DISTINCT json_array(m.from_me,m.kind,m.text,m.occurred_at))>1 LIMIT 1`,
       )
-      .get(instance, ...proven, limitSequence)
+      .get(...readingParameters, limitSequence)
     if (sameVersionConflict) throw new EvolutionReadError('CONFLICT')
     const total = Number(
       this.db
-        .prepare(`SELECT COUNT(DISTINCT m.message_id) AS n ${base} AND m.sequence<=?`)
-        .get(instance, ...proven, limitSequence)!.n,
+        .prepare(`SELECT COUNT(DISTINCT m.message_id) AS n ${readingScope} AND m.sequence<=?`)
+        .get(...readingParameters, limitSequence)!.n,
     )
     const candidates = this.db
       .prepare(
         `WITH ranked AS (
       SELECT m.*,s.statuses,s.deleted,s.revision_at,s.content_available,
       ROW_NUMBER() OVER(PARTITION BY m.message_id ORDER BY COALESCE(s.revision_at,'') DESC,COALESCE(s.content_available,1) ASC,m.sequence DESC) AS version_rank
-      ${base} AND m.sequence<=?) SELECT * FROM ranked WHERE version_rank=1 AND
+      ${readingScope} AND m.sequence<=?) SELECT * FROM ranked WHERE version_rank=1 AND
       (occurred_at<? OR (occurred_at=? AND sequence<?)) ORDER BY occurred_at DESC,sequence DESC LIMIT 51`,
       )
-      .all(instance, ...proven, limitSequence, beforeTime, beforeTime, beforeSequence)
+      .all(...readingParameters, limitSequence, beforeTime, beforeTime, beforeSequence)
     const selected = candidates.slice(0, 50),
       last = selected.at(-1)
     const nextCursor =
@@ -639,6 +671,7 @@ export class ConversationStore {
           ).toString('base64url')
         : null
     return {
+      ...(period?{periodConversationId:period}:{}),
       readThroughSequence: Math.max(0, ...selected.map(r=>Number(r.sequence))),
       items: selected.reverse().map((r) => this.historicalProjection(r,boundary,members)),
       page,

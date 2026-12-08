@@ -1,3 +1,4 @@
+import {funnelIdentities} from '../primary-contact.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { ATENDIMENTO_STAGES } from '../../shared/contracts.ts'
 import type { Atendimento } from '../../shared/contracts.ts'
@@ -171,14 +172,18 @@ function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listReco
   const availableContexts=available.map(r=>contexts.get(r.id)??blankContext)
   const selected=available.filter((r,index)=>criteria(availableContexts[index]!,query)&&(!query.get('stage')||query.get('stage')===lane(r)))
   const records=funnelProjection(db,selected.filter(r=>!pending.has(r.id)))
+  const identities=funnelIdentities(db,selected.map(r=>r.id))
   const cards=[...records,...selected.filter(r=>pending.has(r.id))].map(record=>{
+    const identity=identities.get(record.id)
     const complement=pending.get(record.id),context=contexts.get(record.id)??blankContext
     const lastActivityAt=[clocks.get(record.id)??record.createdAt,complement?.issuedAt??''].sort().at(-1)!
     const currentLane=lane(record)
     const stage=stages.find(candidate=>candidate.id===(complement?'em-negociacao':record.stage))!
     const active=stage.minutes!==null&&currentLane!=='triage'&&currentLane!=='non-commercial'
+    const complementaryLastContact=complement?db.prepare('SELECT max(occurred_at) AS at FROM atendimento_contact_events WHERE atendimento_id=?').get(record.id)?.at:null
     const totals=complement?.totals.sort((a,b)=>Q.from(a).cmp(Q.from(b)))??[]
-    return {record:complement?{...record,commercialValue:totals.length?{min:totals[0]!,max:totals.at(-1)!}:null}:record,context,lane:currentLane,lastActivityAt,
+    return {record:complement?{...record,lastContactAt:complementaryLastContact?String(complementaryLastContact):null,commercialValue:totals.length?{min:totals[0]!,max:totals.at(-1)!}:null}:record,context,lane:currentLane,lastActivityAt,
+      ...(identity?{identity}:{}),
       ...(complement?{complementary:{experienceId:complement.experienceId,budgetIds:complement.budgetIds}}:{}),
       ...deadline(lastActivityAt,active?stage.minutes:null,active?context.nextContactAt:null,now)}
   }).sort((a,b)=>datesInOrder(a.nextContactAt,b.nextContactAt)||a.record.createdAt.localeCompare(b.record.createdAt)||a.record.id.localeCompare(b.record.id))

@@ -39,7 +39,7 @@ import {identifyForProduction,scheduleInput} from './server/tests/fixtures/produ
 import {BudgetRepository} from './server/tests/fixtures/budget-renderer.ts'
 import {ProductionRepository} from './server/production.ts'
 import {handleWorkshop} from './server/erp/workshop.ts'
-const db = openDatabase(process.env.FUNIX_DATABASE_PATH)
+const db = openDatabase(process.env.FUNIX_DATABASE_PATH,48)
 const repo = new AtendimentoRepository(db)
 const insert = db.prepare(`INSERT INTO production_experiences
   (id, atendimento_id, customer_json, vehicle_json, payer_json, scheduled_entry, created_at, updated_at)

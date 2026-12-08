@@ -34,7 +34,9 @@ if (process.env.NODE_ENV === 'production') {
 }
 const databasePath = process.env.FUNIX_DATABASE_PATH ?? (process.env.NODE_ENV === 'production' ? '' : '.runtime/funix.sqlite')
 if (!databasePath || (process.env.NODE_ENV === 'production' && databasePath === ':memory:')) throw new Error('Configure FUNIX_DATABASE_PATH para um arquivo em armazenamento persistente autorizado.')
-const db = openDatabase(databasePath)
+// Accept a prepared V49 database without triggering V49 reconciliation at startup.
+// Other supported databases retain the V48 application startup target.
+const db = openDatabase(databasePath,'application')
 const atendimentos = new AtendimentoRepository(db)
 // Separate, OFF-by-default gate. V14 schema_migrations stays unchanged for image rollback.
 // SQLite DDL is additive and transactional; no legacy chat/history mutations.
@@ -48,12 +50,15 @@ const v20Associations = process.env.FUNIX_CHAT_V20_LINKS_ENABLED === 'true' &&
 if (process.env.FUNIX_UPDATES_STORAGE_ENABLED === 'true') createUpdatePackageSchema(db)
 if (process.env.FUNIX_GMAIL_INTAKE_STORAGE_ENABLED === 'true') createGmailIntakeSchema(db)
 if (process.env.FUNIX_GMAIL_INTAKE_STORAGE_ENABLED === 'true' && process.env.FUNIX_GMAIL_QUEUE_STORAGE_ENABLED === 'true') createGmailIntakeQueueSchema(db)
-const codaSyncKey = process.env.FUNIX_CHAT_AUTONOMOUS_ENABLED==='true'?null:parseCodaSyncSecret(process.env)
+const codaRepo=new CodaEventSyncRepository(db)
+const codaSyncKey = process.env.FUNIX_CHAT_AUTONOMOUS_ENABLED==='true'&&!codaRepo.usesCanonicalCatalog()?null:parseCodaSyncSecret(process.env)
 const codaSync = codaSyncKey ? (() => {
   createCodaEventSchema(db)
-  return { repo: new CodaEventSyncRepository(db), secret: codaSyncKey }
+  return { repo: codaRepo, secret: codaSyncKey }
 })() : undefined
-const conversationRuntime=loadConversationRuntime(process.env,db,codaSync?.repo)
+// On the consolidated schema, Coda writes through the local catalog and never owns chat reads.
+const legacyCoda=codaRepo.usesCanonicalCatalog()?undefined:codaSync?.repo
+const conversationRuntime=loadConversationRuntime(process.env,db,legacyCoda)
 const sourceLedgerKey = process.env.FUNIX_CHAT_AUTONOMOUS_ENABLED==='true'?null:parseDevelopmentSourceSecret(process.env)
 const sourceLedger = sourceLedgerKey ? (() => {
   createDevelopmentSourceLedgerSchema(db)
@@ -62,7 +67,7 @@ const sourceLedger = sourceLedgerKey ? (() => {
 })() : undefined
 const decisionLedger=sourceLedger ? {ledger:sourceLedger.decisionLedger,secret:sourceLedger.secret} : undefined
 const gmailAnalysis=loadGmailAnalysis(db,process.env)
-const app = createApp({ aiToolCredentials: initAiTools(db, process.env.FUNIX_APP_ORIGIN, databasePath, {mode: process.env.FUNIX_AI_TOOLS_MODE, productionOrigin: process.env.FUNIX_AI_TOOLS_PRODUCTION_ORIGIN, productionRegistryEnabled:process.env.FUNIX_AI_REGISTRY_ENABLED==='true', productionCommercialEnabled:process.env.FUNIX_AI_COMMERCIAL_ENABLED==='true', productionReceiptsEnabled:process.env.FUNIX_AI_RECEIPTS_ENABLED==='true'}), gmailAnalysis, conversationRuntime, codaSync, sourceLedger, decisionLedger, atendimentos, password: process.env.FUNIX_OPERATOR_PASSWORD, origin: process.env.FUNIX_APP_ORIGIN, revision: process.env.FUNIX_REVISION, whatsappIngest: loadIngestOptions(process.env), evolutionChat: loadEvolutionChat(process.env, v20Associations, codaSync?.repo, conversationRuntime, db), v20Associations: conversationRuntime ? new V20AssociationRepository(db) : v20Associations, quotePilot: loadQuotePilot(process.env,databasePath) })
+const app = createApp({ aiToolCredentials: initAiTools(db, process.env.FUNIX_APP_ORIGIN, databasePath, {mode: process.env.FUNIX_AI_TOOLS_MODE, productionOrigin: process.env.FUNIX_AI_TOOLS_PRODUCTION_ORIGIN, productionRegistryEnabled:process.env.FUNIX_AI_REGISTRY_ENABLED==='true', productionCommercialEnabled:process.env.FUNIX_AI_COMMERCIAL_ENABLED==='true', productionReceiptsEnabled:process.env.FUNIX_AI_RECEIPTS_ENABLED==='true'}), gmailAnalysis, conversationRuntime, codaSync, sourceLedger, decisionLedger, atendimentos, password: process.env.FUNIX_OPERATOR_PASSWORD, origin: process.env.FUNIX_APP_ORIGIN, revision: process.env.FUNIX_REVISION, whatsappIngest: loadIngestOptions(process.env), evolutionChat: loadEvolutionChat(process.env, v20Associations, legacyCoda, conversationRuntime, db), v20Associations: conversationRuntime ? new V20AssociationRepository(db) : v20Associations, quotePilot: loadQuotePilot(process.env,databasePath) })
 // Media uploads are capped to 12 MiB; allow slow mobile connections up to 60s.
 app.requestTimeout = 60_000
 app.headersTimeout = 10_000

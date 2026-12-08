@@ -132,6 +132,7 @@ export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnau
   const [canSendText, setCanSendText] = useState(false)
   const [canMedia, setCanMedia] = useState(false)
   const [canReadMedia,setCanReadMedia]=useState(false)
+  const [canReadDocument,setCanReadDocument]=useState(false)
   const [file, setFile] = useState<File | null>(null)
   const [draft, setDraftState] = useState(()=>drafts?.get(draftKey??contactId??'')??'')
   function setDraft(value:string){setDraftState(value);if(draftKey??contactId)drafts?.set((draftKey??contactId)!,value)}
@@ -208,12 +209,13 @@ export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnau
       if(readOnly&&page===1)onTechnicalHistory?.(result.items.length>0)
       setCanSendText(!readOnly&&!linkedHistory&&(raw as { sendTextAvailable?: unknown }).sendTextAvailable === true)
       setCanReadMedia((raw as {mediaReadAvailable?:unknown}).mediaReadAvailable===true)
+      setCanReadDocument((raw as {documentReadAvailable?:unknown}).documentReadAvailable===true)
       setCanMedia(!readOnly&&!linkedHistory&&(raw as { mediaSendAvailable?: unknown }).mediaSendAvailable === true)
       contextToken.current=typeof (raw as {contextToken?:unknown}).contextToken==='string'?(raw as {contextToken:string}).contextToken:null
-      setLocalHistory(result.source==='local'&&!contactId&&!readOnly&&!linkedHistory)
+      setLocalHistory(conversationId.length!==32&&result.source==='local'&&!contactId&&!readOnly&&!linkedHistory)
       if(result.nextCursor)cursors.current.set(page+1,result.nextCursor)
       const refreshed:ReadUiMessage[]=[]
-      if(!readOnly&&!linkedHistory&&result.source==='local'&&page===1){
+      if((!readOnly&&!linkedHistory||contactId&&(raw as {periodScoped?:unknown}).periodScoped===true||linkedHistory&&(raw as {nativePeriod?:unknown}).nativePeriod===true)&&result.source==='local'&&page===1){
         const recent=new Set(result.items.map(item=>item.messageId))
         const older=itemsRef.current.filter(item=>!recent.has(item.messageId))
         for(let i=0;i<older.length;i+=50){
@@ -255,6 +257,7 @@ export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnau
       setCanSendText(false)
       setCanMedia(false)
       setCanReadMedia(false)
+      setCanReadDocument(false)
       contextToken.current=null
       if (error.status === 404 || error.code === 'CHAT_IDENTITY_CONFLICT' || error.code === 'CHAT_PROVIDER_SCOPE' || error.code === 'CHAT_CONTEXT_CHANGED') {
         itemsRef.current = []
@@ -402,7 +405,7 @@ export function EvolutionAtendimentoChat({ atendimentoId, conversationId, onUnau
         {!busy && !failure && items.length === 0 && <Notice title="Nenhuma mensagem retornada">Isso não comprova histórico vazio ou completo.</Notice>}
         {items.length > 0 && <ol className="chat-messages">{items.map(message => <li key={message.messageId} data-chat-message-id={message.messageId} className={`chat-message ${message.fromMe ? 'chat-outgoing' : 'chat-incoming'}`}><article aria-label={message.fromMe ? 'Mensagem de saída' : 'Mensagem recebida'}>
           
-          {message.kind !== 'text' && <div className="chat-media"><span className="sr-only">{kinds[message.kind]}</span>{canReadMedia && ['image','video','audio'].includes(message.kind) ? <MediaMessage apiBase={contactId||readOnly?apiBase:undefined} atendimentoId={atendimentoId} conversationId={conversationId} messageId={message.messageId} page={message.page??1} kind={message.kind as 'image'|'video'|'audio'} enabled={canReadMedia} linkedHistory={linkedHistory}/> : <span>{message.kind==='unsupported'?'Conteúdo indisponível ou formato não suportado':'Mídia indisponível'}</span>}</div>}
+          {message.kind !== 'text' && <div className="chat-media"><span className="sr-only">{kinds[message.kind]}</span>{(canReadMedia && ['image','video','audio'].includes(message.kind)||canReadDocument&&message.kind==='document') ? <MediaMessage apiBase={contactId||readOnly?apiBase:undefined} atendimentoId={atendimentoId} conversationId={conversationId} messageId={message.messageId} page={message.page??1} kind={message.kind as 'image'|'video'|'audio'|'document'} enabled={message.kind==='document'?canReadDocument:canReadMedia} linkedHistory={linkedHistory}/> : <span>{message.kind==='unsupported'?'Conteúdo indisponível ou formato não suportado':'Mídia indisponível'}</span>}</div>}
           {message.text !== null && <p className="chat-text" dir="auto">{message.text}</p>}
           <footer><time dateTime={new Date(message.timestamp * 1000).toISOString()}>{date.format(new Date(message.timestamp * 1000))}</time>{message.fromMe&&<span className="chat-message-status">{message.statuses?.includes('READ')?'Lida no canal':message.statuses?.includes('DELIVERY_ACK')?'Entregue no canal':message.statuses?.includes('SERVER_ACK')?'Aceita pelo canal':message.statuses?.includes('ERROR')?'Falha no canal':'Envio sem confirmação de entrega'}</span>}</footer>
         </article></li>)}</ol>}
@@ -448,7 +451,7 @@ function ResolvedAtendimentoChat({ atendimentoId, onUnauthorized, children,draft
     void api<{conversationId:string}>(`/api/atendimentos/${encodeURIComponent(atendimentoId)}/evolution-conversation`,{signal:controller.signal})
       .then(result => {
         if (controller.signal.aborted) return
-        if (!/^[0-9a-f-]{36}$/.test(result.conversationId)) throw new Error('Invalid conversation ID')
+        if (!/^(?:[0-9a-f-]{36}|[0-9a-f]{32})$/.test(result.conversationId)) throw new Error('Invalid conversation ID')
         setResolution({state:'linked',id:result.conversationId})
       }).catch(cause => {
         if (controller.signal.aborted) return
