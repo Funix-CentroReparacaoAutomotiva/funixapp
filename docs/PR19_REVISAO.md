@@ -1,5 +1,7 @@
 # PR #19 — resposta à revisão independente
 
+> Registro histórico. As instruções relativas ao Coda foram substituídas pela Issue #447.
+
 Revisão atendida: [parecer de direção](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/19#pullrequestreview-5692251294). Mesmo PR/branch. Nenhuma gravação Coda, VPS, banco produtivo, merge ou deploy. Não foram modificados preços, regras do motor ou interface.
 
 ## 1. Exportação real reproduzível

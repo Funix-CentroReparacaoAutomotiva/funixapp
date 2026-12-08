@@ -1,5 +1,7 @@
 # FUNIX — Envio de texto WhatsApp no Chat (MVP)
 
+> Registro histórico. As instruções relativas ao Coda foram substituídas pela Issue #447.
+
 **Escopo:** trazer a função de responder texto do WhatsApp para a ficha de Atendimento do FunixApp. **Não integra IA.** Não altera Coda, n8n, banco SQLite ou pipeline de entrada.
 
 ## Funcionalidade

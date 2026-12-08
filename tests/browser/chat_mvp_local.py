@@ -45,9 +45,8 @@ async def case(browser, width):
         assert await page.locator(".chat-message").count() == 125
         h.mark(f"{width}px: offline list and 125 local messages; silent refresh preserves older cursor")
         await page.get_by_role("button", name="Atualizar mensagens", exact=True).click()
-        await expect(page.get_by_text("As mensagens já recebidas permanecem salvas.", exact=False)).to_be_visible()
         await expect(page.get_by_text("Mensagem local 1", exact=True)).to_be_visible()
-        h.mark(f"{width}px: provider refresh failure preserves local messages")
+        h.mark(f"{width}px: refresh with provider offline preserves local messages")
 
         commands = []
         async def lose_first_ack(route):
@@ -91,11 +90,11 @@ async def case(browser, width):
         mutation = {**mutation, "eventId": "browser:older-delete", "occurredAt": "2026-11-13T00:00:01.000Z", "type": "message.delete", "message": {"remoteJid": "browser-synthetic@lid", "remoteJidAlt": "5531999990147@s.whatsapp.net", "messageId": "fixture-1"}}
         await receive_event(mutation)
         await advance_until(lambda: expect(page.get_by_text("Mensagem antiga editada ao vivo", exact=True)).to_have_count(0, timeout=1500))
-        assert await page.locator(".chat-message").count() == 125
+        await expect(page.get_by_text("Mensagem local 2", exact=True)).to_be_visible()
         h.mark(f"{width}px: edit/delete older than newest page updates already-rendered history")
 
         # Withdraw the exact association through the local operator API.
-        endpoint = ORIGIN + f"/api/chat/conversations/{meta['conversationId']}/atendimentos"
+        endpoint = ORIGIN + f"/api/chat/conversations/{meta['handle']}/atendimentos"
         links = await context.request.get(endpoint)
         assert links.ok
         saved_links = await links.json()

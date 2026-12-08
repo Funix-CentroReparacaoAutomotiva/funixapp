@@ -3,7 +3,6 @@ import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve, sep } from 'node:path'
 import {V20AssociationRepository} from '../../chat/v20-associations.ts'
-import {localChatLink} from './local-chat-link.ts'
 import { createApp } from '../../app.ts'
 import { openDatabase } from '../../database.ts'
 import { AtendimentoRepository } from '../../atendimentos.ts'
@@ -22,6 +21,7 @@ const db = openDatabase(path)
 const runtime = loadConversationRuntime(
   {
     FUNIX_CHAT_LOCAL_ENABLED: 'true',
+    FUNIX_CHAT_AUTONOMOUS_ENABLED: 'true',
     FUNIX_CHAT_LOCAL_READ_ENABLED: 'true',
     FUNIX_EVOLUTION_READ_ENABLED: 'true',
   },
@@ -36,6 +36,7 @@ for (let n = 1; n <= 125; n++)
       schemaVersion: 2,
       instance: 'funix_comercial',
       eventId: 'fixture:' + n,
+      displayName: 'Cliente Sintético Local',
       occurredAt: '2026-11-01T00:00:00.000Z',
       type: 'message.upsert',
       message: {
@@ -50,7 +51,8 @@ for (let n = 1; n <= 125; n++)
       },
     }),
   )
-const atendimentoId=localChatLink(db,identities,lid,'Cliente Sintético Local')
+const atendimentoId=identities.resolveIdentityActive(lid)
+if(!atendimentoId) throw Error('SYNTHETIC_CHAT_NOT_LINKED')
 runtime.store.observeChats([
   {
     remoteJid: lid,
@@ -103,7 +105,8 @@ const app = createApp({
 })
 writeFileSync(
   meta,
-  JSON.stringify({ atendimentoId, conversationId: identities.rememberProviderConversation(lid) }),
+  JSON.stringify({atendimentoId, handle:identities.rememberProviderConversation(lid),
+    conversationId:identities.conversationsForAtendimento(atendimentoId)[0]?.periodConversationId??identities.rememberProviderConversation(lid)}),
 )
 app.listen(8787, '127.0.0.1')
 process.once('SIGTERM', () =>

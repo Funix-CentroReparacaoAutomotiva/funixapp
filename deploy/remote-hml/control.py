@@ -36,7 +36,7 @@ FILES = {
     'hml-image-identity':'e3edb166a89c3da458beb60e5f8e778b5c0beb6f',
     'hml-writer-guard':'9c6dccb01e83b2cc6ec9b5d03e3e27486d843334',
     'hml-maintenance':'455e2735efb3596340f21e04ca1036d14981808c',
-    'hml-isolation':'d99c222f678e818a08c485f6e85bd20ea93c48d4',
+    'hml-isolation':'b58630db51fcea2e7769361d0cc176e477937d5a',
     'hml-official-update':'447f3d190094057122729f046ef074884ffb5a4b',
 }
 class Blocked(Exception): pass

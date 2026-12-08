@@ -334,7 +334,7 @@ test('autonomous signed raw Evolution inbound creates shared registration, expos
   const history=await (await f.request('/api/atendimentos/'+at.id+'/evolution-conversations/'+id+'/messages','GET',undefined,f.browser)).json()
   assert.equal(history.items[0]?.text,raw.data.message.conversation)
   assert.equal(f.reads,0);assert.equal(f.sends,0)
-  assert.equal(f.db.prepare('SELECT count(*) AS n FROM coda_sync_atendimentos').get()!.n,0)
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name GLOB 'coda_*'").get()!.n,0)
  }finally{f.db.close()}
 })
 

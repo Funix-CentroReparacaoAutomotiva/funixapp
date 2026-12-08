@@ -1,5 +1,7 @@
 # FUNIX — MVP WhatsApp bidirecional: texto e mídias
 
+> Registro histórico. As instruções relativas ao Coda foram substituídas pela Issue #447.
+
 ## Escopo operacional
 
 **Objetivo:** usar a aba Chat do Atendimento como interface CRM para texto, fotos, vídeos e áudios do WhatsApp. Não integra IA, não transcreve nem interpreta arquivos automaticamente, não altera Coda/n8n.

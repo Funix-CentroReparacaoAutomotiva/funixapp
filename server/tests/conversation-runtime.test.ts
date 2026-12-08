@@ -22,6 +22,8 @@ function fixture(path = ':memory:', read = true) {
   const local = loadConversationRuntime(
       {
         FUNIX_CHAT_LOCAL_ENABLED: 'true',
+        FUNIX_CHAT_AUTONOMOUS_ENABLED: 'true',
+        FUNIX_CHAT_AUTONOMOUS_SINCE: '2026-12-01T00:00:00.000Z',
         FUNIX_CHAT_LOCAL_READ_ENABLED: read ? 'true' : 'false',
         FUNIX_EVOLUTION_READ_ENABLED: 'true',
       },
@@ -162,27 +164,27 @@ test('local pending event is durable/idempotent without Atendimento; local opera
     assert.equal(page?.source, 'local')
     assert.equal(page?.items[0]?.text, 'Synthetic 1')
     assert.equal(f.calls, 0)
-    assert.deepEqual(f.bridge.conversationForAtendimento(id), { conversationId: handle })
+    assert.equal(f.bridge.conversationForAtendimento(id)?.conversationId, f.identities.conversationsForAtendimento(id)[0]?.periodConversationId)
   } finally {
     f.db.close()
   }
 })
 
-test('exact quarantined replay recovers only after local context selection, retains receipt and creates no duplicate Atendimento', () => {
+test('pending native receipt is idempotent before and after operator context selection', () => {
   const f = fixture()
   try {
     f.confirm()
     f.db.prepare('INSERT INTO chat_local_context_holds VALUES(?,?)').run(f.identities.rememberProviderConversation(PN),'confirmed_local_context_conflict')
-    const raw = JSON.stringify(f.event()),
+    const raw = JSON.stringify(f.event(1,{message:{...f.event().message,remoteJid:PN,remoteJidAlt:null}})),
       receipt = f.local.store.ingest(raw)
-    assert.equal(receipt.disposition, 'quarantined')
-    assert.equal(f.local.store.page(LID, 1).items.length, 0)
+    assert.equal(receipt.disposition, 'pending')
+    assert.equal(f.identities.identityState(PN), 'context_conflict')
     assert.deepEqual(f.local.store.ingest(raw), receipt)
     f.confirm('i-LOCAL_A', 101)
     const recovered = f.local.store.ingest(raw)
     assert.equal(recovered.receiptId, receipt.receiptId)
-    assert.equal(recovered.disposition, 'projected')
-    assert.equal(f.local.store.page(LID, 1).items[0]?.text, 'Synthetic 1')
+    assert.equal(recovered.disposition, 'pending')
+    assert.equal(f.local.store.page(PN, 1).items[0]?.text, 'Synthetic 1')
     assert.deepEqual(f.local.store.ingest(raw), recovered)
     assert.throws(
       () =>
@@ -199,24 +201,24 @@ test('exact quarantined replay recovers only after local context selection, reta
   }
 })
 
-test('recovery of an old quarantined event cannot undo a later deletion', () => {
+test('replay of a pending native event cannot undo a later deletion', () => {
   const f = fixture()
   try {
     f.confirm()
     f.db.prepare('INSERT INTO chat_local_context_holds VALUES(?,?)').run(f.identities.rememberProviderConversation(PN),'confirmed_local_context_conflict')
-    const raw = JSON.stringify(f.event())
+    const raw = JSON.stringify(f.event(1,{message:{...f.event().message,remoteJid:PN,remoteJidAlt:null}}))
     f.local.store.ingest(raw)
     f.confirm('i-LOCAL_A', 101)
     f.local.store.ingest(
       JSON.stringify(
         f.event(2, {
           type: 'message.delete',
-          message: { remoteJid: LID, remoteJidAlt: PN, messageId: 'msg-1' },
+          message: { remoteJid: PN, remoteJidAlt: null, messageId: 'msg-1' },
         }),
       ),
     )
-    assert.equal(f.local.store.ingest(raw).disposition, 'projected')
-    assert.equal(f.local.store.page(LID, 1).items.length, 0)
+    assert.equal(f.local.store.ingest(raw).disposition, 'pending')
+    assert.equal(f.local.store.page(PN, 1).items[0]?.text, null)
     assert.equal(
       f.db.prepare('SELECT deleted FROM chat_message_state WHERE message_id=?').get('msg-1')!
         .deleted,
@@ -729,7 +731,7 @@ test('PN handle created before LID evidence stays canonical after reconciliation
     f.local.store.ingest(JSON.stringify(f.event(2)))
     assert.equal(f.identities.rememberProviderConversation(LID), before)
     assert.equal(f.identities.rememberProviderConversation(PN), before)
-    assert.deepEqual(f.bridge.conversationForAtendimento(id), { conversationId: before })
+    assert.equal(f.bridge.conversationForAtendimento(id)?.conversationId, f.identities.conversationsForAtendimento(id)[0]?.periodConversationId)
     const history = await f.bridge.messagesForAtendimento(id, before, 1)
     assert.equal(history?.items.length, 2)
     assert.equal(Number(f.db.prepare('SELECT COUNT(*) AS n FROM atendimentos').get()!.n), 1)

@@ -1,5 +1,7 @@
 # FUNIX — Conversas × Funil: contrato de reconciliação (Issue #103)
 
+> Registro histórico. As instruções relativas ao Coda foram substituídas pela Issue #447.
+
 **Estado:** especificação e desenvolvimento isolado na PR #148. Não há garantia produtiva de reconciliação, nem alteração do n8n/ERP/Coda/Evolution.
 
 ## Limite do MVP aprovado
