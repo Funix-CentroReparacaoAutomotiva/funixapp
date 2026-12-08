@@ -39,3 +39,32 @@ export function normalizeCustomerInputPhone(raw:string):string|null {
 export function canonicalizeCustomerInputPhone(raw:string):string {
   return normalizeCustomerPhone(raw)?raw:normalizeCustomerInputPhone(raw)??raw
 }
+
+/** Display search only. Callers that resolve identities must use exact normalization. */
+export function phoneSearchFragment(value:string) {
+  if(!/^[+\d().\s-]+$/.test(value))return null
+  const digits=value.replace(/\D/g,'')
+  return digits.length>=4?digits:null
+}
+
+/** A known international number can be stored independently of local dialing rules. */
+export function normalizeKnownContactPhone(raw:string):string|null {
+  const dialable=normalizeCustomerInputPhone(raw)
+  if(dialable)return dialable
+  const compact=raw.trim().replace(/[\s().-]/g,'')
+  if(/^55\d{10}$/.test(compact))return '+'+compact
+  return normalizePhone(raw.trim())
+}
+
+/** Store known values using the existing national/international conventions.
+ * For atypical values, strip only visual separators from an unambiguous number. */
+export function normalizeCadastralPhone(raw:string):string|null {
+  const value=raw.trim()
+  if(!/\d/.test(value)||value.length>250||/[\p{Cc}\p{Cf}]/u.test(value))return null
+  const compact=/^[+\d\s().-]+$/.test(value)?value.replace(/[\s().-]/g,''):value
+  return normalizeCustomerPhone(value)??normalizePhone(value)??(/^55\d{10}$/.test(compact)?'+'+compact:compact)
+}
+
+export function atypicalPhone(raw:string) {
+  return !!normalizeCadastralPhone(raw)&&!normalizeCustomerPhone(raw)
+}

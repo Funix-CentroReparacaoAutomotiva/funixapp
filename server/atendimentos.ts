@@ -1,3 +1,9 @@
+import {hasPrincipalEntity,updatePrincipalChoices} from './primary-entity-v51.ts'
+import {funnelIdentities} from './primary-contact.ts'
+import {checkNewPhone,confirmedPhones} from './phone-confirmation.ts'
+import {isDeepStrictEqual} from 'node:util'
+import {finishPrimaryContactRewrite} from './primary-contact.ts'
+import {contactCatalog} from './customer-catalog.ts'
 import type {CustomerReferences} from '../shared/customer.ts'
 import { salesChannels } from '../shared/sales.ts'
 import { CustomerRepository } from './customers.ts'
@@ -10,10 +16,10 @@ import type { Atendimento, AtendimentoList, AtendimentoStage, DuplicateAtendimen
 import { ServiceError } from './errors.ts'
 import {parseDeliveryDate,deliveryReason,writeDeliveryDate} from './delivery-date.ts'
 
-import {normalizeCustomerPhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone} from './phone.ts'
+import {canonicalizeCustomerInputPhone} from './phone.ts'
 
-const textLimits = { phone: 100, name: 250, vehicle: 250, brand: 150, model: 250, plate: 100, reason: 8000, notes: 8000, rejectionReason: 2000 } as const
-const writable = new Set([...Object.keys(textLimits), 'fabricationYear', 'modelYear', 'stage', 'purpose', 'explicitRefusal', 'references', 'closed', 'deliveryDate', 'deliveryDateReason', 'channel'])
+const textLimits = { phone: 250, name: 250, vehicle: 250, brand: 150, model: 250, plate: 100, reason: 8000, notes: 8000, rejectionReason: 2000 } as const
+const writable = new Set([...Object.keys(textLimits), 'fabricationYear', 'modelYear', 'stage', 'purpose', 'explicitRefusal', 'references', 'confirmedPhones', 'closed', 'deliveryDate', 'deliveryDateReason', 'channel'])
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 function invalid(message: string): never { throw new ServiceError(400, 'INVALID_ATENDIMENTO', message) }
@@ -69,7 +75,7 @@ function validate(input: unknown, patch: boolean) {
   }
   if(source.closed!==undefined){if(typeof source.closed!=='boolean')invalid('Encerramento inválido.')}
   if (patch && source.closed===undefined && source.references===undefined && channel===undefined && !Object.keys(output).length) invalid('Informe ao menos um campo para atualizar.')
-  return { fields: output, channel, dateReason, revision: Number(source.revision), references: source.references, closed: source.closed as boolean|undefined, duplicateConfirmation:source.duplicateConfirmation as string|undefined }
+  return { fields: output, confirmation:confirmedPhones(source.confirmedPhones), channel, dateReason, revision: Number(source.revision), references: source.references, closed: source.closed as boolean|undefined, duplicateConfirmation:source.duplicateConfirmation as string|undefined }
 }
 
 function map(row: Record<string, SQLOutputValue>): Atendimento {
@@ -77,7 +83,7 @@ function map(row: Record<string, SQLOutputValue>): Atendimento {
     ...(row.purpose==null?{}:{purpose:row.purpose as Atendimento['purpose']}),
     ...(row.closed_at==null?{}:{closedAt:String(row.closed_at)}),
     ...(row.display_number==null?{}:{displayNumber:'AT'+String(row.display_number).padStart(6,'0')}),
-    id: String(row.id), phone: String(row.phone), phoneNormalized: row.phone_normalized === null ? null : String(row.phone_normalized),
+    id: String(row.id), phone: String(row.phone??''), phoneNormalized: row.phone_normalized == null ? null : String(row.phone_normalized),
     name: String(row.name), vehicle: String(row.vehicle), brand: String(row.brand), model: String(row.model),
     fabricationYear: row.fabrication_year == null ? null : String(row.fabrication_year),
     modelYear: row.model_year == null ? null : String(row.model_year),
@@ -127,11 +133,13 @@ export class AtendimentoRepository {
     const escaped = fold(term).replace(/[\\%_]/g, '\\$&')
     const search = `%${escaped}%`
     const digits = /^[+\d\s().-]+$/.test(term) ? term.replace(/[^\d+]/g, '') : ''
-    let where = `(search_text LIKE ? ESCAPE '\\' OR (? != '' AND replace(replace(replace(replace(phone,' ',''),'(',''),')',''),'-','') LIKE ?)`
-    const values: (string|number)[] = [search, digits, `%${digits}%`]
+    const legacy=!new CustomerRepository(this.db).storesKnownPhones()
+    let where = `(search_text LIKE ? ESCAPE '\\'`
+    if(legacy)where+=` OR (? != '' AND replace(replace(replace(replace(phone,' ',''),'(',''),')',''),'-','') LIKE ?)`
+    const values: (string|number)[] = [search,...(legacy?[digits,`%${digits}%`]:[])]
     if (digits&&this.db.prepare("SELECT count(*) AS total FROM sqlite_schema WHERE name IN ('atendimento_references','customer_records')").get()?.total===2) {
       where+=` OR EXISTS (
-        SELECT 1 FROM atendimento_references r JOIN customer_records c ON c.id=r.record_id
+        SELECT 1 FROM atendimento_references r JOIN ${contactCatalog(this.db)} c ON c.id=r.record_id
         WHERE r.atendimento_id=atendimentos.id AND r.kind='contact' AND coalesce(json_extract(c.data,'$.civilPhone'),c.phone_normalized) LIKE ?
       )`
       values.push(`%${digits}%`)
@@ -153,11 +161,12 @@ export class AtendimentoRepository {
     const record=map(row)
     const customers=new CustomerRepository(this.db)
     if(includeReferences && customers.available())record.references=customers.references(id)
+    if(includeReferences&&hasPrincipalEntity(this.db))record.principalIdentity=funnelIdentities(this.db,[id]).get(id)
     if(includeReferences&&this.hasOriginTable()){
       const metadata=this.db.prepare('SELECT origin,channel FROM erp_experience_origin WHERE atendimento_id=?').get(id)
       if(metadata){record.origin=metadata.origin as Atendimento['origin'];record.channel=String(metadata.channel??'')}
     }
-    return includeReferences ? customers.present([record])[0]! : record
+    return includeReferences||!Object.hasOwn(row,'phone') ? customers.present([record])[0]! : record
   }
 
   private hasOriginTable() {return !!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_experience_origin'").get()}
@@ -177,12 +186,13 @@ export class AtendimentoRepository {
     if(!phone&&!contactIds.length)return []
     const refIdMatch=contactIds.length?`r.record_id IN (${contactIds.map(()=>'?').join(',')})`:'0'
     const refPhoneMatch=phone?`(r.record_id IS NULL AND funix_customer_phone(json_extract(r.data,'$.text'))=?
-      OR EXISTS(SELECT 1 FROM customer_records c WHERE c.id=r.record_id
+      OR EXISTS(SELECT 1 FROM ${contactCatalog(this.db)} c WHERE c.id=r.record_id
         AND c.kind='contact' AND coalesce(json_extract(c.data,'$.civilPhone'),c.phone_normalized)=?))`:'0'
-    const conditions=[...(phone?['a.phone_normalized=?']:[]),
+    const legacy=!new CustomerRepository(this.db).storesKnownPhones()
+    const conditions=[...(phone&&legacy?['a.phone_normalized=?']:[]),
       `EXISTS (SELECT 1 FROM atendimento_references r WHERE r.atendimento_id=a.id AND r.kind='contact'
         AND (${refIdMatch} OR (${refPhoneMatch})))`]
-    const args=[...(phone?[phone]:[]),...contactIds,...(phone?[phone,phone]:[])]
+    const args=[...(phone&&legacy?[phone]:[]),...contactIds,...(phone?[phone,phone]:[])]
     const rows=this.db.prepare(`SELECT a.id,a.name,a.vehicle,a.plate,a.stage,a.revision
       FROM atendimentos a WHERE a.closed_at IS NULL AND a.stage<>'rejeitados'
       AND (${conditions.join(' OR ')}) ORDER BY a.created_at DESC,a.id ASC`).all(...args)
@@ -193,7 +203,7 @@ export class AtendimentoRepository {
   }
 
   create(input: unknown, inTransaction = false, manual = false): Atendimento {
-    const { fields, channel, references, closed, dateReason, duplicateConfirmation } = validate(input, false)
+    const { fields, confirmation, channel, references, closed, dateReason, duplicateConfirmation } = validate(input, false)
     if(duplicateConfirmation&&!manual)invalid('Confirmação de duplicidade indisponível para criação automática.')
     const customers=new CustomerRepository(this.db)
     if (!inTransaction) this.db.exec('BEGIN IMMEDIATE')
@@ -203,7 +213,7 @@ export class AtendimentoRepository {
       if(manual){
         const draftRefs=references===undefined?undefined:customers.validate(references)
         const draftIdentity=draftRefs?customers.primaryFields(draftRefs):fields
-        const candidatePhone=typeof draftIdentity.phone==='string'?normalizeCustomerInputPhone(draftIdentity.phone):null
+        const candidatePhone=typeof draftIdentity.phone==='string'?customers.normalizeContactPhone(draftIdentity.phone,true):null
         const candidatePlate=typeof draftIdentity.plate==='string'?draftIdentity.plate:''
         const candidates=this.possibleDuplicates({phoneNormalized:candidatePhone,plate:candidatePlate},draftRefs)
         if(candidates.length){
@@ -216,18 +226,19 @@ export class AtendimentoRepository {
             throw new PossibleDuplicateAtendimentoError(candidates,confirmationToken)
         }
       }
-      const refs=this.manualReferences(customers,fields,references,manual)
+      const {refs}=this.manualReferences(customers,fields,references,manual,confirmation)
       if(refs)Object.assign(fields,references===undefined?this.identityFields(customers,refs):customers.primaryFields(refs))
       const now = new Date().toISOString()
       const record: Atendimento = { id: randomUUID(), phone: '', phoneNormalized: null, name: '', vehicle: '', brand: '', model: '', fabricationYear: null, modelYear: null, plate: '', reason: '', notes: '', stage: 'novo-lead', rejectionReason: '', explicitRefusal: false, createdAt: now, updatedAt: now, revision: 1, ...fields }
-      record.phoneNormalized = normalizeCustomerPhone(record.phone)
+      record.phoneNormalized = customers.normalizeContactPhone(record.phone)
       checkRefusal(record)
       try {
-        this.db.prepare(`INSERT INTO atendimentos(id,phone,phone_normalized,name,vehicle,brand,model,fabrication_year,model_year,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(record.id, record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.fabricationYear, record.modelYear, record.plate, record.reason, record.notes, searchText(record), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, now, now, 1)
+        const legacy=!customers.storesKnownPhones()
+        this.db.prepare(`INSERT INTO atendimentos(id,${legacy?'phone,phone_normalized,':''}name,vehicle,brand,model,fabrication_year,model_year,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision) VALUES (?,${legacy?'?,?,':''}?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(record.id, ...(legacy?[record.phone,record.phoneNormalized]:[]), record.name, record.vehicle, record.brand, record.model, record.fabricationYear, record.modelYear, record.plate, record.reason, record.notes, searchText(record,!customers.storesKnownPhones()), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, now, now, 1)
       } catch(error) {
         if(!this.oldSchema(error)) throw error
         if(record.fabricationYear!==null && record.fabricationYear!=='' || record.modelYear!==null && record.modelYear!=='') invalid('Banco antigo não aceita anos independentes; migração necessária.')
-        this.db.prepare(`INSERT INTO atendimentos(id,phone,phone_normalized,name,vehicle,brand,model,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(record.id, record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.plate, record.reason, record.notes, searchText(record), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, now, now, 1)
+        this.db.prepare(`INSERT INTO atendimentos(id,phone,phone_normalized,name,vehicle,brand,model,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(record.id, record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.plate, record.reason, record.notes, searchText(record,!customers.storesKnownPhones()), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, now, now, 1)
       }
       if(record.purpose)this.db.prepare('UPDATE atendimentos SET purpose=? WHERE id=?').run(record.purpose,record.id)
       if(record.deliveryDate)writeDeliveryDate(this.db,record.id,null,record.deliveryDate,dateReason,now,false)
@@ -252,35 +263,59 @@ export class AtendimentoRepository {
     return {name,phone}
   }
 
-  private manualReferences(customers:CustomerRepository,fields:Record<string,unknown>,references:unknown,manual:boolean,previous?:CustomerReferences) {
+  private manualReferences(customers:CustomerRepository,fields:Record<string,unknown>,references:unknown,manual:boolean,confirmation:string[],previous?:CustomerReferences):{refs?:CustomerReferences;choiceOnly?:{contact?:string;entity?:string}} {
     if(references!==undefined){
       let refs=customers.validate(references)
+      if(manual&&hasPrincipalEntity(this.db))for(const contact of refs.contact)
+        if(!contact.id&&!previous?.contact.some(c=>!c.id&&c.text===contact.text))checkNewPhone(contact.text,confirmation)
+      const selected=refs.contact.find(ref=>ref.makePrimary)
+      const entity=refs.person.find(ref=>ref.makePrincipalEntity)
+      if((selected||entity)&&previous){
+        const withoutSelection={...refs,contact:refs.contact.map(({makePrimary:_command,...contact})=>contact),person:refs.person.map(({makePrincipalEntity:_command,...person})=>person)}
+        if(isDeepStrictEqual(withoutSelection,customers.validate(previous)))
+          return {refs:previous,choiceOnly:{contact:selected?.id??undefined,entity:entity?.id??undefined}}
+      }
       if(manual)refs=customers.resolveManualVehicleReference(refs,previous)
-      return manual||refs.person.some(ref=>ref.id)?customers.resolveManualContactReferences(refs,previous):refs
+      const resolved=manual||customers.storesKnownPhones()||refs.person.some(ref=>ref.id)?customers.resolveManualContactReferences(refs,previous):refs
+      if(entity&&!resolved.person.some(ref=>ref.id===entity.id&&ref.makePrincipalEntity))invalid('Entidade principal inválida.')
+      if(selected&&!resolved.contact.some(ref=>ref.id===selected.id&&ref.makePrimary))invalid('Contato principal inválido.')
+      return {refs:resolved}
     }
-    if(!manual||!customers.available()||typeof fields.phone!=='string'||!normalizeCustomerInputPhone(fields.phone))return undefined
-    const inputPhone=canonicalizeCustomerInputPhone(fields.phone)
+    if(manual&&hasPrincipalEntity(this.db)&&!previous&&typeof fields.name==='string'&&fields.name&&!fields.phone)
+      return {refs:customers.resolveManualContactReferences({person:[{id:null,text:fields.name}],contact:[],vehicle:[],payer:[]})}
+    if((!manual&&!customers.storesKnownPhones())||!customers.available()||typeof fields.phone!=='string')return {}
+    if(manual&&hasPrincipalEntity(this.db)&&!previous?.contact.some(c=>c.text===fields.phone))checkNewPhone(fields.phone,confirmation)
+    const normalized=manual?customers.cadastralPhone(fields.phone):customers.normalizeContactPhone(fields.phone,true)
+    if(!normalized){
+      if(customers.storesKnownPhones()){
+        if(fields.phone.trim())invalid('Telefone inválido.')
+        if(previous?.contact.some(ref=>ref.id))
+          throw new ServiceError(409,'SHARED_CUSTOMER_REFERENCE','Remova o vínculo na seleção de Contatos do Atendimento.')
+      }
+      return {}
+    }
+    const inputPhone=customers.storesKnownPhones()?normalized:canonicalizeCustomerInputPhone(fields.phone)
     fields.phone=inputPhone
     const person=previous?.person??[]
     if(person[0]?.id&&typeof fields.name==='string'&&fields.name!==person[0].text)
       throw new ServiceError(409,'SHARED_CUSTOMER_REFERENCE','Edite o titular no cadastro compartilhado.')
     const contact=previous?.contact??[]
     const primary=contact[0]
-    return customers.resolveManualContactReferences({
+    return {refs:customers.resolveManualContactReferences({
       person:typeof fields.name==='string'&&!person[0]?.id?[{id:null,text:fields.name},...person.slice(1)]:person,
-      contact:[primary?.id&&normalizeCustomerPhone(primary.text)===normalizeCustomerPhone(inputPhone)?primary:{id:null,text:inputPhone},...contact.slice(1)],
+      contact:[primary?.id&&customers.normalizeContactPhone(primary.text)===customers.normalizeContactPhone(inputPhone)?primary:{id:null,text:inputPhone},...contact.slice(1)],
       vehicle:previous?.vehicle??[],payer:previous?.payer??[],
-    },previous)
+    },previous)}
   }
 
   private updateRecord(id: string, input: unknown, manual:boolean): Atendimento {
-    const { fields, channel, revision, references, closed, dateReason } = validate(input, true)
+    const { fields, confirmation, channel, revision, references, closed, dateReason } = validate(input, true)
     const customers=new CustomerRepository(this.db)
     const old=this.get(id)
     if(old.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Este Atendimento mudou em outra edição. Reabra o registro antes de salvar novamente; seus campos não foram gravados.')
     const previous=customers.available()?customers.references(id):undefined
     const previousContacts=previous?.contact??[]
-    const refs=this.manualReferences(customers,fields,references,manual,previous)
+    const {refs,choiceOnly}=this.manualReferences(customers,fields,references,manual,confirmation,previous)
     if(manual&&references!==undefined&&refs&&previous&&this.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='production_experiences'").get()){
       const experience=this.db.prepare("SELECT vehicle_json,customer_json FROM production_experiences WHERE atendimento_id=?").get(id)
       if(experience){
@@ -293,27 +328,34 @@ export class AtendimentoRepository {
     }
     if(refs)Object.assign(fields,references===undefined?this.identityFields(customers,refs):customers.primaryFields(refs,old))
     const record: Atendimento = { ...old, ...fields, revision: revision + 1, updatedAt: new Date().toISOString() }
-    record.phoneNormalized = normalizeCustomerPhone(record.phone)
+    record.phoneNormalized = customers.normalizeContactPhone(record.phone)
     if (fields.purpose && record.purpose!=='commercial' && fields.stage===undefined) record.stage='novo-lead'
     checkRefusal(record)
     let result
     try {
-      result = this.db.prepare(`UPDATE atendimentos SET phone=?,phone_normalized=?,name=?,vehicle=?,brand=?,model=?,fabrication_year=?,model_year=?,plate=?,reason=?,notes=?,search_text=?,stage=?,rejection_reason=?,explicit_refusal=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?`).run(record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.fabricationYear, record.modelYear, record.plate, record.reason, record.notes, searchText(record), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, record.updatedAt, id, revision)
+      const legacy=!customers.storesKnownPhones()
+      result = this.db.prepare(`UPDATE atendimentos SET ${legacy?'phone=?,phone_normalized=?,':''}name=?,vehicle=?,brand=?,model=?,fabrication_year=?,model_year=?,plate=?,reason=?,notes=?,search_text=?,stage=?,rejection_reason=?,explicit_refusal=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?`).run(...(legacy?[record.phone,record.phoneNormalized]:[]), record.name, record.vehicle, record.brand, record.model, record.fabricationYear, record.modelYear, record.plate, record.reason, record.notes, searchText(record,!customers.storesKnownPhones()), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, record.updatedAt, id, revision)
     } catch(error) {
       if(!this.oldSchema(error)) throw error
       if(fields.fabricationYear!==undefined || fields.modelYear!==undefined) invalid('Banco antigo não aceita anos independentes; migração necessária.')
-      result = this.db.prepare(`UPDATE atendimentos SET phone=?,phone_normalized=?,name=?,vehicle=?,brand=?,model=?,plate=?,reason=?,notes=?,search_text=?,stage=?,rejection_reason=?,explicit_refusal=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?`).run(record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.plate, record.reason, record.notes, searchText(record), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, record.updatedAt, id, revision)
+      result = this.db.prepare(`UPDATE atendimentos SET phone=?,phone_normalized=?,name=?,vehicle=?,brand=?,model=?,plate=?,reason=?,notes=?,search_text=?,stage=?,rejection_reason=?,explicit_refusal=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?`).run(record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.plate, record.reason, record.notes, searchText(record,!customers.storesKnownPhones()), record.stage, record.rejectionReason, record.explicitRefusal ? 1 : 0, record.updatedAt, id, revision)
     }
     if (!result.changes) throw new ServiceError(409, 'VERSION_CONFLICT', 'Este Atendimento mudou em outra edição. Reabra o registro antes de salvar novamente; seus campos não foram gravados.')
     if(fields.purpose!==undefined)this.db.prepare('UPDATE atendimentos SET purpose=? WHERE id=?').run(record.purpose!,id)
     if(fields.deliveryDate!==undefined)writeDeliveryDate(this.db,id,old.deliveryDate??null,record.deliveryDate??null,dateReason,record.updatedAt,false)
     if(closed!==undefined)this.db.prepare('UPDATE atendimentos SET closed_at=? WHERE id=?').run(closed?record.updatedAt:null,id)
     this.saveChannel(id,channel)
-    if(refs)customers.saveReferences(id,refs,previousContacts)
+    if(choiceOnly){
+      if(hasPrincipalEntity(this.db))updatePrincipalChoices(this.db,id,choiceOnly.entity,choiceOnly.contact)
+      else finishPrimaryContactRewrite(this.db,id,null,choiceOnly.contact)
+    }
+    else if(refs)customers.saveReferences(id,refs,previousContacts)
     else if(customers.available()){customers.applyLegacyFields(id,fields,manual);customers.invalidateContactContexts(id,previousContacts,customers.references(id).contact)}
     return this.get(id)
   }
 }
 
 function fold(text: string) { return text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR') }
-function searchText(record: Atendimento) { return fold([record.id, record.phone, record.name, record.vehicle, record.brand, record.model, record.plate].join('\n')) }
+export function searchText(record: Atendimento, includeLegacyPhone=false) {
+  return fold([record.id,...(includeLegacyPhone?[record.phone]:[]),record.name,record.vehicle,record.brand,record.model,record.plate].join('\n'))
+}

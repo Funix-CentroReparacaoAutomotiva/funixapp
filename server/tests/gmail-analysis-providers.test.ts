@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {gmailAnalysisReader,analysisCodaReader,openAIAnalysisInterpreter} from '../gmail-analysis-providers.ts'
+import {gmailAnalysisReader,openAIAnalysisInterpreter} from '../gmail-analysis-providers.ts'
 import {validateExtraction} from '../gmail-analysis-contract.ts'
 import {analysisFixture} from './fixtures/gmail-analysis.ts'
 const signal=new AbortController().signal
@@ -15,23 +15,6 @@ test('Gmail adapter faz apenas GET fixo, valida ID e inventaria sem baixar anexo
  await assert.rejects(()=>read('../other',signal),/UNCONFIGURED/);assert.equal(calls,1)
  const wrong=gmailAnalysisReader({accountId:'synthetic',token:'synthetic',fetchImpl:async()=>json({id:'wrong'})})
  await assert.rejects(()=>wrong('a'.repeat(16),signal),/SOURCE_INVALID/)
-})
-const columns={processId:'c-process',experienceId:'c-xp',plate:'c-plate',vehicle:'c-vehicle',partner:'c-partner',budgetId:'c-budget',budgetVersion:'c-version'}
-test('Coda adapter limita consulta, rejeita paginação parcial e não faz escritas',async()=>{
- const urls:string[]=[]
- const lookup=analysisCodaReader({token:'synthetic',docId:'doc',tableId:'grid-table',columns,fetchImpl:async(input,init)=>{
-  const url=new URL(String(input));urls.push(url.href);assert.equal(init!.method,'GET');assert.equal(url.origin,'https://coda.io');assert.equal(url.searchParams.get('limit'),'20')
-  assert.equal(url.searchParams.get('query'),'c-process:"12345"')
-  return json({items:[{id:'i-one',values:{'c-process':'12345','c-xp':'XP1234'}}]})
- }})
- assert.equal((await lookup({},signal)).length,0);assert.equal(urls.length,0)
- assert.equal((await lookup({processId:'12345'},signal))[0]!.processId,'12345')
- const partial=analysisCodaReader({token:'synthetic',docId:'doc',tableId:'grid-table',columns,fetchImpl:async()=>json({items:[],nextPageToken:'next'})})
- await assert.rejects(()=>partial({processId:'12345'},signal),/TOO_MANY_CANDIDATES/)
- for(const status of [400,401,403,404,409,422,429,500]){
-  const fail=analysisCodaReader({token:'synthetic',docId:'doc',tableId:'grid-table',columns,fetchImpl:async()=>json({},status)})
-  await assert.rejects(()=>fail({processId:'12345'},signal),/PROVIDER_UNAVAILABLE/)
- }
 })
 test('IA adapter sem ferramentas, store false e dados não confiáveis separados das instruções',async()=>{
  const item=analysisFixture().messages[0]!

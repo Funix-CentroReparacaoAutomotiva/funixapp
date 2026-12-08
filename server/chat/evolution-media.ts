@@ -1,28 +1,30 @@
-/** Media gateway to the existing Evolution instance. No external URLs or Coda writes. */
+/** Media gateway to the existing Evolution instance. No external URLs. */
 export type MediaKind = 'image' | 'video' | 'audio'
+export type MediaReadKind = MediaKind | 'document'
 export type MediaInput = { kind: MediaKind; mimeType: string; base64: string; caption?: string }
-export type MediaOutput = { kind: MediaKind; mimeType: string; base64: string }
+export type MediaOutput = { kind: MediaReadKind; mimeType: string; base64: string }
 export type MediaGateway = {
   send: (jid: string, media: MediaInput) => Promise<{ messageId: string }>
-  get: (envelope: Record<string,unknown>, kind: MediaKind) => Promise<MediaOutput>
+  get: (envelope: Record<string,unknown>, kind: MediaReadKind) => Promise<MediaOutput>
 }
-const limits: Record<MediaKind, readonly string[]> = {
+const limits: Record<MediaReadKind, readonly string[]> = {
   image: ['image/jpeg', 'image/png', 'image/webp'],
   video: ['video/mp4', 'video/webm'],
   audio: ['audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/webm'],
+  document: ['application/octet-stream'],
 }
 const maxBytes = 12 * 1024 * 1024
 function obj(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('MEDIA_INVALID')
   return value as Record<string, unknown>
 }
-export function validateMedia(kind: MediaKind, mime: string, base64: string): Buffer {
+export function validateMedia(kind: MediaReadKind, mime: string, base64: string): Buffer {
   if (!limits[kind]?.includes(mime) || typeof base64 !== 'string' || base64.length > Math.ceil(maxBytes/3)*4+4 ||
       !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)) throw Error('MEDIA_INVALID')
   const b = Buffer.from(base64, 'base64')
   if (!b.length || b.length > maxBytes || b.toString('base64') !== base64) throw Error('MEDIA_INVALID')
   const at = (from: number, n: number) => b.subarray(from, from+n).toString('ascii')
-  const okay = mime === 'image/jpeg' ? b[0]===255 && b[1]===216 && b[2]===255 :
+  const okay = kind==='document' ? true : mime === 'image/jpeg' ? b[0]===255 && b[1]===216 && b[2]===255 :
     mime === 'image/png' ? b.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')) :
     mime === 'image/webp' ? at(0,4)==='RIFF' && at(8,4)==='WEBP' :
     mime === 'video/mp4' || mime === 'audio/mp4' ? at(4,4)==='ftyp' :
@@ -98,7 +100,7 @@ export function createMediaGateway(config:{origin:string;apiKey:string;instance:
       const remoteJid=key.remoteJid
       if(typeof key.id!=='string'||key.id.length<1||key.id.length>200||
         typeof remoteJid!=='string'||!/^(?:[0-9]{8,15}@s\.whatsapp\.net|[A-Za-z0-9_-]{1,100}@lid)$/.test(remoteJid)||
-        !['image','video','audio'].includes(kind))throw Error('MEDIA_INVALID')
+        !['image','video','audio','document'].includes(kind))throw Error('MEDIA_INVALID')
       // Read the trusted original MIME before calling Evolution. An already
       // compatible MP4 must not be transcoded: conversion can fail/timeout
       // independently of the WhatsApp media being present.
@@ -120,7 +122,7 @@ export function createMediaGateway(config:{origin:string;apiKey:string;instance:
       // Some Evolution installations report generic binary MIME for a valid
       // WhatsApp video. In that case, use the MIME of the verified message
       // envelope, still requiring matching file signature below.
-      const mime=(providerMime && providerMime!=='application/octet-stream'
+      const mime=kind==='document'?'application/octet-stream':(providerMime && providerMime!=='application/octet-stream'
         ? providerMime : match?.[1]??originalMime).split(';')[0]!.trim().toLowerCase()
       const base64=match?match[2]!:data
       if(!limits[kind].includes(mime))throw Error('MEDIA_FORMAT_UNSUPPORTED')

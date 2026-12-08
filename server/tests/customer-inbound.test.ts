@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import {Q} from '../exact.ts'
 import assert from 'node:assert/strict'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -239,12 +239,19 @@ test('editing another reference preserves independent legacy brand/model/years u
 })
 
 test('V19 reuses previously confirmed bindings stored in the app database and preserves pending context conflicts without external access',async()=>{
- const {createCodaEventSchema,CodaEventSyncRepository}=await import('../chat/coda-sync.ts'),{removeV19FixtureSchema}=await import('./fixtures/pre-v19.ts'),{migrate}=await import('../migrations.ts')
+ const {removeV19FixtureSchema}=await import('./fixtures/pre-v19.ts'),{migrate}=await import('../migrations.ts')
  for(const conflicted of [false,true]){
   const db=openDatabase(':memory:');try{
-   removeV19FixtureSchema(db);createCodaEventSchema(db)
-   const prior=new CodaEventSyncRepository(db),old=prior.sync({version:1,source:'coda',eventId:'stored-local-confirmation',codaRowId:'i-SYNTHETIC',instance:'funix_comercial',remoteJid:PN,phoneE164:'+5531999990101',displayName:'Ficha já existente',occurredAt:1767225600})
-   if(conflicted)assert.throws(()=>prior.sync({version:1,source:'coda',eventId:'stored-local-conflict',codaRowId:'i-CONFLICT',instance:'funix_comercial',remoteJid:PN,phoneE164:'+5531999990101',displayName:'Conflito',occurredAt:1767225600}))
+   removeV19FixtureSchema(db)
+   const old={atendimentoId:new AtendimentoRepository(db).create({name:'Ficha já existente',phone:'+5531999990101'}).id}
+   db.exec(`CREATE TABLE coda_sync_atendimentos(coda_row_id TEXT PRIMARY KEY,atendimento_id TEXT);
+     CREATE TABLE coda_sync_conversation_links(instance TEXT,remote_jid TEXT,coda_row_id TEXT,first_seen_at TEXT);
+     CREATE TABLE coda_sync_active_conversations(instance TEXT,remote_jid TEXT,occurred_at INTEGER);
+     CREATE TABLE coda_sync_context_conflicts(instance TEXT,remote_jid TEXT,occurred_at INTEGER)`)
+   db.prepare("INSERT INTO coda_sync_atendimentos VALUES('i-SYNTHETIC',?)").run(old.atendimentoId)
+   db.prepare("INSERT INTO coda_sync_conversation_links VALUES('funix_comercial',?,'i-SYNTHETIC','2026-01-01')").run(PN)
+   db.prepare("INSERT INTO coda_sync_active_conversations VALUES('funix_comercial',?,1767225600)").run(PN)
+   if(conflicted)db.prepare("INSERT INTO coda_sync_context_conflicts VALUES('funix_comercial',?,1767225600)").run(PN)
    migrate(db);const runtime=loadConversationRuntime(env,db)!,repo=new AtendimentoRepository(db)
    runtime.store.ingest(JSON.stringify(event()))
    assert.equal(repo.list().total,1);assert.equal(repo.get(old.atendimentoId).name,'Ficha já existente')
@@ -264,15 +271,25 @@ test('authenticated inbound references the explicitly assigned Entity without co
   const entity=f.customers.save({kind:'entity',text:'Pessoa cadastrada',contacts:[{text:'+5531999990101'}]})
   const contact=f.customers.contacts(entity.id)[0]!
   const cid=f.runtime.authority!.rememberProviderConversation(PN)
-  f.db.prepare('UPDATE customer_records SET conversation_id=? WHERE id=?').run(cid,contact.id)
+  f.db.prepare('UPDATE contacts SET conversation_id=? WHERE id=?').run(cid,contact.id)
   f.ingest(event('first-known',PN,null,'Nome do WhatsApp'))
   const a=f.at.list().items[0]!
   assert.deepEqual(f.at.get(a.id,true).references!.person,[{id:entity.id,text:entity.text}])
   f.ingest(event('second-known'))
   assert.equal(f.at.list().total,1)
   assert.equal(f.at.get(a.id,true).references!.person.length,1)
+  const period=f.db.prepare("SELECT id FROM contact_conversations WHERE contact_id=?").get(contact.id)?.id
+  assert.equal(typeof period,'string')
+  assert.equal(f.runtime.store.page(PN,1).periodConversationId,period)
+  assert.equal(f.links.listActive(cid).periodConversationId,period)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM contact_conversation_messages WHERE contact_conversation_id=?').get(period!)?.n,2)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM contact_conversation_links WHERE contact_conversation_id=?').get(period!)?.n,1)
   f.customers.save({text:'Pessoa renomeada',revision:entity.revision},entity.id)
   assert.equal(f.at.get(a.id,true).references!.person[0]!.text,'Pessoa renomeada')
+  const {revision,items}=f.links.listActive(cid)
+  f.links.unlink({conversationId:cid,linkId:items[0]!.linkId,expectedRevision:revision,requestId:randomUUID(),reason:'Revisão sintética'})
+  assert.equal(f.runtime.authority!.canonicalLinkedHandle(a.id,String(period)),null)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM contact_conversation_links WHERE contact_conversation_id=?').get(period!)?.n,1)
  }finally{f.db.close()}
 })
 
@@ -530,6 +547,10 @@ test('a transferred number preserves newly received messages in technical histor
 test('transferring a PN with an existing commercial link keeps old history and blocks the new epoch from it',()=>{
  const f=fixture()
  try{
+  const owner=f.customers.save({kind:'entity',text:'Primeiro titular sintético',contacts:[{text:'+5531999990101'}]})
+  const original=f.customers.contacts(owner.id)[0]!
+  const handle=f.runtime.authority!.rememberProviderConversation(PN)
+  f.db.prepare('UPDATE contacts SET conversation_id=? WHERE id=?').run(handle,original.id)
   f.ingest()
   const at=f.at.get(f.at.list().items[0]!.id,true)
   const old=f.customers.record(at.references!.contact[0]!.id!)
@@ -554,6 +575,10 @@ test('transferring a PN with an existing commercial link keeps old history and b
   assert.equal(f.runtime.store.page(PN,1,undefined,ceiling).items.length,1)
   assert.equal(f.runtime.store.hasMessageThrough(PN,'first',ceiling),true)
   assert.equal(f.runtime.store.hasMessageThrough(PN,'after-transfer',ceiling),false)
+  const attributed=f.db.prepare(`SELECT c.contact_id,m.message_id FROM contact_conversation_messages a
+    JOIN contact_conversations c ON c.id=a.contact_conversation_id
+    JOIN chat_messages m ON m.sequence=a.message_sequence ORDER BY m.sequence`).all()
+  assert.deepEqual(attributed.map(row=>({...row})),[{contact_id:old.id,message_id:'first'}])
   const projection=authority.projection(PN)
   assert.equal(projection.contactId,undefined)
   assert.deepEqual(projection.names,[{name:'Canal em revisão',entityId:null}])
@@ -587,7 +612,7 @@ test('an observed WhatsApp number is regularized on the same Contact and reaches
   assert.deepEqual(runtime.store.page(short,1,undefined,ceiling).items.map(message=>message.messageId),['short-to-pdf'])
   assert.equal(runtime.store.hasMessageThrough(short,'short-after-regularization',ceiling),false)
   // Simulate a V37 regularization written before the sequence was persisted.
-  db.prepare("UPDATE customer_records SET data=json_remove(data,'$.civilHistoryCeiling') WHERE id=?").run(id)
+  db.prepare("UPDATE contacts SET data=json_remove(data,'$.civilHistoryCeiling') WHERE id=?").run(id)
   db.prepare("UPDATE chat_messages SET received_at=CASE WHEN message_id=? THEN ? ELSE ? END")
    .run('short-to-pdf','2020-01-01T00:00:00.000Z','2099-01-01T00:00:00.000Z')
   assert.equal(runtime.authority!.ownershipHistoryCeiling(short),ceiling)
@@ -692,7 +717,133 @@ test('aliases discovered after closure cannot extend the historical scope and le
   f.ingest({...event(),eventId:'erasure-through-alias',type:'message.delete',occurredAt:'2026-01-02T00:00:00.000Z',message:state})
   assert.equal(f.runtime.store.states(PN,[{messageId:'original-pn'}],ceiling)[0]?.text,null)
   assert.equal(f.runtime.store.hasMessageThrough(PN,'original-pn',ceiling),false)
-  f.db.prepare("UPDATE customer_records SET data=json_remove(data,'$.commercialHistoryBoundary') WHERE id=?").run(old.id)
+  f.db.prepare("UPDATE contacts SET data=json_remove(data,'$.commercialHistoryBoundary') WHERE id=?").run(old.id)
   assert.deepEqual(f.runtime.store.page(PN,1,undefined,ceiling).items,[])
+ }finally{f.db.close()}
+})
+
+test('returning a number to its first owner retains the original history and creates a third Contact',()=>{
+ const f=fixture()
+ try{
+  const firstReceipt=f.ingest()
+  const originalAt=f.at.get(f.at.list().items[0]!.id,true)
+  const first=f.customers.record(originalAt.references!.contact[0]!.id!)
+  const owner=f.customers.record(first.entityId!)
+  const second=f.customers.save({kind:'entity',text:'Segundo titular sintético'})
+  const transfer=(contact:typeof first,to:typeof owner)=>f.customers.save({
+   text:to.text,revision:to.revision,contacts:[{
+    id:contact.id,text:contact.text,revision:contact.revision,transferFrom:contact.entityId!,
+   }],
+  },to.id)
+  transfer(first,second)
+  const middle=f.customers.contacts(second.id)[0]!
+  const delayed=event('delayed-between-owners')
+  const delayedReceipt=f.ingest(delayed)
+  assert.deepEqual(f.ingest(delayed),delayedReceipt)
+  transfer(middle,f.customers.record(owner.id))
+  const current=f.customers.contacts(owner.id)[0]!
+  assert.equal(new Set([first.id,middle.id,current.id]).size,3)
+  assert.equal(current.conversationId,null)
+  assert.equal(f.customers.contactOwnershipEnded(first.id),true)
+  assert.equal(f.customers.contactOwnershipEnded(middle.id),true)
+  assert.equal(f.customers.contactNeedsTransferReview(current.id),true)
+  assert.throws(()=>transfer(middle,f.customers.record(owner.id)))
+  assert.deepEqual(f.ingest(),firstReceipt)
+  const authority=f.runtime.authority!
+  const ceiling=authority.ownershipHistoryCeiling(PN)!
+  assert.equal(authority.linkedHistoryJid(originalAt.id,first.conversationId!),PN)
+  assert.equal(authority.canonicalChannelSendAllowed(PN),false)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'first',ceiling),true)
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'delayed-between-owners',ceiling),false)
+  assert.equal(f.at.list().total,1)
+ }finally{f.db.close()}
+})
+
+test('post-transfer text stays in triage until an idempotent operator decision',async()=>{
+ const f=fixture()
+ try{
+  f.ingest(event('before'))
+  const previous=f.at.get(f.at.list().items[0]!.id,true).references!.contact[0]!
+  const old=f.customers.record(previous.id!)
+  const next=f.customers.save({kind:'entity',text:'Novo titular sintético'})
+  f.customers.save({text:next.text,revision:next.revision,contacts:[{
+   id:old.id,text:old.text,revision:old.revision,transferFrom:old.entityId!
+  }]},next.id)
+  const contact=f.customers.contacts(next.id)[0]!
+  const channels=new ContactChannels(f.db,{
+   checkNumber:async()=> 'available',
+   findMessages:async()=>{throw Error('provider history is out of scope')},
+  },'synthetic',undefined,Date.now,undefined,f.runtime)
+  const period=await channels.reactivate(contact.id,contact.revision,'Confirmação sintética',()=>{})
+  const delivered=event('ambiguous')
+  const receipt=f.ingest(delivered)
+  assert.deepEqual(f.ingest(delivered),receipt)
+  assert.deepEqual((await channels.messages(contact.id,period.conversationId,1)).items,[])
+  const [candidate]=channels.pendingPeriodMessages(contact.id)
+  assert.equal(candidate?.message_id,'ambiguous')
+  const reason='Evidência sintética confirmada',requestId=randomUUID()
+  assert.throws(()=>channels.reviewPeriodMessage(contact.id,Number(candidate?.sequence),'stale',reason,requestId))
+  const approve=()=>channels.reviewPeriodMessage(contact.id,Number(candidate?.sequence),String(candidate?.content_digest),reason,requestId)
+  assert.deepEqual(approve(),approve())
+  assert.deepEqual(channels.pendingPeriodMessages(contact.id),[])
+  assert.deepEqual((await channels.messages(contact.id,period.conversationId,1)).items.map(item=>item.messageId),['ambiguous'])
+  f.db.prepare('UPDATE chat_messages SET text=? WHERE sequence=?').run('Edição tardia sintética',candidate!.sequence!)
+  assert.deepEqual((await channels.messages(contact.id,period.conversationId,1)).items,[])
+  assert.deepEqual(approve(),{conversationId:period.conversationId,sequence:candidate!.sequence})
+  assert.equal(f.runtime.store.hasMessageThrough(PN,'ambiguous',f.runtime.authority!.ownershipHistoryCeiling(PN)!),false)
+ }finally{f.db.close()}
+})
+
+test('reviewed period media requires the original bytes and keeps original chronology',async()=>{
+ const f=fixture()
+ try{
+  f.ingest(event('before-media'))
+  const at=f.at.get(f.at.list().items[0]!.id,true)
+  const old=f.customers.record(at.references!.contact[0]!.id!)
+  const next=f.customers.save({kind:'entity',text:'Titular sintético'})
+  f.customers.save({text:next.text,revision:next.revision,contacts:[{
+   id:old.id,text:old.text,revision:old.revision,transferFrom:old.entityId!
+  }]},next.id)
+  const contact=f.customers.contacts(next.id)[0]!
+  const attachments=[
+   {id:'period-image',kind:'image',mimeType:'image/jpeg',base64:'/9j/AA=='},
+   {id:'period-audio',kind:'audio',mimeType:'audio/ogg',base64:Buffer.from('OggSsynthetic').toString('base64')},
+   {id:'period-video',kind:'video',mimeType:'video/mp4',base64:Buffer.from('0000ftypsynthetic').toString('base64')},
+   {id:'period-doc',kind:'document',mimeType:'application/octet-stream',base64:Buffer.from('Anexo sintético').toString('base64')},
+  ] as const
+  let tamper=false
+  const channels=new ContactChannels(f.db,{
+   checkNumber:async()=> 'available',
+   findMessages:async()=>{throw Error('provider history is out of scope')},
+   findMediaEnvelope:async(_jid,id)=>{
+    const index=attachments.findIndex(item=>item.id===id)
+    const item=attachments[index]!
+    return {envelope:{key:{id,remoteJid:PN,fromMe:false},messageTimestamp:1767225601+index},
+     kind:item.kind,bytes:Buffer.from(item.base64,'base64').length}
+   },
+  },'synthetic',undefined,Date.now,{
+   send:async()=>{throw Error('send out of scope')},
+   get:async(envelope,kind)=>{
+    const id=(envelope.key as {id:string}).id
+    const item=attachments.find(candidate=>candidate.id===id)!
+    return {kind,mimeType:item.mimeType,base64:tamper?'/9j/AQ==':item.base64}
+   },
+  },f.runtime)
+  const period=await channels.reactivate(contact.id,contact.revision,'Confirmação sintética',()=>{})
+  for(const [index,item] of attachments.entries()){
+   const incoming=event(item.id),timestamp=1767225601+index,bytes=Buffer.from(item.base64,'base64')
+   f.ingest({...incoming,occurredAt:new Date(timestamp*1000).toISOString(),message:{...incoming.message,timestamp,
+    kind:item.kind,media:{mimeType:item.mimeType,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}}})
+  }
+  await assert.rejects(()=>channels.readMedia(contact.id,period.conversationId,attachments[0].id,1))
+  for(const candidate of channels.pendingPeriodMessages(contact.id))
+   channels.reviewPeriodMessage(contact.id,Number(candidate.sequence),candidate.content_digest,'Evidência sintética confirmada',randomUUID())
+  const history=await channels.messages(contact.id,period.conversationId,1)
+  assert.deepEqual(history.items.map(item=>item.messageId),attachments.map(item=>item.id))
+  for(const {id,...expected} of attachments)
+   assert.deepEqual(await channels.readMedia(contact.id,period.conversationId,id,1),expected)
+  tamper=true
+  await assert.rejects(()=>channels.readMedia(contact.id,period.conversationId,attachments[0].id,1))
+  await assert.rejects(()=>channels.readMedia(old.id,period.conversationId,attachments[0].id,1))
  }finally{f.db.close()}
 })

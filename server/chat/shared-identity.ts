@@ -1,3 +1,4 @@
+import {contactCatalog} from '../customer-catalog.ts'
 import {createHash} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {CustomerRepository} from '../customers.ts'
@@ -41,7 +42,7 @@ export class SharedConversationIdentity {
       ) WHERE instance='funix_comercial' AND remote_jid IN (${members.map(()=>'?').join(',')}) ORDER BY id`)
       .all(...members).map(row=>String(row.id)):[]
     const placeholders=handles.map(()=>'?').join(',')
-    const channelContacts=handles.length?this.db.prepare(`SELECT id FROM customer_records WHERE kind='contact'
+    const channelContacts=handles.length?this.db.prepare(`SELECT id FROM ${contactCatalog(this.db)} WHERE kind='contact'
       AND conversation_id IN (${placeholders}) ORDER BY id`).all(...handles).map(row=>this.customers.record(String(row.id))):[]
     const phoneContacts=exactPhone?this.customers.phoneMatches(exactPhone):[]
     const matches=[...new Map([...channelContacts,...phoneContacts].map(contact=>[contact.id,contact])).values()]

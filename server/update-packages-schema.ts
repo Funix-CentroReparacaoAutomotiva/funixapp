@@ -56,6 +56,7 @@ export function createUpdatePackageSchema(db: DatabaseSync): void {
         new_package_id TEXT NOT NULL UNIQUE REFERENCES update_packages(id) ON DELETE RESTRICT,
         event_key TEXT NOT NULL UNIQUE REFERENCES update_package_ingest_events(event_key) ON DELETE RESTRICT,
         clarification_request_id TEXT NOT NULL,
+        -- Historical column name. Stores the verification evidence reference.
         coda_row_id TEXT NOT NULL,
         verified_experience_id TEXT NOT NULL,
         verified_plate TEXT NOT NULL,

@@ -5,6 +5,7 @@ import type {CommercialConversation} from '../../shared/customer.ts'
  * Read pagination is offset-based, never a reliable snapshot.
  */
 export type ConversationRow = {
+  periodScoped?: true
   conversationId: string
   displayName: string | null
   phoneNumber: string | null
@@ -81,7 +82,7 @@ export function parseConversationList(raw: unknown): ConversationList {
   const seen = new Set<string>()
   const items = data.items.map((value): ConversationRow => {
     const row = record(value)
-    const conversationId = opaqueId(row.conversationId)
+    const conversationId = row.periodScoped===true&&typeof row.conversationId==='string'&&/^[a-f0-9]{32}$/.test(row.conversationId)?row.conversationId:opaqueId(row.conversationId)
     if (seen.has(conversationId)) return invalid()
     seen.add(conversationId)
     let commercial:CommercialConversation|undefined
@@ -90,7 +91,7 @@ export function parseConversationList(raw: unknown): ConversationList {
       if(!Array.isArray(c.names)||c.names.length>10000)return invalid()
       commercial={names:c.names.map(v=>{const p=record(v);if(typeof p.name!=='string'||p.name.length>250)return invalid();return {name:p.name,entityId:p.entityId===null?null:opaqueId(p.entityId)}}),atendimentoCount:count(c.atendimentoCount,100000),preview:c.preview===null?null:typeof c.preview==='string'&&c.preview.length<=16384?c.preview:invalid(),profilePhoto:typeof c.profilePhoto==='string'&&c.profilePhoto==='/api/chat/conversations/'+conversationId+'/profile-photo'?c.profilePhoto:null,...(c.contactId?{contactId:opaqueId(c.contactId)}:{})}
     }
-    return { ...(commercial?{commercial}:{}), conversationId, displayName: label(row.displayName), phoneNumber: phone(row.phoneNumber), ...(Object.hasOwn(row,'atendimentoPhone') ? {atendimentoPhone: phone(row.atendimentoPhone)} : {}), updatedAt: dateOrNull(row.updatedAt), unreadCount: nullableNonnegative(row.unreadCount), ...(Object.hasOwn(row, 'atendimentoId') ? { atendimentoId: row.atendimentoId === null ? null : opaqueId(row.atendimentoId) } : {}) }
+    return { ...(commercial?{commercial}:{}), ...(row.periodScoped===true?{periodScoped:true as const}:{}), conversationId, displayName: label(row.displayName), phoneNumber: phone(row.phoneNumber), ...(Object.hasOwn(row,'atendimentoPhone') ? {atendimentoPhone: phone(row.atendimentoPhone)} : {}), updatedAt: dateOrNull(row.updatedAt), unreadCount: nullableNonnegative(row.unreadCount), ...(Object.hasOwn(row, 'atendimentoId') ? { atendimentoId: row.atendimentoId === null ? null : opaqueId(row.atendimentoId) } : {}) }
   })
   const nextSkip = data.nextSkip === null ? null : count(data.nextSkip)
   return {items,nextSkip,source:data.source as 'evolution'|'local',...(data.linksEnabled===true?{linksEnabled:true as const}:{}),...(data.source==='local'?{providerUnavailable:data.providerUnavailable===true}:{})}
@@ -99,7 +100,7 @@ export function parseConversationList(raw: unknown): ConversationList {
 export function parseConversationMessages(raw: unknown, expectedId: string): ConversationMessages {
   const data = record(raw)
   if (!((data.source==='evolution'&&data.consistency==='offset-not-snapshot')||(data.source==='local'&&data.consistency==='local-keyset')) ||
-      data.historyComplete !== 'unknown' || opaqueId(data.conversationId) !== expectedId ||
+      data.historyComplete !== 'unknown' || data.conversationId !== expectedId || !/^(?:[0-9a-f-]{36}|[0-9a-f]{32})$/.test(expectedId) ||
       !Array.isArray(data.items) || data.items.length > 50) return invalid()
   const page = pageNumber(data.page)
   const nextPage = data.nextPage === null ? null : pageNumber(data.nextPage)

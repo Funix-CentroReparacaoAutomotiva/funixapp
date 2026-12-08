@@ -4,7 +4,7 @@ import {openDatabase} from '../database.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {CommercialRepository} from '../commercial.ts'
 import {ScenarioRepository} from '../scenarios.ts'
-import {TABLES,sourceId} from '../coda-import-source.ts'
+import {TABLES,sourceId} from '../catalog-source-ids.ts'
 import {planApprovedPieces,applyApprovedPieces} from '../approved-pieces-165.ts'
 import {serviceDisplayName,servicePolicy} from '../../shared/commercial-curation.ts'
 

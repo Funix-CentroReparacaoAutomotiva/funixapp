@@ -1,7 +1,7 @@
 // Offline, exact identity mapping supplied by direction. Never matches service/stage names.
 import{readFileSync}from'node:fs'
 import{STAGE_CLUSTERS,type StageCluster,type StagePresentation}from'../shared/stage-clusters.ts'
-import{TABLES,sourceId}from'./coda-import-source.ts'
+import{TABLES,sourceId}from'./catalog-source-ids.ts'
 import type{TechnicalStage}from'../shared/pricing.ts'
 interface Relation{relationRowId:string;serviceRowId:string;serviceDimensionRowId:string;stageRowId:string|null;stageDimensionRowId:string|null;clusterRowId:string|null;order:number|string}
 const reference=JSON.parse(readFileSync(new URL('./data/coda-stage-clusters.json',import.meta.url),'utf8'))as{stages:{stageRowId:string;clusterRowId:string|null;clusterName:string|null}[];relations:Relation[]}

@@ -153,7 +153,7 @@ export class GmailAnalysisService{
     const clarification=this.db.prepare('SELECT answers_json FROM update_package_clarifications WHERE package_id=?').get(row.prior_package_id) as {answers_json:string}
     answers={...answers,...JSON.parse(clarification.answers_json) as Record<string,string>}
    }
-   stage='CODA_UNAVAILABLE'
+   stage='CONTEXT_UNAVAILABLE'
    const query=contextQuery(extraction,answers)
    const candidates=await bounded(()=>this.providers.lookup(query,controller.signal))
    const context=validateContext(candidates,extraction,answers,this.stamp())

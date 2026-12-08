@@ -1,6 +1,5 @@
 import { LocalConversationAssociations } from './local-associations.ts'
 import type { DatabaseSync } from 'node:sqlite'
-import type { CodaEventSyncRepository } from './coda-sync.ts'
 import { ConversationStore, createConversationStoreSchema } from './conversation-store.ts'
 import { SendOperations, createSendOperationSchema } from './send-operations.ts'
 
@@ -14,7 +13,6 @@ export type ConversationRuntime = {
 export function loadConversationRuntime(
   env: NodeJS.ProcessEnv,
   db: DatabaseSync,
-  identities?: CodaEventSyncRepository,
 ): ConversationRuntime | undefined {
   if(env.FUNIX_CHAT_AUTONOMOUS_ENABLED==='true'&&env.FUNIX_CHAT_LOCAL_ENABLED!=='true')throw Error('CHAT_AUTONOMOUS_REQUIRES_LOCAL_STORAGE')
   if (env.FUNIX_CHAT_LOCAL_ENABLED !== 'true') {
@@ -22,7 +20,7 @@ export function loadConversationRuntime(
       throw Error('CHAT_LOCAL_READ_REQUIRES_STORAGE')
     return undefined
   }
-  const authority = !identities || env.FUNIX_CHAT_AUTONOMOUS_ENABLED === 'true' ? new LocalConversationAssociations(db, undefined, env.FUNIX_CHAT_AUTONOMOUS_ENABLED==='true') : undefined
+  const authority = new LocalConversationAssociations(db, undefined, env.FUNIX_CHAT_AUTONOMOUS_ENABLED==='true')
   const autonomousSince=env.FUNIX_CHAT_AUTONOMOUS_ENABLED==='true'?env.FUNIX_CHAT_AUTONOMOUS_SINCE:undefined
   if(autonomousSince!==undefined && (!Number.isFinite(Date.parse(autonomousSince)) || new Date(autonomousSince).toISOString()!==autonomousSince))throw Error('CHAT_AUTONOMOUS_INVALID_CUTOVER')
   createConversationStoreSchema(db)
@@ -30,7 +28,7 @@ export function loadConversationRuntime(
   const sends = new SendOperations(db)
   sends.recoverInterrupted()
   return {
-    store: new ConversationStore(db, authority ?? identities!, undefined, autonomousSince),
+    store: new ConversationStore(db, authority, undefined, autonomousSince),
     authority,
     sends,
     providerIdentity: env.FUNIX_EVOLUTION_INSTANCE_ID

@@ -14,7 +14,6 @@ import { migrate } from '../migrations.ts'
 import { AtendimentoRepository } from '../atendimentos.ts'
 import { CustomerRepository } from '../customers.ts'
 import { V20AssociationRepository } from '../chat/v20-associations.ts'
-import { CodaEventSyncRepository, createCodaEventSchema } from '../chat/coda-sync.ts'
 import { loadConversationRuntime } from '../chat/conversation-runtime.ts'
 import { createEvolutionChatBridge } from '../chat/evolution-bridge.ts'
 import { normalizeEvolutionUpsert } from '../chat/evolution-normalize.ts'
@@ -27,9 +26,7 @@ const PN = '000000000001@s.whatsapp.net',
   password = 'synthetic-operator-password'
 async function fixture(autonomous=false,withMedia=false,cutover?:string) {
   const db = openDatabase(':memory:')
-  createCodaEventSchema(db)
-  const repo = new CodaEventSyncRepository(db),
-    local = loadConversationRuntime(
+  const local = loadConversationRuntime(
       {
         FUNIX_CHAT_LOCAL_ENABLED: 'true',
         FUNIX_CHAT_LOCAL_READ_ENABLED: 'true',
@@ -37,7 +34,6 @@ async function fixture(autonomous=false,withMedia=false,cutover?:string) {
         ...(autonomous?{FUNIX_CHAT_AUTONOMOUS_ENABLED:'true',FUNIX_CHAT_AUTONOMOUS_SINCE:cutover}:{}),
       },
       db,
-      repo,
     )!
   local.providerIdentity = { instance: 'funix_comercial', instanceId: INSTANCE }
   let providerHistory:MessagePage|(() => Promise<MessagePage>)|undefined
@@ -55,7 +51,7 @@ async function fixture(autonomous=false,withMedia=false,cutover?:string) {
     },
     Date.now,
     undefined,
-    local.authority??repo,
+    local.authority,
     async () => {
       sends++
       return { messageId: 'receipt-1' }
@@ -85,7 +81,7 @@ async function fixture(autonomous=false,withMedia=false,cutover?:string) {
         ],
       },
     },
-    ...(autonomous?{v20Associations:new V20AssociationRepository(db)}:{codaSync:{repo,secret}}),
+    v20Associations:new V20AssociationRepository(db),
     voiceProvider: null,
   })
   async function request(
@@ -141,7 +137,6 @@ async function fixture(autonomous=false,withMedia=false,cutover?:string) {
   )
   return {
     db,
-    repo,
     local,
     bridge,
     request,
@@ -157,93 +152,6 @@ async function fixture(autonomous=false,withMedia=false,cutover?:string) {
     },
   }
 }
-
-test('v2 signed HTTP chain: ACK after durable pending message, ERP later, local history offline, strict/replayed sends and generic quarantine', async () => {
-  const old = process.env.FUNIX_EVOLUTION_SEND_ENABLED
-  process.env.FUNIX_EVOLUTION_SEND_ENABLED = 'true'
-  const f = await fixture()
-  try {
-    assert.equal((await f.sendEvent(f.event, true)).status, 401)
-    assert.equal(Number(f.db.prepare('SELECT COUNT(*) AS n FROM chat_events').get()!.n), 0)
-    const delivered = await f.sendEvent(f.event)
-    assert.equal(delivered.status, 202)
-    const receipt = await delivered.json()
-    assert.equal(receipt.state, 'persisted')
-    assert.equal(receipt.disposition, 'pending')
-    assert.deepEqual(await (await f.sendEvent(f.event)).json(), receipt)
-    assert.equal(Number(f.db.prepare('SELECT COUNT(*) AS n FROM atendimentos').get()!.n), 0)
-    const id = f.repo.sync({
-      version: 1,
-      source: 'coda',
-      eventId: 'coda:confirmed',
-      codaRowId: 'i-HTTP_A',
-      instance: 'funix_comercial',
-      remoteJid: PN,
-      phoneE164: null,
-      displayName: 'Sintético',
-      occurredAt: 100,
-    }).atendimentoId
-    const handle = f.repo.rememberProviderConversation(LID),
-      base = `/api/atendimentos/${id}/evolution-conversations/${handle}`
-    assert.equal((await f.request(base + '/messages')).status, 401)
-    const page = await (await f.request(base + '/messages', 'GET', undefined, f.browser)).json()
-    assert.equal(page.source, 'local')
-    assert.equal(page.items[0].text, 'Synthetic 1')
-    assert.equal(f.reads, 0)
-    assert.equal(
-      (await f.request(base + '/send-text', 'POST', { text: 'synthetic' }, f.browser)).status,
-      400,
-    )
-    const command = { text: 'synthetic', requestId: randomUUID(), contextToken: page.contextToken }
-    assert.equal((await f.request(base + '/send-text', 'POST', command, f.browser)).status, 200)
-    assert.equal((await f.request(base + '/send-text', 'POST', command, f.browser)).status, 200)
-    assert.equal(f.sends, 1)
-    assert.equal(
-      (await f.request(base + '/send-text', 'POST', { ...command, text: 'modified' }, f.browser))
-        .status,
-      409,
-    )
-    assert.equal(
-      (await f.request(base + '/sync-history', 'POST', { page: 1 }, { cookie: f.browser.cookie }))
-        .status,
-      403,
-    )
-    assert.equal(
-      (await f.request(base + '/sync-history', 'POST', { page: 1 }, f.browser)).status,
-      503,
-    )
-    assert.equal((await f.request(base + '/messages', 'GET', undefined, f.browser)).status, 200)
-    f.repo.rememberProviderAliases([{ remoteJid: 'collision@lid', remoteJidAlt: PN }])
-    assert.equal(
-      (
-        await f.request(
-          '/api/chat/conversations/' + handle + '/messages',
-          'GET',
-          undefined,
-          f.browser,
-        )
-      ).status,
-      404,
-    )
-    assert.equal((await f.request(base + '/messages', 'GET', undefined, f.browser)).status, 404)
-    assert.equal(
-      (
-        await f.request(
-          base + '/send-text',
-          'POST',
-          { ...command, requestId: randomUUID() },
-          f.browser,
-        )
-      ).status,
-      404,
-    )
-    assert.equal(f.sends, 1)
-  } finally {
-    f.db.close()
-    if (old === undefined) delete process.env.FUNIX_EVOLUTION_SEND_ENABLED
-    else process.env.FUNIX_EVOLUTION_SEND_ENABLED = old
-  }
-})
 
 test('v2 signed HTTP storage failure never ACKs; exact retry commits once after recovery', async () => {
   const f = await fixture()
@@ -426,7 +334,7 @@ test('autonomous signed raw Evolution inbound creates shared registration, expos
   const history=await (await f.request('/api/atendimentos/'+at.id+'/evolution-conversations/'+id+'/messages','GET',undefined,f.browser)).json()
   assert.equal(history.items[0]?.text,raw.data.message.conversation)
   assert.equal(f.reads,0);assert.equal(f.sends,0)
-  assert.equal(f.db.prepare('SELECT count(*) AS n FROM coda_sync_atendimentos').get()!.n,0)
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name GLOB 'coda_*'").get()!.n,0)
  }finally{f.db.close()}
 })
 
@@ -579,7 +487,7 @@ test('signed first outgoing message reuses manual owner and opens one Atendiment
   const quote=await budgets.emit(original.id,{...input,previewToken:budgets.preview(original.id,input).token,idempotencyKey:randomUUID()})
   issueProductionOrder(f.db,original.id,quote.id)
   const snapshot=()=>['atendimentos','atendimento_references','scenarios','budget_versions','budget_document_identity','work_orders','production_experiences']
-    .map(table=>f.db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())
+    .map(table=>f.db.prepare('SELECT * FROM '+table+' ORDER BY '+(table==='atendimento_references'?'atendimento_id,kind,position':'rowid')).all())
   const before=snapshot()
   assert.equal(repo.list().total,1)
   const first=raw('5531999990555','synthetic-outgoing')
@@ -595,9 +503,22 @@ test('signed first outgoing message reuses manual owner and opens one Atendiment
   assert.equal(f.local.authority!.resolveIdentityActive(jid),original.id)
   assert.deepEqual(f.local.authority!.links(jid).map(link=>link.atendimento_id),[original.id])
   assert.equal(f.local.store.page(jid,1).items.length,3)
+  const canonical=f.local.store.page(jid,1).periodConversationId
+  assert.ok(canonical)
+  const handle=f.local.authority!.rememberProviderConversation(jid)
+  const normalPath='/api/atendimentos/'+original.id+'/evolution-conversations/'
+  const compatible=await f.request(normalPath+handle+'/messages?scope=linked','GET',undefined,f.browser)
+  const canonicalResponse=await f.request(normalPath+canonical+'/messages?scope=linked','GET',undefined,f.browser)
+  assert.equal(compatible.status,200)
+  assert.equal(canonicalResponse.status,200)
+  const historical=await compatible.json(),canonicalHistory=await canonicalResponse.json()
+  assert.equal(canonicalHistory.conversationId,canonical)
+  assert.deepEqual(canonicalHistory.items,historical.items)
+  assert.equal((await f.request('/api/atendimentos/'+randomUUID()+'/evolution-conversations/'+canonical+
+   '/messages?scope=linked','GET',undefined,f.browser)).status,404)
   const atendimento=repo.get(original.id,true)
   assert.equal(atendimento.references!.person[0]!.id,owner.id)
-  assert.equal(atendimento.references!.contact[0]!.id,contacts.find(contact=>contact.text.startsWith('('))!.id)
+  assert.equal(atendimento.references!.contact[0]!.id,contacts.find(contact=>contact.text==='+5531999990555')!.id)
   assert.equal(customers.contacts(owner.id).length,2)
   assert.equal((await f.sendEvent(raw('5531999990556','synthetic-other-known-number'))).status,202)
   assert.equal(repo.list().total,2)
@@ -1144,4 +1065,24 @@ test('a textual candidate and a ficha of another owner never resolve silently',a
   assert.equal(customers.record(contact.id).entityId,owner.id)
   assert.equal(f.sends,0)
  }finally{f.db.close()}
+})
+
+test('webhook normalization retains only a canonical media byte proof',async()=>{
+ const before=Buffer.alloc(32,7)
+ const documentMessage={mimetype:'application/pdf',fileLength:8,fileSha256:before.toString('base64'),url:'https://private.invalid'}
+ const request={
+  event:'messages.upsert',instance:'funix_comercial',
+  data:syntheticMessage(1,{
+   messageType:'documentMessage',
+   message:{documentMessage},
+  }),
+ }
+ const expected={instance:'funix_comercial',instanceId:request.data.instanceId}
+ const normalized=await normalizeEvolutionUpsert(request,expected)
+ assert.equal(normalized.message.media?.sha256,before.toString('hex'))
+ assert(!JSON.stringify(normalized).includes('private.invalid'))
+ const invalid={...request,data:{...request.data,message:{documentMessage:{
+  ...documentMessage,fileSha256:'not-a-digest',
+ }}}}
+ assert.equal((await normalizeEvolutionUpsert(invalid,expected)).message.media?.sha256,undefined)
 })

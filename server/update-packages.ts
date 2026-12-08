@@ -171,9 +171,9 @@ export class UpdatePackageRepository {
     const verification=input.replaces
     if(verification!==undefined){
       if(!verification || typeof verification!=='object' || Array.isArray(verification) ||
-        Object.keys(verification).sort().join(',')!=='clarificationRequestId,codaRowId,parentPackageId,verifiedExperienceId,verifiedPlate' ||
+        Object.keys(verification).sort().join(',')!=='clarificationRequestId,evidenceReference,parentPackageId,verifiedExperienceId,verifiedPlate' ||
         !uuidPattern.test(verification.parentPackageId) || !uuidPattern.test(verification.clarificationRequestId) ||
-        !validateText(verification.codaRowId,80) || !/^i-[a-zA-Z0-9_-]{5,60}$/.test(verification.codaRowId) ||
+        !validateText(verification.evidenceReference,80) || !idPattern.test(verification.evidenceReference) ||
         !/^XP[0-9]{3,8}$/.test(verification.verifiedExperienceId) ||
         !/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(verification.verifiedPlate))
         fail(400,'PACKAGE_REVERIFICATION_INVALID','Vínculo revalidado inválido.')
@@ -217,7 +217,7 @@ export class UpdatePackageRepository {
         this.db.prepare(`INSERT INTO update_package_revisions
           (previous_package_id,new_package_id,event_key,clarification_request_id,coda_row_id,verified_experience_id,verified_plate,revised_at)
           VALUES (?,?,?,?,?,?,?,?)`).run(parent.id,created.id,input.eventKey,verification.clarificationRequestId,
-          verification.codaRowId,verification.verifiedExperienceId,verification.verifiedPlate,this.now())
+          verification.evidenceReference,verification.verifiedExperienceId,verification.verifiedPlate,this.now())
       }
       this.db.exec('COMMIT')
       return created

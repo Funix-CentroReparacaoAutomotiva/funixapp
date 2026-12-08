@@ -1,3 +1,5 @@
+import {contactCatalog} from '../customer-catalog.ts'
+import {phoneSearchFragment} from '../phone.ts'
 import {CustomerRepository} from '../customers.ts'
 import {ConversationIdentities} from './conversation-identities.ts'
 import {atendimentoDisplayPhone} from './conversation-phones.ts'
@@ -73,6 +75,7 @@ export function createV20AssociationSchema(db: DatabaseSync, inTransaction = fal
 }
 
 export type V20Association = {
+  periodConversationId?:string
   linkId: string
   atendimentoId: string
   linkedAt: string
@@ -106,6 +109,25 @@ export class V20AssociationRepository {
         AND a.atendimento_id IN (SELECT value FROM json_each(?))
       ORDER BY c.remote_jid
     `).all(JSON.stringify(atendimentoIds)).map(row=>String(row.remote_jid))
+  }
+
+  searchLinkedPhones(query:string) {
+    const fragment=phoneSearchFragment(query)
+    if(!fragment)return []
+    if(!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='view' AND name='customer_channel_contacts'").get())return []
+    return this.db.prepare(`
+      SELECT DISTINCT v.remote_jid FROM v20_conversations v
+      JOIN customer_channel_contacts c ON c.conversation_id=v.id
+      JOIN ${contactCatalog(this.db)} r ON r.id=c.contact_id
+      WHERE v.instance='funix_comercial'
+        AND (SELECT count(*) FROM customer_channel_contacts x WHERE x.conversation_id=v.id)=1
+        AND json_extract(r.data,'$.ownershipEndedAt') IS NULL
+        AND json_extract(r.data,'$.transferChannelReview') IS NULL
+        AND json_extract(r.data,'$.civilPhone') IS NULL
+        AND instr(r.phone_normalized,?)>0
+        AND EXISTS(SELECT 1 FROM v20_associations a WHERE a.conversation_id=v.id AND a.unlinked_at IS NULL)
+      ORDER BY v.remote_jid
+    `).all(fragment).map(row=>String(row.remote_jid))
   }
 
   private transaction<T>(run: () => T): T {
@@ -159,21 +181,37 @@ export class V20AssociationRepository {
     return row ? String(row.remote_jid) : null
   }
 
-  listActive(conversationId: string, scope = [conversationId]): { revision: number; items: V20Association[]; activeAtendimentoId: string | null } {
+  private coveredActiveLinks(scope:string[]) {
+    if(!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_conversation_links'").get())return null
+    const row=this.db.prepare(`SELECT count(*) AS total,count(p.association_id) AS assigned,
+      count(DISTINCT p.contact_conversation_id) AS periods,min(p.contact_conversation_id) AS id
+      FROM v20_associations a LEFT JOIN contact_conversation_links p ON p.association_id=a.id
+      WHERE a.unlinked_at IS NULL AND a.conversation_id IN (SELECT value FROM json_each(?))`)
+      .get(JSON.stringify(scope))
+    return row?.periods===1&&row.total===row.assigned&&typeof row.id==='string'?row.id:null
+  }
+
+  listActive(conversationId: string, scope = [conversationId]): { revision: number; items: V20Association[]; activeAtendimentoId: string | null; periodConversationId?:string } {
     validateId(conversationId)
     const revision = scope.reduce((sum,id)=>sum+this.conversation(validateId(id)),0)
     const placeholders=scope.map(()=>'?').join(',')
+    const period=this.coveredActiveLinks(scope)
+    const pin=period?'AND EXISTS(SELECT 1 FROM contact_conversation_links p WHERE p.association_id=l.id AND p.contact_conversation_id=?)':''
+    const parameters=period?[...scope,period]:scope
+    const periodColumn=this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_conversation_links'").get()
+      ?',(SELECT contact_conversation_id FROM contact_conversation_links WHERE association_id=l.id) AS period':''
     const items = this.db.prepare(
-      `SELECT l.id,l.atendimento_id,l.linked_at,a.name,a.vehicle,a.plate FROM v20_associations l JOIN atendimentos a ON a.id=l.atendimento_id WHERE l.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL ORDER BY l.linked_at,l.id`,
-    ).all(...scope).map(row => ({
+      `SELECT l.id,l.atendimento_id,l.linked_at,a.name,a.vehicle,a.plate${periodColumn} FROM v20_associations l JOIN atendimentos a ON a.id=l.atendimento_id WHERE l.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL ${pin} ORDER BY l.linked_at,l.id`,
+    ).all(...parameters).map(row => ({
+      ...(typeof row.period==='string'?{periodConversationId:row.period}:{}),
       linkId: String(row.id), atendimentoId: String(row.atendimento_id), linkedAt: String(row.linked_at),
       name: String(row.name), vehicle: String(row.vehicle), plate: String(row.plate),
     }))
     const selected = this.db.prepare(
-      `SELECT l.atendimento_id FROM v20_active_context c JOIN v20_associations l ON l.id=c.link_id AND l.conversation_id=c.conversation_id WHERE c.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL`,
-    ).all(...scope)
+      `SELECT l.atendimento_id FROM v20_active_context c JOIN v20_associations l ON l.id=c.link_id AND l.conversation_id=c.conversation_id WHERE c.conversation_id IN (${placeholders}) AND l.unlinked_at IS NULL ${pin}`,
+    ).all(...parameters)
     const selectedIds=[...new Set(selected.map(s=>String(s.atendimento_id)))]
-    return { revision, items, activeAtendimentoId: selectedIds.length===1?selectedIds[0]!:null }
+    return { revision, items,...(period?{periodConversationId:period}:{}), activeAtendimentoId: selectedIds.length===1?selectedIds[0]!:null }
   }
 
   /** Record only exact provider evidence, even in provider-only read mode. No commercial links. */
@@ -286,7 +324,7 @@ export class V20AssociationRepository {
       ).get(linkId,...scope)
       if (!link) return missing()
       if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='chat_confirmed_short_numbers'").get()&&
-        this.db.prepare(`SELECT 1 FROM customer_channel_contacts c JOIN customer_records r ON r.id=c.contact_id
+        this.db.prepare(`SELECT 1 FROM customer_channel_contacts c JOIN ${contactCatalog(this.db)} r ON r.id=c.contact_id
           LEFT JOIN chat_confirmed_short_numbers s ON s.contact_id=c.contact_id
           WHERE c.conversation_id=? AND (s.contact_id IS NOT NULL OR json_extract(r.data,'$.shortNumberReviewPending')=1)`).get(link.conversation_id!))
         throw new ServiceError(409,'CHAT_NUMBER_HISTORY_ONLY','A revisão de numeração permite consultar o histórico. O envio continua bloqueado.')

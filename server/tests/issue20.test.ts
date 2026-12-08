@@ -9,9 +9,6 @@ import {openDatabase} from '../database.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {PricingConfigurationRepository} from '../pricing-config.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
-import {codaFixture,set,pushRow,row,ref,table} from './fixtures/coda-import.ts'
-import {planImport,applyImport} from '../coda-import.ts'
-import {TABLES} from '../coda-import-source.ts'
 
 test('Issue20 FC is conditional, missing legacy FC stays on, unknown is pending; FR always required for normal even with FV zero',()=>{
  const f=calculationFixture(),s=f.config.services[0]!
@@ -85,41 +82,6 @@ test('Issue20 flags persist in V7 JSON, validate booleans, survive legacy PATCH 
   const saved=repo.save({revision:repo.get().revision,config:legacy});assert.equal(saved.config.services[0]!.colorFactorEnabled,false);assert.equal(saved.config.services[0]!.discountable,false)
   for(const flag of ['colorFactorEnabled','discountable','billable']){const invalid=structuredClone(config);Object.assign(invalid.services[0]!,{[flag]:'false'});assert.throws(()=>repo.save({revision:repo.get().revision,config:invalid}))}
   db.close();db=openDatabase(file);assert.equal(new PricingConfigurationRepository(db).get().config.services[0]!.discountable,false)
-  assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,37);assert.equal(db.prepare("SELECT COUNT(*) n FROM catalog_items WHERE kind='peca'").get()!.n,163)
+  assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,47);assert.equal(db.prepare("SELECT COUNT(*) n FROM catalog_items WHERE kind='peca'").get()!.n,163)
  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
-})
-
-test('Issue20 importer maps service flags separately, FR always-on decision and actual FV; conflicting FC is explicit, not chosen from a table',()=>{
- const db=openDatabase(':memory:'),source=codaFixture()
- try{
-  set(source,TABLES.rules,'c-jIfhQ2URf5',false);set(source,TABLES.rules,'c--xF4R7C4Rv',false);set(source,TABLES.services,'c-r5HLQrISpN',false)
-  let p=planImport(db,source),s=p.config.services[0]!
-  assert.equal(s.base,'100.01');assert.equal(s.colorFactorEnabled,false);assert.equal(s.discountable,false);assert.equal(s.billable,true)
-  const rule=structuredClone(table(source,TABLES.rules).rows[0]!);rule.rowId='i-other';rule.values['c-jIfhQ2URf5']={value:true};pushRow(source,TABLES.rules,rule)
-  p=planImport(db,source);assert.equal(p.config.services[0]!.colorFactorEnabled,null);assert(p.report.pending.some(e=>e.reason.includes('FC por serviço pendente')))
-  for(const [key,factor] of [['partner','0.8'],['team','0.6'],['rework','0']])pushRow(source,TABLES.tables,row('i-'+key,{'c-CeD0PIBx4t':'Tabela QA '+key,'c-QMXNRk1uDX':factor,'c-o2aKUZyPE7':true}))
-  p=planImport(db,source);assert.deepEqual(p.config.tables.map(t=>t.factor),['1','0.8','0.6','0'])
-  assert.deepEqual(p.config.resaleMultipliers,[{id:'funix:mr:padrao',name:'Padrão',factor:'1.2'}])
-  // A tabled sentinel cannot become an invented special for every dimension.
-  set(source,TABLES.rules,'c-4i-UJzr0Ry',{name:'tabelado'});assert.deepEqual(planImport(db,source).config.specialPrices,[])
-  const specialSource=codaFixture();set(specialSource,TABLES.rules,'c-4i-UJzr0Ry',{name:'tabelado'});set(specialSource,TABLES.rules,'c-trJtxn7Rnm',ref(TABLES.dimensions,'i-synthetic-dimension'))
-  assert.equal(planImport(db,specialSource).config.specialPrices.length,1)
- }finally{db.close()}
-})
-
-test('Issue20 technical import preserves all relation IDs and prevents stages leaking between service dimensions',()=>{
- const db=openDatabase(':memory:'),source=codaFixture()
- try{
-  pushRow(source,TABLES.dimensionNames,row('i-name2',{'c-FJw9NIz2cO':'Outra dimensão QA'}))
-  pushRow(source,TABLES.dimensions,row('i-dim2',{'c-TvFH_jzZ3k':ref(TABLES.services,'i-XDTMBmueos'),'c-DGi7Us0d5f':ref(TABLES.dimensionNames,'i-name2'),'c-YB4iqbCDp_':2,'c-wZoGYfi40i':8}))
-  pushRow(source,TABLES.energy,row('i-energy6',{'c-3-8rupyDNx':6}))
-  pushRow(source,TABLES.stageDimensions,row('i-stage-dim2',{'c-tb4TOqyqh7':'Outra dimensão técnica QA','c-ufXqc_8vWI':ref(TABLES.energy,'i-energy6')}))
-  const duplicate=structuredClone(table(source,TABLES.relations).rows[0]!);duplicate.rowId='i-repeated-stage';pushRow(source,TABLES.relations,duplicate)
-  set(source,TABLES.dimensions,'c-wZoGYfi40i',10)
-  const other=structuredClone(duplicate);other.rowId='i-other-dimension';other.values['c-EBO2IBlQEH']={value:ref(TABLES.dimensions,'i-dim2')};other.values['c-B9QLxROotP']={value:ref(TABLES.stageDimensions,'i-stage-dim2')};other.values['c-Ii7Vzlr1ni']={value:8};pushRow(source,TABLES.relations,other)
-  const plan=planImport(db,source);assert.equal(plan.report.conflicts.length,0)
-  const dims=plan.config.services[0]!.dimensions;assert.equal(dims[0]!.stages.length,2);assert.equal(new Set(dims[0]!.stages.map(s=>s.id)).size,2)
-  assert.equal(dims[1]!.stages.length,1);assert.equal(dims[1]!.stages[0]!.dimensionEnergy,'6')
-  applyImport(db,source,plan.planHash);assert.equal(planImport(db,source).report.inserts,0)
- }finally{db.close()}
 })

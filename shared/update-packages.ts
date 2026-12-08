@@ -73,8 +73,8 @@ export type UpdatePackageProposal = {
 export type UpdatePackageReverification = {
   parentPackageId: string
   clarificationRequestId: string
-  /** Coda record observed again after the user supplied the missing XP. */
-  codaRowId: string
+  /** Reference to independently verified evidence for the supplied experience and plate. */
+  evidenceReference: string
   verifiedExperienceId: string
   verifiedPlate: string
 }

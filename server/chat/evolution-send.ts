@@ -1,6 +1,6 @@
 /**
  * Minimal WhatsApp text send, using the existing Evolution instance.
- * No Coda/n8n mutation, browser JID, provider URLs or API keys in responses.
+ * No n8n mutation, browser JID, provider URLs or API keys in responses.
  * Deliberately no automatic retry: a timeout may mean WhatsApp accepted the text.
  */
 export type EvolutionSendReceipt = { messageId: string }

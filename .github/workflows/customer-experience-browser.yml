@@ -1,7 +1,7 @@
 name: Customer experience Chromium
 on:
   pull_request:
-    branches: [main]
+    branches: [main, develop/issue-429-cadastro-universal, develop/issue-429-v49-homologacao]
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -10,7 +10,7 @@ permissions:
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,10 +22,16 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/funix-browser" --no-save --no-audit --no-fund playwright@1.56.1
           ln -s "$RUNNER_TEMP/funix-browser/node_modules/playwright" node_modules/playwright
+      - run: node scripts/funnel-primary-browser.mjs
+      - run: node scripts/funnel-primary-browser.mjs --v51
       - run: node scripts/customer-experience-browser.mjs
       - run: node scripts/conversation-phone-browser.mjs
       - run: node scripts/entity-contacts-browser.mjs
       - run: node scripts/shared-identity-browser.mjs
+      - name: Entity and contact browser contracts on V48
+        run: node scripts/entity-contacts-browser.mjs --v48
+      - name: Shared identity browser contracts on V48
+        run: node scripts/shared-identity-browser.mjs --v48
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -93,7 +93,7 @@ read_password 'Confirme a senha: '
 confirmation=$REPLY
 unset REPLY
 [[ $password == "$confirmation" ]] || die 'Senha inválida ou confirmação diferente.'
-printf 'FUNIX_OPERATOR_PASSWORD=%s\nCODA_API_TOKEN=\nFUNIX_CODA_FUNIL_VIEW_ID=\nFUNIX_CODA_ACOMPANHAMENTO_VIEW_ID=\n' "$password" > "$stage/runtime.env"
+printf 'FUNIX_OPERATOR_PASSWORD=%s\n' "$password" > "$stage/runtime.env"
 unset password confirmation
 read -r -p 'Login GitHub da conta com leitura dos dois packages GHCR: ' registry_user
 [[ $registry_user =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || die 'Login GitHub inválido.'

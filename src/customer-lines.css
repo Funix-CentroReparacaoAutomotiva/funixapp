@@ -95,3 +95,6 @@
 .identity-modal label.identity-contact-checkbox{display:flex;gap:8px;align-items:center}
 .identity-modal .identity-contact-checkbox input{width:auto;min-height:0;margin:0}
 @media(max-width:380px){.identity-modal .vehicle-model-fields{grid-template-columns:minmax(0,1fr)}}
+
+.primary-contact-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px;min-width:0}
+.primary-contact-star{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 3px;color:#98620a;font-size:1rem;line-height:1}

@@ -56,13 +56,13 @@ test('negado permanece negado após replay, recuperação e retry; nenhum proved
   assert.equal(x.service.get(x.n.id),null);assert.equal(x.packages.list('all','').total,0)
  }finally{x.db.close()}
 })
-test('Coda indisponível preserva extração e autorização; retry idempotente recupera só contexto',async()=>{
+test('Contexto indisponível preserva extração e autorização; retry idempotente recupera só contexto',async()=>{
  const x=setup();try{
   let models=0;const model=x.providers.interpret,lookup=x.providers.lookup
   x.providers.interpret=async(...a)=>{models++;return model(...a)}
   x.providers.lookup=async()=>{throw Error('PII SECRET upstream')}
   const n=x.authorize();await x.service.drain()
-  const failed=x.service.get(n.id)!;assert.equal(failed.state,'failed');assert.equal(failed.errorCode,'CODA_UNAVAILABLE')
+  const failed=x.service.get(n.id)!;assert.equal(failed.state,'failed');assert.equal(failed.errorCode,'CONTEXT_UNAVAILABLE')
   assert.ok(failed.nextAttemptAt);assert.ok(!JSON.stringify(failed).includes('SECRET'))
   assert.equal(x.notices.get(n.id).status,'authorized');x.providers.lookup=lookup
   const command={revision:n.revision,snapshotHash:n.snapshotHash,requestId:randomUUID()}
@@ -205,7 +205,7 @@ test('401/403 de integração aguardam correção sem perder autorização, recu
  const x=setup();try{
   const lookup=x.providers.lookup;x.providers.lookup=async()=>{throw Object.assign(Error('never log provider body'),{analysisCategory:'AUTH_REQUIRED'})}
   const n=x.authorize();await x.service.drain();const failed=x.service.get(n.id)!
-  assert.equal(failed.errorCode,'CODA_AUTH_REQUIRED');assert.equal(failed.nextAttemptAt,null)
+  assert.equal(failed.errorCode,'CONTEXT_AUTH_REQUIRED');assert.equal(failed.nextAttemptAt,null)
   x.advance();await x.service.drain();assert.equal(x.service.get(n.id)!.attempts,1)
   x.providers.lookup=lookup;x.service.retry(n.id,{revision:n.revision,snapshotHash:n.snapshotHash,requestId:randomUUID()},'operator');await x.service.drain()
   assert.equal(x.service.get(n.id)!.state,'ready')

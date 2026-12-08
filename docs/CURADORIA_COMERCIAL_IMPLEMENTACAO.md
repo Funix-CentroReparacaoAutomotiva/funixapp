@@ -1,5 +1,7 @@
 # Curadoria comercial — implementação para auditoria do PR #32
 
+> Registro histórico. As instruções relativas ao Coda foram substituídas pela Issue #447.
+
 Base: `b29a80182dafa0c2055c531960c436b393456d3a`, branch `feature/revisao-integrada-funix`. PR continua **draft**. Implementação local e QA sintético; nenhuma importação real, alteração Coda/VPS/banco instalado, merge ou deploy.
 
 ## Autoridade e decisões

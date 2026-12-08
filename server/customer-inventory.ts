@@ -1,8 +1,13 @@
+import {customerCatalog,contactChannelCatalog} from './customer-catalog.ts'
 import type {DatabaseSync} from 'node:sqlite'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone} from './phone.ts'
 /** Read-only inventory. IDs/counts only: no names, phone numbers, messages or documents in report. */
 export function customerInventory(db:DatabaseSync) {
- const records=db.prepare('SELECT id,kind,data,entity_id,conversation_id FROM customer_records ORDER BY id').all()
+ const catalog=customerCatalog(db)
+ // V19–V21 copies have no phone_normalized column. Inventory must also
+ // work before V22, using only the historical text in those versions.
+ const phoneColumn=db.prepare(`PRAGMA table_info(${catalog})`).all().some(c=>c.name==='phone_normalized')?'phone_normalized':'NULL AS phone_normalized'
+ const records=db.prepare('SELECT id,kind,data,entity_id,conversation_id,'+phoneColumn+' FROM '+catalog+' ORDER BY id').all()
  const numbers=new Map<string,string[]>(),incomplete:string[]=[],invalidOwners:string[]=[],technicalReview:string[]=[],regularizedContacts:string[]=[],retiredContacts:string[]=[],transferChannelReview:string[]=[]
  for(const row of records){
   if(row.kind!=='contact')continue
@@ -10,7 +15,7 @@ export function customerInventory(db:DatabaseSync) {
   if(data.retiredContact||data.ownershipEndedAt){retiredContacts.push(String(row.id));continue}
   if(data.transferChannelReview===1)transferChannelReview.push(String(row.id))
   if(data.civilPhone)regularizedContacts.push(String(row.id))
-  const phone=normalizePhone(String(data.civilPhone??data.text??''))
+  const phone=normalizePhone(String(data.civilPhone??data.text??row.phone_normalized??''))
   if(phone)numbers.set(phone,[...(numbers.get(phone)??[]),String(row.id)]);else incomplete.push(String(row.id))
   if(row.entity_id&&!records.some(r=>r.id===row.entity_id&&r.kind==='entity'))invalidOwners.push(String(row.id))
   if(row.conversation_id)technicalReview.push(String(row.id)) // Existing evidence must be revalidated before new contact-scoped sending.
@@ -27,7 +32,7 @@ export function customerInventory(db:DatabaseSync) {
  * array positions, free-text names or coincident phone numbers.
  * Report contains only Atendimento IDs and counts. No writes. */
 export function participantInventory(db:DatabaseSync) {
- const records=new Map(db.prepare("SELECT id,kind,entity_id,data FROM customer_records").all().map(r=>[String(r.id),r]))
+ const records=new Map(db.prepare("SELECT id,kind,entity_id,data FROM "+customerCatalog(db)).all().map(r=>[String(r.id),r]))
  const rows=db.prepare("SELECT atendimento_id,kind,position,record_id,data FROM atendimento_references WHERE kind IN ('person','contact') ORDER BY atendimento_id,kind,position").all()
  const byAt=new Map<string,typeof rows>()
  for(const row of rows){
@@ -88,10 +93,10 @@ export function participantInventory(db:DatabaseSync) {
 /** Prospective civil input keys; do not change the V25 key function. IDs only. */
 export function dialingPrefixInventory(db:DatabaseSync) {
  const groups=new Map<string,string[]>(),newlyRecognized:string[]=[],textualAtendimentos:string[]=[]
- for(const row of db.prepare("SELECT id,data FROM customer_records WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL ORDER BY id").all()){
+ for(const row of db.prepare(`SELECT id,data,phone_normalized FROM ${contactChannelCatalog(db)} WHERE kind='contact' AND json_extract(data,'$.canonicalContactId') IS NULL ORDER BY id`).all()){
    const data=JSON.parse(String(row.data))
    if(data.retiredContact||data.ownershipEndedAt)continue
-   const raw=String(data.civilPhone??data.text??'')
+   const raw=String(data.civilPhone??data.text??row.phone_normalized??'')
    const phone=normalizeCustomerInputPhone(raw)
    if(!phone)continue
    groups.set(phone,[...(groups.get(phone)??[]),String(row.id)])

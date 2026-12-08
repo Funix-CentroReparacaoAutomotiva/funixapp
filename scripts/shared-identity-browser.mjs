@@ -1,3 +1,4 @@
+import {formatPhoneDisplay} from '../src/phone-mask.ts'
 import assert from 'node:assert/strict'
 import {existsSync,mkdirSync} from 'node:fs'
 import {spawn} from 'node:child_process'
@@ -7,7 +8,8 @@ import {entityContactsFixture} from '../server/tests/fixtures/entity-contacts.ts
 import {createApp} from '../server/app.ts'
 
 const origin='http://127.0.0.1:5173', password='synthetic-shared-identity'
-const out=process.env.FUNIX_IDENTITY_EVIDENCE??'artifacts/shared-identity'
+const targetVersion=process.argv.includes('--v48')?48:47
+const out=process.env.FUNIX_IDENTITY_EVIDENCE??(targetVersion===48?'artifacts/shared-identity/v48':'artifacts/shared-identity')
 const before=process.argv.includes('--before')
 mkdirSync(out,{recursive:true})
 const vite=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5173','--strictPort'],{stdio:'pipe'})
@@ -19,7 +21,7 @@ try {
   }
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH??(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':'/usr/bin/google-chrome'),args:['--no-sandbox']})
   for(const width of before?[390]:[320,390,1440]){
-    const f=entityContactsFixture({unnamed:true})
+    const f=entityContactsFixture({unnamed:true,targetVersion})
     const linked=['5531999990101','5531999990202','5531999990303'].map((pn,index)=>{
       const jid=pn+'@s.whatsapp.net'
       const entity=index===1?f.customers.save({kind:'entity',text:'Pessoa cadastrada'}):null
@@ -41,7 +43,7 @@ try {
       const errors=[]
       page.on('pageerror',error=>errors.push(error.message))
       await page.goto(origin+'/conversas')
-      const row=page.locator('.conversation-row').filter({hasText:'+'+linked[0].pn})
+      const row=page.locator('.conversation-row').filter({hasText:formatPhoneDisplay('+'+linked[0].pn)})
       await row.waitFor()
       if(before){
         assert.match(await row.innerText(),/Sem nome/)
@@ -72,13 +74,13 @@ try {
       assert.equal(f.customers.search('entity','Pessoa de referência sintética').length,1)
       await chat.getByRole('button',{name:/Abrir Atendimento/}).click()
       await page.locator('.detail-contact').getByText(first.name).waitFor()
-      assert.equal(await page.locator('.detail-phone').innerText(),first.phone)
+      assert.equal(await page.locator('.detail-phone').innerText(),formatPhoneDisplay(first.phone))
       await page.getByText('Histórico independente 1',{exact:true}).waitFor()
       assert.equal(await page.getByText('Falha ao consultar conversa vinculada',{exact:true}).count(),0)
       await page.screenshot({path:out+'/atendimento-'+width+'.png'})
       await page.getByRole('button',{name:'Dados',exact:true}).click()
       const editor=page.getByRole('form',{name:'Editar Atendimento',exact:true})
-      await editor.getByRole('region',{name:'Pessoas',exact:true}).getByText(first.phone,{exact:true}).waitFor()
+      await editor.getByRole('region',{name:'Pessoas',exact:true}).getByText(formatPhoneDisplay(first.phone),{exact:true}).waitFor()
       assert.equal(await editor.getByRole('region',{name:'Contatos',exact:true}).isVisible(),true)
       await page.screenshot({path:out+'/pessoa-e-telefone-'+width+'.png'})
       await editor.getByRole('region',{name:'Pessoas',exact:true}).getByRole('button',{name:'Editar cadastro selecionado'}).first().click()
@@ -92,7 +94,7 @@ try {
       await page.goto(origin+'/conversas')
       await page.getByRole('button',{name:'Abrir conversa: Pessoa com nome atualizado'}).waitFor()
       await page.screenshot({path:out+'/conversas-'+width+'.png'})
-      await page.locator('.conversation-row').filter({hasText:'+'+linked[1].pn}).getByRole('button',{name:'Detalhes: 1 Atendimentos'}).click()
+      await page.locator('.conversation-row').filter({hasText:formatPhoneDisplay('+'+linked[1].pn)}).getByRole('button',{name:'Detalhes: 1 Atendimentos'}).click()
       assert.equal(await chat.getByRole('textbox',{name:'Pessoa deste número'}).inputValue(),'Pessoa cadastrada')
       await chat.getByText('Histórico independente 2',{exact:true}).waitFor()
       assert.equal(await chat.getByText('Histórico independente 1',{exact:true}).count(),0)
@@ -102,7 +104,7 @@ try {
       assert.equal(f.at.get(linked[1].at.id,true).phone,'+'+linked[1].pn)
       await chat.getByRole('button',{name:'Fechar detalhes'}).click()
 
-      await page.locator('.conversation-row').filter({hasText:'+'+linked[2].pn}).getByRole('button',{name:'Detalhes: 1 Atendimentos'}).click()
+      await page.locator('.conversation-row').filter({hasText:formatPhoneDisplay('+'+linked[2].pn)}).getByRole('button',{name:'Detalhes: 1 Atendimentos'}).click()
       const person=chat.getByLabel('Pessoa da ficha',{exact:true})
       await person.waitFor()
       assert.equal(await person.inputValue(),'')
@@ -117,7 +119,7 @@ try {
       assert.ok(ambiguous.references.person[1].id)
       await chat.getByRole('button',{name:/Abrir Atendimento/}).click()
       await page.locator('.detail-contact').getByText('Pessoa sintética B',{exact:true}).waitFor()
-      assert.equal(await page.locator('.detail-phone').innerText(),'+'+linked[2].pn)
+      assert.equal(await page.locator('.detail-phone').innerText(),formatPhoneDisplay('+'+linked[2].pn))
       await page.getByText('Histórico independente 3',{exact:true}).waitFor()
       assert.equal(await page.getByText('Histórico independente 1',{exact:true}).count(),0)
       assert.equal(f.at.list().total,3)

@@ -16,8 +16,6 @@ import{CommercialRepository}from'../commercial.ts'
 import{ComponentRepository}from'../components.ts'
 import{recommendationsFixture}from'./fixtures/recommendations.ts'
 import{planRecommendations,applyRecommendations,recommendations}from'../diagnosis-recommendations.ts'
-import{planImport,applyImport}from'../coda-import.ts'
-import{codaFixture}from'./fixtures/coda-import.ts'
 import{pieceDataSignature,pieceSignature}from'../../src/calculation-state.ts'
 const records=(db:DatabaseSync)=>db.prepare('SELECT * FROM diagnosis_recommendations ORDER BY id').all()
 test('Fase3 V8→V9 additive migration preserves IDs, flags, MR, services/components and immutable historical snapshot/PDF; failure rolls back',async ()=>{
@@ -28,7 +26,7 @@ test('Fase3 V8→V9 additive migration preserves IDs, flags, MR, services/compon
   db.exec('CREATE VIEW diagnosis_recommendations AS SELECT id FROM atendimentos');assert.throws(()=>migrate(db));assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,8);assert(!db.prepare('PRAGMA table_info(diagnosis_items)').all().some(c=>c.name==='intensity'));tables.forEach((t,i)=>assert.deepEqual(db.prepare(`SELECT ${t==='scenarios'?'id,atendimento_id,name,position,revision,created_at':t==='atendimentos'?'id,phone,phone_normalized,name,vehicle,brand,model,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision':t==='diagnosis_services'?'id,diagnosis_item_id,service_id,dimension_id,quantity,enabled,notes,diagnosis_id':'*'} FROM ${t}`).all(),before[i]))
   db.exec('DROP VIEW diagnosis_recommendations');migrate(db);assert.deepEqual({...db.prepare('SELECT * FROM diagnosis_items').get()},{...piece,intensity:null,piece_review_pending:0});tables.forEach((t,i)=>assert.deepEqual(db.prepare(`SELECT ${t==='scenarios'?'id,atendimento_id,name,position,revision,created_at':t==='atendimentos'?'id,phone,phone_normalized,name,vehicle,brand,model,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision':t==='diagnosis_services'?'id,diagnosis_item_id,service_id,dimension_id,quantity,enabled,notes,diagnosis_id':'*'} FROM ${t}`).all(),before[i]))
   assert.deepEqual(new BudgetRepository(db).get(f.at.id,v.id),v);assert.deepEqual(new BudgetRepository(db).pdf(f.at.id,v.id),pdf)
-  db.close();db=openDatabase(file);assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,37);assert.equal(db.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok');assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);assert.deepEqual(new BudgetRepository(db).pdf(f.at.id,v.id),pdf)
+  db.close();db=openDatabase(file);assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,47);assert.equal(db.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok');assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);assert.deepEqual(new BudgetRepository(db).pdf(f.at.id,v.id),pdf)
  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })
 test('Fase3 master intensity persists across scenarios/restart without changing manual composition, parameters, masks or calculations; omitted/null preserved',async ()=>{
@@ -56,7 +54,6 @@ test('Fase3 validates full rules, stages three incompatible links, retains non-d
   applyRecommendations(db,f.source,plan.planHash);assert.equal(records(db).length,6)
   for(const intensity of['leve','moderado','severo']){const found=recommendations(db,f.diagnosisId,intensity);assert.equal(found.length,1);assert.equal(found[0]!.serviceId,f.serviceId);assert.equal(found[0]!.dimensionId,f.dimensionId);assert.equal(found[0]!.selectedByDefault,intensity!=='moderado');assert(String(found[0]!.sourceRowId).startsWith('i-qa-valid-'))}
   const before=records(db),again=planRecommendations(db,f.source);assert.equal(again.report.inserts,0);assert.equal(again.report.unchanged,6);applyRecommendations(db,f.source,again.planHash);assert.deepEqual(records(db),before);assert.equal(db.prepare('SELECT COUNT(*) n FROM diagnosis_services').get()!.n,counts)
-  const imported=planImport(db,codaFixture());applyImport(db,codaFixture(),imported.planHash);assert.deepEqual(records(db),before,'commercial importer on V9 preserves every recommendation')
   db.prepare('UPDATE catalog_items SET active=0 WHERE id=?').run(f.serviceId);assert.deepEqual(recommendations(db,f.diagnosisId,'leve'),[]);assert.equal(records(db).length,6)
   db.prepare('UPDATE catalog_items SET active=1 WHERE id=?').run(f.serviceId);db.prepare('UPDATE catalog_items SET service_id=(SELECT service_id FROM catalog_items WHERE id=?) WHERE id=?').run(f.wrong,f.dimensionId);assert.deepEqual(recommendations(db,f.diagnosisId,'leve'),[]);assert.equal(records(db).length,6,'catalog drift never makes an incompatible link queryable')
  }finally{db.close()}

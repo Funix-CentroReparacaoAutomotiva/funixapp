@@ -29,7 +29,7 @@ export type ConversationEvent = {
     fromMe?: boolean
     kind?: ReadMessage['kind']
     text?: string | null
-    media?: { mimeType: string | null; bytes: number | null } | null
+    media?: { mimeType: string | null; bytes: number | null; sha256?: string } | null
     statuses?: string[]
   }
 }
@@ -105,12 +105,13 @@ export function parseConversationEvent(raw: string): ConversationEvent {
     )
       return invalid()
     if (m.media !== null) {
-      const media = record(m.media, ['mimeType', 'bytes'])
+      const media = record(m.media, ['mimeType', 'bytes'], ['sha256'])
       if (
         (media.mimeType !== null &&
           (typeof media.mimeType !== 'string' ||
             !/^[-\w.+]+\/[-\w.+]+$/.test(media.mimeType) ||
             media.mimeType.length > 100)) ||
+        (media.sha256!==undefined&&(typeof media.sha256!=='string'||!/^[a-f0-9]{64}$/.test(media.sha256))) ||
         (media.bytes !== null && (!Number.isSafeInteger(media.bytes) || Number(media.bytes) < 0)) ||
         ['text', 'unsupported'].includes(String(m.kind))
       )
