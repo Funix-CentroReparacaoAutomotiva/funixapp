@@ -7,7 +7,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {backupDatabase} from './database.ts'
 import {migrate} from './migrations.ts'
 import {registerCustomerPhoneFunction} from './customer-identity-schema.ts'
-import {CodaEventSyncRepository} from './chat/coda-sync.ts'
+import {verifyAutonomousV51} from './verify-autonomous-v51.ts'
 import {LocalConversationAssociations} from './chat/local-associations.ts'
 
 async function sha(file:string){
@@ -29,17 +29,20 @@ function integrity(db:DatabaseSync,version:number){
 const tables=['atendimento_numbers','budget_versions','budget_emission_attempts','work_orders','work_order_revisions',
   'work_order_pdf_cache','commercial_state','pricing_configuration','financial_titles','financial_transactions',
   'financial_settlements','chat_messages','chat_message_state','chat_message_mutations','chat_events',
-  'v20_associations','coda_sync_receipts','coda_sync_atendimentos','coda_sync_conversation_links',
+  'v20_associations',
   'ai_tool_mutations','ai_batches','ai_batch_actions','ai_batch_human_approvals']
 function fingerprint(db:DatabaseSync){
-  return Object.fromEntries(tables.flatMap(table=>{
+  const history=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'coda_*' ORDER BY name").all()
+    .map(row=>String(row.name))
+  return Object.fromEntries([...tables,...history].flatMap(table=>{
+    const quotedTable='"'+table.replaceAll('"','""')+'"'
     const cols=db.prepare('SELECT name FROM pragma_table_info(?)').all(table)
     if(!cols.length)return []
-    const columns=cols.map(r=>'"'+r.name+'"').join(',')
+    const columns=cols.map(r=>'"'+String(r.name).replaceAll('"','""')+'"').join(',')
     const order=cols.map((_,i)=>i+1).join(',')
     const hash=createHash('sha256')
     let count=0
-    for(const row of db.prepare(`SELECT ${columns} FROM "${table}" ORDER BY ${order}`).iterate()){
+    for(const row of db.prepare(`SELECT ${columns} FROM ${quotedTable} ORDER BY ${order}`).iterate()){
       count++
       hash.update(JSON.stringify(row)+'\n')
     }
@@ -159,28 +162,21 @@ async function rehearse(source:string,planPath:string,dir:string){
   assert.equal(commercialBase(candidate),baseAtendimentos)
   const providerConversations=verifyProviderRows(candidate,archived)
   const blockedContexts=verifyCanonical(candidate,archived,plan)
-  const integrationCopy=join(dir,'integration-check.sqlite')
-  await backupDatabase(candidate,integrationCopy)
-  const integrations=open(integrationCopy)
-  const coda=new CodaEventSyncRepository(integrations)
-  assert.equal(coda.usesCanonicalCatalog(),true)
-  const event={version:1,source:'coda',instance:'funix_comercial',eventId:'v51-production-rehearsal',
-    codaRowId:'i-v51-production-rehearsal',remoteJid:'v51-production-rehearsal@lid',
-    phoneE164:null,displayName:'Ensaio isolado',occurredAt:1800000000}
-  const first=coda.sync(event)
-  const repeat=coda.sync(event)
-  assert(first.state==='created'&&repeat.state==='existing'&&first.atendimentoId===repeat.atendimentoId,
-    'Coda não preservou a idempotência.')
-  assert.throws(()=>coda.sync({...event,displayName:'Evento divergente'}),{code:'CODA_SYNC_CONFLICT'})
-  integrity(integrations,51)
-  integrations.close()
+  const smokePath=join(dir,'autonomy-check.sqlite')
+  await backupDatabase(candidate,smokePath)
+  const smoke=open(smokePath)
+  try {
+    await verifyAutonomousV51(smoke,{})
+    await verifyAutonomousV51(smoke,{FUNIX_CODA_SYNC_ENABLED:'true',CODA_API_TOKEN:'synthetic-unused'})
+    integrity(smoke,51)
+  } finally { smoke.close() }
   const preservedTables=Object.fromEntries(Object.entries(base).map(([table,info])=>[table,info.count]))
   candidate.close()
   archived.close()
   assert.equal(await sha(v48),archiveHash)
   assert.equal(await sha(source),plan.sourceSha256)
   const summary={schema:51,integrity:'ok',foreignKeyViolations:0,automatic:plan.approved.length+plan.exactCommercial.length,
-    deferred:plan.deferred.length,coda:'created/reused/conflict',blockedContexts,providerConversations,archiveSha256:archiveHash,preservedTables}
+    deferred:plan.deferred.length,autonomyHttp:true,removedRoutes:404,blockedContexts,providerConversations,archiveSha256:archiveHash,preservedTables}
   await writeFile(join(dir,'summary.json'),JSON.stringify(summary,null,2)+'\n',{flag:'wx',mode:0o600})
   console.log('V51',JSON.stringify(summary))
 }

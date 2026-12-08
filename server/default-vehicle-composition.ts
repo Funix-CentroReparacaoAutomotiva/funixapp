@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
-import {TABLES,sourceId} from './coda-import-source.ts'
+import {TABLES,sourceId} from './catalog-source-ids.ts'
 import {ServiceError} from './errors.ts'
 
 export const VEHICLE_CODE='veiculo_completo'

@@ -9,7 +9,6 @@ import {phoneSearchFragment} from '../phone.ts'
 import {ServiceError} from '../errors.ts'
 import {transaction} from '../scenarios.ts'
 import {LocalConversationAssociations} from './local-associations.ts'
-import type {CodaEventSyncRepository} from './coda-sync.ts'
 import {SendOperations,type SendCommand} from './send-operations.ts'
 import type {EvolutionReadPoc} from '../experimental/evolution-read/client.ts'
 import type {EvolutionTextSender} from './evolution-send.ts'
@@ -30,12 +29,11 @@ export class ContactChannels {
   readonly providerInstance:string
   readonly sender?:EvolutionTextSender
   readonly local?:ConversationRuntime
-  private readonly legacy?:CodaEventSyncRepository
   readonly media?:MediaGateway
   readonly now:()=>number
   constructor(db:DatabaseSync,provider:Pick<EvolutionReadPoc,'checkNumber'|'findMessages'> & Partial<Pick<EvolutionReadPoc,'findMediaEnvelope'>>,
-    providerInstance:string,sender?:EvolutionTextSender,now:()=>number=Date.now,media?:MediaGateway,local?:ConversationRuntime,legacy?:CodaEventSyncRepository) {
-    this.legacy=legacy;this.local=local;this.media=media;this.db=db;this.provider=provider;this.providerInstance=providerInstance;this.sender=sender;this.now=now
+    providerInstance:string,sender?:EvolutionTextSender,now:()=>number=Date.now,media?:MediaGateway,local?:ConversationRuntime) {
+    this.local=local;this.media=media;this.db=db;this.provider=provider;this.providerInstance=providerInstance;this.sender=sender;this.now=now
     this.customers=new CustomerRepository(db);this.identities=local?.authority??new LocalConversationAssociations(db);this.sends=new SendOperations(db)
   }
   private contact(id:string) {
@@ -602,12 +600,7 @@ export class ContactChannels {
 
   private interaction(jid:string) {
     const local=this.identities.interaction(jid)
-    const legacyState=this.legacy?.identityState(jid)
-    const legacyId=this.legacy?.resolveIdentityActive(jid)
-    const legacyOpen=legacyId&&this.isOpen(legacyId)?legacyId:null
-    const blocked=local.blocked||legacyState==='context_conflict'||legacyState==='identity_conflict'||
-      !!(local.at&&legacyOpen&&local.at!==legacyOpen)
-    return {at:local.at??legacyOpen,blocked,version:[local.version,this.legacy?.contextToken(jid),legacyOpen,blocked]}
+    return local
   }
 
   allowsExistingSend(id:string,jid:string) {

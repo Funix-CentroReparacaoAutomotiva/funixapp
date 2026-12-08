@@ -1,5 +1,7 @@
 # FUNIX — contrato mínimo Coda → FunixApp para Atendimento no evento
 
+> Registro histórico. A Issue #447 retirou este fluxo e suas instruções de operação.
+
 **Estado:** IMPLEMENTAÇÃO PARCIAL EM PR DRAFT #104; sem merge, deploy, flag, credencial ou alteração do n8n produtivo. Decisão: dois bancos independentes, sincronização mínima por evento. Issue #103.
 
 ## Quando disparar

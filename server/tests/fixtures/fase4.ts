@@ -1,7 +1,7 @@
 import type{DatabaseSync}from'node:sqlite'
 import{commercialFixture}from'./commercial.ts'
 import{codaServiceId,servicePolicy}from'../../../shared/commercial-curation.ts'
-import{sourceId,TABLES}from'../../coda-import-source.ts'
+import{sourceId,TABLES}from'../../catalog-source-ids.ts'
 // Synthetic catalogs/rules only, seeded directly for QA; never imports private sources.
 export function fase4Fixture(db:DatabaseSync,empty=true){
  const f=commercialFixture(db),diagnosis=f.commercial.saveCatalog({kind:'diagnostico',name:'Dano Fase4 SINTÉTICO'}),otherDiagnosis=f.commercial.saveCatalog({kind:'diagnostico',name:'Outro dano Fase4 SINTÉTICO'}),services=[['Montagem','i-vmJ3Org23i',true],['Funilaria','i-q8IL0mnuIJ',true],['Pintura','i-XDTMBmueos',true],['Degradê','i-SW0n7TLbtf',false],['Alinhamento','i-6tWzUWof8c',false],['Terceiro QA','i-6FW6UIOr8H',true],['Técnico bloqueado QA','i-GsuErCDZgL',true],['Encantamento bloqueado QA','i-JPNGbPVOdw',true],['Sem curadoria QA','i-qa-unapproved',true]]as const

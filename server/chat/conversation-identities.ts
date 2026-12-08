@@ -43,7 +43,7 @@ export class ConversationIdentities {
   }
   /** Provider-only evidence. Missing latest aliases never erase prior evidence.
    * Contradictory evidence is retained and quarantines BOTH sides, across pages/restarts.
-   * This records identity, never creates an Atendimento or a Coda association.
+   * This records identity, never creates an Atendimento.
    */
   rememberProviderAliases(
     rows: Array<{
@@ -190,7 +190,7 @@ export class ConversationIdentities {
   }
 }
 
-/** Commercial adapter seam. The current implementation is Coda-backed; the Chat core does not own ERP rules. */
+/** Commercial adapter seam. */
 export interface ConversationAssociationReader {
   identityState(
     jid: string,

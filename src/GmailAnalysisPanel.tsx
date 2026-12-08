@@ -32,10 +32,10 @@ export function GmailAnalysisPanel({notice,analysis,permissions,onRefresh,onUnau
      </dd></div>)}</dl>
     <p>Origem: {result.extraction.source.accountId} · mensagem {result.extraction.source.messageId}</p>
    </details>
-   <h4>Contexto consultado no Coda</h4>
+   <h4>Contexto da análise</h4>
    <p>{result.context.status==='matched'?'Correspondência confirmada no ERP':result.context.status==='ambiguous'?'Múltiplos candidatos: vínculo exige escolha humana':result.context.status==='conflict'?'Divergências identificadas':result.context.status==='needs_identity'?'Identidade insuficiente para vínculo automático':'Registro não encontrado'}</p>
    <small>Consulta em {new Date(result.context.observedAt).toLocaleString('pt-BR')}</small>
-   <ul>{result.context.candidates.map(r=><li key={r.rowId}>{[r.processId,r.experienceId,r.plate,r.vehicle,r.partner,r.budgetId,r.budgetVersion].filter(Boolean).join(' · ')}<small> · Coda: {r.rowId}{result.context.selected?.rowId===r.rowId?' · Registro relacionado':''}</small></li>)}</ul>
+   <ul>{result.context.candidates.map(r=><li key={r.rowId}>{[r.processId,r.experienceId,r.plate,r.vehicle,r.partner,r.budgetId,r.budgetVersion].filter(Boolean).join(' · ')}<small> · Referência: {r.rowId}{result.context.selected?.rowId===r.rowId?' · Registro relacionado':''}</small></li>)}</ul>
    {result.context.conflicts.length>0&&<div className="updates-missing"><strong>Conferência necessária</strong><ul>{result.context.conflicts.map(c=><li key={c}>{c}</li>)}</ul></div>}
    {Object.keys(result.clarifications).length>0&&<details><summary>Complementação humana utilizada</summary><ul>{Object.entries(result.clarifications).map(([key,value])=><li key={key}>{key}: {value}</li>)}</ul></details>}
    <details><summary>Anexos ({result.extraction.source.attachments.length})</summary><ul>{result.extraction.source.attachments.map(a=><li key={a.attachmentId}>{a.name} · {a.mime} · {a.size} bytes · referência {a.attachmentId}</li>)}</ul><p>Originais permanecem no Gmail. Nenhum arquivo foi enviado ao Drive.</p></details>

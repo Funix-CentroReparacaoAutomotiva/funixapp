@@ -86,7 +86,7 @@ test('revalidação cria novo pacote e fecha original sem perder auditoria',asyn
    proposal:{...proposed().proposal,experienceId:'XP1002',missingFields:[]},
    replaces:{
     parentPackageId:previous.id,clarificationRequestId:requestId,
-    codaRowId:'i-synthetic-row1',verifiedExperienceId:'XP1002',verifiedPlate:'ABC1D23'
+    evidenceReference:'erp:synthetic-validation',verifiedExperienceId:'XP1002',verifiedPlate:'ABC1D23'
    }
   }
   const changed=await signed(repo,updated)
@@ -121,7 +121,7 @@ test('revalidação com XP, placa ou resposta divergente não substitui o pacote
    eventKey:'gmail:message-synthetic-001:verified:XP1002',
    proposal:{...proposed().proposal,experienceId:'XP1002',missingFields:[]},
    replaces:{parentPackageId:created.id,clarificationRequestId:requestId,
-     codaRowId:'i-synthetic-row1',verifiedExperienceId:'XP1002',verifiedPlate:'ABC1D23'}
+     evidenceReference:'erp:synthetic-validation',verifiedExperienceId:'XP1002',verifiedPlate:'ABC1D23'}
   }
   await assert.rejects(()=>signed(repo,payload),{code:'PACKAGE_REVERIFICATION_MISMATCH'})
   assert.equal(repo.get(created.id).status,'awaiting_review')

@@ -2,10 +2,10 @@
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve, sep } from 'node:path'
+import {V20AssociationRepository} from '../../chat/v20-associations.ts'
 import { createApp } from '../../app.ts'
 import { openDatabase } from '../../database.ts'
 import { AtendimentoRepository } from '../../atendimentos.ts'
-import { createCodaEventSchema, CodaEventSyncRepository } from '../../chat/coda-sync.ts'
 import { loadConversationRuntime } from '../../chat/conversation-runtime.ts'
 import { createEvolutionChatBridge } from '../../chat/evolution-bridge.ts'
 
@@ -18,18 +18,17 @@ if (
 )
   throw Error('SYNTHETIC_FIXTURE_REQUIRES_TEMP_DIRECTORY')
 const db = openDatabase(path)
-createCodaEventSchema(db)
-const identities = new CodaEventSyncRepository(db)
 const runtime = loadConversationRuntime(
   {
     FUNIX_CHAT_LOCAL_ENABLED: 'true',
+    FUNIX_CHAT_AUTONOMOUS_ENABLED: 'true',
     FUNIX_CHAT_LOCAL_READ_ENABLED: 'true',
     FUNIX_EVOLUTION_READ_ENABLED: 'true',
   },
   db,
-  identities,
 )!
-const pn = '000000000001@s.whatsapp.net',
+const identities=runtime.authority!
+const pn = '5531999990147@s.whatsapp.net',
   lid = 'browser-synthetic@lid'
 for (let n = 1; n <= 125; n++)
   runtime.store.ingest(
@@ -37,6 +36,7 @@ for (let n = 1; n <= 125; n++)
       schemaVersion: 2,
       instance: 'funix_comercial',
       eventId: 'fixture:' + n,
+      displayName: 'Cliente Sintético Local',
       occurredAt: '2026-11-01T00:00:00.000Z',
       type: 'message.upsert',
       message: {
@@ -51,17 +51,8 @@ for (let n = 1; n <= 125; n++)
       },
     }),
   )
-const atendimentoId = identities.sync({
-  version: 1,
-  source: 'coda',
-  eventId: 'fixture:coda',
-  codaRowId: 'i-BROWSER_LOCAL',
-  instance: 'funix_comercial',
-  remoteJid: pn,
-  phoneE164: null,
-  displayName: 'Cliente Sintético Local',
-  occurredAt: 100,
-}).atendimentoId
+const atendimentoId=identities.resolveIdentityActive(lid)
+if(!atendimentoId) throw Error('SYNTHETIC_CHAT_NOT_LINKED')
 runtime.store.observeChats([
   {
     remoteJid: lid,
@@ -97,7 +88,7 @@ const app = createApp({
   voiceProvider: null,
   evolutionChat: bridge,
   conversationRuntime: runtime,
-  codaSync: { repo: identities, secret: key },
+  v20Associations: new V20AssociationRepository(db),
   whatsappIngest: {
     enabled: true,
     config: {
@@ -114,7 +105,8 @@ const app = createApp({
 })
 writeFileSync(
   meta,
-  JSON.stringify({ atendimentoId, conversationId: identities.rememberProviderConversation(lid) }),
+  JSON.stringify({atendimentoId, handle:identities.rememberProviderConversation(lid),
+    conversationId:identities.conversationsForAtendimento(atendimentoId)[0]?.periodConversationId??identities.rememberProviderConversation(lid)}),
 )
 app.listen(8787, '127.0.0.1')
 process.once('SIGTERM', () =>

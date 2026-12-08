@@ -10,7 +10,7 @@ import type { ReviewAttestation } from './update-packages-attestation.ts'
 
 /**
  * Pure bridge from n8n extraction to FUNIX package proposal.
- * The caller is responsible for independently validating Coda/Drive evidence;
+ * The caller is responsible for independently validating the identification evidence;
  * this function never sends HTTP or writes to any service.
  */
 export type GmailEventBridgeInput = {

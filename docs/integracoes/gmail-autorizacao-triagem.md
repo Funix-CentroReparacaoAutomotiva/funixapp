@@ -37,7 +37,7 @@ Continua a usar `UpdatePackage`, `UpdatePackageStatus` e as operações de aprov
 
 Fluxo previsto:
 
-`Gmail Trigger` → `ledger de IDs` → `classificador conservador (somente leitura)` → `aviso de triagem no FunixApp` → **decisão humana autenticada** → `fila de processamento autorizada` → `triagem Coda/Drive/Gmail` → `propostas posteriores para novas decisões`.
+`Gmail Trigger` → `ledger de IDs` → `classificador conservador (somente leitura)` → `aviso de triagem no FunixApp` → **decisão humana autenticada** → `fila de processamento autorizada` → `triagem em Gmail/Drive com identidade conferida no FunixApp` → `propostas posteriores para novas decisões`.
 
 Restrições:
 1. Separar a fila de avisos das propostas de alterações no backend e na interface.

@@ -48,12 +48,6 @@ a ambos os packages já publicados; o pull por digest será validado no deploy
 futuro. Sem acesso, o deploy existente falha no pull antes de trocar a versão.
 A publicação usa o `GITHUB_TOKEN` automático; não criar PAT de escrita.
 
-Coda é opcional para preparar e permitir login. Para leitura real, provisionar
-credencial com o menor acesso disponível ao documento e preencher, via
-`sudoedit /etc/funix/runtime.env`, `CODA_API_TOKEN` e os dois IDs de views conforme
-o guia existente. Isso acrescenta **um comando opcional**. Não colocar esses
-valores no GitHub ou no código. Sem Coda, consultas indicam indisponibilidade.
-
 ## Três comandos na VPS
 
 Executar numa sessão administrativa privada, com diretório `~/funix-bootstrap`

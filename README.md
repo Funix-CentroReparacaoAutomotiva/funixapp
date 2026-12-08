@@ -2,7 +2,7 @@
 
 Aplicativo interno React/TypeScript/Vite + API Node 24 e SQLite próprio. A branch comercial preserva a M1.2 auditada e implementa a cadeia integrada: Atendimentos, composição mestre, cenários/matriz, configuração comercial, componentes com MR global por Atendimento, motor exato V0.9, negociação, N emissões imutáveis e PDF real.
 
-Sem Coda, WhatsApp ou IA ativos; sem operação de agenda/OS/produção/financeiro. Não há preços fictícios ou clientes de demonstração carregados na aplicação. Dados e catálogos da direção são mantidos pelo operador; configurações ausentes ficam pendentes e bloqueiam emissão.
+A autoridade cadastral e comercial é o SQLite do FunixApp. Não há preços fictícios ou clientes de demonstração carregados na aplicação. Dados e catálogos da direção são mantidos pelo operador; configurações ausentes ficam pendentes e bloqueiam emissão.
 
 A Issue #7 autoriza desenvolvimento/commits/PRs, sem merge ou deploy. [Relatório e operação curta](docs/ISSUE_7_MVP_COMERCIAL.md), [API](docs/API.md), [evidências](docs/evidencias/issue7/COMANDOS.md). O proprietário homologa uma única experiência integrada ao final; esta entrega não afirma aprovação funcional ou prontidão produtiva.
 
@@ -55,7 +55,6 @@ A migração cria o banco na primeira execução e atualiza incrementalmente o M
 - Cenários contêm somente máscaras por IDs; atributos mestre são globais. Serviços repetidos são linhas independentes. Emissão manual gera versões A…Z,AA… sem limite artificial, com snapshot e PDF congelados.
 - Chat, IA global/contextual e envio ao ERP permanecem indisponíveis.
 - Chave técnica UUID não depende de placa/telefone. Nome legível com prefixo de origem definitivo ainda depende da escolha da direção.
-- Adaptador e testes Coda antigos estão isolados, sem uso no processo atual.
 
 ## Verificar
 
@@ -87,7 +86,6 @@ A preparação anterior de Hostinger/GHCR permanece disponível como histórico 
 
 ## Fontes e continuidade
 
-Importação pontual de cadastros comerciais Coda para V7: [procedimento, resultados e pendências da Issue #18](docs/ISSUE18_IMPORTACAO_CODA.md). Ferramenta offline com dry-run, sem token em produção, sem execução automática e sem alterar o motor. Esta documentação não autoriza carga produtiva.
 
 - `AGENTS.md`: autorização e precedência atuais.
 - `docs/especificacao-v1.0/FONTES.json`: SHA-256 dos originais V1.0, V0.9, V20, árvore V2 e referências institucionais.
@@ -96,4 +94,5 @@ Importação pontual de cadastros comerciais Coda para V7: [procedimento, result
 - `docs/API.md`: API atual.
 - `docs/historico/`: orientações anteriores preservadas; não prevalecem sobre V1.0.
 
-Ordem oficial: **M1 Atendimento + orçamento → M2 Coda unidirecional → M3 WhatsApp real → M4 IA assistiva**. A entrega atual segue a Issue #7 até a homologação integrada; Coda, WhatsApp, IA e implantação permanecem sob autorizações separadas.
+
+A retirada do Coda segue o [roteiro de corte da Issue #447](docs/entregas/RETIRADA_CODA_V51.md).

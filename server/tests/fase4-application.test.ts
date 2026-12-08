@@ -12,7 +12,7 @@ import{recommendations}from'../diagnosis-recommendations.ts'
 import{ComponentRepository}from'../components.ts'
 import{BudgetRepository}from'./fixtures/budget-renderer.ts'
 import{executionScope,compareRecommendations}from'../../shared/commercial-curation.ts'
-import{sourceId,TABLES}from'../coda-import-source.ts'
+import{sourceId,TABLES}from'../catalog-source-ids.ts'
 import type{RecommendationApplicationRequest}from'../../shared/commercial.ts'
 function ready(f:ReturnType<typeof fase4Fixture>,intensity='leve'){
  const p=f.commercial.list(f.at.id)[0]!

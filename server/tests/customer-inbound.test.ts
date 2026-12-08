@@ -239,12 +239,19 @@ test('editing another reference preserves independent legacy brand/model/years u
 })
 
 test('V19 reuses previously confirmed bindings stored in the app database and preserves pending context conflicts without external access',async()=>{
- const {createCodaEventSchema,CodaEventSyncRepository}=await import('../chat/coda-sync.ts'),{removeV19FixtureSchema}=await import('./fixtures/pre-v19.ts'),{migrate}=await import('../migrations.ts')
+ const {removeV19FixtureSchema}=await import('./fixtures/pre-v19.ts'),{migrate}=await import('../migrations.ts')
  for(const conflicted of [false,true]){
   const db=openDatabase(':memory:');try{
-   removeV19FixtureSchema(db);createCodaEventSchema(db)
-   const prior=new CodaEventSyncRepository(db),old=prior.sync({version:1,source:'coda',eventId:'stored-local-confirmation',codaRowId:'i-SYNTHETIC',instance:'funix_comercial',remoteJid:PN,phoneE164:'+5531999990101',displayName:'Ficha já existente',occurredAt:1767225600})
-   if(conflicted)assert.throws(()=>prior.sync({version:1,source:'coda',eventId:'stored-local-conflict',codaRowId:'i-CONFLICT',instance:'funix_comercial',remoteJid:PN,phoneE164:'+5531999990101',displayName:'Conflito',occurredAt:1767225600}))
+   removeV19FixtureSchema(db)
+   const old={atendimentoId:new AtendimentoRepository(db).create({name:'Ficha já existente',phone:'+5531999990101'}).id}
+   db.exec(`CREATE TABLE coda_sync_atendimentos(coda_row_id TEXT PRIMARY KEY,atendimento_id TEXT);
+     CREATE TABLE coda_sync_conversation_links(instance TEXT,remote_jid TEXT,coda_row_id TEXT,first_seen_at TEXT);
+     CREATE TABLE coda_sync_active_conversations(instance TEXT,remote_jid TEXT,occurred_at INTEGER);
+     CREATE TABLE coda_sync_context_conflicts(instance TEXT,remote_jid TEXT,occurred_at INTEGER)`)
+   db.prepare("INSERT INTO coda_sync_atendimentos VALUES('i-SYNTHETIC',?)").run(old.atendimentoId)
+   db.prepare("INSERT INTO coda_sync_conversation_links VALUES('funix_comercial',?,'i-SYNTHETIC','2026-01-01')").run(PN)
+   db.prepare("INSERT INTO coda_sync_active_conversations VALUES('funix_comercial',?,1767225600)").run(PN)
+   if(conflicted)db.prepare("INSERT INTO coda_sync_context_conflicts VALUES('funix_comercial',?,1767225600)").run(PN)
    migrate(db);const runtime=loadConversationRuntime(env,db)!,repo=new AtendimentoRepository(db)
    runtime.store.ingest(JSON.stringify(event()))
    assert.equal(repo.list().total,1);assert.equal(repo.get(old.atendimentoId).name,'Ficha já existente')

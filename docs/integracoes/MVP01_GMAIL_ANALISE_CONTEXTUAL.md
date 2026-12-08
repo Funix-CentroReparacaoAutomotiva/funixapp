@@ -1,5 +1,7 @@
 # MVP01 — análise contextual e decisão assistida
 
+> Registro histórico. O piloto dependente do Coda foi retirado na Issue #447. A entrada e a fila nativas do Gmail são independentes.
+
 ## Entrega e limites
 
 Jornada implementada: aviso Gmail existente → autorização humana persistida →

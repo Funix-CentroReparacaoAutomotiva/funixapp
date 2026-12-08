@@ -400,30 +400,6 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     }catch(error){if(!inTransaction)this.db.exec('ROLLBACK');throw error}
   }
 
-  /** A signed Coda event can establish context, never override local ownership. */
-  acceptConfirmedCodaContext(jid:string,claimedPhone:string|null,name:string,occurredAt:number) {
-    const inconsistent=()=>new ServiceError(409,'CODA_SYNC_CONFLICT','Confira a identidade e o Atendimento no cadastro.')
-    if(!this.db.isTransaction)throw Error('Coda exige transação ativa.')
-    const members=this.members(jid)
-    if(!members||claimedPhone&&!members.includes(claimedPhone.slice(1)+'@s.whatsapp.net'))throw inconsistent()
-    const plan=this.interaction(jid)
-    if(plan.blocked||!plan.at&&plan.closedAt&&occurredAt*1000<=Date.parse(plan.closedAt))throw inconsistent()
-    const handle=this.rememberProviderConversation(jid)
-    const customers=new CustomerRepository(this.db)
-    // This resolver uses the canonical catalog and its transfer/alias guards.
-    const contact=customers.resolveChannelContact(handle,undefined,name.trim()||'Sem nome')
-    const resolution=plan.at?null:this.unlinkedAtendimentos(contact,null)
-    if(resolution?.conflict||resolution&&resolution.candidates.length>1)throw inconsistent()
-    const existing=plan.at??resolution?.candidates[0]?.id??null
-    if(!existing&&resolution?.closedAt&&occurredAt*1000<=Date.parse(resolution.closedAt))throw inconsistent()
-    if(existing){
-      const refs=customers.references(existing,false)
-      if(!contact.entityId||!refs.person.some(p=>p.id===contact.entityId)||!refs.contact.some(c=>c.id===contact.id))
-        throw inconsistent()
-    }
-    const atendimentoId=this.ensureInteraction(jid,existing,contact.id,contact.text,name,'authenticated_coda_event')
-    return {atendimentoId,created:!existing}
-  }
 
   /** Caller owns the transaction. Add references without rewriting an existing ficha. */
   ensureInteraction(jid:string, at:string|null, contactId:string, phone:string, name:string, reason:string, actor='system') {

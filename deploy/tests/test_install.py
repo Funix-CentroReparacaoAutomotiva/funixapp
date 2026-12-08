@@ -158,8 +158,7 @@ else: assert args[-2:]==['config','--quiet']
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
         runtime = (self.host / 'etc/funix/runtime.env').read_text()
-        self.assertEqual(runtime.splitlines()[0], 'FUNIX_OPERATOR_PASSWORD=' + password)
-        self.assertEqual(len(runtime.splitlines()), 4)
+        self.assertEqual(runtime.splitlines(), ['FUNIX_OPERATOR_PASSWORD=' + password])
 
     def test_failure_after_writes_warns_and_preserves_partial_files(self):
         self.env['FAIL_USERADD'] = '1'

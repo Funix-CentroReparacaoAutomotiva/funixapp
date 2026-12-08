@@ -1,5 +1,7 @@
 # Issue #20 — regras comerciais e finalização FC/MR
 
+> Registro histórico. As instruções relativas ao Coda foram substituídas pela Issue #447.
+
 Branch `feat/issue20-regras-comerciais`, PR #21 com base **main** após integração do PR #19 em `57090fe5139a36e42e9e3249aaf1f10f8fe880bc`. O diff contra main contém somente regras/carga/testes/documentação da Issue #20. Sem merge deste PR, deploy, alteração Coda/VPS/workflow ou execução no banco existente da aplicação.
 
 ## Fontes e precedência

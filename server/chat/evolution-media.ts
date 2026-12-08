@@ -1,4 +1,4 @@
-/** Media gateway to the existing Evolution instance. No external URLs or Coda writes. */
+/** Media gateway to the existing Evolution instance. No external URLs. */
 export type MediaKind = 'image' | 'video' | 'audio'
 export type MediaReadKind = MediaKind | 'document'
 export type MediaInput = { kind: MediaKind; mimeType: string; base64: string; caption?: string }
