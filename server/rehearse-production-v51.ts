@@ -91,7 +91,7 @@ function verifyCanonical(db:DatabaseSync,archived:DatabaseSync,plan:Plan){
   try {
     for(const n of plan.deferred){
       assert.deepEqual(contactRefs(db,n),contactRefs(archived,n),'Referência de Contato alterada: '+n)
-      assert.deepEqual(participants(db,n),participants(archived,n),'Participante alterado: '+n)
+      assert(JSON.stringify(participants(db,n))===JSON.stringify(participants(archived,n)),'Participante alterado: '+n)
       for(const row of scopes.all(n)){
         assert.equal(local.interaction(String(row.remote_jid)).blocked,true,'Contexto liberado: '+n)
         contexts++
@@ -139,17 +139,28 @@ async function rehearse(source:string,planPath:string,dir:string){
   assert.deepEqual(fingerprint(candidate),base)
   assert.equal(commercialBase(candidate),baseAtendimentos)
   const blockedContexts=verifyCanonical(candidate,archived,plan)
-  // Offline, against the migrated copy. Replay an existing receipt at the SQL
-  // level by checking the repository uses the canonical schema. Signed HTTP
-  // and external-service stubs are covered by the candidate's integration tests.
-  assert.equal(new CodaEventSyncRepository(candidate).usesCanonicalCatalog(),true)
+  const integrationCopy=join(dir,'integration-check.sqlite')
+  await backupDatabase(candidate,integrationCopy)
+  const integrations=open(integrationCopy)
+  const coda=new CodaEventSyncRepository(integrations)
+  assert.equal(coda.usesCanonicalCatalog(),true)
+  const event={version:1,source:'coda',instance:'funix_comercial',eventId:'v51-production-rehearsal',
+    codaRowId:'i-v51-production-rehearsal',remoteJid:'v51-production-rehearsal@lid',
+    phoneE164:null,displayName:'Ensaio isolado',occurredAt:1800000000}
+  const first=coda.sync(event)
+  const repeat=coda.sync(event)
+  assert(first.state==='created'&&repeat.state==='existing'&&first.atendimentoId===repeat.atendimentoId,
+    'Coda não preservou a idempotência.')
+  assert.throws(()=>coda.sync({...event,displayName:'Evento divergente'}),{code:'CODA_SYNC_CONFLICT'})
+  integrity(integrations,51)
+  integrations.close()
   const preservedTables=Object.fromEntries(Object.entries(base).map(([table,info])=>[table,info.count]))
   candidate.close()
   archived.close()
   assert.equal(await sha(v48),archiveHash)
   assert.equal(await sha(source),plan.sourceSha256)
   const summary={schema:51,integrity:'ok',foreignKeyViolations:0,automatic:plan.approved.length+plan.exactCommercial.length,
-    deferred:plan.deferred.length,blockedContexts,archiveSha256:archiveHash,preservedTables}
+    deferred:plan.deferred.length,coda:'created/reused/conflict',blockedContexts,archiveSha256:archiveHash,preservedTables}
   await writeFile(join(dir,'summary.json'),JSON.stringify(summary,null,2)+'\n',{flag:'wx',mode:0o600})
   console.log('V51',JSON.stringify(summary))
 }
