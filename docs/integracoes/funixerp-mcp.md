@@ -144,14 +144,16 @@ A entrega não instala adaptadores Cilia, não executa migração e não aplica 
 Os ensaios sintéticos cobrem HTTP com retorno cifrado, catálogo gerado, V51,
 placa cadastral atual com cópia legada divergente, duplicidade, revisão, replay,
 revogação, orçamento/PDF preservados, agendamento, fase observada e releitura.
-O teste de inventário tem 17 placas, uma presença comprovada e 16 casos sem
-Atendimento. O ensaio separado de saída confere a recusa autenticada do plano e
-a aprovação do novo plano após conclusão técnica. Foram necessários zero cliques
-nas duas novas rotinas delegadas e uma aprovação no fluxo de saída apto.
+O ensaio HTTP de inventário usa 17 placas e quatro presenças digitais. Uma
+presença coincide com a lista física, 16 placas ficam pendentes por ausência de
+Atendimento e três saídas confirmadas são processadas com uma aprovação do
+plano. O ensaio verifica a recusa autenticada do plano anterior, a aprovação
+após conclusão técnica, a data original conhecida ou ausente e a releitura sem
+presenças digitais excedentes. Os testes das duas novas rotinas delegadas
+executam com zero cliques de aprovação.
 
 A HML compartilhada respondeu `404 NOT_FOUND` na descoberta. Falta o ensaio
-integral pelo ChatGPT móvel com 17 veículos, quatro presenças digitais, três
-saídas, casos Cilia e dois pagadores. Retorno por retrabalho vinculado à OS de
+integral pelo ChatGPT móvel, incluindo casos Cilia e dois pagadores. Retorno por retrabalho vinculado à OS de
 origem também permanece pendente.
 
 Para reverter a exposição, revogue apenas as concessões exatas candidatas no

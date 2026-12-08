@@ -15,7 +15,9 @@ import {FinanceRepository} from '../finance.ts'
 import {ProductionRepository} from '../production.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository, syntheticRenderer} from './fixtures/budget-renderer.ts'
-import {identifyForProduction} from './fixtures/production.ts'
+import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
+import {handleWorkshop} from '../erp/workshop.ts'
+import type {WorkshopVehicle} from '../../shared/erp.ts'
 
 const origin='https://app.funix.com.br'
 const instant=Date.parse('2026-12-03T11:00:00Z')
@@ -178,16 +180,46 @@ test('pátio pela API usa conciliação sem escrita e lote confirmado emite orç
       body:JSON.stringify({action:'phase',phase:'finished',experienceId:vehicle.experienceId,revision:vehicle.movementRevision,
         note:'Conclusão técnica confirmada por operador sintético',operator:'Operador QA',requestId:randomUUID()})})
     assert.equal(finished.status,200,await finished.text())
-    const ready=await call(aiToolsPath,'oficina.conciliar_patio',{plates:[plate]})
-    const exit=await call(aiBatchPath,'lote.preparar',{id:randomUUID(),actions:[{...exitAction,arguments:{
-      ...exitAction.arguments,revision:ready.items[0].candidates[0].movementRevision}}]})
+    const extraPlates=['QAZ1B24','QAZ1B25','QAZ1B26']
+    const production=new ProductionRepository(db)
+    for(const extraPlate of extraPlates){
+      const added=f.atendimentos.create({name:'Cliente sintético',plate:extraPlate,vehicle:'Veículo sintético',purpose:'commercial'})
+      const record=identifyForProduction(db,added.id)
+      f.pricing.saveSettings(record.id,{revision:f.pricing.settings(record.id).revision,tableId:'table',colorId:'color',riskId:'risk',mrId:'mr'})
+      const [piece]=f.commercial.add(record.id,{pieceCodes:['capo']})
+      f.commercial.updateDiagnosis(record.id,piece!.id,{revision:piece!.revision,services:[
+        {serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'1'}]})
+      const scenarioId=f.scenarios.list(record.id)[0]!.id,negotiation={mode:'none'}
+      const quote=budgetRepo.preview(record.id,{scenarioId,negotiation})
+      const document=await budgetRepo.emit(record.id,{scenarioId,negotiation,previewToken:quote.token,idempotencyKey:randomUUID()})
+      const experienceId=production.schedule(record.id,scheduleInput(db,record.id,[document.id])).experience!.id
+      const move=(action:string,revision:number,phase?:string)=>handleWorkshop({db,now:()=>instant,method:'POST',
+        path:'/movement',query:new URLSearchParams(),body:{experienceId,action,revision,phase,
+          note:'Preparação de cenário sintético',operator:'Operador QA',requestId:randomUUID()}})
+      const entered=move('entry',0) as WorkshopVehicle
+      if(extraPlate!==extraPlates[2])move('phase',entered.revision,'finished')
+    }
+
+    const inventory=[extraPlates[2],...Array.from({length:16},(_,i)=>'QAY1A'+String(i).padStart(2,'0'))]
+    const ready=await call(aiToolsPath,'oficina.conciliar_patio',{plates:inventory})
+    assert.equal(ready.items.length,17)
+    assert.equal(ready.items.filter((item:{status:string})=>item.status==='presente').length,1)
+    assert.equal(ready.items.filter((item:{status:string})=>item.status==='sem-atendimento').length,16)
+    assert.equal(ready.presentOnlyInSystem.length,3)
+    const exit=await call(aiBatchPath,'lote.preparar',{id:randomUUID(),actions:ready.presentOnlyInSystem.map(
+      (v:{plate:string;experienceId:string;movementRevision:number},index:number)=>({...exitAction,id:'exit-'+index,group:'vehicle-'+index,arguments:{
+        ...exitAction.arguments,plate:v.plate,experienceId:v.experienceId,revision:v.movementRevision,
+        originalDepartureAt:v.plate===plate?exitAction.arguments.originalDepartureAt:null}}))})
     assert.equal((await approve(exit)).status,200)
     for(let i=0;i<80;i++){
       end=await call(aiBatchPath,'lote.consultar',{id:exit.id})
       if(end.state==='complete')break
       await new Promise(resolve=>setTimeout(resolve,30))
     }
-    assert.deepEqual(end.counts,{pending:0,applied:1,failed:0,skipped:0},JSON.stringify(end))
+    assert.deepEqual(end.counts,{pending:0,applied:3,failed:0,skipped:0},JSON.stringify(end))
+    const reconciled=await call(aiToolsPath,'oficina.conciliar_patio',{plates:inventory})
+    assert.deepEqual(reconciled.presentOnlyInSystem,[])
+    assert.equal(reconciled.items.filter((item:{status:string})=>item.status==='presente').length,1)
     const departed=await call(aiToolsPath,'oficina.conciliar_patio',{plates:[plate]})
     assert.equal(departed.items[0].status,'saida-registrada')
     assert.equal(departed.items[0].candidates[0].originalDepartureAt,exitAction.arguments.originalDepartureAt)
