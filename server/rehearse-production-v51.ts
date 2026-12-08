@@ -29,7 +29,7 @@ function integrity(db:DatabaseSync,version:number){
 const tables=['atendimento_numbers','budget_versions','budget_emission_attempts','work_orders','work_order_revisions',
   'work_order_pdf_cache','commercial_state','pricing_configuration','financial_titles','financial_transactions',
   'financial_settlements','chat_messages','chat_message_state','chat_message_mutations','chat_events',
-  'chat_provider_conversations','v20_associations','coda_sync_receipts','coda_sync_atendimentos','coda_sync_conversation_links',
+  'v20_associations','coda_sync_receipts','coda_sync_atendimentos','coda_sync_conversation_links',
   'ai_tool_mutations','ai_batches','ai_batch_actions','ai_batch_human_approvals']
 function fingerprint(db:DatabaseSync){
   return Object.fromEntries(tables.flatMap(table=>{
@@ -45,6 +45,16 @@ function fingerprint(db:DatabaseSync){
     }
     return [[table,{count,digest:hash.digest('hex')}]]
   }))
+}
+function verifyProviderRows(db:DatabaseSync,archived:DatabaseSync){
+  const existing=archived.prepare('SELECT * FROM chat_provider_conversations')
+  const migrated=db.prepare('SELECT * FROM chat_provider_conversations WHERE id=?')
+  let preserved=0
+  for(const row of existing.iterate()){
+    assert(JSON.stringify(row)===JSON.stringify(migrated.get(row.id!)),'Identidade técnica original alterada.')
+    preserved++
+  }
+  return {preserved,added:Number(db.prepare('SELECT count(*) AS n FROM chat_provider_conversations').get()?.n)-preserved}
 }
 function commercialBase(db:DatabaseSync){
   const h=createHash('sha256')
@@ -85,11 +95,20 @@ function verifyCanonical(db:DatabaseSync,archived:DatabaseSync,plan:Plan){
   const scopes=db.prepare(`SELECT DISTINCT v.remote_jid FROM v20_associations l JOIN v20_conversations v ON v.id=l.conversation_id
     JOIN atendimento_numbers n ON n.atendimento_id=l.atendimento_id
     WHERE n.number=? AND l.unlinked_at IS NULL AND v.instance='funix_comercial'`)
+  const nativeReactivation=db.prepare(`SELECT 1 FROM contact_conversations p
+    JOIN contact_channel_reactivations r ON r.contact_conversation_id=p.id
+    LEFT JOIN contact_channel_revocations x ON x.approval_id=r.id
+    JOIN atendimento_numbers n ON n.number=?
+    WHERE x.approval_id IS NULL AND (
+      EXISTS(SELECT 1 FROM atendimento_reference_links l WHERE l.atendimento_id=n.atendimento_id AND l.contact_id=p.contact_id)
+      OR EXISTS(SELECT 1 FROM atendimento_conversation_links l WHERE l.atendimento_id=n.atendimento_id
+        AND l.contact_conversation_id=p.id AND l.unlinked_at IS NULL)) LIMIT 1`)
   let contexts=0
   const local=new LocalConversationAssociations(db,undefined,true)
   db.exec('BEGIN')
   try {
     for(const n of plan.deferred){
+      assert(!nativeReactivation.get(n),'Há reativação nativa a revisar no Atendimento '+n)
       assert.deepEqual(contactRefs(db,n),contactRefs(archived,n),'Referência de Contato alterada: '+n)
       assert(JSON.stringify(participants(db,n))===JSON.stringify(participants(archived,n)),'Participante alterado: '+n)
       for(const row of scopes.all(n)){
@@ -138,6 +157,7 @@ async function rehearse(source:string,planPath:string,dir:string){
   integrity(candidate,51)
   assert.deepEqual(fingerprint(candidate),base)
   assert.equal(commercialBase(candidate),baseAtendimentos)
+  const providerConversations=verifyProviderRows(candidate,archived)
   const blockedContexts=verifyCanonical(candidate,archived,plan)
   const integrationCopy=join(dir,'integration-check.sqlite')
   await backupDatabase(candidate,integrationCopy)
@@ -160,7 +180,7 @@ async function rehearse(source:string,planPath:string,dir:string){
   assert.equal(await sha(v48),archiveHash)
   assert.equal(await sha(source),plan.sourceSha256)
   const summary={schema:51,integrity:'ok',foreignKeyViolations:0,automatic:plan.approved.length+plan.exactCommercial.length,
-    deferred:plan.deferred.length,coda:'created/reused/conflict',blockedContexts,archiveSha256:archiveHash,preservedTables}
+    deferred:plan.deferred.length,coda:'created/reused/conflict',blockedContexts,providerConversations,archiveSha256:archiveHash,preservedTables}
   await writeFile(join(dir,'summary.json'),JSON.stringify(summary,null,2)+'\n',{flag:'wx',mode:0o600})
   console.log('V51',JSON.stringify(summary))
 }
