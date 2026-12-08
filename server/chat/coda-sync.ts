@@ -1,3 +1,4 @@
+import {LocalConversationAssociations} from './local-associations.ts'
 import {atendimentoDisplayPhone} from './conversation-phones.ts'
 import { ConversationIdentities, createConversationIdentitySchema } from './conversation-identities.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -86,43 +87,50 @@ export function createCodaEventSchema(db: DatabaseSync) {
 export class CodaEventSyncRepository extends ConversationIdentities {
   constructor(db: DatabaseSync, now: () => string = () => new Date().toISOString()) { super(db,now) }
 
+  usesCanonicalCatalog() {
+    return !!this.db.prepare('SELECT 1 FROM schema_migrations WHERE version=49').get()
+  }
+
   sync(raw: unknown): { atendimentoId: string; state: 'created' | 'existing' } {
-    if(this.db.prepare('SELECT 1 FROM schema_migrations WHERE version=49').get())
-      throw new ServiceError(409,'CODA_SYNC_DISABLED','A ingestão legada Coda está desativada no cadastro consolidado.')
+    const canonical=this.usesCanonicalCatalog()
     const event = validate(raw)
     const digest = createHash('sha256').update(JSON.stringify(event)).digest('hex')
     this.db.exec('BEGIN IMMEDIATE')
-    let open = true
     try {
-      const active = this.db.prepare('SELECT coda_row_id,occurred_at FROM coda_sync_active_conversations WHERE instance=? AND remote_jid=?').get(event.instance,event.remoteJid)
-      const blockedBefore=this.contextConflict(event.remoteJid)
-      if (active && Number(active.occurred_at) === event.occurredAt && String(active.coda_row_id) !== event.codaRowId) {
-        this.db.prepare('INSERT INTO coda_sync_context_conflicts VALUES(?,?,?) ON CONFLICT(instance,remote_jid) DO UPDATE SET occurred_at=MAX(occurred_at,excluded.occurred_at)').run(event.instance,event.remoteJid,event.occurredAt)
-        this.db.exec('COMMIT'); open = false
-        return conflict()
-      }
       const receipt = this.db.prepare('SELECT digest,atendimento_id FROM coda_sync_receipts WHERE event_id=?').get(event.eventId)
       if (receipt) {
         if (receipt.digest !== digest) return conflict()
         this.db.exec('COMMIT')
         return { atendimentoId: String(receipt.atendimento_id), state: 'existing' }
       }
+      const active = this.db.prepare('SELECT coda_row_id,occurred_at FROM coda_sync_active_conversations WHERE instance=? AND remote_jid=?').get(event.instance,event.remoteJid)
+      const blockedBefore=this.contextConflict(event.remoteJid)
+      if (active && Number(active.occurred_at) === event.occurredAt && String(active.coda_row_id) !== event.codaRowId) {
+        this.db.prepare('INSERT INTO coda_sync_context_conflicts VALUES(?,?,?) ON CONFLICT(instance,remote_jid) DO UPDATE SET occurred_at=MAX(occurred_at,excluded.occurred_at)').run(event.instance,event.remoteJid,event.occurredAt)
+        this.db.exec('COMMIT')
+        return conflict()
+      }
       const found = this.db.prepare('SELECT atendimento_id FROM coda_sync_atendimentos WHERE coda_row_id=?').get(event.codaRowId)
-      const state = found ? 'existing' as const : 'created' as const
-      const atendimentoId = found ? String(found.atendimento_id) : randomUUID()
       const at = this.now()
-      if (!found) {
+      if(canonical&&!found&&active&&event.occurredAt<Number(active.occurredAt))return conflict()
+      const canonicalResult=canonical&&!found?new LocalConversationAssociations(this.db,this.now,true)
+        .acceptConfirmedCodaContext(event.remoteJid,event.phoneE164,event.displayName,event.occurredAt):null
+      const atendimentoId=found?String(found.atendimento_id):canonicalResult?.atendimentoId??randomUUID()
+      const state=found||canonicalResult&&!canonicalResult.created?'existing' as const:'created' as const
+      if (!found&&!canonical) {
         const phone = event.phoneE164 ?? '' // Never fabricate digits for LID-only contacts.
         const normalized = phone ? normalizePhone(phone) : null
         if (phone && !normalized) return invalid()
         const name = event.displayName.trim()
-        const hasLegacySearch = !this.db.prepare('SELECT 1 FROM schema_migrations WHERE version=49').get()
-        const search = [atendimentoId,...(hasLegacySearch?[phone]:[]),name].join('\n')
+        const search = [atendimentoId,phone,name].join('\n')
           .normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR')
         this.db.prepare("INSERT INTO atendimentos(id,phone,phone_normalized,name,search_text,stage,created_at,updated_at) VALUES(?,?,?,?,?,'novo-lead',?,?)")
           .run(atendimentoId,phone,normalized,name,search,at,at)
         if (this.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='pricing_configuration'").get())
           initializeFinancialSettings(this.db,atendimentoId,true)
+      }
+      if(!found){
+        if(this.db.prepare('SELECT 1 FROM coda_sync_atendimentos WHERE atendimento_id=?').get(atendimentoId))return conflict()
         this.db.prepare('INSERT INTO coda_sync_atendimentos VALUES(?,?,?)').run(event.codaRowId,atendimentoId,at)
       }
       this.db.prepare(
@@ -143,7 +151,7 @@ export class CodaEventSyncRepository extends ConversationIdentities {
       this.db.prepare('INSERT INTO coda_sync_receipts VALUES(?,?,?,?)').run(event.eventId,digest,atendimentoId,at)
       this.db.exec('COMMIT')
       return { atendimentoId, state }
-    } catch (error) { if (open) this.db.exec('ROLLBACK'); throw error }
+    } catch (error) { if (this.db.isTransaction) this.db.exec('ROLLBACK'); throw error }
   }
 
   resolveIdentityActive(remoteJid: string): string | null {

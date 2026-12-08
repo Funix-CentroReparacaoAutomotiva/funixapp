@@ -164,7 +164,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   if (batches) startBatchWorker?.(() => batches.tick())
   const experienceCopilot=createExperienceCopilot(options.atendimentos.db,options.experienceAdvisor===undefined?openAIExperienceAdvisor():options.experienceAdvisor??undefined,now)
   const ingest = createIngestEndpoint(chat, options.whatsappIngest, now, options.conversationRuntime?.store, options.conversationRuntime?.providerIdentity)
-  const codaIntake = options.codaSync && !options.conversationRuntime?.authority ? createCodaSyncEndpoint({ ...options.codaSync, now }) : null
+  const codaIntake = options.codaSync && (!options.conversationRuntime?.authority||options.codaSync.repo.usesCanonicalCatalog()) ? createCodaSyncEndpoint({ ...options.codaSync, now }) : null
   const sourceIntake = options.sourceLedger ? createDevelopmentSourceIntake({ ...options.sourceLedger, now }) : null
   const decisionIntake = options.decisionLedger ? createDevelopmentDecisionIntake({...options.decisionLedger,now}) : null
   const origin = options.origin ?? 'http://127.0.0.1:5173'
