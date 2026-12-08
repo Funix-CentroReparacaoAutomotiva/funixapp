@@ -28,6 +28,7 @@ test('V51 production policy leaves an exact known PN; isolated repair preserves 
   try{
     const before=f.db.prepare('SELECT * FROM atendimento_reference_links').all()
     const messages=f.db.prepare('SELECT * FROM chat_messages').all()
+    const guard=f.db.prepare("SELECT sql FROM sqlite_schema WHERE name='customer_active_channel_update'").get()?.sql
     const owner=f.customers.record(id).entityId
     assert.equal(f.customers.record(id).text,'')
     assert.equal(planV51ContactPhones(f.db).find(c=>c.contactId===id)?.reason,'candidate')
@@ -39,6 +40,8 @@ test('V51 production policy leaves an exact known PN; isolated repair preserves 
     assert.deepEqual(f.db.prepare('SELECT * FROM atendimento_reference_links').all(),before)
     assert.deepEqual(f.db.prepare('SELECT * FROM chat_messages').all(),messages)
     assert.equal(runtime.authority!.canonicalChannelSendAllowed(jid),false)
+    assert.equal(f.db.prepare("SELECT sql FROM sqlite_schema WHERE name='customer_active_channel_update'").get()?.sql,guard)
+    assert.throws(()=>f.db.prepare('UPDATE contacts SET phone_normalized=? WHERE id=?').run('+553188888889',id),/Active commercial association/)
     assert.equal(planV51ContactPhones(f.db).some(c=>c.contactId===id),false)
     assert.equal(applyV51ContactPhones(f.db,new Set()),0)
     assert.throws(()=>applyV51ContactPhones(f.db,new Set([id])))
@@ -56,5 +59,18 @@ test('V51 repair rejects alias conflicts atomically and preserves the numberless
     assert.equal(planV51ContactPhones(f.db).find(c=>c.contactId===id)?.reason,'identity_conflict')
     assert.throws(()=>applyV51ContactPhones(f.db,new Set([id])))
     assert.equal(f.customers.record(id).text,'')
+  }finally{f.db.close()}
+})
+
+test('V51 recovery rolls back its scoped guard and all rows when a later write fails',()=>{
+  const {f,id}=fixture()
+  try{
+    const guard=f.db.prepare("SELECT sql FROM sqlite_schema WHERE name='customer_active_channel_update'").get()?.sql
+    const before=f.db.prepare('SELECT * FROM contacts').all()
+    f.db.exec("CREATE TRIGGER recovery_test_failure BEFORE UPDATE OF search_text ON atendimentos BEGIN SELECT raise(ABORT,'synthetic failure'); END")
+    assert.throws(()=>applyV51ContactPhones(f.db,new Set([id])),/synthetic failure/)
+    assert.deepEqual(f.db.prepare('SELECT * FROM contacts').all(),before)
+    assert.equal(f.db.prepare("SELECT sql FROM sqlite_schema WHERE name='customer_active_channel_update'").get()?.sql,guard)
+    assert.equal(f.db.isTransaction,false)
   }finally{f.db.close()}
 })

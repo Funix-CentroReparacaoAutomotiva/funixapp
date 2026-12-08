@@ -1,5 +1,5 @@
 import {DatabaseSync} from 'node:sqlite'
-import {readFileSync} from 'node:fs'
+import {readFileSync,writeFileSync} from 'node:fs'
 import {backupDatabase} from './database.ts'
 import {planV51ContactPhones,applyV51ContactPhones} from './recover-v51-contact-phones.ts'
 
@@ -13,8 +13,16 @@ function report(db:DatabaseSync){
 
 async function main(){
   const [source,destination,approvalFile]=process.argv.slice(2)
+  if(source&&destination==='--plan'&&approvalFile&&process.argv.length===5){
+    const db=new DatabaseSync(source,{readOnly:true})
+    try{
+      writeFileSync(approvalFile,JSON.stringify(planV51ContactPhones(db),null,2)+'\n',{flag:'wx',mode:0o600})
+      console.log(JSON.stringify({before:report(db),privatePlanWritten:true}))
+    }finally{db.close()}
+    return
+  }
   if(!source||process.argv.length!==3&&process.argv.length!==5||destination&&!approvalFile)
-    throw Error('Uso: node server/rehearse-v51-contact-phones.ts ORIGEM_V51 [NOVA_COPIA APROVACAO_JSON]')
+    throw Error('Uso: node server/rehearse-v51-contact-phones.ts ORIGEM_V51 [NOVA_COPIA APROVACAO_JSON | --plan NOVO_ARQUIVO_PRIVADO]')
   const original=new DatabaseSync(source,{readOnly:true})
   let before:ReturnType<typeof report>
   try{
