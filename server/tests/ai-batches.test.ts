@@ -17,7 +17,6 @@ import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository, syntheticRenderer} from './fixtures/budget-renderer.ts'
 import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
 import {handleWorkshop} from '../erp/workshop.ts'
-import type {WorkshopVehicle} from '../../shared/erp.ts'
 
 const origin='https://app.funix.com.br'
 const instant=Date.parse('2026-12-03T11:00:00Z')
@@ -196,7 +195,7 @@ test('pátio pela API usa conciliação sem escrita e lote confirmado emite orç
       const move=(action:string,revision:number,phase?:string)=>handleWorkshop({db,now:()=>instant,method:'POST',
         path:'/movement',query:new URLSearchParams(),body:{experienceId,action,revision,phase,
           note:'Preparação de cenário sintético',operator:'Operador QA',requestId:randomUUID()}})
-      const entered=move('entry',0) as WorkshopVehicle
+      const entered=move('entry',0) as {revision:number}
       if(extraPlate!==extraPlates[2])move('phase',entered.revision,'finished')
     }
 
