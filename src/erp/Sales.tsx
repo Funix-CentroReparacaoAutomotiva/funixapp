@@ -59,8 +59,9 @@ function WriteStatus({write}:{write:{failure:string;status:string}}) {
   return <>{write.failure&&<p role="alert">{write.failure}</p>}{write.status&&<p role="status">{write.status}</p>}</>
 }
 function recordVehicle(record:Atendimento) {
-  return [funnelVehicle(record),record.plate].filter(Boolean).join(' · ')||'Veículo a identificar'
+  return [funnelVehicle(record),record.plate].filter(Boolean).join(' · ')
 }
+const funnelHeading=(card:FunnelCard)=>card.identity?.needsPrimaryEntity?'Definir entidade principal':funnelName(card)??'Cliente não identificado'
 type RecordEditCallbacks={onDirty:(value:boolean)=>void;onBusy:(value:boolean)=>void}
 type CommentEntry={id:string;source:string;kind:'comment'|'note'|'event';body:string;occurredAt:string;author:string|null;attachments:{name:string;type:string;data:string}[]}
 const commentSource:Record<string,string>={commercial:'Vendas',atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Oficina'}
@@ -104,11 +105,12 @@ function chipUrgency(card:FunnelCard) {
 const cardStage=(card:FunnelCard)=>card.lane==='triage'?'novo-lead':card.lane
 function FunnelPreview({card,onClick}:{card:FunnelCard;onClick:()=>void}) {
   const {record,context}=card,amount=record.commercialValue
+  const name=funnelHeading(card),vehicle=recordVehicle(record)
   const value=amount?(amount.min===amount.max?money(amount.min):money(amount.min)+' a '+money(amount.max)):null
   return <button type="button" className={'erp-sales-card'+(card.overdue?' erp-sales-overdue':'')} onClick={onClick}>
-    <div className="erp-sales-card-top"><strong className="erp-funnel-name" title={funnelName(card)??undefined}>{funnelName(card)??'Cliente não identificado'}</strong>{value&&<b>{value}</b>}</div>
-    <span>{recordVehicle(record)}</span>
+    <div className="erp-sales-card-top"><strong className="erp-funnel-name" title={name}>{name}</strong>{value&&<b>{value}</b>}</div>
     <FunnelPhone card={card}/>
+    {vehicle&&<span className="erp-funnel-vehicle">{vehicle}</span>}
     {card.complementary&&<span className="erp-sales-classification-badge">Complementar</span>}
     {card.lane==='triage'&&<span className="erp-sales-classification-badge">A classificar</span>}
     <span>Última atividade · {dateLabel(card.lastActivityAt)}</span>
@@ -119,8 +121,7 @@ function FunnelPreview({card,onClick}:{card:FunnelCard;onClick:()=>void}) {
 
 function FunnelPhone({card}:{card:FunnelCard}) {
   return card.identity?.phone?<span className="erp-funnel-phone">{card.identity.phone}</span>
-    :card.identity?.needsPrimaryEntity?<span>Definir entidade</span>
-    :card.identity?.needsPrimaryContact?<span>Definir contato</span>:null
+    :card.identity?.needsPrimaryContact&&!card.identity?.needsPrimaryEntity?<span>Definir contato</span>:null
 }
 
 const extraLanes=[{id:'triage',label:'A classificar'},{id:'non-commercial',label:'Não comercial'}]
@@ -208,12 +209,11 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
             :<div className="erp-funnel-cards">{lane.cards.map(card=>{
               const {record}=card
               const urgency=chipUrgency(card)
-              const label=record.plate||record.displayNumber||record.id
-              const model=funnelVehicle(record)
-              const name=funnelName(card)??'Cliente não identificado'
-              return <button type="button" key={record.id} className={'erp-funnel-chip urgency-'+urgency} aria-label={[label,name,card.identity?.phone,card.identity?.needsPrimaryEntity?'Definir entidade':card.identity?.needsPrimaryContact?'Definir contato':null].filter(Boolean).join(' · ')}
+              const name=funnelHeading(card)
+              const vehicle=recordVehicle(record)
+              return <button type="button" key={record.id} className={'erp-funnel-chip urgency-'+urgency} aria-label={[name,card.identity?.phone,vehicle,card.identity?.needsPrimaryContact&&!card.identity?.needsPrimaryEntity?'Definir contato':null,card.complementary?'Complementar':null].filter(Boolean).join(' · ')}
                 aria-description={urgencyLabels[urgency]} title={urgencyLabels[urgency]} onClick={()=>card.complementary?openComplement(card.complementary.experienceId):openRecord(record.id)}>
-                <strong>{label}</strong>{model&&<span>{model}</span>}<span className="erp-funnel-name" title={name}>{name}</span><FunnelPhone card={card}/>{card.complementary&&<span>Complementar</span>}
+                <strong className="erp-funnel-name" title={name}>{name}</strong><FunnelPhone card={card}/>{vehicle&&<span className="erp-funnel-vehicle">{vehicle}</span>}{card.complementary&&<span>Complementar</span>}
               </button>
             })}</div>}
         </section>

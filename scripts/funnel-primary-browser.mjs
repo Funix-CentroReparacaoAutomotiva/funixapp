@@ -93,12 +93,19 @@ async function verify(version,features){
         mkdirSync(evidence,{recursive:true})
         await page.screenshot({path:evidence+'/'+tested.label+'-chips.png'})
         const chip=(label)=>page.locator('.erp-funnel-chip').filter({hasText:label})
-        const alphaNumber=repo.get(alpha.id).displayNumber
-        const alphaChip=chip(alphaNumber),betaChip=chip('ABC1D23')
+        const alphaChip=chip(longName),betaChip=chip('Zoé Sintética')
         assert.match(await alphaChip.innerText(),v51?/\(31\) 8888-8888/:/\(31\) 99900-0001/)
-        assert.match(await betaChip.innerText(),/Fiat Uno[\s\S]*Zoé Sintética[\s\S]*99900-0002/)
-        assert.equal(await chip(repo.get(missing.id).displayNumber).locator('.erp-funnel-phone').count(),0)
-        assert.match(await chip(repo.get(ambiguous.id).displayNumber).innerText(),v51?/Definir entidade/:/Definir contato/)
+        assert.equal(await alphaChip.locator('strong.erp-funnel-name').textContent(),longName)
+        assert.equal(await alphaChip.locator('.erp-funnel-vehicle').count(),0)
+        assert.equal(await betaChip.locator('strong.erp-funnel-name').textContent(),'Zoé Sintética')
+        assert.match(await betaChip.innerText(),/^Zoé Sintética[\s\S]*99900-0002[\s\S]*Fiat Uno · ABC1D23$/)
+        assert.equal(await chip('Sem telefone').locator('.erp-funnel-phone').count(),0)
+        assert.equal(await chip('Sem telefone').locator('.erp-funnel-vehicle').count(),0)
+        assert.equal(await chip('Sem telefone').innerText(),'Sem telefone')
+        assert.equal(await chip(v51?'Definir entidade principal':'Definir contato').count(),1)
+        const visibleCards=await page.locator('.erp-funnel-chip').allTextContents()
+        assert.ok(visibleCards.every(value=>!/AT\d{6}/.test(value)))
+        assert.ok((await page.locator('.erp-funnel-chip').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')))).every(value=>! /AT\d{6}/.test(value??'')))
         const geometry=await alphaChip.locator('.erp-funnel-name').evaluate(el=>({
           scroll:el.scrollWidth,width:el.clientWidth,document:document.documentElement.scrollWidth,viewport:innerWidth,
         }))
@@ -125,7 +132,8 @@ async function verify(version,features){
         await page.getByRole('button',{name:'Novo contato',exact:true}).click()
         const details=lane.locator('.erp-sales-card')
         await details.first().waitFor()
-        assert.match(await details.first().innerText(),/Zoé Sintética[\s\S]*99900-0002/)
+        assert.match(await details.first().innerText(),/^Zoé Sintética[\s\S]*99900-0002[\s\S]*Fiat Uno · ABC1D23/)
+        assert.ok((await details.allTextContents()).every(value=>!/AT\d{6}/.test(value)))
         await page.getByRole('button',{name:/Inverter ordem/}).click()
         assert.match(await details.first().innerText(),/Ágata/)
         await page.screenshot({path:evidence+'/'+tested.label+'-cards.png'})
@@ -189,8 +197,7 @@ async function verify(version,features){
         await page.waitForURL(url=>url.pathname==='/vendas/funil'&&url.searchParams.get('stage')==='novo-lead')
         assert.equal(await sort.inputValue(),'name')
         if(v51){
-          const recordNumber=repo.get(ambiguous.id).displayNumber
-          await details.filter({hasText:'Definir entidade'}).click()
+          await details.filter({hasText:'Definir entidade principal'}).click()
           await page.waitForURL(url=>url.pathname==='/atendimentos/'+ambiguous.id)
           const selection=editor.getByRole('combobox',{name:'Entidade principal'})
           await selection.selectOption(other.person.id)
@@ -200,7 +207,7 @@ async function verify(version,features){
           await page.waitForURL(url=>url.pathname==='/vendas/funil')
           assert.match(await details.filter({hasText:'Outra Pessoa'}).innerText(),/99900-0003/)
           await page.getByRole('button',{name:'Todas',exact:true}).click()
-          assert.match(await chip(recordNumber).innerText(),/Outra Pessoa[\s\S]*99900-0003/)
+          assert.match(await chip('Outra Pessoa').innerText(),/^Outra Pessoa[\s\S]*99900-0003/)
           // Restore a separate, pre-seeded ambiguous case for the next viewport.
           db.prepare('UPDATE atendimentos SET primary_entity_id=NULL WHERE id=?').run(ambiguous.id)
           if(tested.label==='desktop-1440'){

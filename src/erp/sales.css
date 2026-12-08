@@ -302,4 +302,7 @@
 .erp-sales .erp-funnel-chip { max-width: min(100%, 15rem); }
 .erp-funnel-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .erp-funnel-phone { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.erp-sales .erp-funnel-chip .erp-funnel-name { font-size: .875rem; font-weight: 700; }
+.erp-sales .erp-funnel-chip .erp-funnel-phone { font-size: .78rem; }
+.erp-funnel-chip .erp-funnel-vehicle { font-size: .72rem; }
 .erp-sales-card-top .erp-funnel-name { flex: 1 1 10rem; }
