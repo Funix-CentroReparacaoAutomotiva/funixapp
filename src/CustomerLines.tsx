@@ -244,9 +244,9 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
     return <div className="customer-primary participant-block" key={g.key} role="group" aria-label={'Pessoa '+(g.index+1)}>
       {closed?<div className="identity-card-heading"><strong>{g.person.text||'Entidade sem nome'}</strong><button type="button" disabled={!modalReady} aria-label="Editar cadastro selecionado" title="Editar ou trocar entidade" onClick={()=>setIdentity({kind:'person',mode:'choice',key:g.key,person:g.person})}>✎</button></div>:<div><label className="customer-field-label">Nome</label>{line('person',g.person,g.index,g.key)}</div>}
       <div className="participant-contacts" role="region" aria-label="Contatos"><label className="customer-field-label">Contato</label>
-        {g.contacts.length?g.contacts.map(({contact,index})=><div key={index}>
+        {g.contacts.length?g.contacts.map(({contact,index})=><div key={index} className={contact===primary?'primary-contact-row':undefined}>
           {line('contact',contact,index,g.key,closed)}
-          {contact===primary&&<small className="identity-muted">Principal</small>}
+          {contact===primary&&<span className="primary-contact-star" role="img" aria-label="Contato principal" title="Contato principal">★</span>}
         </div>):
           closed?<span className="identity-muted">Nenhum contato vinculado</span>:<input className="first-contact-input" aria-label="Telefone" placeholder="Telefone" inputMode="tel" value="" disabled={disabled} onChange={e=>{
             const grouped=groupedCustomerReferences(value)

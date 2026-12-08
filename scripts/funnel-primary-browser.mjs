@@ -155,7 +155,9 @@ async function verify(version,features){
         const data=page.getByRole('button',{name:'Dados',exact:true})
         if(await data.count())await data.click()
         const editor=page.getByRole('form',{name:'Editar Atendimento',exact:true})
-        await editor.getByText('Principal',{exact:true}).waitFor()
+        await editor.getByRole('img',{name:'Contato principal',exact:true}).waitFor()
+        assert.equal(await editor.getByRole('img',{name:'Contato principal',exact:true}).count(),1)
+        assert.equal(await editor.getByText('Principal',{exact:true}).count(),0)
         if(v51)assert.equal(await editor.getByLabel('Identidade principal').innerText(),longName+' · (31) 8888-8888')
         if(tested.label==='desktop-1440'){
           const prompt=editor.getByRole('group',{name:'Tornar este o contato principal?'})
