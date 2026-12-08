@@ -1,3 +1,4 @@
+import type {V49ProductionPreservation} from './v49-production-preservation.ts'
 import {applyPrimaryEntityV51} from './primary-entity-v51.ts'
 import {addPrimaryContact} from './primary-contact.ts'
 import type {AuditedAtendimentoDecisions,AuditedContactTexts} from './v49-audited-discard.ts'
@@ -425,7 +426,7 @@ const migrations: { version: number; apply: (db: DatabaseSync) => unknown }[] = 
 
 // V48 is registered, but deliberately not the startup default until its
 // compatibility suite is approved. Only explicit development callers opt in.
-export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts) {
+export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts,production?:V49ProductionPreservation) {
   if(targetVersion!==47&&targetVersion!==48&&targetVersion!==49&&targetVersion!==50&&targetVersion!==51)throw Error('Versão de migração não suportada.')
   registerCustomerPhoneFunction(db)
   // Serialize discovery and upgrades too: concurrent startups must not both apply V2.
@@ -449,7 +450,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51=47, audit
     let finalReport:unknown
     for (const migration of migrations.slice(applied.length,targetVersion)) {
       if(migration.version===41)createShortNumberReviewSchema(db)
-      finalReport=migration.version===49?applyContactPhoneV49(db,auditedDiscard,auditedDecisions,auditedTexts):migration.apply(db)
+      finalReport=migration.version===49?applyContactPhoneV49(db,auditedDiscard,auditedDecisions,auditedTexts,production):migration.apply(db)
       db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?,?)').run(migration.version, new Date().toISOString())
     }
     createShortNumberReviewSchema(db)

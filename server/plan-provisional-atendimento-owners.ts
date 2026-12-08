@@ -9,7 +9,7 @@ const labelKey=(value:string)=>value.normalize('NFKD').replace(/\p{M}/gu,'')
   .toLocaleLowerCase('pt-BR').trim().replace(/\s+/g,' ')
 
 /** Plan from V48 evidence without writing. A name never identifies an existing Entidade. */
-export function planProvisionalAtendimentoOwners(db:DatabaseSync) {
+export function planProvisionalAtendimentoOwners(db:DatabaseSync, useHmlDecisions=true) {
   const rows=db.prepare('SELECT a.id,a.name,a.phone,a.phone_normalized,n.number FROM atendimentos a LEFT JOIN atendimento_numbers n ON n.atendimento_id=a.id ORDER BY a.id').all()
   const references=db.prepare(`SELECT atendimento_id,kind,position,entity_id,contact_id,unresolved_id,
     json_extract(data,'$.text') AS text
@@ -53,7 +53,7 @@ export function planProvisionalAtendimentoOwners(db:DatabaseSync) {
   for(const {id,number,refs,people,phones,names} of evidence){
     if(!phones.size||refs.some(r=>r.kind==='contact'&&r.contact_id||r.kind==='person'&&r.entity_id))continue
     const [phone]=phones
-    const other=number===149||number===150?evidence.find(item=>item.number===(number===149?150:149)):undefined
+    const other=useHmlDecisions&&(number===149||number===150)?evidence.find(item=>item.number===(number===149?150:149)):undefined
     const sameAuditedParty=Boolean(phone&&other&&claims.get(phone)?.size===2&&claims.get(phone)?.has(other.id)
       &&other.phones.size===1&&other.phones.has(phone)&&names.size===1&&other.names.size===1
       &&[...names.keys()][0]===[...other.names.keys()][0]&&other.people.length<=1
@@ -62,7 +62,7 @@ export function planProvisionalAtendimentoOwners(db:DatabaseSync) {
     let reason:string|undefined
     if(!phone||phones.size!==1)reason='valor inválido ou candidatos divergentes'
     else if(names.size>1||people.length>1)reason='evidências de pessoa divergentes na própria ficha'
-    else if(refs.some(r=>r.unresolved_id||r.kind==='payer'&&(number!==152||!r.entity_id))||linked.some(q=>q.get(id)))reason='vínculo comercial ou cadastral a esclarecer'
+    else if(refs.some(r=>r.unresolved_id||r.kind==='payer'&&(!useHmlDecisions||number!==152||!r.entity_id))||linked.some(q=>q.get(id)))reason='vínculo comercial ou cadastral a esclarecer'
     else if(claims.get(phone)?.size!==1&&!sameAuditedParty)reason='telefone presente em outra ficha'
     else {
       const jid=phone.slice(1)+'@s.whatsapp.net'

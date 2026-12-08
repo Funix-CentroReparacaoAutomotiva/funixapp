@@ -6,7 +6,7 @@ import {normalizeKnownContactPhone} from './phone.ts'
 import {isLegacyPhonePlaceholder as placeholder,planProvisionalAtendimentoOwners} from './plan-provisional-atendimento-owners.ts'
 
 /** Only explicit ownership and exact number equality authorize a legacy binding. */
-export function reconcileAtendimentoPhones(db:DatabaseSync,auditedDiscard:ReadonlyMap<string,string>=new Map()) {
+export function reconcileAtendimentoPhones(db:DatabaseSync,auditedDiscard:ReadonlyMap<string,string>=new Map(), productionDeferred?:ReadonlySet<string>) {
   const discard=db.prepare("UPDATE atendimentos SET phone='' WHERE id=? AND phone=? AND coalesce(trim(phone_normalized),'')=''")
   for(const [id,value] of auditedDiscard)
     if(discard.run(id,value).changes!==1)throw Error('Um escalar autorizado diverge da cópia auditada.')
@@ -46,6 +46,7 @@ export function reconcileAtendimentoPhones(db:DatabaseSync,auditedDiscard:Readon
   const evidence=new Map<string,Set<string|null>>()
   const fill=db.prepare('UPDATE contacts SET phone_normalized=?,revision=revision+1 WHERE id=?')
   for(const at of atendimentos){
+    if(productionDeferred?.has(String(at.id)))continue
     const rows=refs.all(at.id!)
     const typed=rows.filter(r=>r.contact_id)
     const ownerRows=owners.all(at.id!)
@@ -66,7 +67,7 @@ export function reconcileAtendimentoPhones(db:DatabaseSync,auditedDiscard:Readon
     if(phone&&possible.filter(([,other])=>other.has(phone)).length===1&&!byPhone.get(phone)&&!collides(phone,id))
       fill.run(phone,id)
   }
-  const {plans,review,pending}=planProvisionalAtendimentoOwners(db)
+  const {plans,review,pending}=planProvisionalAtendimentoOwners(db,!productionDeferred)
   const createEntity=db.prepare('INSERT INTO entity_registry(id,data) VALUES(?,?)')
   const bindOwner=db.prepare(`INSERT INTO atendimento_reference_links(atendimento_id,kind,position,entity_id,data)
     VALUES(?,'person',?,?,?)
@@ -75,6 +76,7 @@ export function reconcileAtendimentoPhones(db:DatabaseSync,auditedDiscard:Readon
   let provisionalOwners=0
   let removedPlaceholders=0
   for(const at of atendimentos){
+    if(productionDeferred?.has(String(at.id)))continue
     const rows=refs.all(at.id!)
     const ownerRows=owners.all(at.id!)
     let owner=ownerRows.length===1?ownerRows[0]!.entity_id:null

@@ -1,3 +1,4 @@
+import {isolateDeferredReferences,isolateArchivedContactTexts,type V49ProductionPreservation} from './v49-production-preservation.ts'
 import {applyAuditedAtendimentoDecisions,removeAuditedContactTexts,type AuditedAtendimentoDecisions,type AuditedContactTexts} from './v49-audited-discard.ts'
 import {recoverV49ExactCommercial} from './recover-v49-exact-commercial.ts'
 import {reconcileAtendimentoPhones} from './reconcile-atendimento-phones.ts'
@@ -6,7 +7,8 @@ import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository,searchText} from './atendimentos.ts'
 import {recoverKnownContactPhones} from './recover-known-contact-phones.ts'
 
-export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions:AuditedAtendimentoDecisions=[],auditedTexts:AuditedContactTexts=[]) {
+export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions:AuditedAtendimentoDecisions=[],auditedTexts:AuditedContactTexts=[],production?:V49ProductionPreservation) {
+  if(production&&(auditedDiscard?.size||auditedDecisions.length||auditedTexts.length))throw Error('Decisões HML incompatíveis com a preservação produtiva.')
   if(!db.isTransaction)throw Error('A consolidação exige a transação da migração.')
   if(db.prepare('SELECT 1 FROM customer_records WHERE phone_normalized IS NOT NULL LIMIT 1').get())
     throw Error('Âncora cadastral com telefone: reconcilie o valor antes da remoção.')
@@ -50,7 +52,7 @@ export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap
       WHEN NEW.phone_normalized IS NOT funix_known_contact_phone(coalesce(json_extract(NEW.data,'$.text'),NEW.phone_normalized))
       BEGIN SELECT RAISE(ABORT,'Invalid canonical contact phone'); END;
   `)
-  const contactsRecoveredFromPN=recoverKnownContactPhones(db)
+  const contactsRecoveredFromPN=recoverKnownContactPhones(db,production)
   db.exec(`
     UPDATE contacts AS c
       SET phone_normalized=funix_known_contact_phone(json_extract(data,'$.text')),
@@ -64,9 +66,11 @@ export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap
             OR funix_known_contact_phone(json_extract(other.data,'$.text'))=
               funix_known_contact_phone(json_extract(c.data,'$.text'))));
   `)
-  const exactCommercialRecovered=recoverV49ExactCommercial(db)
+  const exactCommercialRecovered=recoverV49ExactCommercial(db,production?.exactCommercial)
+  if(production&&exactCommercialRecovered!==production.exactCommercial.size)throw Error('Evidência comercial aprovada divergiu.')
   const audited=auditedDecisions.length?applyAuditedAtendimentoDecisions(db,auditedDecisions):{}
-  const stats=reconcileAtendimentoPhones(db,auditedDiscard)
+  const stats=reconcileAtendimentoPhones(db,auditedDiscard,production?.deferred)
+  const deferredHandles=production?isolateDeferredReferences(db,production.deferred):0
   const historicalReceiptsConsolidated=reconcileShortNumberReceipts(db)
   db.exec(`
     DROP TRIGGER customer_ended_contact_immutable;
@@ -75,6 +79,9 @@ export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap
       WHERE json_type(data,'$.text') IS NOT NULL
         AND (nullif(trim(json_extract(data,'$.text')),'') IS NULL
           OR funix_known_contact_phone(json_extract(data,'$.text'))=phone_normalized);
+  `)
+  const archivedContactTexts=production?isolateArchivedContactTexts(db):0
+  db.exec(`
     ${endedGuard};
     ${archivedGuard};
     UPDATE conversation_initialization
@@ -148,7 +155,7 @@ export function applyContactPhoneV49(db:DatabaseSync,auditedDiscard?:ReadonlyMap
     updateSearch.run(searchText(atendimentos.get(String(id),true)),id!)
   }
   if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Falha de integridade referencial na consolidação.')
-  return {...stats,...audited,...(removedAuditedContactTexts?{removedAuditedContactTexts}:{}),contactsRecoveredFromPN,historicalReceiptsConsolidated,...(exactCommercialRecovered?{exactCommercialRecovered}:{})}
+  return {...stats,...audited,...(production?{deferredAtendimentos:production.deferred.size,deferredHandles,archivedContactTexts}:{}),...(removedAuditedContactTexts?{removedAuditedContactTexts}:{}),contactsRecoveredFromPN,historicalReceiptsConsolidated,...(exactCommercialRecovered?{exactCommercialRecovered}:{})}
 }
 
 export function assertContactPhoneV49Lineage(db:DatabaseSync) {

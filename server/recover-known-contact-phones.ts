@@ -5,7 +5,7 @@ import {ConversationIdentities} from './chat/conversation-identities.ts'
 import {normalizeKnownContactPhone} from './phone.ts'
 
 /** Complete only existing, consistently linked contacts with an exact incoming PN. */
-export function planKnownContactPhones(db:DatabaseSync) {
+export function planKnownContactPhones(db:DatabaseSync, production?:{approved:ReadonlySet<string>;deferred:ReadonlySet<string>}) {
   const candidates = db.prepare(`
     SELECT c.id,c.owner_entity_id,c.conversation_id,p.remote_jid,json_extract(c.data,'$.text') AS raw
       FROM contacts c JOIN chat_provider_conversations p ON p.id=c.conversation_id
@@ -63,12 +63,13 @@ export function planKnownContactPhones(db:DatabaseSync) {
       JOIN v20_conversations v ON v.id=a.conversation_id
       WHERE v.instance='funix_comercial' AND v.remote_jid IN (${scope}) AND a.unlinked_at IS NULL`).all(...members)
     const id=String(candidate.id)
-    if(!links.length||links.some(({atendimento_id})=>!linkedContact.get(atendimento_id!,candidate.id!))){
+    if(!links.length||links.some(({atendimento_id})=>production?.deferred.has(String(atendimento_id))||!linkedContact.get(atendimento_id!,candidate.id!))){
       pending.set(id,'confirmar vínculo ativo com o próprio Contato');continue
     }
     const evidence=links.flatMap(({atendimento_id})=>legacyEvidence.all(atendimento_id!,candidate.id!))
     const fields=evidence.flatMap(row=>[row.phone,row.phone_normalized,row.reference_phone])
       .map(value=>String(value??'').trim()).filter(Boolean)
+    if(production&&!raw&&!fields.length){pending.set(id,'exigir número cadastral independente');continue}
     if(fields.some(value=>normalizeWithLinkedPhone(value,phone)!==phone)){
       pending.set(id,'reconciliar os telefones documentados da ficha com o PN');continue
     }
@@ -77,7 +78,7 @@ export function planKnownContactPhones(db:DatabaseSync) {
     }
     const orphan=!candidate.owner_entity_id
     if(orphan){
-      const verified=links.length===1&&evidence.some(row=>[25,49,58,155,158,161].includes(Number(row.number)))
+      const verified=links.length===1&&(production?production.approved.has(String(links[0]!.atendimento_id)):evidence.some(row=>[25,49,58,155,158,161].includes(Number(row.number))))
         &&Boolean(raw)&&fields.length>0&&personRefs.all(links[0]!.atendimento_id!).length<=1
         &&personRefs.all(links[0]!.atendimento_id!).every(r=>!r.entity_id&&!r.unresolved_id)
       if(!verified){pending.set(id,'confirmar o titular do Contato sem proprietário');continue}
@@ -99,9 +100,9 @@ export function planKnownContactPhones(db:DatabaseSync) {
   return {recoverable,pending,orphanOwners}
 }
 
-export function recoverKnownContactPhones(db:DatabaseSync) {
+export function recoverKnownContactPhones(db:DatabaseSync, production?:Parameters<typeof planKnownContactPhones>[1]) {
   if(!db.isTransaction)throw Error('A recuperação exige a transação da migração.')
-  const {recoverable,orphanOwners}=planKnownContactPhones(db)
+  const {recoverable,orphanOwners}=planKnownContactPhones(db,production)
   if(!recoverable.size)return 0
   const fix = db.prepare(`UPDATE contacts
     SET phone_normalized=?,data=json_remove(data,'$.shortNumberReviewPending','$.text'),revision=revision+1

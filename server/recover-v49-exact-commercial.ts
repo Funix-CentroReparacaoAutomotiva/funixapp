@@ -6,12 +6,13 @@ import {normalizeKnownContactPhone} from './phone.ts'
 import {normalizeWithLinkedPhone} from './exact-linked-phone.ts'
 
 /** The audited cases have one exact PN on their own active association. Reconfirm on the copy. */
-export function recoverV49ExactCommercial(db:DatabaseSync) {
+export function recoverV49ExactCommercial(db:DatabaseSync, approved?:ReadonlySet<string>) {
   const identities=new ConversationIdentities(db)
   const cases=db.prepare(`SELECT a.id,a.phone,a.phone_normalized FROM atendimentos a
-    JOIN atendimento_numbers n ON n.atendimento_id=a.id WHERE n.number IN (116,139,141,159)`).all()
+    JOIN atendimento_numbers n ON n.atendimento_id=a.id WHERE ${approved?"1=1":"n.number IN (116,139,141,159)"}`).all()
   let recovered=0
   for(const at of cases){
+    if(approved&&!approved.has(String(at.id)))continue
     const links=db.prepare(`SELECT v.remote_jid FROM v20_associations l
       JOIN v20_conversations v ON v.id=l.conversation_id
       WHERE l.atendimento_id=? AND l.unlinked_at IS NULL AND v.instance='funix_comercial'`).all(at.id!)
