@@ -37,6 +37,8 @@ export function planKnownContactPhones(db:DatabaseSync, production?:{approved:Re
     FROM atendimentos a JOIN atendimento_reference_links r ON r.atendimento_id=a.id
     LEFT JOIN atendimento_numbers n ON n.atendimento_id=a.id
     WHERE a.id=? AND r.kind='contact' AND r.contact_id=?`)
+  const untypedEvidence=db.prepare(`SELECT json_extract(data,'$.text') AS phone
+    FROM atendimento_reference_links WHERE atendimento_id=? AND kind='contact' AND contact_id IS NULL`)
   for(const candidate of candidates){
     const members = identities.identityJids(String(candidate.remote_jid))
     if(!members){pending.set(String(candidate.id),'confirmar identidade técnica unívoca');continue}
@@ -67,7 +69,9 @@ export function planKnownContactPhones(db:DatabaseSync, production?:{approved:Re
       pending.set(id,'confirmar vínculo ativo com o próprio Contato');continue
     }
     const evidence=links.flatMap(({atendimento_id})=>legacyEvidence.all(atendimento_id!,candidate.id!))
-    const fields=evidence.flatMap(row=>[row.phone,row.phone_normalized,row.reference_phone])
+    const approvedUntyped=links.filter(row=>production?.approved.has(String(row.atendimento_id)))
+      .flatMap(row=>untypedEvidence.all(row.atendimento_id!).map(ref=>ref.phone))
+    const fields=[...evidence.flatMap(row=>[row.phone,row.phone_normalized,row.reference_phone]),...approvedUntyped]
       .map(value=>String(value??'').trim()).filter(Boolean)
     if(production&&!raw&&!fields.length){pending.set(id,'exigir número cadastral independente');continue}
     if(fields.some(value=>normalizeWithLinkedPhone(value,phone)!==phone)){
