@@ -3,6 +3,7 @@ import {test} from 'node:test'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {migrate} from '../migrations.ts'
 import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
+import {LocalConversationAssociations} from '../chat/local-associations.ts'
 import {planV51ContactPhones,applyV51ContactPhones} from '../recover-v51-contact-phones.ts'
 
 const phone='+553188888888'
@@ -72,5 +73,36 @@ test('V51 recovery rolls back its scoped guard and all rows when a later write f
     assert.deepEqual(f.db.prepare('SELECT * FROM contacts').all(),before)
     assert.equal(f.db.prepare("SELECT sql FROM sqlite_schema WHERE name='customer_active_channel_update'").get()?.sql,guard)
     assert.equal(f.db.isTransaction,false)
+  }finally{f.db.close()}
+})
+
+test('V51 dialable PN recovered from an existing LID does not authorize Chat until a fresh provider check',async()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  const pn='+5531999990101',remote=pn.slice(1)+'@s.whatsapp.net',lid='synthetic-recovery@lid'
+  try{
+    const runtime=loadConversationRuntime(autonomous,f.db)!
+    runtime.store.ingest(JSON.stringify({schemaVersion:2,instance:'funix_comercial',eventId:'event-dialable-recovery',
+      type:'message.upsert',occurredAt:'2026-01-01T00:00:00.000Z',displayName:'Titular sintético',
+      message:{remoteJid:lid,remoteJidAlt:null,messageId:'synthetic-lid',timestamp:1767225600,
+        fromMe:false,kind:'text',text:'Mensagem sintética',media:null,statuses:[]}}))
+    const at=f.at.list().items[0]!
+    const id=f.at.get(at.id,true).references!.contact[0]!.id!
+    migrate(f.db,51)
+    runtime.authority!.rememberProviderAliases([{remoteJid:lid,remoteJidAlt:remote}],false,'webhook')
+    const authority=new LocalConversationAssociations(f.db,()=>new Date(Date.UTC(2026,0,1)).toISOString(),true)
+    assert.equal(planV51ContactPhones(f.db).find(c=>c.contactId===id)?.reason,'send_review')
+    assert.equal(applyV51ContactPhones(f.db,new Set([id])),1)
+    assert.equal(f.customers.record(id).text,pn)
+    assert.equal(f.customers.contactRequiresChannelVerification(id),true)
+    assert.equal(authority.canonicalChannelSendAllowed(remote),false)
+    assert.equal(f.channels.status(id).state,'pending')
+    assert.equal((await f.channels.verify(id)).state,'available')
+    assert.equal(authority.canonicalChannelSendAllowed(remote),true)
+    const current=f.customers.record(id)
+    f.customers.save({text:current.text,revision:current.revision,nickname:'Sintético'},id)
+    assert.equal(f.customers.contactRequiresChannelVerification(id),true)
+    assert.equal(authority.canonicalChannelSendAllowed(remote),false)
+    assert.equal(f.sends(),0)
+    assert.equal(f.at.list().total,1)
   }finally{f.db.close()}
 })

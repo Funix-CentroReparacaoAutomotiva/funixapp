@@ -73,8 +73,8 @@ function plan(db:DatabaseSync):Candidate[] {
       atendimentoIds.some(at=>!eligible.get(at,contactId,row.owner_entity_id!))){
       add('link_review');continue
     }
-    // The present sender considers a dialable PN eligible without a fresh check.
-    // Do not convert a cadastral repair into a new send authorization.
+    // Both cohorts need explicit approval; the dialable cohort additionally
+    // requires a fresh channel verification, even for the legacy Chat path.
     add(normalizeCustomerPhone(phone)?'send_review':'candidate',phone)
   }
   return all
@@ -85,7 +85,8 @@ export function planV51ContactPhones(db:DatabaseSync):RecoveryCase[] {
 }
 
 /** Re-evaluates every approved ID inside a transaction. Only the conservative
- * non-dialable cohort is implemented here. The existing active-channel guard
+ * exact PN cohorts are implemented; recovered numbers require channel verification.
+ * The existing active-channel guard
  * gets a transaction-local exception for the exact approved NULL -> PN writes.
  * Its original definition is restored before commit; no other guard is changed.
  * No linkage changes, network operations, implicit approval or startup invocation. */
@@ -93,7 +94,7 @@ export function applyV51ContactPhones(db:DatabaseSync,approved:ReadonlySet<strin
   if(db.isTransaction)throw Error('A recuperação controla sua própria transação.')
   db.exec('BEGIN IMMEDIATE')
   try{
-    const candidates=plan(db).filter(c=>approved.has(c.contactId)&&c.reason==='candidate')
+    const candidates=plan(db).filter(c=>approved.has(c.contactId)&&(c.reason==='candidate'||c.reason==='send_review'))
     if(candidates.length!==approved.size)throw Error('O conjunto aprovado contém casos não elegíveis; nenhuma alteração aplicada.')
     if(!candidates.length){db.exec('COMMIT');return 0}
     const guard=db.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='customer_active_channel_update'").get()?.sql
@@ -109,20 +110,23 @@ export function applyV51ContactPhones(db:DatabaseSync,approved:ReadonlySet<strin
       AND NEW.revision=OLD.revision+1 AND NEW.id IS OLD.id AND NEW.kind IS OLD.kind
       AND NEW.entity_id IS OLD.entity_id AND NEW.owner_entity_id IS OLD.owner_entity_id
       AND NEW.conversation_id IS OLD.conversation_id
-      AND NEW.data IS json_remove(OLD.data,'$.shortNumberReviewPending')
+      AND NEW.data IS json_set(json_remove(OLD.data,'$.shortNumberReviewPending'),'$.channelVerificationRequired',1)
       AND funix_v51_recovery_permitted(OLD.id,NEW.phone_normalized,OLD.revision)=1`
     const scoped=guard.replace(pattern,(_all,prefix,condition,suffix)=>
       prefix+'('+condition+') AND NOT ('+exception+')'+suffix)
     db.exec('DROP TRIGGER customer_active_channel_update;'+scoped)
     const update=db.prepare(`UPDATE contacts SET phone_normalized=?,revision=revision+1,
-      data=json_remove(data,'$.shortNumberReviewPending') WHERE id=? AND revision=? AND phone_normalized IS NULL`)
+      data=json_set(json_remove(data,'$.shortNumberReviewPending'),'$.channelVerificationRequired',1) WHERE id=? AND revision=? AND phone_normalized IS NULL`)
     const refresh=db.prepare('UPDATE atendimentos SET search_text=?,revision=revision+1 WHERE id=?')
+    const clearCheck=db.prepare('DELETE FROM contact_channel_checks WHERE contact_id=?')
     const repository=new AtendimentoRepository(db)
     const affected=new Set<string>()
     for(const item of candidates){
       if(!item.phone||update.run(item.phone,item.contactId,item.revision).changes!==1)
         throw Error('O Contato mudou durante a recuperação.')
       permit.delete(item.contactId)
+      // A check from before the recovery must never authorize the new revision.
+      clearCheck.run(item.contactId)
       // Every active commercial association for this contact's provider identity
       // must still resolve to exactly this canonical Contact after the update.
       const valid=db.prepare(`SELECT a.conversation_id FROM v20_associations a

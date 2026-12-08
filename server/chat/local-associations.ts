@@ -247,7 +247,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     if(customers.contactHasCivilRegularization(id)||customers.contactOwnershipEnded(id))return false
     const registered=customers.phoneMatches(phone)
     if(registered.length!==1||registered[0]!.id!==id)return false
-    if(customers.storesKnownPhones()&&!normalizeCustomerPhone(phone)){
+    if(customers.storesKnownPhones()&&(!normalizeCustomerPhone(phone)||customers.contactRequiresChannelVerification(id))){
       const verified=this.db.prepare(`SELECT 1 FROM contact_channel_checks
         WHERE contact_id=? AND contact_revision=? AND conversation_id IN (${scope.map(()=>'?').join(',')})
           AND state='available' AND next_check_at>?`).get(id,registered[0]!.revision,...scope,Date.parse(this.now()))
