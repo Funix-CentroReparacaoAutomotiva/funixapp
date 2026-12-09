@@ -13,6 +13,24 @@ const redundant = [
   'contact_catalog_owner_guard',
 ] as const
 
+/** Reject a V52 receipt on a schema that still has the mirror or lacks a
+ * required physical owner constraint. This is also used on reopen. */
+export function assertContactOwnerV52Lineage(db: DatabaseSync) {
+  const columns=db.prepare('PRAGMA table_xinfo(contacts)').all()
+  const keys=db.prepare('PRAGMA foreign_key_list(contacts)').all()
+  const index=db.prepare("PRAGMA index_info(contacts_entity)").all()
+  const objects=db.prepare("SELECT name,type FROM sqlite_schema WHERE tbl_name='contacts' OR name IN ('customer_catalog','customer_channel_contacts')").all()
+  const has=(name:string,type:string)=>objects.some(o=>o.name===name&&o.type===type)
+  if(columns.some(c=>c.name==='entity_id') || !columns.some(c=>c.name==='owner_entity_id') ||
+     keys.filter(k=>k.from==='owner_entity_id'&&k.table==='entity_registry'&&k.to==='id'&&k.on_delete==='RESTRICT').length!==1 ||
+     keys.some(k=>k.from==='entity_id'||k.table==='customer_records') ||
+     index.length!==1||index[0]?.name!=='owner_entity_id' ||
+     redundant.some(name=>has(name,'trigger')) || guards.some(name=>!has(name,'trigger')) ||
+     !has('customer_catalog','view')||!has('customer_channel_contacts','view') ||
+     !db.prepare('PRAGMA table_info(customer_catalog)').all().some(c=>c.name==='entity_id'))
+    throw Error('O esquema físico não corresponde à titularidade V52.')
+}
+
 /** Physical schema migration. Explicit target only; not a startup default.
  * Requires the caller's transaction and keeps FK enforcement enabled. */
 export function applyContactOwnerV52(db: DatabaseSync) {
@@ -75,6 +93,7 @@ export function applyContactOwnerV52(db: DatabaseSync) {
       if (/UPDATE OF[^\n]*\bentity_id\b[^\n]*\bON contacts\b/i.test(String(row.sql)))
         throw Error('V52: guarda de atualização não migrada: '+String(row.name))
     }
+    assertContactOwnerV52Lineage(db)
     db.exec('RELEASE contact_owner_v52')
   } catch (error) {
     db.exec('ROLLBACK TO contact_owner_v52; RELEASE contact_owner_v52')
