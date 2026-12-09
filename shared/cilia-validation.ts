@@ -35,7 +35,7 @@ export type CiliaValidationNegotiation={
  target:string|null;original:string|null;percent:string|null;adjustment:string|null;final:string|null;residual:string|null;state:'estimated'|'partial'|'unavailable';mode:'none'|'discount'|'increase';message?:string
 }
 export type CiliaValidation={
- dictionary?:{enabled:boolean;revision:number;steering:CiliaSteering;reused:number};
+ dictionary?:{enabled:boolean;revision:number;steering:CiliaSteering;reused:number;canRemember?:boolean;learnableOperationIds?:string[];saved?:number};
  context:CiliaReviewContext;evidenceSha256:string;catalog:CiliaReviewCatalog;pieces:CiliaValidationPiece[]
  source:CiliaValidationAmount;native:CiliaValidationAmount;financial?:CiliaPdfFinancial;labor?:CiliaPdfLaborReconciliation
  comparison?:CiliaCommercialComparison;unresolved:CiliaPreview['unresolved'];issues:string[];duplicateCount:number

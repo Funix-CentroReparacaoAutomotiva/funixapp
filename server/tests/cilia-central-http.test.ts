@@ -16,11 +16,11 @@ import type {CiliaValidation} from '../../shared/cilia-validation.ts'
 
 const password='synthetic-cilia-password-123'
 const path='/api/central-validacao-cilia'
-function harness(enabled:boolean,origin='https://hml.funix.com.br',dictionary=false){
+function harness(enabled:boolean,origin='https://hml.funix.com.br',dictionary=false,remember=false){
  const db=openDatabase(':memory:',52)
  const f=ciliaBatchFixture(db)
  if(dictionary)createCiliaDictionarySchema(db)
- const handler=createRequestHandler({atendimentos:new AtendimentoRepository(db),password,origin,ciliaPreviewEnabled:enabled,ciliaDictionaryEnabled:dictionary})
+ const handler=createRequestHandler({atendimentos:new AtendimentoRepository(db),password,origin,ciliaPreviewEnabled:enabled,ciliaDictionaryEnabled:dictionary,ciliaDictionaryRememberEnabled:remember})
  async function request(url:string,method='GET',body?:unknown,cookie?:string,requestOrigin=origin){
   const req=Object.assign(Readable.from(body===undefined?[]:[JSON.stringify(body)]),{url,method,headers:{origin:requestOrigin,'content-type':'application/json',...(cookie?{cookie}:{})},socket:{remoteAddress:'127.0.0.1'}}) as unknown as IncomingMessage
   const headers=new Headers();let status=200,output=''
@@ -82,4 +82,31 @@ test('Central reuses confirmed dictionary entries only for the matching steering
   dictionary.revoke(1,1)
   assert.equal((await h.request(path,'POST',edit,cookie)).status,409)
  }finally{h.db.close()}
+})
+
+test('Central learns only explicitly corrected and selected mappings with independent permission',async()=>{
+ const h=harness(true,'https://hml.funix.com.br',true,true)
+ try{
+  const file=upload('pdf',pdf(pdfReconciledLaborLines())),cookie=await h.login()
+  const initial=await (await h.request(path,'POST',file,cookie)).json() as CiliaValidation
+  const op=initial.pieces[0]!.services[0]!.rows[0]!.operations[0]!
+  const token={...file,context:initial.context,evidenceSha256:initial.evidenceSha256,dictionaryRevision:0,reviewSteering:'left'}
+  const body={...token,corrections:{pieces:{},services:{[op.id]:h.f.service.id}}}
+  const adjusted=await h.request(path,'POST',body,cookie);assert.equal(adjusted.status,200)
+  assert.deepEqual((await adjusted.json()).dictionary.learnableOperationIds,[op.id])
+  const dict=new CiliaDictionaryRepository(h.db)
+  const intent={rememberReviewed:true,rememberOperationIds:[op.id]}
+  assert.equal((await h.request(path+'/memorizar','POST',{...token,...intent},cookie)).status,422)
+  assert.equal((await h.request(path,'POST',{...body,...intent},cookie)).status,422)
+  assert.equal(dict.snapshot(h.f.commercial.catalogs().items).revision,0)
+  const saved=await h.request(path+'/memorizar','POST',{...body,...intent},cookie)
+  assert.equal(saved.status,200);assert.equal((await saved.json()).dictionary.saved,1)
+  assert.equal(dict.snapshot(h.f.commercial.catalogs().items).entries.length,1)
+  assert.equal((await h.request(path+'/memorizar','POST',{...body,...intent},cookie)).status,409)
+  const next=await (await h.request(path,'POST',file,cookie)).json() as CiliaValidation
+  assert.equal(next.dictionary?.reused,1)
+  assert.equal(next.pieces[0]!.services[0]!.serviceId,h.f.service.id)
+ }finally{h.db.close()}
+ const blocked=harness(true,'https://hml.funix.com.br',true,false)
+ try{const cookie=await blocked.login();assert.equal((await blocked.request(path+'/memorizar','POST',{},cookie)).status,403)}finally{blocked.db.close()}
 })

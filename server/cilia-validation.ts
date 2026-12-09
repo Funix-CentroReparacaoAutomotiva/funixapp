@@ -45,11 +45,13 @@ export function readCiliaValidationRequest(raw:unknown){
  const context=r.context===undefined?null:record(r.context)
  if(context&&(!digest(context.catalogDigest)||!Number.isSafeInteger(context.configurationRevision)||context.settingsRevision!==0||!digest(r.evidenceSha256)))return invalid()
  if(!context&&(Object.keys(edits.pieces).length||Object.keys(edits.services).length||Object.keys(dimensions).length))return invalid()
+ const rememberIds=r.rememberOperationIds
+ if(rememberIds!==undefined&&(!Array.isArray(rememberIds)||rememberIds.length<1||rememberIds.length>100||!rememberIds.every(identifier)||new Set(rememberIds).size!==rememberIds.length||r.rememberReviewed!==true||!context))return invalid()
  const dictionaryRevision=r.dictionaryRevision
  if(dictionaryRevision!==undefined&&(typeof dictionaryRevision!=='number'||!Number.isSafeInteger(dictionaryRevision)||dictionaryRevision<0))return invalid()
  const reviewSteering=r.reviewSteering
  if(reviewSteering!==undefined&&reviewSteering!=='unknown'&&reviewSteering!=='left'&&reviewSteering!=='right')return invalid()
- return {upload,corrections:edits,dimensions,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:0}}:null}
+ return {upload,corrections:edits,dimensions,rememberIds:rememberIds as string[]|undefined,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:0}}:null}
 }
 const exact=(v:string)=>{
  const [whole,fraction='']=v.split('.')
@@ -222,4 +224,32 @@ export function projectCiliaValidation(
   source:sourceSubtotal(allSourceRows,extraPending),native:subtotal([...pieces.values()].flatMap(p=>p.services.map(s=>s.native.amount)),extraPending||[...pieces.values()].some(p=>p.native.partial)),
   financial:preview.pdfFinancial,labor:preview.pdfLabor,comparison:needsResidualAcceptance?undefined:comparison?.commercial,unresolved,issues,duplicateCount,
   needsResidualAcceptance,tableName:table?.name??null,pricingErrors:comparison?.calculation.errors??[],pricingAssumptions}
+}
+
+export function ciliaValidationLearning(preview:CiliaPreview,result:CiliaValidation,corrections:CiliaValidationCorrections,dictionary:Parameters<typeof initialCiliaHourlyPieces>[0]['dictionary']){
+ const candidates: {operationId:string;rowId:string;pieceId:string;serviceId:string;dimensionId:string;quantity:string}[]=[]
+ const eligible=new Set(dictionary.learnableOperationIds),existing=new Set(dictionary.matches.map(m=>m.operationId))
+ const seen=new Set<string>()
+ if(result.duplicateCount)return candidates
+ for(const piece of result.pieces){
+  if(piece.residual||!piece.pieceId||piece.pieceId===CILIA_WHOLE_VEHICLE)continue
+  for(const service of piece.services){
+   if(!service.serviceId||!service.selection||service.native.amount===null||service.rows.length!==1)continue
+   const row=service.rows[0]!
+   if(row.operations.length!==1)continue
+   const op=row.operations[0]!,rowId=row.note.rowId
+   if(!eligible.has(op.id)||existing.has(op.id)||seen.has(op.id))continue
+   if(own(corrections.pieces,rowId)!==piece.pieceId&&own(corrections.services,op.id)!==service.serviceId)continue
+   if(preview.rows.filter(r=>r.id===rowId&&r.operations.some(o=>o.sourceId===op.id)).length!==1)continue
+   candidates.push({operationId:op.id,rowId,pieceId:piece.pieceId,serviceId:service.serviceId,dimensionId:service.selection.dimensionId,quantity:service.selection.quantity})
+   seen.add(op.id)
+  }
+ }
+ return candidates
+}
+export function ciliaValidationLearningReview(preview:CiliaPreview,result:CiliaValidation,candidates:ReturnType<typeof ciliaValidationLearning>,ids:string[]):CiliaScopeReview{
+ const selected=ids.map(id=>candidates.find(c=>c.operationId===id)??invalid())
+ return {evidenceSha256:preview.evidenceSha256,attendanceRevision:preview.attendance.revision,context:result.context,vehicleReviewed:true,
+  assignments:[...new Map(selected.map(c=>[c.rowId,{rowId:c.rowId,pieceId:c.pieceId,reason:'Equivalência confirmada na Central Cilia.'}])).values()],
+  groups:selected.map(c=>({operationIds:[c.operationId],serviceId:c.serviceId,dimensionId:c.dimensionId,quantity:c.quantity,reason:'Equivalência confirmada na Central Cilia.'})),components:[]}
 }

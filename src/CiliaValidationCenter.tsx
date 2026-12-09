@@ -30,12 +30,12 @@ function storeReview(hash:string,review:Review){
  entries.push([hash,review])
  sessionStorage.setItem(storageKey,JSON.stringify(Object.fromEntries(entries.slice(-CILIA_VALIDATION_MAX_FILES))))
 }
-async function project(file:File,signal:AbortSignal,steering:CiliaSteering,result?:CiliaValidation,corrections?:CiliaValidationCorrections,dimensions?:CiliaValidationDimensions){
+async function project(file:File,signal:AbortSignal,steering:CiliaSteering,result?:CiliaValidation,corrections?:CiliaValidationCorrections,dimensions?:CiliaValidationDimensions,rememberIds?:string[]){
  const bytes=new Uint8Array(await file.arrayBuffer())
  let binary=''
  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
- return api<CiliaValidation>(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},signal,
-  body:JSON.stringify({format:'pdf',fileBase64:btoa(binary),steering,dictionaryRevision:result?.dictionary?.revision,reviewSteering:result?.dictionary?.steering,context:result?.context,evidenceSha256:result?.evidenceSha256,corrections,dimensions})})
+ return api<CiliaValidation>(endpoint+(rememberIds?.length?'/memorizar':''),{method:'POST',headers:{'Content-Type':'application/json'},signal,
+  body:JSON.stringify({format:'pdf',fileBase64:btoa(binary),steering,dictionaryRevision:result?.dictionary?.revision,reviewSteering:result?.dictionary?.steering,context:result?.context,evidenceSha256:result?.evidenceSha256,corrections,dimensions,rememberOperationIds:rememberIds,rememberReviewed:rememberIds?.length?true:undefined})})
 }
 const display=(value:string|null)=>value===null?'Indisponível':money(value)
 const coverage=(value:CiliaValidationAmount)=>value.partial?' · parcial':''
@@ -116,11 +116,11 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
   focusDocument.current=true
   setActiveId(candidates.find(doc=>doc.state!=='error'&&!doc.review?.decision)?.id??null)
  }
- async function refresh(doc:Document,corrections:CiliaValidationCorrections,dimensions?:CiliaValidationDimensions){
+ async function refresh(doc:Document,corrections:CiliaValidationCorrections,dimensions?:CiliaValidationDimensions,rememberIds?:string[]){
   if(controller.current||!doc.result)throw Error('Aguarde o processamento dos PDFs na fila.')
   const request=new AbortController()
   controller.current=request;setWorking(true)
-  try{return await project(doc.file,request.signal,doc.steering,doc.result,corrections,dimensions)}
+  try{return await project(doc.file,request.signal,doc.steering,doc.result,corrections,dimensions,rememberIds)}
   catch(error){if((error as RequestFailure).status===401)onAuthRequired();throw error}
   finally{controller.current=null;setWorking(false)}
  }
@@ -165,7 +165,7 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
        <button type="button" onClick={()=>advance(active.id)}>Avançar</button>
       </div></>}
       {active.result&&<DocumentReview key={active.id} doc={active} result={active.result} busy={busy}
-       onProject={(corrections,dimensions)=>refresh(active,corrections,dimensions)}
+       onProject={(corrections,dimensions,rememberIds)=>refresh(active,corrections,dimensions,rememberIds)}
        onSave={(result,review)=>save(active,result,review)} onAdvance={()=>advance(active.id)}
        onRefresh={()=>update(active.id,{state:'queued',result:undefined,review:undefined})}/>}
      </>}
@@ -184,19 +184,22 @@ const financeLabels={
 const adjustmentLabels={participation:'Participação',uncovered:'Não coberto','partner-parts':'Peças de terceiros'} as const
 function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
  doc:Document;result:CiliaValidation;busy:boolean
- onProject:(c:CiliaValidationCorrections,d?:CiliaValidationDimensions)=>Promise<CiliaValidation>
+ onProject:(c:CiliaValidationCorrections,d?:CiliaValidationDimensions,rememberIds?:string[])=>Promise<CiliaValidation>
  onSave:(r:CiliaValidation,review:Review)=>void;onAdvance:()=>void;onRefresh:()=>void
 }){
  const corrections=doc.review?.corrections??emptyCorrections
  const editing=false,[draft,setDraft]=useState(corrections)
  const [dimensionDraft,setDimensionDraft]=useState<CiliaValidationDimensions>(doc.review?.dimensions??{})
+ const [remember,setRemember]=useState(false)
  const [simulation,setSimulation]=useState<CiliaValidation|null>(null)
  const [residual,setResidual]=useState(false),[reason,setReason]=useState(''),[error,setError]=useState(''),[stale,setStale]=useState(false)
  const view=simulation??result,decision=doc.review?.decision
+ const learnable=view.dictionary?.canRemember?view.dictionary.learnableOperationIds??[]:[]
  const review:Review=doc.review??{catalogDigest:result.context.catalogDigest,corrections,correctionReason:''}
  function updateDraft(kind:keyof CiliaValidationCorrections,id:string,value:string){
   const next={...draft,[kind]:{...draft[kind],[id]:value}}
   setDraft(next)
+  setRemember(false)
   void (async()=>{try{setError('');const projected=await onProject(next);onSave(projected,{catalogDigest:projected.context.catalogDigest,corrections:next,correctionReason:'Ajuste do operador'});setDimensionDraft({});setSimulation(null);setResidual(false)}catch(cause){setDraft(draft);failed(cause)}})()
  }
  function failed(cause:unknown){
@@ -215,11 +218,16 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
   if(approved&&result.needsResidualAcceptance&&!residual||!approved&&!reason.trim())return
   try{
    const dimensions=Object.fromEntries(Object.entries(dimensionDraft).filter(([,d])=>d.dimensionId&&d.quantity.trim()).map(([id,d])=>[id,{...d,quantity:d.quantity.trim().replace(',','.')}]))
-   const current=approved?await onProject(corrections,dimensions):view
+   let current=approved?await onProject(corrections,dimensions):view
    if(approved&&current.needsResidualAcceptance&&!residual){
     onSave(current,review)
     setSimulation(null)
     return
+   }
+   if(approved&&remember&&learnable.length){
+    const eligible=current.dictionary?.learnableOperationIds??[]
+    if(learnable.some(id=>!eligible.includes(id)))throw Error('As equivalências disponíveis mudaram. Confira novamente antes de memorizar.')
+    current=await onProject(corrections,dimensions,learnable)
    }
    onSave(current,{...review,dimensions,decision:{state,reason:approved?'':reason.trim(),residualAccepted:approved&&residual,at:new Date().toISOString()}})
    onAdvance()
@@ -264,8 +272,10 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
    </div>
    <div className="cv-actions">
     {review.correctionReason&&<p>Correção registrada · {review.correctionReason}</p>}
+    {view.dictionary?.saved!==undefined&&<p role="status">{view.dictionary.saved} equivalência(s) memorizada(s).</p>}
     {decision?<p role="status"><strong>{statusLabel(doc)}</strong>{decision.residualAccepted&&' · residual aceito'}{decision.reason&&' · '+decision.reason}</p>:<>
      {result.needsResidualAcceptance&&<label className="cilia-checkbox"><input type="checkbox" checked={residual} disabled={busy} onChange={e=>setResidual(e.target.checked)}/>Aceito explicitamente os vínculos residuais e itens não atribuídos.</label>}
+     {learnable.length>0&&<label className="cilia-checkbox"><input type="checkbox" checked={remember} disabled={busy||stale} onChange={e=>setRemember(e.target.checked)}/>Reutilizar {learnable.length} equivalência(s) corrigida(s) nos próximos orçamentos (somente peça e serviço).</label>}
      <div className="cilia-batch-actions">
       <button type="button" className="primary-btn" disabled={busy||stale||!result.pieces.length||result.needsResidualAcceptance&&!residual} onClick={()=>void decide('approved')}>Aprovar DE/PARA e avançar</button>
      </div>
