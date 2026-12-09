@@ -20,6 +20,7 @@ import './workshop-experience.css'
 
 export const experienceTabs = [
   {id:'dados',label:'Dados',icon:'conta'},
+  {id:'vistorias',label:'Vistorias',icon:'tarefas'},
   {id:'oss',label:'OSs',icon:'document'},
   {id:'componentes',label:'Componentes',icon:'estoque'},
   {id:'pendencias',label:'Solicitações',icon:'tarefas'},
@@ -236,7 +237,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
 }
 
 type OrderEntry={budget:ProductionBudget;revisions:WorkOrder[]}
-function ExperienceOrders({vehicle,supervisor,onBusy,onAuthRequired,reload}:{vehicle:YardVehicle;supervisor:string;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;reload:()=>void}){
+function ExperienceOrders({vehicle,supervisor,onBusy,onAuthRequired,reload,inspection=false}:{vehicle:YardVehicle;supervisor:string;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;reload:()=>void;inspection?:boolean}){
   const base='/api/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)
   const [entries,setEntries]=useState<OrderEntry[]|null>(null),[version,setVersion]=useState(0)
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
@@ -281,12 +282,14 @@ function ExperienceOrders({vehicle,supervisor,onBusy,onAuthRequired,reload}:{veh
       {revisions.length>1&&<details><summary>Documentos históricos</summary>{revisions.slice(1).map(item=><p key={item.revision??1}><a href={pdf(budget.id,item.revision??1)} target="_blank" rel="noopener noreferrer">Emissão de {stamp(item.createdAt)}</a></p>)}</details>}
     </article>
   }
-  return <section className="experience-section" aria-label="Ordens de serviço">
-    <h2>OS vigente</h2>
+  return <section className="experience-section" aria-label={inspection?"Vistoria de entrada":"Ordens de serviço"}>
+    <h2>{inspection?"Vistoria de entrada":"OS vigente"}</h2>
+    {inspection&&<p>{!vehicle.present?"Aguardando entrada física do veículo.":"Confira os orçamentos consentidos, revise o diagnóstico quando necessário e registre a decisão técnica para cada orçamento."}</p>}
     {notice&&<p role="status" className="experience-success">{notice}</p>}{error&&<p role="alert" className="experience-error">{error}</p>}
-    {!entries&&!error&&<p role="status">Carregando OSs…</p>}
-    {entries&&(!current?<p>Nenhuma OS vigente. {historical.some(item=>item.revisions[0]?.operationalStatus==='review-required')?'O escopo exige uma nova consolidação.':''}</p>:showOrder(current,true))}
-    {pending.length>0&&<><h2>Inspeção técnica</h2>{pending.map(({budget})=><article className="experience-order" key={budget.id}>
+    {!entries&&!error&&<p role="status">{inspection?"Carregando escopo técnico…":"Carregando OSs…"}</p>}
+    {!inspection&&entries&&(!current?<p>Nenhuma OS vigente. {historical.some(item=>item.revisions[0]?.operationalStatus==='review-required')?'O escopo exige uma nova consolidação.':''}</p>:showOrder(current,true))}
+    {inspection&&entries&&pending.length===0&&<p>Nenhum orçamento consentido aguardando aprovação técnica.</p>}
+    {inspection&&pending.length>0&&<><h3>Escopo técnico a conferir</h3>{pending.map(({budget})=><article className="experience-order" key={budget.id}>
       <div className="experience-section-heading"><h3>{budget.documentNumber??budget.label}</h3><span className="experience-order-status waiting">Consentido</span></div>
       <a className="experience-secondary experience-pdf" href={path(budget.id)+'/pdf?view=1'} target="_blank" rel="noopener noreferrer">Consultar orçamento</a>
       {!vehicle.present?<small>Registre a entrada do veículo em Dados para aprovar.</small>:<>
@@ -302,7 +305,7 @@ function ExperienceOrders({vehicle,supervisor,onBusy,onAuthRequired,reload}:{veh
         </form>}
       </>}
     </article>)}</>}
-    {historical.length>0&&<details><summary>Histórico ({historical.length})</summary>{historical.map(item=>showOrder(item,false))}</details>}
+    {!inspection&&historical.length>0&&<details><summary>Histórico ({historical.length})</summary>{historical.map(item=>showOrder(item,false))}</details>}
   </section>
 }
 
@@ -447,7 +450,8 @@ export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthReq
         {tab==='dados'&&<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales} editIdentity={sales&&openAtendimento?()=>{if(!busy)openAtendimento(vehicle.atendimentoId,'resumo')}:undefined} commercialActions={sales?<SalesExperienceControls vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>:undefined}/>}
         {sales&&tab==='chat'&&renderChat&&renderChat(vehicle.atendimentoId)}
         {sales&&tab==='orcamentos'&&openAtendimento&&<ExperienceBudgets vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}
-        {!sales&&tab==='oss'&&<><ExperienceOrders vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>{openAtendimento&&<ExperienceBudgets workshop vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}</>}
+        {!sales&&tab==='vistorias'&&<><ExperienceOrders inspection vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>{openAtendimento&&<ExperienceBudgets workshop vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}</>}
+        {!sales&&tab==='oss'&&<><ExperienceOrders vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/><section className="experience-section"><button className="experience-secondary" type="button" disabled={busy} onClick={()=>onTab('vistorias')}>Conferir escopo em Vistorias</button></section></>}
         {tab==='componentes'&&<section className="experience-section"><AcquisitionComponents experienceId={id} mode={sales?'sales':'workshop'} focusKey={componentFocus} onBusy={lock} onRequest={sales?(vehicle.commercialClosedAt?undefined:()=>void requestComponent()):()=>onTab('pendencias')}/></section>}
         {tab==='pendencias'&&<ExperienceTasks vehicle={vehicle} supervisor={identity?.supervisor??''} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales}/>}
       </>}
