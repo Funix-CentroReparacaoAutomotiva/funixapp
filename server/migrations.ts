@@ -457,6 +457,18 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52=47, au
       db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?,?)').run(migration.version, new Date().toISOString())
     }
     createShortNumberReviewSchema(db)
+    // Independent additive commercial extension, common to every supported contact-schema lineage (47–52).
+    // No changes to existing tables, historical snapshots or contact cutover target versions.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS scenario_budget_replacements (
+        scenario_id TEXT PRIMARY KEY REFERENCES scenarios(id) ON DELETE CASCADE,
+        atendimento_id TEXT NOT NULL,
+        original_budget_id TEXT NOT NULL,
+        root_budget_id TEXT NOT NULL,
+        FOREIGN KEY(atendimento_id,original_budget_id) REFERENCES budget_versions(atendimento_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(atendimento_id,root_budget_id) REFERENCES budget_versions(atendimento_id,id) ON DELETE RESTRICT
+      );
+    `)
     db.exec('COMMIT')
     return finalReport
   } catch (error) {
