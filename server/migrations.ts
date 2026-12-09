@@ -1,3 +1,4 @@
+import {ensureEntryInspectionSchema} from './erp/entry-inspection.ts'
 import type {V49ProductionPreservation} from './v49-production-preservation.ts'
 import {applyContactOwnerV52,assertContactOwnerV52Lineage} from './contact-owner-v52.ts'
 import {applyPrimaryEntityV51} from './primary-entity-v51.ts'
@@ -469,6 +470,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52=47, au
         FOREIGN KEY(root_budget_id) REFERENCES budget_versions(id) ON DELETE RESTRICT
       );
     `)
+    ensureEntryInspectionSchema(db)
     db.exec('COMMIT')
     return finalReport
   } catch (error) {
