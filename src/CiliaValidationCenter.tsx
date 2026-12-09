@@ -244,7 +244,10 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
  const view=result.scenario?.receipt?result:simulation??result,decision=doc.review?.decision
  const receipt=view.scenario?.receipt
  const [componentDirty,setComponentDirty]=useState(false)
- const canCreate=!!(view.attendance&&view.scenario?.enabled&&!view.scenario.blockers.length&&!receipt&&!componentDirty)
+ const normalizedDimensions=(values:CiliaValidationDimensions)=>Object.fromEntries(Object.entries(values).sort(([a],[b])=>a.localeCompare(b)).map(([id,d])=>[id,{dimensionId:d.dimensionId,quantity:d.quantity.trim().replace(',','.')}]))
+ const dimensionsValid=Object.values(normalizedDimensions(dimensionDraft)).every(d=>!!d.dimensionId&&/^(?:0|[1-9]\d{0,8})(?:\.\d{1,6})?$/.test(d.quantity)&&Number(d.quantity)>0)
+ const dimensionDirty=JSON.stringify(normalizedDimensions(dimensionDraft))!==JSON.stringify(normalizedDimensions(doc.review?.dimensions??{}))
+ const canCreate=!!(view.attendance&&view.scenario?.enabled&&!view.scenario.blockers.length&&!receipt&&!componentDirty&&!dimensionDirty&&dimensionsValid)
  const learnable=view.dictionary?.canRemember?view.dictionary.learnableOperationIds??[]:[]
  const review:Review=doc.review??{catalogDigest:result.context.catalogDigest,corrections,correctionReason:''}
  function updateDraft(kind:'pieces'|'services',id:string,value:string){
@@ -268,14 +271,14 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
  }
  async function simulate(nextDraft=dimensionDraft){
   setError('')
-  const dimensions=Object.fromEntries(Object.entries(nextDraft).filter(([,d])=>d.dimensionId&&d.quantity.trim())
-   .map(([id,d])=>[id,{...d,quantity:d.quantity.trim().replace(',','.')}]))
+  const dimensions=normalizedDimensions(nextDraft)
+  if(Object.values(dimensions).some(d=>!d.dimensionId||!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,6})?$/.test(d.quantity)||Number(d.quantity)<=0)){setError('Informe dimensões e quantidades válidas antes de recalcular.');return}
   try{const projected=await onProject(corrections,dimensions);setSimulation(projected);setDimensionDraft(dimensions);onSave(projected,{catalogDigest:projected.context.catalogDigest,corrections,correctionReason:review.correctionReason,dimensions});setResidual(false)}
   catch(cause){failed(cause)}
  }
  async function decide(state:Decision['state']){
   const approved=state==='approved'
-  if(approved&&result.needsResidualAcceptance&&!residual||!approved&&!reason.trim())return
+  if(approved&&(dimensionDirty||componentDirty||!dimensionsValid||result.needsResidualAcceptance&&!residual)||!approved&&!reason.trim())return
   try{
    const dimensions=Object.fromEntries(Object.entries(dimensionDraft).filter(([,d])=>d.dimensionId&&d.quantity.trim()).map(([id,d])=>[id,{...d,quantity:d.quantity.trim().replace(',','.')}]))
    let current=approved?await onProject(corrections,dimensions):view
@@ -295,7 +298,7 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
  }
  async function create(){
   if(!canCreate||busy||stale||!window.confirm('Criar um cenário FUNIX com a composição e o valor de mão de obra revisados? Nenhum orçamento será emitido.'))return
-  const dimensions=Object.fromEntries(Object.entries(dimensionDraft).filter(([,d])=>d.dimensionId&&d.quantity.trim()).map(([id,d])=>[id,{...d,quantity:d.quantity.trim().replace(',','.')}]))
+  const dimensions=normalizedDimensions(doc.review?.dimensions??{})
   try{setError('');const created=await onCreate(corrections,dimensions);setSimulation(created)}catch(cause){failed(cause)}
  }
  if(receipt)return <div className="cv-actions"><p role="status"><strong>{receipt.available?'Cenário criado: '+receipt.scenarioName:'Cenário original removido'}</strong></p>{receipt.negotiation&&<p>Mão de obra negociada: {display(receipt.negotiation.final)}</p>}{receipt.available&&view.attendance&&<a href={'/atendimentos/'+encodeURIComponent(view.attendance.id)+'?comercial=1&aba=resumo&cenario='+encodeURIComponent(receipt.scenarioId)}>Abrir Atendimento</a>}<button type="button" onClick={onAdvance}>Avançar</button></div>
@@ -326,7 +329,7 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
     <summary><span><strong>{piece.name}</strong>{piece.residual&&<small className="cv-residual">Vínculo residual</small>}</span><Investments source={piece.source} native={piece.native}/></summary>
     {piece.services.map(service=><Service key={service.key} service={service} result={result} pieceId={piece.residual?'':piece.pieceId??''}
      editing={editing} busy={busy} draft={draft} update={updateDraft} dimension={dimensionDraft[service.key]??service.selection}
-     onDimension={(value,commit)=>{const next={...dimensionDraft,[service.key]:value};setDimensionDraft(next);if(commit&&value.dimensionId&&/^\d+(?:[.,]\d+)?$/.test(value.quantity)&&Number(value.quantity.replace(',','.'))>0)void simulate(next)}} onCommit={()=>{if(!busy&&dimensionDraft[service.key]?.quantity.trim().replace(',','.')!==service.selection?.quantity)void simulate()}}/>)}
+     onDimension={(value,commit)=>{const next={...dimensionDraft,[service.key]:value};setDimensionDraft(next);if(commit&&value.dimensionId&&/^\d+(?:[.,]\d+)?$/.test(value.quantity)&&Number(value.quantity.replace(',','.'))>0)void simulate(next)}} onCommit={()=>{if(!busy&&dimensionDraft[service.key]&&dimensionDirty)void simulate()}}/>)}
    </details>)}
   </div>
   {!!view.components?.length&&<ComponentCosts key={doc.id+':'+(view.attendance?.id??'general')+':'+JSON.stringify(corrections.components??{})} rows={view.components} catalog={view.catalog.pieces} busy={busy||stale} onDirty={setComponentDirty} onSave={saveComponents} onPiece={(rowId,id)=>updateDraft('pieces',rowId,id)}/>}
@@ -336,17 +339,18 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
   {stale&&<button type="button" className="fh-filter" disabled={busy} onClick={onRefresh}>Reler PDF</button>}
   <>
    <div className="cv-actions">
-     <button type="button" disabled={busy||stale||!Object.keys(dimensionDraft).length} onClick={()=>void simulate()}>Recalcular</button>
+     <button type="button" disabled={busy||stale||!dimensionsValid||!dimensionDirty} onClick={()=>void simulate()}>Recalcular</button>
    </div>
    <div className="cv-actions">
     {review.correctionReason&&<p>Correção registrada · {review.correctionReason}</p>}
     {view.dictionary?.saved!==undefined&&<p role="status">{view.dictionary.saved} equivalência(s) memorizada(s).</p>}
+    {(dimensionDirty||componentDirty)&&<small role="status">Recalcule as alterações antes de aprovar ou criar o cenário.</small>}
     {view.attendance&&view.scenario?.enabled&&<><div className="cilia-batch-actions"><button type="button" className="primary-btn" disabled={busy||stale||!canCreate} onClick={()=>void create()}>Criar orçamento FUNIX</button></div>{view.scenario.blockers.length>0&&<small>{view.scenario.blockers.join(' ')}</small>}<small>Cria um cenário editável. Não emite orçamento.</small></>}
     {decision?<p role="status"><strong>{statusLabel(doc)}</strong>{decision.residualAccepted&&' · residual aceito'}{decision.reason&&' · '+decision.reason}</p>:<>
      {result.needsResidualAcceptance&&<label className="cilia-checkbox"><input type="checkbox" checked={residual} disabled={busy} onChange={e=>setResidual(e.target.checked)}/>Aceito explicitamente os vínculos residuais e itens não atribuídos.</label>}
      {learnable.length>0&&<label className="cilia-checkbox"><input type="checkbox" checked={remember} disabled={busy||stale} onChange={e=>setRemember(e.target.checked)}/>Reutilizar {learnable.length} equivalência(s) corrigida(s) nos próximos orçamentos (somente peça e serviço).</label>}
      <div className="cilia-batch-actions">
-      <button type="button" className="primary-btn" disabled={busy||stale||componentDirty||!result.pieces.length||result.needsResidualAcceptance&&!residual} onClick={()=>void decide('approved')}>Aprovar DE/PARA e avançar</button>
+      <button type="button" className="primary-btn" disabled={busy||stale||componentDirty||dimensionDirty||!dimensionsValid||!result.pieces.length||result.needsResidualAcceptance&&!residual} onClick={()=>void decide('approved')}>Aprovar DE/PARA e avançar</button>
      </div>
      <label>Motivo da rejeição<input maxLength={300} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>
      <div className="cilia-batch-actions">
