@@ -41,7 +41,7 @@ export function lookupPaintLibrary(brand:string,model:string,year:number,env:Nod
  return {status:'ready' as const,datasetVersion:cached.version,candidates}
 }
 export function paintCandidatesForExperience(db:DatabaseSync,id:string){
- const row=db.prepare('SELECT json_extract(v.data,'$.brand') brand,json_extract(v.data,'$.model') model,json_extract(v.data,'$.modelYear') model_year FROM production_experiences e LEFT JOIN vehicles v ON v.id=json_extract(e.vehicle_json,'$.id') WHERE e.id=?').get(id)
+ const row=db.prepare(`SELECT json_extract(v.data,'$.brand') brand,json_extract(v.data,'$.model') model,json_extract(v.data,'$.modelYear') model_year FROM production_experiences e LEFT JOIN vehicles v ON v.id=json_extract(e.vehicle_json,'$.id') WHERE e.id=?`).get(id)
  if(!row)throw workshopError('Experiência não encontrada.',404)
  const brand=String(row.brand??''),model=String(row.model??''),year=String(row.model_year??'')
  // Never infer a model year from manufacture year or expand a brand-wide interval.
