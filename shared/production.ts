@@ -45,6 +45,7 @@ export type ProductionBudget = {
   legacyOrder: boolean
   scenarioId?:string
   complementary?:boolean
+  replacementOf?:string
   workOrderNumber?: string
   workOrderStatus?: import('./work-order.ts').WorkOrder['operationalStatus']
   history: BudgetTransition[]
