@@ -1,5 +1,5 @@
 import type {V49ProductionPreservation} from './v49-production-preservation.ts'
-import {applyContactOwnerV52} from './contact-owner-v52.ts'
+import {applyContactOwnerV52,assertContactOwnerV52Lineage} from './contact-owner-v52.ts'
 import {applyPrimaryEntityV51} from './primary-entity-v51.ts'
 import {addPrimaryContact} from './primary-contact.ts'
 import type {AuditedAtendimentoDecisions,AuditedContactTexts} from './v49-audited-discard.ts'
@@ -442,6 +442,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52=47, au
       applied = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => Number(row.version))
       if (applied.some(version => version > targetVersion)) throw new Error('Banco de versão mais recente; restaure o aplicativo compatível.')
       if (!applied.length || applied.some((version, index) => version !== index + 1)) throw new Error('Histórico de migrações inconsistente; banco preservado.')
+      if(applied.includes(52))assertContactOwnerV52Lineage(db)
       if(applied.includes(49))assertContactPhoneV49Lineage(db)
       else if(applied.includes(48))assertContactPhoneV48Lineage(db)
       if(applied.includes(37)&&!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='customer_ended_contact_immutable'").get())

@@ -30,6 +30,26 @@ export function inspectContactOwnerV52Preflight(db: DatabaseSync) {
       WHERE NOT EXISTS (SELECT 1 FROM eligible_atendimento_contacts c
         WHERE c.atendimento_id=x.atendimento_id AND c.owner_entity_id=x.entity_id
           AND c.contact_id=x.contact_id)`),
+    // Historical links remain readable even after transfer or participant
+    // edits. Check structural contradictions, not present-day eligibility
+    // of every old link. Unpinned legacy links and explicit holds are not
+    // inferred to belong to another owner.
+    invalidActivePinnedLinks: count(`SELECT count(*) AS n
+      FROM canonical_atendimento_conversation_links l
+      JOIN contact_conversations p ON p.id=l.contact_conversation_id
+      JOIN contacts c ON c.id=p.contact_id
+      LEFT JOIN v20_associations a ON a.id=l.association_id
+      LEFT JOIN v20_conversations v ON v.id=a.conversation_id
+      WHERE l.unlinked_at IS NULL AND (
+        c.owner_entity_id IS NULL OR
+        (c.ownership_ended_at IS NOT NULL AND l.linked_at>c.ownership_ended_at) OR
+        (l.association_id IS NOT NULL AND v.instance IS NOT p.instance) OR
+        (l.association_id IS NULL AND NOT EXISTS
+          (SELECT 1 FROM contact_channel_reactivations r WHERE r.contact_conversation_id=p.id))
+      )`),
+    invalidLegacySelections: count(`SELECT count(*) AS n FROM v20_active_context x
+      JOIN v20_associations a ON a.id=x.link_id AND a.conversation_id=x.conversation_id
+      WHERE a.unlinked_at IS NOT NULL`),
     invalidActiveContexts: count(`SELECT count(*) AS n FROM contact_period_contexts x
       WHERE NOT EXISTS (
         SELECT 1 FROM atendimento_conversation_links l
@@ -51,7 +71,7 @@ export function assertContactOwnerV52Preflight(db: DatabaseSync) {
   const report = inspectContactOwnerV52Preflight(db)
   if (!report.integrityOk || report.foreignKeyViolations || report.ownerDivergences ||
       report.invalidOwners || report.invalidLegacyOwners || report.invalidPrincipalEntities ||
-      report.invalidContactChoices || report.invalidActiveContexts)
+      report.invalidContactChoices || report.invalidActivePinnedLinks || report.invalidLegacySelections || report.invalidActiveContexts)
     throw Error('V52: inconsistência cadastral; nenhuma titularidade será corrigida automaticamente. ' +
       JSON.stringify(report))
   return report
