@@ -47,7 +47,7 @@ export const operationAllowed = (credential: Credential, operation: string) => {
   if (routineWrites.includes(operation)) {
     if(!delegation||!scopes.includes('operate-write'))return false
     if(environment==='production'){
-      if(operation==='patio.atendimento.criar'||registryWrites.some(op=>op===operation))return credential.productionRegistryEnabled===true
+      if(operation==='patio.atendimento.criar'||operation==='atendimento.rejeitar_duplicado'||registryWrites.some(op=>op===operation))return credential.productionRegistryEnabled===true
       if(['peca.substituir','componente.editar','recomendacoes.aplicar','cenario.consolidar_orcamentos','orcamento.emitir'].includes(operation))return credential.productionCommercialEnabled===true
       if(operation==='financeiro.recebimento.pendencia')return credential.productionReceiptsEnabled===true
     }
@@ -184,7 +184,8 @@ export function executeAiTool(
   const {operation, arguments: raw, idempotencyKey} = inputObject(body, ['operation', 'arguments', 'idempotencyKey'])
   // The asynchronous document path has its own atomic receipt and reauthorization.
   if(operation===yardBudgetEmission)throw new ServiceError(404,'AI_OPERATION_UNKNOWN','Emissão utiliza o executor de documentos.')
-  const yardWrite = (participate||routineWrites.includes(String(operation))) && yardBatchOperations.some(op=>op===operation)
+  const yardWrite = operation==='atendimento.rejeitar_duplicado' ||
+    (participate||routineWrites.includes(String(operation))) && yardBatchOperations.some(op=>op===operation)
   const commercialBatchWrite=(participate||routineWrites.includes(String(operation)))&&commercialWrites.some(op=>op===operation)
   const compositionBatchWrite=participate&&productionCommercialBatchWrites.some(op=>op===operation)
   const batchWrite=yardWrite||commercialBatchWrite||compositionBatchWrite
@@ -352,7 +353,7 @@ export function executeAiTool(
           : operation==='cenario.consolidar_orcamentos' ? executeCompositionWrite(db,operation,raw,!participate)
           : commercialBatchWrite ? commercialWrite(db,operation,raw,identifier,now,credential.actor,!participate)
           : compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw, !participate)
-          : operationalWriteOps.some(op => op === operation) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
+          : (operation==='oficina.fase.registrar'||operationalWriteOps.some(op => op === operation)) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
           : managementWriteOps.some(op => op === operation) ? executeManagementWrite(db, operation, raw, credential.actor, now)
           : (() => {throw new Error('Operação de escrita sem implementação.')})()
         id = result.id

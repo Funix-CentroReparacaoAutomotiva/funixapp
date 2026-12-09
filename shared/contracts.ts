@@ -12,6 +12,12 @@ export const ATENDIMENTO_STAGES = [
   { id: 'rejeitados', name: 'Encerrados' },
 ] as const
 
+export const administrativeDuplicatePrefix = 'Duplicidade administrativa. Atendimento principal: '
+
+export function isAdministrativeDuplicate(record: Pick<Atendimento,'closedAt'|'explicitRefusal'|'rejectionReason'>) {
+  return !!record.closedAt && !record.explicitRefusal && record.rejectionReason.startsWith(administrativeDuplicatePrefix)
+}
+
 export type AtendimentoStage = typeof ATENDIMENTO_STAGES[number]['id']
 
 export const ATENDIMENTO_PURPOSES = {

@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
-import {aiPilotCapabilities} from './ai-contracts.ts'
+import {aiPilotCapabilities,observableWorkshopPhases} from './ai-contracts.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
 import {handleWorkshop, listWorkshopVehicles} from './erp/workshop.ts'
@@ -123,7 +123,8 @@ export function executeOperationalWrite(db: DatabaseSync,production: ProductionR
       throw new ServiceError(409,'AI_EXPERIENCE_PROTECTED','Planejamento exige experiência aberta e classificada.')
     return {id:String(after.experience_id),data,change:{sourceId,before,after}}
   }
-  const keys=operation==='oficina.previsao.alterar'?['experienceId','revision','deliveryDate','expectedDate']:
+  const keys=operation==='oficina.fase.registrar'?['experienceId','revision','phase','note']:
+    operation==='oficina.previsao.alterar'?['experienceId','revision','deliveryDate','expectedDate']:
     operation==='oficina.solicitar_comercial'?['experienceId','revision','description']:['experienceId','revision','note']
   const args=inputObject(raw,keys)
   const xp=id(args.experienceId),before=getVehicle(db,xp,now)
@@ -133,6 +134,17 @@ export function executeOperationalWrite(db: DatabaseSync,production: ProductionR
   if(before.revision!==integer(args.revision,0,Number.MAX_SAFE_INTEGER))return conflict()
   let data:unknown
   switch(operation){
+    case 'oficina.fase.registrar': {
+      const phase=observableWorkshopPhases.find(value=>value===args.phase)
+      if(!phase)return invalid('Informe a fase operacional observada.')
+      if(before.commercialClosedAt||before.phase==='finished')
+        throw new ServiceError(409,'AI_RECORD_CLOSED','Experiência finalizada exige tratamento humano.')
+      data=handleWorkshop(request(db,now,'POST','/movement',undefined,{
+        experienceId:xp,revision:before.revision,action:'observe',phase,
+        note:args.note===undefined?undefined:text(args.note,1000),operator,requestId:randomUUID(),
+      }))
+      break
+    }
     case 'oficina.impedir':
     case 'oficina.qualidade.registrar':
       if(before.commercialClosedAt)throw new ServiceError(409,'AI_RECORD_CLOSED','Experiência encerrada.')

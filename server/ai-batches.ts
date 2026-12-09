@@ -134,9 +134,21 @@ export class AiBatches {
       const offset=args.offset??0
       if(args.digest!==undefined||!Number.isSafeInteger(offset)||Number(offset)<0||Number(offset)>1000)return invalid('Página inválida.')
       const plan=this.view(credential,id,Number(offset))
-      return {...plan,actor:credential.actor,actions:plan.actions.map(action=>({...action,review:businessReview(this.db,{...action,operation:String(action.operation)})}))}
+      return {...plan,actor:credential.actor,actions:plan.actions.map(action=>({...action,review:businessReview(this.db,{...action,operation:String(action.operation)},this.now())}))}
     }
-    if(args.action!=='aprovar'||args.offset!==undefined||! /^[a-f0-9]{64}$/.test(sessionDigest))return invalid('Ação de aprovação inválida.')
+    if(!['aprovar','recusar'].some(action=>action===args.action)||args.offset!==undefined||! /^[a-f0-9]{64}$/.test(sessionDigest))return invalid('Ação de aprovação inválida.')
+    if(args.action==='recusar')return transaction(this.db,()=>{
+      const owned=this.owner(credential,id)
+      if(args.digest!==owned.plan_digest)throw new ServiceError(409,'AI_BATCH_CONFLICT','Confira a revisão do plano antes de recusar.')
+      if(owned.state!=='draft'){
+        if(this.wasRefused(id))return this.view(credential,id,0)
+        throw new ServiceError(409,'AI_BATCH_CONFLICT','O plano já saiu da revisão.')
+      }
+      this.db.prepare("UPDATE ai_batches SET state='blocked' WHERE id=?").run(id)
+      this.db.prepare("UPDATE ai_batch_actions SET state='skipped',error_code='AI_BATCH_HUMAN_REFUSED',request_id=? WHERE batch_id=?").run(requestId,id)
+      this.db.prepare('UPDATE ai_batch_human_approvals SET session_digest=?,request_id=? WHERE batch_id=?').run(sessionDigest,requestId,id)
+      return this.view(credential,id,0)
+    })
     return this.approve(credential,id,args.digest,{sessionDigest,requestId})
   }
 
@@ -146,6 +158,7 @@ export class AiBatches {
       const marker=this.humanRecord(id)
       if(!marker||marker.plan_digest!==batch.plan_digest) return forbidden()
       if (digest !== batch.plan_digest) throw new ServiceError(409,'AI_BATCH_CONFLICT','A confirmação deve usar o digest do plano exibido.')
+      if(this.wasRefused(id))throw new ServiceError(409,'AI_BATCH_CONFLICT','O plano foi recusado e não pode ser aprovado.')
       if (batch.state==='draft') {
         const operations = this.db.prepare('SELECT DISTINCT operation FROM ai_batch_actions WHERE batch_id=?').all(id)
         if (operations.some(row=>!canBatchWrite(credential,String(row.operation)))) forbidden()
@@ -159,12 +172,21 @@ export class AiBatches {
               throw new ServiceError(409,'AI_BUDGET_REVIEW_REQUIRED','A prévia do orçamento está desatualizada ou incompleta. Solicite um novo plano antes de aprovar.')
           }
         }
+        if(operations.some(row=>row.operation==='experiencia.registrar_saida')){
+          const exits=this.db.prepare("SELECT action_json FROM ai_batch_actions WHERE batch_id=? AND operation='experiencia.registrar_saida'").all(id)
+          if(exits.some(row=>!businessReview(this.db,JSON.parse(String(row.action_json)) as Action,this.now()).complete))
+            throw new ServiceError(409,'AI_YARD_REVIEW_REQUIRED','Confira a evidência de saída e a situação atual dos veículos antes de aprovar.')
+        }
         const approvedAt=this.now()
         this.db.prepare('UPDATE ai_batch_human_approvals SET session_digest=?,approved_at=?,request_id=? WHERE batch_id=?').run(human.sessionDigest,approvedAt,human.requestId,id)
         this.db.prepare("UPDATE ai_batches SET state='queued',approved_at=? WHERE id=?").run(approvedAt,id)
       }
       return this.view(credential,id,0)
     })
+  }
+
+  private wasRefused(id:string) {
+    return !!this.db.prepare("SELECT 1 FROM ai_batch_actions WHERE batch_id=? AND error_code='AI_BATCH_HUMAN_REFUSED' LIMIT 1").get(id)
   }
 
   private owner(credential: Credential,id: string) {
@@ -181,7 +203,7 @@ export class AiBatches {
     const rows=this.db.prepare('SELECT * FROM ai_batch_actions WHERE batch_id=? ORDER BY position LIMIT 25 OFFSET ?').all(id,offset)
     const marker=this.humanRecord(id)
     if(!marker || marker.plan_digest!==batch.plan_digest)return forbidden()
-    return {id,digest:batch.plan_digest,state:batch.state,approvedAt:batch.approved_at,counts,total,
+    return {id,digest:batch.plan_digest,state:batch.state,refused:batch.state==='blocked'&&this.wasRefused(id),approvedAt:batch.approved_at,counts,total,
       approvalRequired:true,approvalPath:batchApprovalPath+'#'+id,
       nextOffset:offset+rows.length<total?offset+rows.length:null,
       actions:rows.map(row=>{

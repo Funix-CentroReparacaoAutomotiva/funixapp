@@ -4,7 +4,7 @@ import type {CustomerReferences} from '../shared/customer'
 import {participantGroups,contactSelectionKey} from '../shared/customer'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ATENDIMENTO_STAGES } from '../shared/contracts'
+import { ATENDIMENTO_STAGES, isAdministrativeDuplicate } from '../shared/contracts'
 import type { Atendimento, AtendimentoInput, DuplicateAtendimento } from '../shared/contracts'
 import { api } from './api'
 import {Login} from './ui'
@@ -233,7 +233,9 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
         {inline&&<div className="at-field"><label htmlFor="at-next-contact">Próximo contato</label><input id="at-next-contact" type="datetime-local" value={fields.nextContactAt??''} onChange={e=>update('nextContactAt',e.target.value)} /></div>}
         {record && (!fields.purpose||fields.purpose==='commercial') && (!inline?.scheduled) && <><div className="at-field"><label htmlFor="at-stage">{inline?'Etapa comercial':'Fase comercial'}</label><select id="at-stage" value={fields.stage} onChange={event=>setDraft(previous=>({...previous,stage:event.target.value as Atendimento['stage'],...(event.target.value!=='rejeitados'?{explicitRefusal:false,rejectionReason:''}:{})}))} disabled={busy||!!fields.closed}>{(inline?.stages??ATENDIMENTO_STAGES.map(s=>({id:s.id,label:s.name}))).map(stage=><option key={stage.id} value={stage.id}>{stage.label}</option>)}</select></div>{!inline&&<p className="at-form-hint">Movimentação manual. Os prazos dos nomes não mudam a fase automaticamente.</p>}</>}
         {!inline&&<div className="at-field"><label htmlFor="at-notes">Anotações</label><textarea id="at-notes" value={fields.notes} onChange={event => update('notes', event.target.value)} maxLength={8000} rows={3} disabled={busy && !record} /></div>}
-      {fields.stage === 'rejeitados' && <div className="at-refusal"><label><input type="checkbox" checked={fields.explicitRefusal} required onChange={event => update('explicitRefusal', event.target.checked)} disabled={busy} /> Houve recusa explícita do cliente.</label><div className="at-field"><label htmlFor="at-rejection-reason">Motivo da recusa</label><textarea id="at-rejection-reason" required value={fields.rejectionReason} onChange={event => update('rejectionReason', event.target.value)} maxLength={2000} rows={2} disabled={busy} /></div></div>}
+      {record && isAdministrativeDuplicate(record) && fields.closed
+        ? <p className="at-form-hint">{record.rejectionReason}</p>
+        : fields.stage === 'rejeitados' && <div className="at-refusal"><label><input type="checkbox" checked={fields.explicitRefusal} required onChange={event => update('explicitRefusal', event.target.checked)} disabled={busy} /> Houve recusa explícita do cliente.</label><div className="at-field"><label htmlFor="at-rejection-reason">Motivo da recusa</label><textarea id="at-rejection-reason" required value={fields.rejectionReason} onChange={event => update('rejectionReason', event.target.value)} maxLength={2000} rows={2} disabled={busy} /></div></div>}
       </section>
       {record && !inline && <p className="at-technical-id">ID técnico: {record.id}</p>}
       {failure && <p className="form-error" role="alert">{failure}</p>}

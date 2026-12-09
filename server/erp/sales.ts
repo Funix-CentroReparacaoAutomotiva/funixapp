@@ -1,3 +1,4 @@
+import {isAdministrativeDuplicate} from '../../shared/contracts.ts'
 import {funnelIdentities} from '../primary-contact.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { ATENDIMENTO_STAGES } from '../../shared/contracts.ts'
@@ -22,7 +23,7 @@ const defaultStages: SalesStage[] = [
   {id:'em-negociacao', label:'Em negociação', minutes:48*60},
   {id:'morno', label:'Morno', minutes:3*24*60},
   {id:'frio', label:'Frio', minutes:5*24*60},
-  {id:'rejeitados', label:'Orçamento rejeitado', minutes:null},
+  {id:'rejeitados', label:'Rejeitados', minutes:null},
 ]
 const blankContext: SalesContext = {owner:'', channel:'', origin:'', nextContactAt:null, nextAction:'', additionalService:'', revision:0}
 const approvedStates = new Set(['consented','authorized','executed'])
@@ -167,8 +168,8 @@ function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listReco
     const item=pending.get(at)??{experienceId,budgetIds:[],totals:[],issuedAt:String(row.created_at)}
     item.budgetIds.push(String(row.id));if(row.total!==null)item.totals.push(String(row.total));pending.set(at,item)
   }
-  const lane=(record:Atendimento)=>pending.has(record.id)?'em-negociacao':record.purpose==='unclassified'?'triage':record.purpose==='non_commercial'?'non-commercial':record.stage
-  const available=source.filter(r=>scheduled.has(r.id)?pending.has(r.id):(!r.closedAt||r.stage==='rejeitados'))
+  const lane=(record:Atendimento)=>isAdministrativeDuplicate(record)?'rejeitados':pending.has(record.id)?'em-negociacao':record.purpose==='unclassified'?'triage':record.purpose==='non_commercial'?'non-commercial':record.stage
+  const available=source.filter(r=>scheduled.has(r.id)?pending.has(r.id):(!r.closedAt||r.stage==='rejeitados'||isAdministrativeDuplicate(r)))
   const availableContexts=available.map(r=>contexts.get(r.id)??blankContext)
   const selected=available.filter((r,index)=>criteria(availableContexts[index]!,query)&&(!query.get('stage')||query.get('stage')===lane(r)))
   const records=funnelProjection(db,selected.filter(r=>!pending.has(r.id)))
@@ -178,7 +179,7 @@ function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listReco
     const complement=pending.get(record.id),context=contexts.get(record.id)??blankContext
     const lastActivityAt=[clocks.get(record.id)??record.createdAt,complement?.issuedAt??''].sort().at(-1)!
     const currentLane=lane(record)
-    const stage=stages.find(candidate=>candidate.id===(complement?'em-negociacao':record.stage))!
+    const stage=stages.find(candidate=>candidate.id===(complement?'em-negociacao':isAdministrativeDuplicate(record)?'rejeitados':record.stage))!
     const active=stage.minutes!==null&&currentLane!=='triage'&&currentLane!=='non-commercial'
     const complementaryLastContact=complement?db.prepare('SELECT max(occurred_at) AS at FROM atendimento_contact_events WHERE atendimento_id=?').get(record.id)?.at:null
     const totals=complement?.totals.sort((a,b)=>Q.from(a).cmp(Q.from(b)))??[]
@@ -265,7 +266,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
   }),{min:ZERO,max:ZERO})
   const closed=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&v.commercialClosedAt&&within(v.commercialClosedAt))
   const scheduledIds=new Set(db.prepare('SELECT atendimento_id FROM production_experiences').all().map(row=>String(row.atendimento_id)))
-  const rejected=source.filter(r=>r.stage==='rejeitados'&&included(r.id)&&!scheduledIds.has(r.id))
+  const rejected=source.filter(r=>r.stage==='rejeitados'&&r.explicitRefusal&&included(r.id)&&!scheduledIds.has(r.id))
   const exits=db.prepare(`SELECT atendimento_id,MAX(occurred_at) AS occurred_at FROM erp_sales_stage_events
     WHERE stage='rejeitados' GROUP BY atendimento_id`).all()
   const rejectedInPeriod=new Set(exits.filter(row=>within(String(row.occurred_at))).map(row=>String(row.atendimento_id)))
