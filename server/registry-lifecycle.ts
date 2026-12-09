@@ -6,6 +6,7 @@ import {inputObject} from './scenarios.ts'
 import {readEntityRegistration} from './entity-registry.ts'
 import {CustomerRepository} from './customers.ts'
 import {hasPrincipalEntity} from './primary-entity-v51.ts'
+import {ConversationIdentities} from './chat/conversation-identities.ts'
 
 export const inactiveRegistrySql="json_extract(data,'$.registryInactiveAt') IS NULL"
 const invalid=():never=>{throw new ServiceError(400,'AI_REGISTRY_INPUT','Informe identificadores, revisões e motivo cadastral válidos.')}
@@ -182,12 +183,31 @@ function historicalContactPlan(db:DatabaseSync,entityId:string){
     const links=db.prepare(`SELECT DISTINCT l.id,l.atendimento_id,l.unlinked_at,a.closed_at,a.revision FROM canonical_atendimento_conversation_links l
       JOIN contact_conversations p ON p.id=l.contact_conversation_id JOIN atendimentos a ON a.id=l.atendimento_id
       WHERE p.contact_id=? ORDER BY l.id LIMIT 101`).all(contact.id)
-    const legacy=contact.conversationId?db.prepare(`SELECT l.id,l.atendimento_id,l.unlinked_at,a.closed_at,a.revision
+    // The same technical identity may have multiple exact PN/LID handles.
+    // Inspect all proven handles; never infer identity from text or a number.
+    const identities=new ConversationIdentities(db)
+    const jid=contact.conversationId?identities.providerJid(String(contact.conversationId)):null
+    const members=jid?identities.identityJids(jid):null
+    const handles=[...new Set([...(contact.conversationId?[String(contact.conversationId)]:[]),
+      ...(members?.length?db.prepare(`SELECT id FROM chat_provider_conversations WHERE instance='funix_comercial'
+        AND remote_jid IN (${members.map(()=>'?').join(',')}) ORDER BY id`).all(...members).map(r=>String(r.id)):[])])].sort()
+    const legacy=handles.length?db.prepare(`SELECT l.id,l.atendimento_id,l.unlinked_at,a.closed_at,a.revision
       FROM v20_associations l JOIN atendimentos a ON a.id=l.atendimento_id
-      WHERE l.conversation_id=? ORDER BY l.id LIMIT 101`).all(contact.conversationId):[]
+      WHERE l.conversation_id IN (${handles.map(()=>'?').join(',')}) ORDER BY l.id LIMIT 101`).all(...handles):[]
     const selectedNative=tableExists(db,'contact_period_contexts')?count(db,`SELECT count(*) AS n FROM contact_period_contexts x
       JOIN contact_conversations p ON p.id=x.contact_conversation_id WHERE p.contact_id=?`,contact.id):0
-    const selectedLegacy=contact.conversationId?count(db,'SELECT count(*) AS n FROM v20_active_context WHERE conversation_id=?',String(contact.conversationId)):0
+    const selectedLegacy=handles.length?count(db,`SELECT count(*) AS n FROM v20_active_context
+      WHERE conversation_id IN (${handles.map(()=>'?').join(',')})`,...handles):0
+    const refs=dependencies(db,contact)
+    const boundary=contact.data.commercialHistoryBoundary
+    // A marker or civil regularization flag is not proof of the message cut.
+    const boundaryProven=!!members?.length&&Number.isSafeInteger(boundary?.revision)&&boundary.revision>=0&&
+      Array.isArray(boundary.members)&&members.every(member=>boundary.members.includes(member))&&
+      Number.isSafeInteger(contact.data.ownershipHistoryCeiling)&&contact.data.ownershipHistoryCeiling>=0
+    const protectedHistory=!!contact.conversationId||native.length>0||refs.length>0||references.length>0||
+      legacy.length>0||!!contact.data.ownershipStartedAt||!!contact.data.transferChannelReview||
+      !!contact.data.channelVerificationRequired||!!contact.data.civilPhone||!!contact.data.civilRegularized
+    const assessment=ended?'historical_period':protectedHistory?'active_with_dependencies':'active_without_detected_history'
     const reasons:string[]=[]
     if(!ended)reasons.push('Período de titularidade vigente; não será transferido por unificação.')
     if(contact.inactiveAt||contact.canonicalId||contact.data.canonicalContactId||contact.data.retiredContact)
@@ -196,12 +216,14 @@ function historicalContactPlan(db:DatabaseSync,entityId:string){
     if(references.some(r=>r.closed_at===null)||[...links,...legacy].some(r=>r.unlinked_at===null&&r.closed_at===null))
       reasons.push('Contato possui referência ou conversa vinculada a Atendimento aberto.')
     if(selectedNative||selectedLegacy)reasons.push('Contato ainda possui contexto de trabalho selecionado.')
-    if(ended&&contact.conversationId&&!contact.data.commercialHistoryBoundary&&!contact.data.civilPhone&&!contact.data.civilRegularized)
+    if(ended&&contact.conversationId&&!boundaryProven)
       reasons.push('Limite histórico de canal não comprovado.')
     return {summary:{id:contact.id,revision:contact.revision,ownershipEndedAt:ended?String(endedAt):null,
-      disposition:reasons.length?'blocked':'retain_historical',referenceCount:references.length,
+      disposition:reasons.length?'blocked':'retain_historical',assessment,
+      channelBound:!!contact.conversationId||native.length>0,historyBoundaryProven:boundaryProven,
+      dependencies:refs,referenceCount:references.length,
       conversationPeriodCount:native.length,conversationLinkCount:links.length,legacyLinkCount:legacy.length,
-      selectedContextCount:selectedNative+selectedLegacy,blockers:reasons},raw,references,native,links,legacy}
+      selectedContextCount:selectedNative+selectedLegacy,blockers:reasons},raw,references,native,links,legacy,handles,members}
   })
   return {periods,blockers:[...(rows.length>100?['Mais de 100 contatos na origem.']:[]),
     ...periods.flatMap(p=>p.summary.blockers.map(reason=>p.summary.id+': '+reason))]}

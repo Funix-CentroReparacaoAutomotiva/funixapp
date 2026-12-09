@@ -52,7 +52,7 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
           'Referências em rascunho previstas: '+p.plannedRedirects.length,
           ...p.plannedRedirects.map(r=>'Atendimento '+r.atendimentoId+' · '+(r.kind==='payer'?'pagador':'participante')+' · revisão '+r.revision),
           'Períodos de contato preservados na origem: '+p.contactPeriods.filter(c=>c.disposition==='retain_historical').length,
-          ...p.contactPeriods.map(c=>'Contato '+c.id+' · revisão '+c.revision+' · '+(c.disposition==='retain_historical'?'período encerrado preservado':'bloqueado')+' · '+c.conversationLinkCount+' vínculo(s) de conversa'),
+          ...p.contactPeriods.map(c=>'Contato '+c.id+' · revisão '+c.revision+' · '+(c.disposition==='retain_historical'?'período encerrado preservado':'bloqueado')+' · '+c.conversationLinkCount+' vínculo(s) de conversa · '+(c.assessment==='active_with_dependencies'?'vigente com dependências':c.assessment==='active_without_detected_history'?'vigente sem histórico detectado':'período histórico')),
           'Vínculos históricos que permanecerão na origem: '+p.retainedHistoricalReferences.length,
           ...p.retainedHistoricalReferences.map(r=>'Atendimento encerrado '+r.atendimentoId+' · '+r.budgetCount+' orçamento(s) · '+r.workOrderCount+' OS · '+r.financialTitleCount+' título(s) financeiro(s) · sem alteração'),...p.blockers)
         result.complete=p.canApply&&p.digest===args.digest&&text(args.identityEvidence).trim().length>=10&&text(args.identityEvidence).length<=500

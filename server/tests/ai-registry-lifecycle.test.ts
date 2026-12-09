@@ -22,6 +22,7 @@ import {handleWorkshop} from '../erp/workshop.ts'
 import {WorkOrderRepository} from '../work-orders.ts'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {migrate} from '../migrations.ts'
+import {installHistoryBoundaries} from '../chat/history-boundary.ts'
 const reason='Regularização cadastral sintética'
 const evidence='Documento e confirmação humana sintéticos'
 const now=()=>Date.parse('2026-12-01T12:00:00Z')
@@ -340,10 +341,11 @@ test('Pagador de Experiência encerrada preserva OS, eventos, títulos e recebim
   }finally{db.close()}
 })
 
-test('V52: unificação conserva titularidade encerrada e vínculos históricos de conversa; não habilita novo canal',async()=>{
+for(const tracked of [false,true])test('V52: unificação de titularidade encerrada '+(tracked?'preserva fronteira comprovada':'rejeita fronteira ausente'),async()=>{
   const f=entityContactsFixture({targetVersion:48})
   try{
     migrate(f.db,51);migrate(f.db,52)
+    if(tracked)installHistoryBoundaries(f.db)
     const canonical=f.customers.save({kind:'entity',text:'Entidade QA vigente'})
     const source=f.customers.save({kind:'entity',text:'Entidade QA histórica',contacts:[{text:'+5531999992731'}]})
     const contact=(await f.channels.verifyEntity(source.id)).contacts[0]!
@@ -353,11 +355,21 @@ test('V52: unificação conserva titularidade encerrada e vínculos históricos 
     const blocked=registryMergePreview(f.db,args())
     assert.equal(blocked.canApply,false)
     assert.equal(blocked.contactPeriods[0]?.disposition,'blocked')
+    assert.equal(blocked.contactPeriods[0]?.assessment,'active_with_dependencies')
     f.at.update(oldAt.id,{revision:f.at.get(oldAt.id).revision,closed:true})
     const owner=f.customers.record(source.id)
     f.customers.save({text:owner.text,revision:owner.revision,retireContacts:[{id:contact.id,revision:f.customers.record(contact.id).revision}]},source.id)
     const preview=registryMergePreview(f.db,args())
+    if(!tracked){
+      assert.equal(preview.canApply,false)
+      assert.equal(preview.contactPeriods[0]?.historyBoundaryProven,false)
+      assert.match(preview.blockers.join(' '),/Limite histórico de canal não comprovado/)
+      assert.throws(()=>transaction(f.db,()=>registryLifecycleWrite(f.db,'cadastro.unificar',{...args(),digest:preview.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+      assert.equal(f.customers.record(source.id).registryInactiveAt,undefined)
+      return
+    }
     assert.equal(preview.canApply,true,JSON.stringify(preview.blockers))
+    assert.equal(preview.contactPeriods[0]?.historyBoundaryProven,true)
     assert.equal(preview.contactPeriods[0]?.disposition,'retain_historical')
     assert.equal(preview.retainedHistoricalReferences[0]?.kind,'person')
     const tables=['contacts','atendimento_reference_links','atendimentos','contact_conversations','v20_associations','atendimento_conversation_links','contact_period_contexts','contact_channel_checks','chat_messages']
@@ -376,4 +388,25 @@ test('V52: unificação conserva titularidade encerrada e vínculos históricos 
     assert.equal(f.sends(),0)
     assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{f.db.close()}
+})
+
+
+test('V52: prévia discrimina contato vigente sem histórico detectado e não autoriza reparenting',()=>{
+  const db=openDatabase(':memory:',52)
+  try{
+    const repo=new CustomerRepository(db)
+    const canonical=repo.save({kind:'entity',text:'Entidade QA canônica'})
+    const source=repo.save({kind:'entity',text:'Entidade QA duplicada'})
+    const contact=repo.save({kind:'contact',text:'+5531999992741',entityId:source.id})
+    const args={canonicalId:canonical.id,canonicalRevision:repo.record(canonical.id).revision,duplicateId:source.id,duplicateRevision:repo.record(source.id).revision}
+    const before=db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id)
+    const preview=registryMergePreview(db,args)
+    assert.equal(preview.canApply,false)
+    assert.equal(preview.contactPeriods[0]?.assessment,'active_without_detected_history')
+    assert.equal(preview.contactPeriods[0]?.channelBound,false)
+    assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.deepEqual(db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id),before)
+    assert.equal(repo.record(source.id).registryInactiveAt,undefined)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close()}
 })
