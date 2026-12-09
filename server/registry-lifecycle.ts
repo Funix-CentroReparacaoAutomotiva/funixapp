@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
-import {customerCatalog,contactCatalog} from './customer-catalog.ts'
+import {customerCatalog,contactCatalog,contactOwnerColumn} from './customer-catalog.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
 import {readEntityRegistration} from './entity-registry.ts'
@@ -62,7 +62,7 @@ function dependencies(db:DatabaseSync,record:ReturnType<typeof row>){
     }
   }
   if(record.kind==='entity'){
-    add('contacts.entity_id',count(db,`SELECT count(*) AS n FROM ${contactCatalog(db)} WHERE entity_id=?`,record.id))
+    add('contacts.'+contactOwnerColumn(db),count(db,`SELECT count(*) AS n FROM ${contactCatalog(db)} WHERE ${contactOwnerColumn(db)}=?`,record.id))
     // Keep canonical destinations active; do not build chains of inactive aliases.
     add('registryCanonicalId',count(db,"SELECT count(*) AS n FROM entity_registry WHERE json_extract(data,'$.registryCanonicalId')=?",record.id))
   }
@@ -85,7 +85,7 @@ function blocks(record:ReturnType<typeof row>,refs:ReturnType<typeof dependencie
   if(refs.length)reasons.push('Há vínculos ou snapshots que exigem tratamento específico.')
   if(record.ownerId||record.conversationId||record.data.channelProvisional||record.data.ownershipStartedAt||
     record.data.ownershipEndedAt||record.data.canonicalContactId||record.data.retiredContact||
-    record.data.transferChannelReview||record.data.civilPhone||
+    record.data.transferChannelReview||record.data.channelVerificationRequired||record.data.civilPhone||
     record.kind==='contact'&&record.data.channelState!=='informed')
     reasons.push('Titularidade, canal ou histórico protegido.')
   return reasons
@@ -95,9 +95,9 @@ function impact(db:DatabaseSync,record:ReturnType<typeof row>){
   const refs=db.prepare(`SELECT DISTINCT a.id,n.number,a.stage,a.closed_at,r.kind
     FROM atendimento_references r JOIN atendimentos a ON a.id=r.atendimento_id
     LEFT JOIN atendimento_numbers n ON n.atendimento_id=a.id
-    WHERE r.record_id=? OR r.record_id IN (SELECT id FROM ${contactCatalog(db)} WHERE entity_id=?)
+    WHERE r.record_id=? OR r.record_id IN (SELECT id FROM ${contactCatalog(db)} WHERE ${contactOwnerColumn(db)}=?)
     ORDER BY a.id,r.kind LIMIT 101`).all(record.id,record.id)
-  const contacts=db.prepare(`SELECT id,revision FROM ${contactCatalog(db)} WHERE entity_id=? ORDER BY id LIMIT 101`).all(record.id)
+  const contacts=db.prepare(`SELECT id,revision FROM ${contactCatalog(db)} WHERE ${contactOwnerColumn(db)}=? ORDER BY id LIMIT 101`).all(record.id)
   return {atendimentos:refs.slice(0,100).map(r=>({id:r.id,displayNumber:r.number===null?null:'AT'+String(r.number).padStart(6,'0'),
     stage:r.stage,closed:r.closed_at!==null,referenceKind:r.kind})),contacts:contacts.slice(0,100),
     truncated:refs.length>100||contacts.length>100}

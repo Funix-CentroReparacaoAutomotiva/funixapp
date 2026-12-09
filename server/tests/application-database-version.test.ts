@@ -7,7 +7,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {openDatabase} from '../database.ts'
 import {CustomerRepository} from '../customers.ts'
 
-test('application startup retains V48 and upgrades only a prepared V49 to V51', () => {
+test('application startup retains V48/V51 and opens V52 only after explicit migration', () => {
   const dir=mkdtempSync(join(tmpdir(),'funix-app-schema-'))
   const filename=join(dir,'synthetic.sqlite')
   try {
@@ -35,6 +35,21 @@ test('application startup retains V48 and upgrades only a prepared V49 to V51', 
       assert.deepEqual(app.prepare('PRAGMA foreign_key_check').all(),[])
       assert.equal(app.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
     } finally { app.close() }
+    const reopened=openDatabase(filename,'application')
+    try {
+      assert.equal(reopened.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,51)
+      assert.ok(reopened.prepare("SELECT 1 FROM pragma_table_info('contacts') WHERE name='entity_id'").get())
+    } finally { reopened.close() }
+    const explicit=openDatabase(filename,52)
+    explicit.close()
+    const app52=openDatabase(filename,'application')
+    try {
+      assert.equal(app52.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,52)
+      assert.equal(app52.prepare("SELECT 1 FROM pragma_table_info('contacts') WHERE name='entity_id'").get(),undefined)
+      assert.equal(new CustomerRepository(app52).record(contactId).text,'+553188888888')
+      assert.deepEqual(app52.prepare('PRAGMA foreign_key_check').all(),[])
+      assert.equal(app52.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+    } finally { app52.close() }
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })
 
@@ -42,13 +57,29 @@ test('application startup refuses a database newer than the supported schema', (
   const dir=mkdtempSync(join(tmpdir(),'funix-app-future-'))
   const filename=join(dir,'synthetic.sqlite')
   try {
-    const future=openDatabase(filename,49)
+    const future=openDatabase(filename,52)
     try {
-      future.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(52,?)').run('2026-01-01')
+      future.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(53,?)').run('2026-01-01')
     } finally { future.close() }
     assert.throws(()=>openDatabase(filename,'application'),/Banco de versão mais recente/)
     const check=new DatabaseSync(filename,{readOnly:true})
-    try { assert.equal(check.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,52) }
+    try { assert.equal(check.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,53) }
     finally { check.close() }
+  } finally { rmSync(dir,{recursive:true,force:true}) }
+})
+
+test('application startup rejects a false V52 receipt without modifying the V51 schema', () => {
+  const dir=mkdtempSync(join(tmpdir(),'funix-app-false-v52-'))
+  const filename=join(dir,'synthetic.sqlite')
+  try {
+    const prepared=openDatabase(filename,51)
+    try { prepared.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(52,?)').run('2026-01-01') }
+    finally { prepared.close() }
+    assert.throws(()=>openDatabase(filename,'application'),/titularidade V52/)
+    const check=new DatabaseSync(filename,{readOnly:true})
+    try {
+      assert.equal(check.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,52)
+      assert.ok(check.prepare("SELECT 1 FROM pragma_table_info('contacts') WHERE name='entity_id'").get())
+    } finally { check.close() }
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })

@@ -6,7 +6,8 @@ docker() { command docker --host=unix:///var/run/docker.sock "$@"; }
 suffix="${GITHUB_RUN_ID:-local}-$$"
 api="funix-ci-api-$suffix"
 web="funix-ci-web-$suffix"
-cleanup() { docker rm -f "$api" "$web" >/dev/null 2>&1 || true; }
+api52="funix-ci-api52-$suffix"
+cleanup() { docker rm -f "$api" "$web" "$api52" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 secret=$(openssl rand -hex 24)
 docker run -d --name "$api" --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
@@ -74,3 +75,47 @@ docker exec "$web" sh -ec '
   wget -Y off -q -O /dev/null http://127.0.0.1:8080/release.json
 '
 printf 'Imagens de produção: smoke tests concluídos.\n'
+
+# Prepared V52 startup: independent disposable database, real index.ts entrypoint,
+# no external connections. The V48 smoke above remains unchanged.
+secret=$(openssl rand -hex 24)
+docker run -d --name "$api52" --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --tmpfs /tmp:rw,noexec,nosuid,size=32m \
+  -e FUNIX_OPERATOR_PASSWORD="$secret" -e FUNIX_APP_ORIGIN=https://app.funix.com.br \
+  -e FUNIX_DATABASE_PATH=/tmp/funix-ci-v52.sqlite \
+  -e FUNIX_REVISION="${GITHUB_SHA:-development}" \
+  --entrypoint sh funix-api:ci -ec '
+    node --input-type=module -e "import {openDatabase} from \"/app/server/database.ts\"; openDatabase(process.env.FUNIX_DATABASE_PATH,52).close()"
+    exec node --use-env-proxy server/index.ts
+  ' >/dev/null
+unset secret
+for attempt in {1..75}; do
+  status=$(docker inspect --format '{{.State.Health.Status}}' "$api52")
+  [[ $status == healthy ]] && break
+  [[ $status != unhealthy ]] || { docker logs --tail 20 "$api52" >&2; exit 1; }
+  sleep 1
+done
+[[ $status == healthy ]] || exit 1
+docker exec "$api52" node --input-type=module -e '
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {registerCustomerPhoneFunction} from "/app/server/customer-identity-schema.ts";
+const base="http://127.0.0.1:8787";
+assert.equal((await fetch(base+"/api/ready")).status,200);
+assert.equal((await fetch(base+"/api/atendimentos")).status,401);
+const login=await fetch(base+"/api/session",{method:"POST",headers:{Origin:"https://app.funix.com.br","Content-Type":"application/json"},body:JSON.stringify({password:process.env.FUNIX_OPERATOR_PASSWORD})});
+assert.equal(login.status,200);
+assert.match(login.headers.get("set-cookie"),/; Secure/);
+const cookie=login.headers.get("set-cookie").split(";")[0];
+for(const route of ["/api/atendimentos","/api/erp/workshop/yard"]){
+  assert.equal((await fetch(base+route,{headers:{Cookie:cookie}})).status,200);
+}
+const db=new DatabaseSync(process.env.FUNIX_DATABASE_PATH,{readOnly:true});
+try{
+  registerCustomerPhoneFunction(db);
+  assert.equal(db.prepare("SELECT max(version) AS v FROM schema_migrations").get().v,52);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_xinfo(\u0027contacts\u0027) WHERE name=\u0027entity_id\u0027").get().n,0);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}finally{db.close();}
+console.log("API de produção em V52 preparada: startup, sessão, Atendimento, Pátio e integridade conferidos.");
+'

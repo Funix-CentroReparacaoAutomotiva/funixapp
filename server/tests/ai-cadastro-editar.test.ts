@@ -15,7 +15,7 @@ import {FinanceRepository} from '../finance.ts'
 import {describeAiInventory} from '../ai-inventory.ts'
 import {transaction} from '../scenarios.ts'
 
-for(const version of [47,51] as const)test('Edição cadastral limitada preserva identidade e revisão V'+version,()=>{
+for(const version of [47,51,52] as const)test('Edição cadastral limitada preserva identidade e revisão V'+version,()=>{
   const db=openDatabase(':memory:',version)
   try{
     const repo=new CustomerRepository(db)
@@ -84,7 +84,7 @@ test('Busca de candidatos cadastrais é somente leitura e não decide identidade
   }finally{db.close()}
 })
 
-for(const version of [47,51] as const)test('Vínculo delegado de contato sem titular preserva identidade V'+version,()=>{
+for(const version of [47,51,52] as const)test('Vínculo delegado de contato sem titular preserva identidade V'+version,()=>{
   const db=openDatabase(':memory:',version)
   try{
     const repo=new CustomerRepository(db)
@@ -144,4 +144,23 @@ test('API cadastral delegada usa concessão real e recibo idempotente; nega alte
     assert.equal(repo.record(id).revision,before.revision+1)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('V52: titularidade física única e verificação de canal recuperado preservadas nas rotinas MCP',()=>{
+  const db=openDatabase(':memory:',52)
+  try{
+    const repo=new CustomerRepository(db)
+    const entity=repo.save({kind:'entity',text:'Entidade QA V52'})
+    const contact=repo.save({kind:'contact',text:'+5531999992711'})
+    assert.ok(!db.prepare('PRAGMA table_xinfo(contacts)').all().some(c=>c.name==='entity_id'))
+    db.prepare("UPDATE contacts SET data=json_set(data,'$.channelVerificationRequired',1) WHERE id=?").run(contact.id)
+    const before=db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id)
+    assert.throws(()=>transaction(db,()=>commercialWrite(db,'cadastro.contato.vincular',
+      {contactId:contact.id,contactRevision:contact.revision,entityId:entity.id,entityRevision:entity.revision,reason:'Vínculo QA'},String,Date.now,'qa',true)),{code:'AI_CADASTRO_PROTECTED'})
+    assert.deepEqual(db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id),before)
+    transaction(db,()=>commercialWrite(db,'cadastro.editar',{id:contact.id,revision:contact.revision,fields:{nickname:'QA revisado'},reason:'Correção QA'},String,Date.now,'qa',true))
+    assert.equal(repo.contactRequiresChannelVerification(contact.id),true)
+    assert.equal(db.prepare('SELECT owner_entity_id FROM contacts WHERE id=?').get(contact.id)?.owner_entity_id,null)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close()}
 })

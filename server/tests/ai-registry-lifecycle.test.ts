@@ -24,7 +24,7 @@ const reason='Regularização cadastral sintética'
 const evidence='Documento e confirmação humana sintéticos'
 const now=()=>Date.parse('2026-12-01T12:00:00Z')
 
-for(const version of [47,51] as const){
+for(const version of [47,51,52] as const){
   test('Ciclo cadastral reversível reserva identificadores e telefones V'+version,()=>{
     const db=openDatabase(':memory:',version)
     try{
@@ -193,7 +193,7 @@ test('Orçamento emitido permanece idêntico; unificação de pagador com docume
   }finally{db.close()}
 })
 
-for(const version of [47,51] as const)test('Unificação de participante isolado preserva a entidade principal e audita a referência V'+version,()=>{
+for(const version of [47,51,52] as const)test('Unificação de participante isolado preserva a entidade principal e audita a referência V'+version,()=>{
   const db=openDatabase(':memory:',version)
   try{
     const repo=new CustomerRepository(db),at=new AtendimentoRepository(db)
@@ -210,7 +210,7 @@ for(const version of [47,51] as const)test('Unificação de participante isolado
     assert.equal(result.name,canonical.text)
     assert.equal(result.references!.person[0]!.id,canonical.id)
     assert.equal(result.references!.person[0]!.participantKey,'qa-person')
-    if(version===51)assert.equal(db.prepare('SELECT primary_entity_id FROM atendimentos WHERE id=?').get(draft.id)?.primary_entity_id,canonical.id)
+    if(version>=51)assert.equal(db.prepare('SELECT primary_entity_id FROM atendimentos WHERE id=?').get(draft.id)?.primary_entity_id,canonical.id)
     assert.equal(repo.record(duplicate.id).registryCanonicalId,canonical.id)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
