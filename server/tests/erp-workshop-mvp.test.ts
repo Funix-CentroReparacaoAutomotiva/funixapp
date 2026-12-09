@@ -190,6 +190,30 @@ test('Pintura é vinculada ao veículo permanente e decisões por vistoria prese
   assert.equal(corrected.history.find(e=>e.id===first.current?.id)?.identification?.code,'00-A/2')
   assert.throws(()=>db.prepare("DELETE FROM erp_vehicle_paint_events WHERE vehicle_id=?").run(first.vehicleId),/immutable/)
   assert.deepEqual(budgets.get(at,budget.id),budget)
+  // A distinct Atendimento and Experiência resolve the same permanent vehicle.
+  const returning=records.create({phone:'456',name:'Retorno sintético QA'})
+  const returningBefore=records.get(returning.id,true)
+  records.update(returning.id,{revision:returningBefore.revision,references:{...returningBefore.references!,vehicle:[{id:null,text:'Montadora QA Modelo QA',brand:'Montadora QA',model:'Modelo QA',plate:'ABC1D23',modelYear:'2026'}]}},true,true)
+  identifyForProduction(db,returning.id)
+  const p=f.commercial.add(returning.id,{pieceCodes:['capo']})[0]!
+  f.commercial.updateDiagnosis(returning.id,p.id,{revision:p.revision,services:[{serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'1'}]})
+  f.pricing.saveSettings(returning.id,{revision:f.pricing.settings(returning.id).revision,tableId:'table',colorId:'color',riskId:'risk',mrId:'mr'})
+  const nextInput={scenarioId:f.scenarios.list(returning.id)[0]!.id,negotiation:{mode:'none'} as const}
+  const nextBudget=await budgets.emit(returning.id,{...nextInput,previewToken:budgets.preview(returning.id,nextInput).token,idempotencyKey:randomUUID()})
+  const nextExp=prod.schedule(returning.id,scheduleInput(db,returning.id,[nextBudget.id])).experience!
+  const visit=(path:string,body?:unknown)=>handleWorkshop({db,path,query:new URLSearchParams({experienceId:nextExp.id}),method:body===undefined?'GET':'POST',body,now})
+  const restored=visit('/vehicle-paint') as VehiclePaint
+  assert.equal(restored.vehicleId,first.vehicleId)
+  assert.equal(restored.current?.identification?.code,'QA-2')
+  assert.deepEqual(restored.history,[])
+  assert.equal(restored.editable,false)
+  visit('/movement',{experienceId:nextExp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
+  visit('/entry-inspection',{experienceId:nextExp.id,revision:0,action:'start',operator:'Supervisor QA',notes:''})
+  const reused=visit('/vehicle-paint',{experienceId:nextExp.id,vehicleId:restored.vehicleId,vehicleRevision:restored.vehicleRevision,expectedCurrentId:restored.current?.id,expectedEventId:null,status:'identified',source:'previous',operator:'Supervisor QA',notes:''}) as VehiclePaint
+  assert.equal(reused.history.length,1)
+  assert.equal(reused.history[0]?.experienceId,nextExp.id)
+  assert.deepEqual(reused.current?.identification,corrected.current?.identification)
+  assert.deepEqual(read().history,corrected.history)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
  }finally{db.close()}
 })
