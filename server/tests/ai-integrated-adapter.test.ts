@@ -165,7 +165,7 @@ test('MCP cadastral: descoberta real do ERP, perfis separados, prévia protegida
       assert.equal(tool(bundle,op),undefined,op)
       assert.ok(bundle.plan.supervised.special.some((x:{name:string;reason:string})=>x.name===op&&x.reason==='lote-supervisionado'))
     }
-    for(const op of ['cadastro.excluir','lote.confirmar','lote.aprovar'])assert.equal(tool(bundle,op),undefined)
+    for(const op of ['cadastro.excluir','cadastro.unificar','lote.confirmar','lote.aprovar'])assert.equal(tool(bundle,op),undefined)
     assert.equal(tool(bundle,'lote.preparar').parameters.workflowId.value,'qa-supervised')
     assert.equal(tool(bundle,'lote.consultar').parameters.workflowId.value,'qa-supervised')
     assert.equal(bundle.parent.active,false)
@@ -208,17 +208,21 @@ test('MCP cadastral: descoberta real do ERP, perfis separados, prévia protegida
     assert.ok(!JSON.stringify(response.body).includes(a.text))
     const result=project(item({statusCode:response.status,body:response.body}),()=>item(prepared),requireModule)[0].json
     assert.equal(result.ok,true)
-    assert.equal(result.data.canApply,true)
-    assert.deepEqual(result.data.acceptedIdentityEvidence,['external_review'])
+    assert.equal(result.data.sameDocument,false)
+    assert.match(result.data.guidance,/cada vínculo/)
     assert.equal(result.data.canonical.id,a.id)
     assert.equal(result.data.duplicate.id,b.id)
-    assert.equal(typeof result.data.digest,'string')
+    assert.equal(Object.hasOwn(result.data,'plannedRedirects'),false)
     assert.throws(()=>prepare(item({operation:'cadastro.unificar',arguments_json:'{}',idempotencyKey:randomUUID()}),requireModule),/OPERACAO_FORA_DO_CATALOGO/)
     assert.throws(()=>batchGuard(item({operation:'cadastro.unificar',arguments_json:'{}',idempotencyKey:randomUUID()}),requireModule),/OPERACAO_FORA_DO_CATALOGO/)
     assert.throws(()=>batchGuard(item({operation:'lote.confirmar',arguments_json:'{}'}),requireModule),/OPERACAO_FORA_DO_CATALOGO/)
-    const id=randomUUID(),actions=[{id:'qa-action',group:'qa',operation:'cadastro.unificar',
-      arguments:{...args,digest:result.data.digest,reason:'Regularização sintética',
-        identityEvidence:{kind:'external_review',source:'official_document',reference:'REF-QA-TEST-001'}}}]
+    const id=randomUUID()
+    const legacy=[{id:'qa-action',group:'qa',operation:'cadastro.unificar',arguments:args}]
+    assert.throws(()=>batchGuard(item({operation:'lote.preparar',arguments_json:JSON.stringify({id,actions:legacy})}),requireModule),/OPERACAO_FORA_DO_CATALOGO/)
+    const preview=executeAiTool(services,routine,{operation:'cadastro.ciclo.previa',arguments:{id:b.id,revision:b.revision,action:'deactivate'}},randomUUID(),Date.now)
+    assert.ok(preview.data && 'digest' in preview.data)
+    const actions=[{id:'qa-action',group:'qa',operation:'cadastro.desativar',
+      arguments:{id:b.id,revision:b.revision,digest:preview.data.digest,reason:'Regularização sintética'}}]
     const draft=batchGuard(item({operation:'lote.preparar',arguments_json:JSON.stringify({id,actions})}),requireModule)[0].json
     assert.equal(draft.route,'/lotes')
     assert.deepEqual(draft.payload,{operation:'lote.preparar',arguments:{id,actions}})

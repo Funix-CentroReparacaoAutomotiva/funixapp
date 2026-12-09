@@ -4,7 +4,7 @@ import {AtendimentoRepository,normalizedPlate} from './atendimentos.ts'
 import {CustomerRepository} from './customers.ts'
 import {customerCatalog} from './customer-catalog.ts'
 import {readEntityRegistration} from './entity-registry.ts'
-import {registryLifecyclePreview,registryMergePreview,registryLifecycleWrite,registryHistory} from './registry-lifecycle.ts'
+import {registryLifecyclePreview,registryDuplicateImpact,registryLifecycleWrite,registryHistory} from './registry-lifecycle.ts'
 import {postTransaction} from './erp/finance.ts'
 import {executeManagementWrite} from './ai-management.ts'
 import {FinanceRepository} from './finance.ts'
@@ -84,7 +84,7 @@ export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,iden
   const repo=new CustomerRepository(db)
   if(operation==='cadastro.historico')return registryHistory(db,raw)
   if(operation==='cadastro.ciclo.previa')return registryLifecyclePreview(db,raw)
-  if(operation==='cadastro.unificacao.previa')return registryMergePreview(db,raw)
+  if(operation==='cadastro.unificacao.previa')return registryDuplicateImpact(db,raw)
   if(operation==='cadastro.duplicidades.buscar'){
     const args=inputObject(raw,['id','offset','limit'])
     const id=identifier(args.id),base=repo.record(id)
@@ -197,16 +197,12 @@ export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,ide
       if(record.text===undefined)record.text=[record.brand,record.model].filter(hasText).join(' ')
     }
     if(kind==='contact'&&(!hasText(record.text)||!normalizeCustomerInputPhone(record.text)))return invalid('Informe um telefone válido.')
-    if(!old&&kind==='entity'&&hasText(record.text)){
-      const name=record.text.trim()
-      // Search is active-only; an archived duplicate must not be recreated
-      // simply because it no longer appears in the selection UI.
-      if(db.prepare(`SELECT json_extract(data,'$.text') AS name FROM ${customerCatalog(db)} WHERE kind='entity'`).all()
-        .some(existing=>typeof existing.name==='string'&&nameKey(existing.name)===nameKey(name)))
-        return conflict('Há cadastro ativo ou histórico com este nome. Consulte a identidade antes de criar outro.')
-    }
+    const name=record.text
+    const nameMatch=!old&&kind==='entity'&&hasText(name)&&
+      db.prepare(`SELECT json_extract(data,'$.text') AS name FROM ${customerCatalog(db)} WHERE kind='entity'`).all()
+        .some(existing=>typeof existing.name==='string'&&nameKey(existing.name)===nameKey(name))
     const data=customers.save(record,id,true)
-    return {id:data.id,data,change:{kind:data.kind,beforeRevision:old?.revision??null,afterRevision:data.revision,fields:Object.keys(patch)}}
+    return {id:data.id,data:{...data,...(nameMatch?{duplicateNameWarning:'Há cadastro ativo ou histórico com nome coincidente. Confira a identidade antes de vincular registros.'}:{})},change:{kind:data.kind,beforeRevision:old?.revision??null,afterRevision:data.revision,fields:Object.keys(patch)}}
   }
   if(operation==='financeiro.recebimento.pendencia'){
     const a=inputObject(raw,['atendimentoId','amountCents','missing','evidence'])

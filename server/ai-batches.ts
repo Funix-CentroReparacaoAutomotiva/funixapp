@@ -180,7 +180,7 @@ export class AiBatches {
           if(exits.some(row=>!businessReview(this.db,JSON.parse(String(row.action_json)) as Action,this.now()).complete))
             throw new ServiceError(409,'AI_YARD_REVIEW_REQUIRED','Confira a evidência de saída e a situação atual dos veículos antes de aprovar.')
         }
-        const lifecycle=this.db.prepare("SELECT action_json FROM ai_batch_actions WHERE batch_id=? AND operation IN ('cadastro.desativar','cadastro.reativar','cadastro.unificar')").all(id)
+        const lifecycle=this.db.prepare("SELECT action_json FROM ai_batch_actions WHERE batch_id=? AND operation IN (?,?)").all(id,...registryLifecycleBatchWrites)
         if(lifecycle.some(row=>!businessReview(this.db,JSON.parse(String(row.action_json)) as Action,this.now()).complete))
           throw new ServiceError(409,'AI_REGISTRY_REVIEW_REQUIRED','Confira a prévia cadastral atual antes de aprovar.')
         const approvedAt=this.now()
@@ -237,6 +237,11 @@ export class AiBatches {
       const marker=this.humanRecord(batchId)
       if (credential.actor!==job.actor || !credential.scopes.includes('supervise') ||
           !marker || (marker.plan_digest!==job.plan_digest||marker.approved_at===null||marker.approved_at!==job.approved_at||!marker.session_digest||!marker.request_id)) {
+        this.db.prepare("UPDATE ai_batches SET state='blocked' WHERE id=?").run(batchId)
+        return true
+      }
+      if(this.db.prepare("SELECT 1 FROM ai_batch_actions WHERE batch_id=? AND operation='cadastro.unificar' AND state='pending'").get(batchId)){
+        this.db.prepare("UPDATE ai_batch_actions SET state='skipped',error_code='AI_BATCH_OPERATION_RETIRED' WHERE batch_id=? AND state='pending'").run(batchId)
         this.db.prepare("UPDATE ai_batches SET state='blocked' WHERE id=?").run(batchId)
         return true
       }

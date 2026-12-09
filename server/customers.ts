@@ -4,7 +4,7 @@ import {normalizeCadastralPhone} from './phone.ts'
 import {finishPrimaryContactRewrite,supportsPrimaryContact} from './primary-contact.ts'
 import {customerCatalog,contactCatalog,contactChannelCatalog,contactOwnerColumn,separatedContactPhones,cadastralContactPhoneSql} from './customer-catalog.ts'
 import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
-import {assertRegistryActive,inactiveRegistrySql,isolatedParticipantDraft,assertNoArchivedEntityReference,assertRegistryContactSuccession} from './registry-lifecycle.ts'
+import {assertRegistryActive,inactiveRegistrySql,assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
 import {withConfirmedOwnerChange,registerCustomerInputPhoneFunction} from './customer-identity-schema.ts'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone,normalizeKnownContactPhone,phoneSearchFragment} from './phone.ts'
@@ -408,35 +408,6 @@ export class CustomerRepository {
     return {...person,id:entity.id}
   }
 
-  /** Internal draft-only merge primitive: payer or isolated participant.
-   * Registry preview and approval must be revalidated in the caller transaction. */
-  redirectDraftEntity(at:string,kind:'person'|'payer',position:number,revision:number,oldId:string,newId:string){
-    if(!this.db.isTransaction)throw Error('Transação externa obrigatória.')
-    assertRegistryActive(this.db,oldId);assertRegistryActive(this.db,newId)
-    const row=this.db.prepare(`SELECT r.data FROM atendimento_reference_links r JOIN atendimentos a ON a.id=r.atendimento_id
-      WHERE r.atendimento_id=? AND r.kind=? AND r.position=? AND r.entity_id=?
-        AND a.revision=? AND a.closed_at IS NULL AND a.stage<>'rejeitados'`).get(at,kind,position,oldId,revision)
-    const conflict=()=>{throw new ServiceError(409,'AI_REGISTRY_REVIEW_REQUIRED','Pagador ou Atendimento mudou. Solicite outra prévia.')}
-    if(!row||this.db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind=? AND entity_id=?").get(at,kind,newId))return conflict()
-    if(kind==='person'&&(!isolatedParticipantDraft(this.db,at)||
-      hasPrincipalEntity(this.db)&&this.db.prepare('SELECT primary_entity_id FROM atendimentos WHERE id=?').get(at)?.primary_entity_id!==oldId))return conflict()
-    for(const table of ['budget_versions','budget_emission_attempts','production_experiences','work_orders','commercial_work_orders']){
-      if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)&&
-        this.db.prepare(`SELECT 1 FROM ${table} WHERE atendimento_id=? LIMIT 1`).get(at))return conflict()
-    }
-    const canonical=this.record(newId)
-    if(canonical.kind!=='entity')return conflict()
-    const data=JSON.parse(String(row.data))
-    if(kind==='payer'&&!['Particular','Terceiro','Associação','Seguradora'].includes(String(data.payerType)))return conflict()
-    this.writeReference(at,kind,position,newId,JSON.stringify({...data,id:newId,text:canonical.text}))
-    if(kind==='person'&&hasPrincipalEntity(this.db)&&this.db.prepare('SELECT primary_entity_id FROM atendimentos WHERE id=?').get(at)?.primary_entity_id!==newId)return conflict()
-    const changed=kind==='person'?
-      this.db.prepare('UPDATE atendimentos SET name=?,revision=revision+1 WHERE id=? AND revision=?').run(canonical.text,at,revision):
-      this.db.prepare('UPDATE atendimentos SET revision=revision+1 WHERE id=? AND revision=?').run(at,revision)
-    if(changed.changes!==1)return conflict()
-    this.updateSearch(at)
-  }
-
   writeReference(at:string,kind:ReferenceKind,position:number,recordId:string|null,data:string) {
     if(recordId)assertRegistryActive(this.db,recordId)
     // Protect every typed reference, including direct internal contact and vehicle writes.
@@ -773,41 +744,13 @@ export class CustomerRepository {
     return this.db.prepare(`SELECT json_extract(data,'$.channelVerificationRequired') AS required FROM ${contactCatalog(this.db)} WHERE id=?`).get(id)?.required===1
   }
 
-  /** Supervised registry merge only: preserve the original owner and ID,
-   * freeze an eligible channel, create a successor without authorization. */
-  createRegistrySuccessor(contactId:string,revision:number,sourceId:string,canonicalId:string,at:string,channelBound=false) {
-    if(!this.db.isTransaction)throw Error('Sucessão cadastral exige transação externa.')
-    assertRegistryActive(this.db,sourceId);assertRegistryActive(this.db,canonicalId)
-    const target=this.readRecord(canonicalId)
-    if(sourceId===canonicalId||target.kind!=='entity'||target.channelProvisional===1||this.contacts(canonicalId).length>=50)
-      throw new ServiceError(409,'AI_REGISTRY_REVIEW_REQUIRED','Destino inválido ou limite de contatos atingido.')
-    assertRegistryContactSuccession(this.db,contactId,sourceId,revision,channelBound)
-    const original=this.readRecord(contactId)
-    const endedAt=this.retireContact(sourceId,contactId,revision,at)
-    if(channelBound){
-      const closed=this.db.prepare(`SELECT json_extract(data,'$.commercialHistoryBoundary.revision') AS boundary,
-        json_type(data,'$.commercialHistoryBoundary.members') AS members FROM ${contactCatalog(this.db)} WHERE id=?`).get(contactId)
-      if(typeof closed?.boundary!=='number'||closed.members!=='array')
-        throw new ServiceError(409,'AI_REGISTRY_REVIEW_REQUIRED','Fronteira histórica não registrada; operação revertida.')
-    }
-    const successor=this.saveRecord({kind:'contact',text:original.text,entityId:canonicalId,nickname:original.nickname??''})
-    // Existing fail-closed channel reactivation gate; separate registry
-    // lineage distinguishes consolidation from a change of legal owner.
-    this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_set(data,
-      '$.ownershipStartedAt',?,'$.transferChannelReview',1,'$.registryPredecessorContactId',?) WHERE id=?`)
-      .run(endedAt,contactId,successor.id)
-    this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_set(data,'$.registrySuccessorContactId',?) WHERE id=?`)
-      .run(successor.id,contactId)
-    return this.record(successor.id)
-  }
-
-  private retireContact(entityId:string,id:string,revision:unknown,at?:string) {
+  private retireContact(entityId:string,id:string,revision:unknown) {
     const contact=this.record(id)
     if(contact.id!==id||contact.kind!=='contact'||contact.entityId!==entityId)invalid()
     if(contact.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Telefone alterado em outra edição.')
     if(this.contactOwnershipEnded(id))throw new ServiceError(409,'CONTACT_ARCHIVED','O período deste titular já foi encerrado.')
     const ceiling=this.messageHistoryCeiling()
-    const endsAt=at??new Date().toISOString()
+    const endsAt=new Date().toISOString()
     this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_set(data,'$.ownershipEndedAt',?,'$.ownershipHistoryCeiling',?),
       revision=revision+1 WHERE id=?`).run(endsAt,ceiling,id)
     this.freezeContactChannel(contact,!this.contactHasCivilRegularization(id))

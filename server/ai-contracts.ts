@@ -356,7 +356,6 @@ const requiredArguments:Record<string,string[]> = {
   'cadastro.unificacao.previa':['canonicalId','canonicalRevision','duplicateId','duplicateRevision'],
   'cadastro.desativar':['id','revision','digest','reason'],
   'cadastro.reativar':['id','revision','digest','reason'],
-  'cadastro.unificar':['canonicalId','canonicalRevision','duplicateId','duplicateRevision','digest','reason','identityEvidence'],
   'experiencia.reagendar':['atendimentoId','scheduledEntry','expectedAtendimentoRevision','expectedExperienceRevision'],
   'peca.adicionar':['atendimentoId','scenarioId','scenarioRevision','pieceCodes'],
   'peca.substituir':['atendimentoId','id','revision','pieceId','compositionRevision','scenarios'],
@@ -397,10 +396,9 @@ const requiredArguments:Record<string,string[]> = {
 const operationNotes:Record<string,string> = {
   'cadastro.historico':'Consulta protegida por ID exato, inclusive origem inativa, aliases cadastrais e recibos de ciclo/unificação. Não altera estado nem concede acesso a conversas.',
   'cadastro.ciclo.previa':'Consulta de impacto e digest para desativação ou reativação; bloqueia dependências históricas.',
-  'cadastro.unificacao.previa':'Inventário de dependências e conflitos. Não confirma identidade; não modifica registros.',
+  'cadastro.unificacao.previa':'Compara cadastros e lista dependências e conflitos para resolução individual. Consulta somente leitura. Nome semelhante não confirma identidade.',
   'cadastro.desativar':'Somente lote HML aprovado; exige digest da prévia e motivo. Bloqueia registros com dependências.',
   'cadastro.reativar':'Somente lote HML aprovado; exige digest da prévia e motivo. Não reativa duplicata unificada.',
-  'cadastro.unificar':'Somente lote HML aprovado; permite redirecionamento de pagador ou participante isolado em rascunho e preservação de vínculos em Atendimento encerrado com orçamentos terminais; Experiência exige saída física e encerramento comercial comprovados. Períodos de contato já encerrados e sem contexto ou vínculo aberto podem permanecer na origem; contato vigente estritamente isolado admite sucessor cadastral com novo ID, preservando o original e exigindo nova autorização de canal. Canal convencional verificado sem contexto de trabalho, com fichas exclusivamente históricas terminais e fronteira comprovável, admite encerramento supervisionado e sucessor sem autorização herdada. Não transfere titularidade física de registro existente, mensagens ou permissões. Dados preservados no destino, prévia e evidência estruturada. Nome ou telefone não comprovam identidade; referência externa exige conferência humana.',
   'servico.editar':'fields.id é o ID da linha de serviço existente; id externo é a peça. Não substitui toda a lista de serviços. Em delegação, alterações de atributos compartilhados com outro cenário habilitado são bloqueadas; use uma alternativa e flags do cenário.',
   'servico.adicionar':'id externo identifica a peça; fields.serviceId identifica o serviço do catálogo.',
   'componente.adicionar':'Somente composição em elaboração. Preço manual não constitui aprovação do orçamento.',
@@ -416,11 +414,6 @@ const operationNotes:Record<string,string> = {
   'financeiro.recebimento.registrar':'Registra recebimento efetivamente confirmado; não realiza pagamento ou transferência.',
 }
 const specific:Record<string, {arguments:Record<string,Parameter>;requiredArguments?:string[];notes?:string}> = {
-  'cadastro.unificar':{arguments:{identityEvidence:{type:'object',allowedFields:['kind','source','reference'],properties:{
-    kind:{enum:['same_document','external_review']},
-    source:{enum:['official_document','partner_confirmation','customer_confirmation']},
-    reference:{type:'string',maxLength:68,description:'Referência opaca REF- seguida de 6 a 64 caracteres alfanuméricos, hífen ou sublinhado, incluindo ao menos uma letra. Não inclua CPF, CNPJ, telefone, nome, conteúdo de documento ou credenciais.'}},
-    description:'same_document: somente kind, exige documento coincidente no ERP. external_review: kind, source e reference; aprovação humana deve conferir a fonte original. Não constitui prova automática.'}}},
   'orcamento.previa':{arguments:{negotiation:{type:'object',allowedFields:['mode','value','acknowledgeResidual','valueIncludesComponents'],properties:{mode:{enum:['none','discount','discount_percent','adjust']},value:{type:'string'},valueIncludesComponents:{type:'boolean'},acknowledgeResidual:{type:'boolean'}}}},requiredArguments:['atendimentoId','scenarioId'],notes:'Para valor final incluindo componentes, use adjust com valueIncludesComponents=true e confira o total efetivo da prévia.'},
   'funil.listar': {arguments:{q:{type:'string',maxLength:150},stage,offset:{type:'integer',minimum:0,maximum:1000000},limit:{type:'integer',minimum:1,maximum:50}},notes:'Paginação por nextOffset; não inclui Experiências.'},
   'oficina.conciliar_patio':{arguments:{plates:{type:'array',description:'De 1 a 500 placas confirmadas'}},requiredArguments:['plates'],notes:'Somente leitura. Ausência no inventário não autoriza saída.'},
@@ -528,7 +521,7 @@ export function describeAiOperation(name:string,delegated=false) {
     'cadastro.duplicidades.buscar':'Busca candidatos por nome normalizado, nome contido ou documento coincidente. Indica conflitos; nunca confirma identidade nem autoriza unificação.',
     'cadastro.contato.vincular':'Vincula Contato vigente sem titular e sem histórico comercial ou de canal à Entidade existente. Exige revisões de ambos e motivo. Não transfere titularidade nem autoriza WhatsApp.',
     'cadastro.editar':'Corrige somente nome de Entidade não provisória ou apelido de Contato vigente; um campo por ação, revisão e motivo obrigatórios. Não altera telefone, titularidade, documento ou papéis.',
-    'cadastro.salvar':'Delegação limitada a novo cadastro individual; sem edição de identidade existente ou inclusão em massa de contatos. Use busca e vínculo de registros existentes.',
+    'cadastro.salvar':'Delegação limitada a novo cadastro individual; sem edição de identidade existente ou inclusão em massa de contatos. Busque cadastros existentes e confira alertas de nomes coincidentes antes de vincular registros.',
     'cadastro.atendimento.completar':'Vincula cadastros existentes sem remover ou substituir vínculos; não altera ficha com Experiência ou OS.',
     'experiencia.criar':'Agenda após consentimento da versão já registrado; não confirma presença nem cria autorização técnica.',
     'peca.substituir':'Somente rascunho, revisões explícitas e peça sem uso simultâneo em alternativas.',

@@ -103,6 +103,9 @@ export function readEntityRegistration(db:DatabaseSync,id:string):EntityRegistra
 }
 
 export function saveEntityRegistration(db:DatabaseSync,id:string,registration:EntityRegistration) {
+  const current=db.prepare('SELECT tax_id FROM entity_registry WHERE id=?').get(id)
+  if(registration.taxId&&current?.tax_id!==registration.taxId&&db.prepare('SELECT 1 FROM entity_registry WHERE tax_id=? AND id<>?').get(registration.taxId,id))
+    throw new ServiceError(409,'ENTITY_DOCUMENT_CONFLICT','Documento já cadastrado. Confira o cadastro existente.')
   db.prepare('UPDATE entity_registry SET person_type=?,tax_id=? WHERE id=?')
     .run(registration.personType,registration.taxId,id)
   db.prepare('DELETE FROM entity_roles WHERE entity_id=?').run(id)

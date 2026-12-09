@@ -5,7 +5,7 @@ import {BudgetRepository} from './budgets.ts'
 import {CommercialRepository} from './commercial.ts'
 import {ScenarioRepository} from './scenarios.ts'
 import {ServiceError} from './errors.ts'
-import {registryLifecyclePreview,registryMergePreview,registryIdentityEvidence} from './registry-lifecycle.ts'
+import {registryLifecyclePreview} from './registry-lifecycle.ts'
 import {registryLifecycleBatchWrites} from '../shared/ai-commercial-contract.ts'
 
 type ReviewAction={operation:string;arguments?:Record<string,unknown>;recordFrom?:Record<string,string>}
@@ -42,36 +42,18 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
   }
   const at=text(args.atendimentoId)
   try{
+    if(action.operation==='cadastro.unificar'){
+      result.warning='Operação retirada. Confira as dependências e trate cada vínculo pela rotina autorizada.'
+      return result
+    }
     if(registryLifecycleBatchWrites.some(op=>op===action.operation)){
       if(result.warning)return result
-      if(action.operation==='cadastro.unificar'){
-        const p=registryMergePreview(db,{canonicalId:args.canonicalId,canonicalRevision:args.canonicalRevision,duplicateId:args.duplicateId,duplicateRevision:args.duplicateRevision})
-        result.target=p.duplicate.name+' → '+p.canonical.name
-        const evidence=registryIdentityEvidence(args.identityEvidence,p.sameDocument)
-        result.facts.push(
-          evidence?.kind==='same_document'?'Documento coincidente no ERP; confirme que ambos representam a mesma entidade.':
-          evidence?.kind==='external_review'?'Evidência externa declarada: '+evidence.source+' · referência '+evidence.reference+' · confira a fonte original antes de aprovar.':
-          'Evidência insuficiente: nome, telefone ou relato genérico não comprovam identidade.',
-          'Motivo: '+text(args.reason),
-          'Origem permanece consultável; nenhuma referência histórica será movida.',
-          'Referências em rascunho previstas: '+p.plannedRedirects.length,
-          ...p.plannedRedirects.map(r=>'Atendimento '+r.atendimentoId+' · '+(r.kind==='payer'?'pagador':'participante')+' · revisão '+r.revision),
-          'Períodos de contato preservados na origem: '+p.contactPeriods.filter(c=>c.disposition==='retain_historical').length,
-          'Sucessões cadastrais de contato isolado: '+p.contactPeriods.filter(c=>c.disposition==='create_cadastral_successor').length+' · novos IDs, sem canal ou autorização herdada',
-          'Canais verificados sem contexto ativo a encerrar: '+p.contactPeriods.filter(c=>c.disposition==='freeze_channel_and_create_successor').length+' · comunicação suspensa até nova autorização',
-          ...p.contactPeriods.map(c=>'Contato '+c.id+' · revisão '+c.revision+' · '+(c.disposition==='retain_historical'?'período encerrado preservado':c.disposition==='create_cadastral_successor'?'preservar ID anterior e criar sucessor sem autorização de canal':c.disposition==='freeze_channel_and_create_successor'?'encerrar canal original, preservar '+c.plannedHistoryCut?.messageCount+' mensagem(ns) locais no limite aprovado e criar sucessor sem autorização':'bloqueado')+' · '+c.conversationLinkCount+' vínculo(s) de conversa · '+(c.assessment==='active_with_dependencies'?'vigente com dependências':c.assessment==='active_without_detected_history'?'vigente sem histórico detectado':'período histórico')),
-          ...p.contactPeriods.flatMap(c=>c.openCases.map(a=>'Impedimento: Contato '+c.id+' · Atendimento aberto '+a.atendimentoId+' · revisão '+a.revision+' · etapa '+a.stage)),
-          'Vínculos históricos que permanecerão na origem: '+p.retainedHistoricalReferences.length,
-          ...p.retainedHistoricalReferences.map(r=>'Atendimento encerrado '+r.atendimentoId+' · '+r.budgetCount+' orçamento(s) · '+r.workOrderCount+' OS · '+r.financialTitleCount+' título(s) financeiro(s) · sem alteração'),...p.blockers)
-        result.complete=p.canApply&&p.digest===args.digest&&!!evidence
-      }else{
-        const p=registryLifecyclePreview(db,{id:args.id,revision:args.revision,action:action.operation==='cadastro.desativar'?'deactivate':'reactivate'})
-        result.target=p.record.name
-        result.facts.push('Motivo: '+text(args.reason),'Estado atual: '+p.record.state,...p.blockers)
-        result.complete=p.canApply&&p.digest===args.digest
-      }
+      const p=registryLifecyclePreview(db,{id:args.id,revision:args.revision,action:action.operation==='cadastro.desativar'?'deactivate':'reactivate'})
+      result.target=p.record.name
+      result.facts.push('Motivo: '+text(args.reason),'Estado atual: '+p.record.state,...p.blockers)
+      result.complete=p.canApply&&p.digest===args.digest
       result.complete=result.complete&&text(args.reason).trim().length>=5&&text(args.reason).length<=240
-      if(!result.complete)result.warning='Prévia desatualizada, evidência insuficiente ou dependências protegidas.'
+      if(!result.complete)result.warning='Prévia desatualizada, motivo inválido ou dependências protegidas.'
       return result
     }
     if(at){
