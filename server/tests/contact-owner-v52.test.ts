@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { commercialFixture } from './fixtures/commercial.ts'
+import { BudgetRepository } from './fixtures/budget-renderer.ts'
+import { issueProductionOrder } from './fixtures/production.ts'
+import { WorkOrderRepository } from '../work-orders.ts'
+import { WorkOrderPdfCache } from '../os-pdf-cache.ts'
 import { test } from 'node:test'
 import { entityContactsFixture } from './fixtures/entity-contacts.ts'
 import { migrate } from '../migrations.ts'
@@ -72,4 +77,60 @@ test('V52 physical candidate preserves empty V51 and rolls back an unknown depen
     assert.deepEqual(fingerprints(f.db),data)
     f.db.exec('ROLLBACK')
   } finally { f.db.close() }
+})
+
+
+test('V52 preserves issued budget, approved work order, PDF cache and all other table payloads', async () => {
+  const f=fixture()
+  try {
+    const owner=f.customers.save({kind:'entity',text:'Titular sintético',contacts:[{text:'+5531999990101'}]})
+    const contact=f.customers.contacts(owner.id)[0]!
+    const at=f.at.create({references:{
+      person:[{id:owner.id,text:owner.text}],contact:[{id:contact.id,text:contact.text}],
+      vehicle:[{id:null,text:'Veículo sintético',plate:'QAZ1234'}],payer:[{id:null,text:'Pagador sintético'}]
+    },purpose:'commercial'},false,true)
+    const commercial=commercialFixture(f.db,false,at.id)
+    const budgets=new BudgetRepository(f.db)
+    const input={scenarioId:commercial.scenario.id,negotiation:{mode:'none'}} as const
+    const preview=budgets.preview(at.id,input)
+    assert.equal(preview.canEmit,true)
+    const issued=await budgets.emit(at.id,{...input,previewToken:preview.token,idempotencyKey:randomUUID()})
+    const order=issueProductionOrder(f.db,at.id,issued.id)
+    const cache=new WorkOrderPdfCache(f.db)
+    const cached=cache.save(order.id,Buffer.from('%PDF-1.7\nSynthetic V52 fixture\n%%EOF'))
+    const budgetPdf=budgets.pdf(at.id,issued.id)
+    assert.ok(budgetPdf?.length)
+    assert.equal(f.db.prepare('SELECT count(*) AS n FROM budget_versions').get()?.n,1)
+    assert.equal(f.db.prepare('SELECT count(*) AS n FROM work_orders').get()?.n,1)
+    assert.equal(f.db.prepare('SELECT count(*) AS n FROM work_order_pdf_cache').get()?.n,1)
+    const before=fingerprints(f.db)
+    const oldSchema=schema(f.db)
+    const cols=f.db.prepare('SELECT name,type,"notnull",dflt_value,pk,hidden FROM pragma_table_xinfo(?) ORDER BY cid').all('contacts')
+    const fk=(table:string)=>f.db.prepare('SELECT "table","from","to",on_update,on_delete,match FROM pragma_foreign_key_list(?) ORDER BY "from","table","to"').all(table)
+    const oldKeys=fk('contacts')
+    assert.equal(oldKeys.filter(k=>k.from==='entity_id'&&k.table==='customer_records').length,1)
+    const catalog=f.db.prepare('SELECT * FROM customer_catalog ORDER BY id').all()
+    const identity=f.at.get(at.id,true).principalIdentity
+    migrate(f.db,52)
+    const after=fingerprints(f.db)
+    // The only data difference allowed is the appended migration receipt.
+    delete before.schema_migrations;delete after.schema_migrations
+    assert.deepEqual(after,before)
+    assert.deepEqual(f.db.prepare('SELECT name,type,"notnull",dflt_value,pk,hidden FROM pragma_table_xinfo(?) ORDER BY cid').all('contacts'),cols.filter(c=>c.name!=='entity_id'))
+    assert.deepEqual(fk('contacts'),oldKeys.filter(k=>k.from!=='entity_id'))
+    const changed=new Set(['contacts','contacts_entity','customer_catalog','customer_channel_contacts',
+      'customer_active_channel_update','customer_contact_owner_transfer','customer_ended_contact_immutable','contact_history_owner_update',
+      'contact_catalog_owner_insert','contact_catalog_owner_update','contact_catalog_owner_guard'])
+    // No unrelated SQL object may be rewritten.
+    assert.deepEqual(schema(f.db).filter(o=>!changed.has(String(o.name))),oldSchema.filter(o=>!changed.has(String(o.name))))
+    assert.deepEqual(f.db.prepare('SELECT * FROM customer_catalog ORDER BY id').all(),catalog)
+    assert.deepEqual(f.at.get(at.id,true).principalIdentity,identity)
+    assert.deepEqual(budgets.get(at.id,issued.id),issued)
+    assert.deepEqual(budgets.pdf(at.id,issued.id),budgetPdf)
+    assert.deepEqual(new WorkOrderRepository(f.db).get(at.id,issued.id),order)
+    assert.deepEqual(cache.get(order.id),cached)
+    assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
+    assert.equal(f.db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+    assert.equal(f.sends(),0)
+  }finally{f.db.close()}
 })
