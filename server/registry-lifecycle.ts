@@ -69,7 +69,8 @@ function dependencies(db:DatabaseSync,record:ReturnType<typeof row>){
   }
   // A historical technical alias may no longer own a live FK.
   add('contactAliases',count(db,`SELECT count(*) AS n FROM ${contactCatalog(db)}
-    WHERE json_extract(data,'$.canonicalContactId')=? OR json_extract(data,'$.replacedByContactId')=? OR json_extract(data,'$.transferredToContactId')=? OR json_extract(data,'$.transferredToEntityId')=?`,record.id,record.id,record.id,record.id))
+    WHERE json_extract(data,'$.canonicalContactId')=? OR json_extract(data,'$.replacedByContactId')=? OR json_extract(data,'$.transferredToContactId')=? OR json_extract(data,'$.transferredToEntityId')=?
+      OR json_extract(data,'$.registryPredecessorContactId')=? OR json_extract(data,'$.registrySuccessorContactId')=?`,record.id,record.id,record.id,record.id,record.id,record.id))
   // Frozen JSON may retain an identifier after a live link changed. Read, never rewrite.
   for(const [table,column] of [['budget_versions','snapshot'],['budget_emission_attempts','snapshot'],['work_orders','scope_json'],
     ['work_order_revisions','scope_json'],['commercial_work_orders','scope_json'],['production_experiences','customer_json'],['production_experiences','payer_json'],['v20_association_receipts','result_json']] as const){
@@ -167,10 +168,40 @@ function terminalHistoricalPayer(db:DatabaseSync,atendimentoId:string){
   return {budgets,attempts,experience,closure,orders,provisional,revisions,financialTitleCount}
 }
 
-/** Retain only periods already ended by the ordinary ownership flow.
- * The merge never closes a period, changes a provider handle or selects a
- * context. Open references and selections are a reason to defer.
- * The raw rows are for digest binding only, not part of the protected result. */
+/** Strictly isolated, ordinary cadastral contact. Unknown metadata or
+ * dependencies require review. Technical lookup is read-only and offline. */
+function isolatedContactEligibility(db:DatabaseSync,contact:ReturnType<typeof row>,refs:ReturnType<typeof dependencies>){
+  const customers=new CustomerRepository(db)
+  const phone=customers.cadastralPhone(contact.name)
+  const known=Object.keys(contact.data).every(key=>['id','text','nickname','channelState'].includes(key))
+  if(contact.kind!=='contact'||!contact.ownerId||contact.inactiveAt||contact.canonicalId||
+    contact.conversationId||refs.length||!known||contact.data.channelState!=='informed'||
+    !phone||customers.normalizeContactPhone(phone)!==phone||
+    customers.phoneMatches(phone).length!==1||customers.phoneMatches(phone)[0]?.id!==contact.id||
+    customers.hasUnindexedDialingContact(phone,contact.id)||customers.channelHasEndedOwnership(phone))
+    return {eligible:false,technicalEvidence:false}
+  const jid=phone.slice(1)+'@s.whatsapp.net'
+  const members=new ConversationIdentities(db).identityJids(jid)
+  const technicalEvidence=!members||members.length!==1||
+    ['chat_provider_conversations','chat_conversations','v20_conversations'].some(table=>tableExists(db,table)&&
+      !!db.prepare(`SELECT 1 FROM ${quote(table)} WHERE instance='funix_comercial' AND remote_jid=? LIMIT 1`).get(jid))
+  if(technicalEvidence)return {eligible:false,technicalEvidence:true}
+  const table=contactCatalog(db)
+  const historicalColumn=db.prepare(`PRAGMA table_xinfo(${quote(table)})`).all().some(col=>col.name==='historical_phone_normalized')
+  const other=db.prepare(`SELECT 1 FROM ${quote(table)} WHERE id<>? AND
+    (phone_normalized=? OR json_extract(data,'$.civilPhone')=?${historicalColumn?' OR historical_phone_normalized=?':''}) LIMIT 1`)
+    .get(contact.id,phone,phone,...(historicalColumn?[phone]:[]))
+  return {eligible:!other,technicalEvidence:false}
+}
+export function assertIsolatedRegistryContact(db:DatabaseSync,contactId:string,sourceId:string,revision:number){
+  const contact=row(db,contactId)
+  if(contact.ownerId!==sourceId||contact.revision!==revision||!isolatedContactEligibility(db,contact,dependencies(db,contact)).eligible)
+    conflict('Contato deixou de estar isolado. Revise a prévia; titularidade e canal não serão modificados.')
+}
+
+/** Preserve existing historical periods or plan a new cadastral successor
+ * strictly for an isolated active contact. No provider handle, reference,
+ * message, authorization or existing owner is ever moved. */
 function historicalContactPlan(db:DatabaseSync,entityId:string){
   const rows=db.prepare(`SELECT c.* FROM ${contactCatalog(db)} c WHERE c.${contactOwnerColumn(db)}=? ORDER BY c.id LIMIT 101`).all(entityId)
   const periods=rows.slice(0,100).map(raw=>{
@@ -204,12 +235,13 @@ function historicalContactPlan(db:DatabaseSync,entityId:string){
     const boundaryProven=!!members?.length&&Number.isSafeInteger(boundary?.revision)&&boundary.revision>=0&&
       Array.isArray(boundary.members)&&members.every(member=>boundary.members.includes(member))&&
       Number.isSafeInteger(contact.data.ownershipHistoryCeiling)&&contact.data.ownershipHistoryCeiling>=0
+    const isolation=ended?{eligible:false,technicalEvidence:false}:isolatedContactEligibility(db,contact,refs)
     const protectedHistory=!!contact.conversationId||native.length>0||refs.length>0||references.length>0||
       legacy.length>0||!!contact.data.ownershipStartedAt||!!contact.data.transferChannelReview||
-      !!contact.data.channelVerificationRequired||!!contact.data.civilPhone||!!contact.data.civilRegularized
+      !!contact.data.channelVerificationRequired||!!contact.data.civilPhone||!!contact.data.civilRegularized||isolation.technicalEvidence
     const assessment=ended?'historical_period':protectedHistory?'active_with_dependencies':'active_without_detected_history'
     const reasons:string[]=[]
-    if(!ended)reasons.push('Período de titularidade vigente; não será transferido por unificação.')
+    if(!ended&&!isolation.eligible)reasons.push('Contato vigente não comprovadamente isolado; titularidade e canal preservados.')
     if(contact.inactiveAt||contact.canonicalId||contact.data.canonicalContactId||contact.data.retiredContact)
       reasons.push('Alias ou estado cadastral especial exige revisão própria.')
     if([references,native,links,legacy].some(items=>items.length>100))reasons.push('Volume histórico excede o limite da prévia.')
@@ -219,8 +251,9 @@ function historicalContactPlan(db:DatabaseSync,entityId:string){
     if(ended&&contact.conversationId&&!boundaryProven)
       reasons.push('Limite histórico de canal não comprovado.')
     return {summary:{id:contact.id,revision:contact.revision,ownershipEndedAt:ended?String(endedAt):null,
-      disposition:reasons.length?'blocked':'retain_historical',assessment,
-      channelBound:!!contact.conversationId||native.length>0,historyBoundaryProven:boundaryProven,
+      disposition:reasons.length?'blocked':ended?'retain_historical':'create_cadastral_successor',assessment,
+      channelBound:!!contact.conversationId||native.length>0||isolation.technicalEvidence,historyBoundaryProven:boundaryProven,
+      requiresFreshChannelApproval:!ended&&isolation.eligible,
       dependencies:refs,referenceCount:references.length,
       conversationPeriodCount:native.length,conversationLinkCount:links.length,legacyLinkCount:legacy.length,
       selectedContextCount:selectedNative+selectedLegacy,blockers:reasons},raw,references,native,links,legacy,handles,members}
@@ -320,6 +353,9 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
     ref.source==='contacts.'+contactOwnerColumn(db)&&!contacts.blockers.length&&ref.count===contacts.periods.length||
     preservedSnapshots.get(ref.source)===ref.count))
   const reasons=[...blocks(duplicate,unexplained),...redirect.blockers,...contacts.blockers]
+  const successorCount=contacts.periods.filter(p=>p.summary.disposition==='create_cadastral_successor').length
+  if(successorCount&&new CustomerRepository(db).contacts(canonical.id).length+successorCount>50)
+    reasons.push('Limite de 50 contatos vigentes no cadastro de destino.')
   const c=canonical.registration,d=duplicate.registration
   const sameDocument=!!c?.taxId&&c.taxId===d?.taxId
   const documentConflict=!!c?.taxId&&!!d?.taxId&&!sameDocument
@@ -376,7 +412,7 @@ export function registryHistory(db:DatabaseSync,raw:unknown){
       beforeRevision:c.beforeRevision,afterRevision:c.afterRevision,beforeState:c.beforeState,afterState:c.afterState,
       canonicalId:c.canonicalId,canonicalBeforeRevision:c.canonicalBeforeRevision??null,canonicalAfterRevision:c.canonicalAfterRevision??null,
       redirects:c.redirectAudit??[],redirectedReferences:c.redirectedReferences??0,
-      retainedHistoricalReferences:c.retainedHistoricalReferences??[],retainedContactPeriods:c.retainedContactPeriods??[],previewDigest:c.previewDigest,
+      retainedHistoricalReferences:c.retainedHistoricalReferences??[],retainedContactPeriods:c.retainedContactPeriods??[],contactSuccessions:c.contactSuccessions??[],previewDigest:c.previewDigest,
       reasonDigest:c.reasonDigest,identityEvidenceDigest:c.identityEvidenceDigest}
   })
   return {...metadata,total,nextOffset:Number(offset)+items.length<total?Number(offset)+items.length:null,items}
@@ -397,11 +433,18 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
   let redirectedReferences=0
   const retainedHistoricalReferences=merge&&'retainedHistoricalReferences' in preview?preview.retainedHistoricalReferences:[]
   const retainedContactPeriods=merge&&'contactPeriods' in preview?preview.contactPeriods.filter(p=>p.disposition==='retain_historical'):[]
+  const contactSuccessions:{sourceContactId:string;successorContactId:string;sourceEntityId:string;canonicalEntityId:string;sourceBeforeRevision:number;sourceAfterRevision:number;successorRevision:number;requiresFreshChannelApproval:true}[]=[]
   const redirectAudit:{atendimentoId:string;kind:string;position:number;beforeRevision:number;afterRevision:number;fromId:string;toId:string}[]=[]
   if(merge&&canonicalId){
     const redirect=draftRedirectPlan(db,canonicalId,record.id)
     if(redirect.blockers.length)conflict('Referências de pagador mudaram.')
     const customers=new CustomerRepository(db)
+    if('contactPeriods' in preview)for(const contact of preview.contactPeriods.filter(p=>p.disposition==='create_cadastral_successor')){
+      const successor=customers.createIsolatedRegistrySuccessor(contact.id,contact.revision,record.id,canonicalId,new Date(now()).toISOString())
+      contactSuccessions.push({sourceContactId:contact.id,successorContactId:successor.id,sourceEntityId:record.id,
+        canonicalEntityId:canonicalId,sourceBeforeRevision:contact.revision,sourceAfterRevision:contact.revision+1,
+        successorRevision:successor.revision,requiresFreshChannelApproval:true})
+    }
     for(const ref of redirect.rows){
       if(ref.kind!=='person'&&ref.kind!=='payer')return conflict('Tipo de vínculo não autorizado.')
       customers.redirectDraftEntity(ref.atendimentoId,ref.kind,ref.position,ref.revision,record.id,canonicalId)
@@ -421,7 +464,7 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
     const changed=db.prepare('UPDATE entity_registry SET revision=revision+1 WHERE id=? AND revision=?').run(canonicalId,Number(a.canonicalRevision))
     if(changed.changes!==1)conflict('Revisão do destino mudou.')
   }
-  return {id:record.id,data:{...summarize(row(db,record.id)),redirectedReferences,retainedHistoricalReferences,retainedContactPeriods},change:{beforeRevision:record.revision,afterRevision:record.revision+1,redirectedReferences,retainedHistoricalReferences,retainedContactPeriods,
+  return {id:record.id,data:{...summarize(row(db,record.id)),redirectedReferences,retainedHistoricalReferences,retainedContactPeriods,contactSuccessions},change:{beforeRevision:record.revision,afterRevision:record.revision+1,redirectedReferences,retainedHistoricalReferences,retainedContactPeriods,contactSuccessions,
     beforeState:record.inactiveAt?'inactive':'active',afterState:deactivate?'inactive':'active',canonicalId,redirectAudit,
     canonicalBeforeRevision:merge?a.canonicalRevision:null,canonicalAfterRevision:merge?Number(a.canonicalRevision)+1:null,
     previewDigest:preview.digest,reasonDigest:hash(a.reason),identityEvidenceDigest:merge?hash(a.identityEvidence):null}}

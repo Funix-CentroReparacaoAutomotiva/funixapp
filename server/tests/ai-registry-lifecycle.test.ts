@@ -22,7 +22,7 @@ import {handleWorkshop} from '../erp/workshop.ts'
 import {WorkOrderRepository} from '../work-orders.ts'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {migrate} from '../migrations.ts'
-import {installHistoryBoundaries} from '../chat/history-boundary.ts'
+import {createConversationStoreSchema} from '../chat/conversation-store.ts'
 const reason='Regularização cadastral sintética'
 const evidence='Documento e confirmação humana sintéticos'
 const now=()=>Date.parse('2026-12-01T12:00:00Z')
@@ -345,7 +345,7 @@ for(const tracked of [false,true])test('V52: unificação de titularidade encerr
   const f=entityContactsFixture({targetVersion:48})
   try{
     migrate(f.db,51);migrate(f.db,52)
-    if(tracked)installHistoryBoundaries(f.db)
+    if(tracked)createConversationStoreSchema(f.db)
     const canonical=f.customers.save({kind:'entity',text:'Entidade QA vigente'})
     const source=f.customers.save({kind:'entity',text:'Entidade QA histórica',contacts:[{text:'+5531999992731'}]})
     const contact=(await f.channels.verifyEntity(source.id)).contacts[0]!
@@ -391,22 +391,53 @@ for(const tracked of [false,true])test('V52: unificação de titularidade encerr
 })
 
 
-test('V52: prévia discrimina contato vigente sem histórico detectado e não autoriza reparenting',()=>{
-  const db=openDatabase(':memory:',52)
+for(const version of [47,51,52] as const)test('Unificação de contato isolado cria sucessor cadastral sem reparenting V'+version,()=>{
+  const db=openDatabase(':memory:',version)
   try{
     const repo=new CustomerRepository(db)
     const canonical=repo.save({kind:'entity',text:'Entidade QA canônica'})
     const source=repo.save({kind:'entity',text:'Entidade QA duplicada'})
-    const contact=repo.save({kind:'contact',text:'+5531999992741',entityId:source.id})
+    const contact=repo.save({kind:'contact',text:'+5531999992741',entityId:source.id,nickname:'Comercial QA'})
     const args={canonicalId:canonical.id,canonicalRevision:repo.record(canonical.id).revision,duplicateId:source.id,duplicateRevision:repo.record(source.id).revision}
     const before=db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id)
     const preview=registryMergePreview(db,args)
-    assert.equal(preview.canApply,false)
+    assert.equal(preview.canApply,true,JSON.stringify(preview.blockers))
     assert.equal(preview.contactPeriods[0]?.assessment,'active_without_detected_history')
+    assert.equal(preview.contactPeriods[0]?.disposition,'create_cadastral_successor')
+    assert.equal(preview.contactPeriods[0]?.requiresFreshChannelApproval,true)
     assert.equal(preview.contactPeriods[0]?.channelBound,false)
+    const handle=randomUUID()
+    db.prepare("INSERT INTO chat_provider_conversations(id,instance,remote_jid) VALUES(?,'funix_comercial',?)").run(handle,'5531999992741@s.whatsapp.net')
+    const changed=registryMergePreview(db,args)
+    assert.equal(changed.canApply,false)
+    assert.equal(changed.contactPeriods[0]?.assessment,'active_with_dependencies')
     assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
     assert.deepEqual(db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id),before)
-    assert.equal(repo.record(source.id).registryInactiveAt,undefined)
+    // Delete only the synthetic unlinked fixture handle, never in application.
+    db.prepare('DELETE FROM chat_provider_conversations WHERE id=?').run(handle)
+    const applied=transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now))
+    const succession=applied.change.contactSuccessions[0]!
+    assert.equal(succession.sourceContactId,contact.id)
+    assert.notEqual(succession.successorContactId,contact.id)
+    const old=repo.record(contact.id),next=repo.record(succession.successorContactId)
+    assert.equal(old.entityId,source.id)
+    assert.equal(old.registrySuccessorContactId,next.id)
+    assert.equal(repo.contactOwnershipEnded(old.id),true)
+    assert.equal(next.entityId,canonical.id)
+    assert.equal(next.registryPredecessorContactId,old.id)
+    assert.equal(next.text,old.text)
+    assert.equal(next.nickname,'Comercial QA')
+    assert.equal(next.conversationId,null)
+    assert.equal(repo.contactNeedsTransferReview(next.id),true)
+    assert.equal(repo.channelHasEndedOwnership(next.text),true)
+    assert.deepEqual(repo.search('contact',next.text).map(c=>c.id),[next.id])
+    assert.deepEqual(repo.contacts(canonical.id).map(c=>c.id),[next.id])
+    assert.equal(repo.contacts(source.id).length,0)
+    assert.equal(repo.record(source.id).registryCanonicalId,canonical.id)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM contact_conversations').get()?.n,0)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM contact_channel_checks').get()?.n,0)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM chat_messages').get()?.n,0)
+    assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })

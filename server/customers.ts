@@ -4,7 +4,7 @@ import {normalizeCadastralPhone} from './phone.ts'
 import {finishPrimaryContactRewrite,supportsPrimaryContact} from './primary-contact.ts'
 import {customerCatalog,contactCatalog,contactChannelCatalog,contactOwnerColumn,separatedContactPhones,cadastralContactPhoneSql} from './customer-catalog.ts'
 import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
-import {assertRegistryActive,inactiveRegistrySql,isolatedParticipantDraft,assertNoArchivedEntityReference} from './registry-lifecycle.ts'
+import {assertRegistryActive,inactiveRegistrySql,isolatedParticipantDraft,assertNoArchivedEntityReference,assertIsolatedRegistryContact} from './registry-lifecycle.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
 import {withConfirmedOwnerChange,registerCustomerInputPhoneFunction} from './customer-identity-schema.ts'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone,normalizeKnownContactPhone,phoneSearchFragment} from './phone.ts'
@@ -771,13 +771,35 @@ export class CustomerRepository {
     return this.db.prepare(`SELECT json_extract(data,'$.channelVerificationRequired') AS required FROM ${contactCatalog(this.db)} WHERE id=?`).get(id)?.required===1
   }
 
-  private retireContact(entityId:string,id:string,revision:unknown) {
+  /** Supervised registry merge only: keep the original owner and ID,
+   * create an isolated successor with a fresh channel review. */
+  createIsolatedRegistrySuccessor(contactId:string,revision:number,sourceId:string,canonicalId:string,at:string) {
+    if(!this.db.isTransaction)throw Error('Sucessão cadastral exige transação externa.')
+    assertRegistryActive(this.db,sourceId);assertRegistryActive(this.db,canonicalId)
+    const target=this.readRecord(canonicalId)
+    if(sourceId===canonicalId||target.kind!=='entity'||target.channelProvisional===1||this.contacts(canonicalId).length>=50)
+      throw new ServiceError(409,'AI_REGISTRY_REVIEW_REQUIRED','Destino inválido ou limite de contatos atingido.')
+    assertIsolatedRegistryContact(this.db,contactId,sourceId,revision)
+    const original=this.readRecord(contactId)
+    const endedAt=this.retireContact(sourceId,contactId,revision,at)
+    const successor=this.saveRecord({kind:'contact',text:original.text,entityId:canonicalId,nickname:original.nickname??''})
+    // Existing fail-closed channel reactivation gate; separate registry
+    // lineage distinguishes consolidation from a change of legal owner.
+    this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_set(data,
+      '$.ownershipStartedAt',?,'$.transferChannelReview',1,'$.registryPredecessorContactId',?) WHERE id=?`)
+      .run(endedAt,contactId,successor.id)
+    this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_set(data,'$.registrySuccessorContactId',?) WHERE id=?`)
+      .run(successor.id,contactId)
+    return this.record(successor.id)
+  }
+
+  private retireContact(entityId:string,id:string,revision:unknown,at?:string) {
     const contact=this.record(id)
     if(contact.id!==id||contact.kind!=='contact'||contact.entityId!==entityId)invalid()
     if(contact.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Telefone alterado em outra edição.')
     if(this.contactOwnershipEnded(id))throw new ServiceError(409,'CONTACT_ARCHIVED','O período deste titular já foi encerrado.')
     const ceiling=this.messageHistoryCeiling()
-    const endsAt=new Date().toISOString()
+    const endsAt=at??new Date().toISOString()
     this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_set(data,'$.ownershipEndedAt',?,'$.ownershipHistoryCeiling',?),
       revision=revision+1 WHERE id=?`).run(endsAt,ceiling,id)
     this.freezeContactChannel(contact,!this.contactHasCivilRegularization(id))
@@ -1115,7 +1137,7 @@ export class CustomerRepository {
     {
       const dataRef:Partial<CustomerReference>={...ref}
       if(storesOnlyColumn)delete dataRef.text
-      const key=id??randomUUID(),data=JSON.stringify({...dataRef,...(old?.channelProvisional===1&&!(kind==='entity'&&ref.text!==old.text&&ref.text!=='Sem nome')?{channelProvisional:1}:{}),nickname:source.nickname??(old as CustomerRecord&{nickname?:string})?.nickname??'',channelState:old?.channelState??'informed',...(old?.transferChannelReview===1?{transferChannelReview:1}:{}),...(old?.ownershipStartedAt?{ownershipStartedAt:old.ownershipStartedAt}:{}),...(old&&kind==='contact'&&this.contactRequiresChannelVerification(old.id)?{channelVerificationRequired:1}:{})})
+      const key=id??randomUUID(),data=JSON.stringify({...dataRef,...(old?.channelProvisional===1&&!(kind==='entity'&&ref.text!==old.text&&ref.text!=='Sem nome')?{channelProvisional:1}:{}),nickname:source.nickname??(old as CustomerRecord&{nickname?:string})?.nickname??'',channelState:old?.channelState??'informed',...(old?.transferChannelReview===1?{transferChannelReview:1}:{}),...(old?.ownershipStartedAt?{ownershipStartedAt:old.ownershipStartedAt}:{}),...(old&&kind==='contact'&&this.contactRequiresChannelVerification(old.id)?{channelVerificationRequired:1}:{}),...(old?.registryPredecessorContactId?{registryPredecessorContactId:old.registryPredecessorContactId}:{})})
       const separate=kind!=='contact'&&customerCatalog(this.db)==='customer_catalog'
       if(separate){
         const table=kind==='entity'?'entity_registry':'vehicles'
