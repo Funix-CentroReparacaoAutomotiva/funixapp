@@ -1,5 +1,7 @@
 """Synthetic acquisition flow through the same API and three ERP views."""
 import asyncio
+import hashlib
+import json
 import os
 import re
 from datetime import date, datetime, timedelta
@@ -11,8 +13,17 @@ from m1_atendimentos import Harness, ORIGIN
 
 async def run():
     harness = Harness()
+    paint_env = {key: os.environ.get(key) for key in ('FUNIX_PAINT_LIBRARY_PATH','FUNIX_PAINT_LIBRARY_SHA256')}
     try:
         harness.check_ports()
+        # Isolated test catalog; no actual V18 source data or commercial permission implied.
+        source='https://example.invalid/qa-paint'
+        fixture={'schema':1,'datasetVersion':'V18','sourceSha256':'0'*64,'approvals':{source:'Synthetic QA only'},'rows':[{'brand':'Montadora QA','model':'Modelo QA','year':2026,'code':'QA/TEST-02','names':['Pintura de teste'],'finishes':['Metálica'],'alerts':['Divergência sintética'],'status':'REVISAR','sources':[source]}]}
+        raw=json.dumps(fixture,ensure_ascii=False).encode('utf-8')
+        catalog=harness.folder/'paint-qa.json'
+        catalog.write_bytes(raw)
+        os.environ['FUNIX_PAINT_LIBRARY_PATH']=str(catalog)
+        os.environ['FUNIX_PAINT_LIBRARY_SHA256']=hashlib.sha256(raw).hexdigest()
         await harness.start_api()
         seed = harness.start(["node", "--input-type=module", "-e", """
 import {randomUUID} from 'node:crypto'
@@ -353,8 +364,23 @@ db.close()
             await paint.get_by_label("Responsável pela pintura").fill("Supervisor QA")
             await paint.get_by_role("button",name="Registrar pintura").click()
             await expect(paint.get_by_text("QA-001 · Cor sintética QA",exact=True)).to_be_visible()
+            await paint.get_by_label("Identificação",exact=True).select_option("library")
+            await paint.get_by_label("Código OEM").select_option("QA/TEST-02")
+            await expect(paint.get_by_text("Conferir divergências: Divergência sintética")).to_be_visible()
+            await paint.get_by_label("Responsável pela pintura").fill("Supervisor QA")
+            await paint.get_by_role("button",name="Registrar pintura").click()
+            await expect(paint.get_by_text("QA/TEST-02 · Pintura de teste",exact=True)).to_be_visible()
+            endpoint=ORIGIN+"/api/erp/workshop/vehicle-paint?experienceId="+item["experienceId"]
+            response=await context.request.get(endpoint)
+            assert response.ok, await response.text()
+            saved=await response.json()
+            assert saved["current"]["identification"]["source"]=="library"
+            assert saved["current"]["identification"]["candidate"]==fixture["rows"][0]
+            assert saved["current"]["identification"]["datasetVersion"]=="V18"
+            assert saved["history"][1]["identification"]["source"]=="manual"
             await page.reload()
-            await expect(paint.get_by_text("QA-001 · Cor sintética QA",exact=True)).to_be_visible()
+            await expect(paint.get_by_text("QA/TEST-02 · Pintura de teste",exact=True)).to_be_visible()
+            await expect(paint.get_by_text("Biblioteca V18 · Cadastro do veículo")).to_be_visible()
             await expect(inspection.get_by_role("button",name="Concluir vistoria")).to_be_disabled()
             # The supervisor uses the same editor without leaving the workshop context.
             base=ORIGIN+"/api/atendimentos/"+item["atendimentoId"]
@@ -607,6 +633,11 @@ db.close()
         raise
     finally:
         harness.cleanup()
+        for key,value in paint_env.items():
+            if value is None:
+                os.environ.pop(key,None)
+            else:
+                os.environ[key]=value
 
 
 if __name__=="__main__":
