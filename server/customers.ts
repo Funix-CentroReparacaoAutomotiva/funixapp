@@ -4,7 +4,7 @@ import {normalizeCadastralPhone} from './phone.ts'
 import {finishPrimaryContactRewrite,supportsPrimaryContact} from './primary-contact.ts'
 import {customerCatalog,contactCatalog,contactChannelCatalog,contactOwnerColumn,separatedContactPhones,cadastralContactPhoneSql} from './customer-catalog.ts'
 import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
-import {assertRegistryActive,inactiveRegistrySql,isolatedParticipantDraft,assertNoArchivedPayerReference} from './registry-lifecycle.ts'
+import {assertRegistryActive,inactiveRegistrySql,isolatedParticipantDraft,assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
 import {withConfirmedOwnerChange,registerCustomerInputPhoneFunction} from './customer-identity-schema.ts'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone,normalizeKnownContactPhone,phoneSearchFragment} from './phone.ts'
@@ -439,7 +439,7 @@ export class CustomerRepository {
 
   writeReference(at:string,kind:ReferenceKind,position:number,recordId:string|null,data:string) {
     if(recordId)assertRegistryActive(this.db,recordId)
-    if(kind==='payer')assertNoArchivedPayerReference(this.db,at)
+    if(kind==='payer'||kind==='person')assertNoArchivedEntityReference(this.db,at)
     if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()){
       if(kind==='contact'&&this.storesKnownPhones()&&JSON.parse(data).text?.trim()
         && (!recordId||!this.db.prepare('SELECT 1 FROM contacts WHERE id=?').get(recordId)))
@@ -468,7 +468,7 @@ export class CustomerRepository {
   }
 
   saveReferences(at:string,refs:CustomerReferences,previous=this.references(at,false).contact) {
-    assertNoArchivedPayerReference(this.db,at)
+    assertNoArchivedEntityReference(this.db,at)
     const principalEntity=hasPrincipalEntity(this.db)?capturePrincipalChoices(this.db,at):undefined
     const primaryEnabled=!principalEntity&&supportsPrimaryContact(this.db)
     const primary=primaryEnabled?this.db.prepare('SELECT primary_contact_id FROM atendimentos WHERE id=?').get(at)?.primary_contact_id as string|null:null

@@ -4,7 +4,7 @@ import {checkNewPhone,confirmedPhones} from './phone-confirmation.ts'
 import {isDeepStrictEqual} from 'node:util'
 import {finishPrimaryContactRewrite} from './primary-contact.ts'
 import {contactCatalog} from './customer-catalog.ts'
-import {hasArchivedPayerReference,assertNoArchivedPayerReference} from './registry-lifecycle.ts'
+import {hasArchivedEntityReference,assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import type {CustomerReferences} from '../shared/customer.ts'
 import { salesChannels } from '../shared/sales.ts'
 import { CustomerRepository } from './customers.ts'
@@ -329,8 +329,8 @@ export class AtendimentoRepository {
     const previousContacts=previous?.contact??[]
     // Keep the closed historical case readable and allow a notes-only update.
     // No reopening, reference rewrite, or identity/stage changes through this path.
-    if(hasArchivedPayerReference(this.db,id)&&(references!==undefined||closed!==undefined||channel!==undefined||
-      Object.keys(fields).some(key=>key!=='notes')))assertNoArchivedPayerReference(this.db,id)
+    if(hasArchivedEntityReference(this.db,id)&&(references!==undefined||closed!==undefined||channel!==undefined||
+      Object.keys(fields).some(key=>key!=='notes')))assertNoArchivedEntityReference(this.db,id)
     const {refs,choiceOnly}=this.manualReferences(customers,fields,references,manual,confirmation,previous)
     if(manual&&references!==undefined&&refs&&previous&&this.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='production_experiences'").get()){
       const experience=this.db.prepare("SELECT vehicle_json,customer_json FROM production_experiences WHERE atendimento_id=?").get(id)

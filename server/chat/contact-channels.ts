@@ -1,3 +1,4 @@
+import {assertNoArchivedEntityReference} from '../registry-lifecycle.ts'
 import {customerCatalog,contactCatalog,contactChannelCatalog,contactOwnerColumn,cadastralContactPhoneSql} from '../customer-catalog.ts'
 import {readEntityRegistration} from '../entity-registry.ts'
 import type {ConversationRuntime} from './conversation-runtime.ts'
@@ -115,6 +116,7 @@ export class ContactChannels {
       }
       const period=this.reactivated(id)
       if(period?.conversationId!==conversationId)return conflict()
+      assertNoArchivedEntityReference(this.db,atendimentoId)
       const contact=this.contact(id)
       const record=this.db.prepare('SELECT revision FROM atendimentos WHERE id=?').get(atendimentoId)
       if(!record||record.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Atualize o Atendimento antes de vincular a conversa.')

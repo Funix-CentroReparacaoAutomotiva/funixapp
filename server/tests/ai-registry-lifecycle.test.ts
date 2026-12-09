@@ -20,6 +20,8 @@ import {commercialWrite} from '../ai-commercial.ts'
 import {scheduleInput} from './fixtures/production.ts'
 import {handleWorkshop} from '../erp/workshop.ts'
 import {WorkOrderRepository} from '../work-orders.ts'
+import {entityContactsFixture} from './fixtures/entity-contacts.ts'
+import {migrate} from '../migrations.ts'
 const reason='Regularização cadastral sintética'
 const evidence='Documento e confirmação humana sintéticos'
 const now=()=>Date.parse('2026-12-01T12:00:00Z')
@@ -336,4 +338,42 @@ test('Pagador de Experiência encerrada preserva OS, eventos, títulos e recebim
     assert.equal(repo.record(duplicate.id).registryCanonicalId,canonical.id)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
+})
+
+test('V52: unificação conserva titularidade encerrada e vínculos históricos de conversa; não habilita novo canal',async()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    migrate(f.db,51);migrate(f.db,52)
+    const canonical=f.customers.save({kind:'entity',text:'Entidade QA vigente'})
+    const source=f.customers.save({kind:'entity',text:'Entidade QA histórica',contacts:[{text:'+5531999992731'}]})
+    const contact=(await f.channels.verifyEntity(source.id)).contacts[0]!
+    const oldAt=f.at.create({references:{person:[{id:source.id,text:source.text}],contact:[{id:contact.id,text:contact.text}],vehicle:[],payer:[]}},false,true)
+    const args=()=>({canonicalId:canonical.id,canonicalRevision:f.customers.record(canonical.id).revision,
+      duplicateId:source.id,duplicateRevision:f.customers.record(source.id).revision})
+    const blocked=registryMergePreview(f.db,args())
+    assert.equal(blocked.canApply,false)
+    assert.equal(blocked.contactPeriods[0]?.disposition,'blocked')
+    f.at.update(oldAt.id,{revision:f.at.get(oldAt.id).revision,closed:true})
+    const owner=f.customers.record(source.id)
+    f.customers.save({text:owner.text,revision:owner.revision,retireContacts:[{id:contact.id,revision:f.customers.record(contact.id).revision}]},source.id)
+    const preview=registryMergePreview(f.db,args())
+    assert.equal(preview.canApply,true,JSON.stringify(preview.blockers))
+    assert.equal(preview.contactPeriods[0]?.disposition,'retain_historical')
+    assert.equal(preview.retainedHistoricalReferences[0]?.kind,'person')
+    const tables=['contacts','atendimento_reference_links','atendimentos','contact_conversations','v20_associations','atendimento_conversation_links','contact_period_contexts','contact_channel_checks','chat_messages']
+    const freeze=()=>tables.map(table=>f.db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())
+    const before=freeze()
+    const applied=transaction(f.db,()=>registryLifecycleWrite(f.db,'cadastro.unificar',{...args(),digest:preview.digest,reason,identityEvidence:evidence},now))
+    assert.equal(applied.change.retainedContactPeriods[0]?.id,contact.id)
+    assert.deepEqual(freeze(),before)
+    assert.equal(f.customers.record(contact.id).entityId,source.id)
+    assert.equal(f.customers.contactOwnershipEnded(contact.id),true)
+    assert.equal(f.customers.record(source.id).registryCanonicalId,canonical.id)
+    assert.equal(f.at.get(oldAt.id,true).references!.person[0]!.id,source.id)
+    assert.equal(f.customers.contacts(canonical.id).length,0)
+    assert.throws(()=>f.at.update(oldAt.id,{revision:f.at.get(oldAt.id).revision,closed:false}),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.equal(f.channels.status(contact.id).historyIsolated,true)
+    assert.equal(f.sends(),0)
+    assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{f.db.close()}
 })

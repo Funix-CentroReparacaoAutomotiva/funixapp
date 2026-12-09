@@ -1,6 +1,6 @@
 import {commercialWorkOrderNumber} from '../shared/work-order.ts'
 import {CustomerRepository} from './customers.ts'
-import {assertNoArchivedPayerReference} from './registry-lifecycle.ts'
+import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {normalizeCustomerPhone} from './phone.ts'
 import{technicalGroups}from'./stage-allocation.ts'
 import{CURATION_STAMP}from'./curation.ts'
@@ -48,7 +48,7 @@ export class BudgetRepository {
   return negotiation(input)
  }
  private build(at:string,scenarioId:string,input:NegotiationInput):BudgetPreview{
-  assertNoArchivedPayerReference(this.db,at)
+  assertNoArchivedEntityReference(this.db,at)
   const customers=new CustomerRepository(this.db)
   const atendimento=customers.present([new AtendimentoRepository(this.db).get(at)])[0]!
   const recipient=customers.commercialRecipient(at)

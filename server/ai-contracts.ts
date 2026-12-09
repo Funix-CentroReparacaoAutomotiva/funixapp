@@ -400,7 +400,7 @@ const operationNotes:Record<string,string> = {
   'cadastro.unificacao.previa':'Inventário de dependências e conflitos. Não confirma identidade; não modifica registros.',
   'cadastro.desativar':'Somente lote HML aprovado; exige digest da prévia e motivo. Bloqueia registros com dependências.',
   'cadastro.reativar':'Somente lote HML aprovado; exige digest da prévia e motivo. Não reativa duplicata unificada.',
-  'cadastro.unificar':'Somente lote HML aprovado; origem sem histórico protegido; permite pagador ou participante isolado em rascunho e preserva pagador de Atendimento encerrado com orçamentos terminais; Experiência exige saída física e encerramento comercial comprovados; participante sem contato nem histórico de chat. Dados preservados no destino, prévia e evidência explícita.',
+  'cadastro.unificar':'Somente lote HML aprovado; permite redirecionamento de pagador ou participante isolado em rascunho e preservação de vínculos em Atendimento encerrado com orçamentos terminais; Experiência exige saída física e encerramento comercial comprovados. Períodos de contato já encerrados e sem contexto ou vínculo aberto podem permanecer na origem; não transfere titularidade, canal ou mensagens. Dados preservados no destino, prévia e evidência explícita.',
   'servico.editar':'fields.id é o ID da linha de serviço existente; id externo é a peça. Não substitui toda a lista de serviços. Em delegação, alterações de atributos compartilhados com outro cenário habilitado são bloqueadas; use uma alternativa e flags do cenário.',
   'servico.adicionar':'id externo identifica a peça; fields.serviceId identifica o serviço do catálogo.',
   'componente.adicionar':'Somente composição em elaboração. Preço manual não constitui aprovação do orçamento.',
