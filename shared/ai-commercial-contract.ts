@@ -1,5 +1,8 @@
-export const registryReads = ['cadastro.buscar','cadastro.consultar'] as const
-export const registryWrites = ['cadastro.salvar','cadastro.atendimento.completar'] as const
+export const registryReads = ['cadastro.buscar','cadastro.consultar','cadastro.duplicidades.buscar','cadastro.ciclo.previa','cadastro.unificacao.previa','cadastro.historico'] as const
+export const registryWrites = ['cadastro.salvar','cadastro.editar','cadastro.contato.vincular','cadastro.atendimento.completar'] as const
+
+// New lifecycle mutations require a separate HML-only gate and human batch approval.
+export const registryLifecycleBatchWrites=['cadastro.desativar','cadastro.reativar'] as const
 
 // Explicit production gates; new operations remain denied by default and are batch-only.
 export const productionCommercialBatchWrites = ['peca.substituir','cenario.criar','cenario.editar','cenario.consolidar_orcamentos','componente.editar','recomendacoes.aplicar'] as const
@@ -11,6 +14,10 @@ export const protectedCommercialReads: Record<string,string[]> = {
   'atendimento.consultar':['id'],
   'cadastro.buscar':['kind','q'],
   'cadastro.consultar':['id'],
+  'cadastro.duplicidades.buscar':['id','offset','limit'],
+  'cadastro.ciclo.previa':['id','revision','action'],
+  'cadastro.historico':['id','offset','limit'],
+  'cadastro.unificacao.previa':['canonicalId','canonicalRevision','duplicateId','duplicateRevision'],
   'catalogo.consultar':['kind','q','offset','limit'],
   'composicao.consultar':['atendimentoId','scenarioId'],
   'orcamento.listar':['atendimentoId'],
@@ -25,6 +32,10 @@ export const protectedCommercialReads: Record<string,string[]> = {
 
 export const commercialBatchArguments: Record<string,string[]> = {
   'cadastro.salvar':['id','kind','revision','fields'],
+  'cadastro.editar':['id','revision','fields','reason'],
+  'cadastro.desativar':['id','revision','digest','reason'],
+  'cadastro.reativar':['id','revision','digest','reason'],
+  'cadastro.contato.vincular':['contactId','contactRevision','entityId','entityRevision','reason'],
   'cadastro.atendimento.completar':['id','revision','references'],
   'financeiro.recebimento.registrar':['titleId','expectedBalanceCents','amountCents','date','paymentMethod','installments','account','evidence','receivedConfirmed'],
   'financeiro.recebimento.pendencia':['atendimentoId','amountCents','missing','evidence'],
