@@ -1,0 +1,133 @@
+import {createHash} from 'node:crypto'
+import type {DatabaseSync, SQLOutputValue} from 'node:sqlite'
+import {customerCatalog,contactCatalog} from './customer-catalog.ts'
+import {ServiceError} from './errors.ts'
+import {inputObject} from './scenarios.ts'
+import {readEntityRegistration} from './entity-registry.ts'
+
+export const inactiveRegistrySql="json_extract(data,'$.registryInactiveAt') IS NULL"
+const invalid=():never=>{throw new ServiceError(400,'AI_REGISTRY_INPUT','Informe identificadores, revisões e motivo cadastral válidos.')}
+const conflict=(message:string):never=>{throw new ServiceError(409,'AI_REGISTRY_REVIEW_REQUIRED',message)}
+const idValue=(value:unknown):string=>{
+  if(typeof value!=='string'||! /^[a-zA-Z0-9_-]{1,100}$/.test(value))return invalid()
+  return value
+}
+const row=(db:DatabaseSync,id:string)=>{
+  const r=db.prepare(`SELECT * FROM ${customerCatalog(db)} WHERE id=?`).get(id)
+  if(!r)throw new ServiceError(404,'NOT_FOUND','Cadastro não encontrado.')
+  if(r.kind!=='entity'&&r.kind!=='contact')return invalid()
+  const data=JSON.parse(String(r.data))
+  return {id,kind:String(r.kind),revision:Number(r.revision),name:String(data.text??r.phone_normalized??''),
+    inactiveAt:typeof data.registryInactiveAt==='string'?data.registryInactiveAt:null,
+    canonicalId:typeof data.registryCanonicalId==='string'?data.registryCanonicalId:null,
+    ownerId:r.entity_id??null,conversationId:r.conversation_id??null,data,
+    registration:r.kind==='entity'?readEntityRegistration(db,id):undefined}
+}
+export function assertRegistryActive(db:DatabaseSync,id:string){
+  const r=db.prepare(`SELECT json_extract(data,'$.registryInactiveAt') AS inactive FROM ${customerCatalog(db)} WHERE id=?`).get(id)
+  if(r?.inactive)conflict('Cadastro inativo. Consulte o registro e selecione um cadastro vigente.')
+}
+const quote=(name:string)=>'"'+name.replaceAll('"','""')+'"'
+const count=(db:DatabaseSync,sql:string,...args:(string|number|null)[])=>Number(db.prepare(sql).get(...args)?.n??0)
+const tableExists=(db:DatabaseSync,table:string)=>!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)
+
+/** Inventory physical FKs rather than assuming only the current UI references.
+ * The result is deliberately conservative: any dependency blocks mutation in
+ * this increment. Anchor rows and the entity's own role memberships are metadata. */
+function dependencies(db:DatabaseSync,record:ReturnType<typeof row>){
+  const result:{source:string;count:number}[]=[]
+  const add=(source:string,n:number)=>{if(n>0)result.push({source,count:n})}
+  const targets=new Set(['customer_records',record.kind==='entity'?'entity_registry':'contacts'])
+  for(const table of db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()){
+    const name=String(table.name)
+    if(['entity_registry','entity_roles','customer_records','contacts'].includes(name))continue
+    for(const fk of db.prepare(`PRAGMA foreign_key_list(${quote(name)})`).all()){
+      if(!targets.has(String(fk.table))||fk.to!=='id')continue
+      add(name+'.'+String(fk.from),count(db,`SELECT count(*) AS n FROM ${quote(name)} WHERE ${quote(String(fk.from))}=?`,record.id))
+    }
+  }
+  if(record.kind==='entity')add('contacts.entity_id',count(db,`SELECT count(*) AS n FROM ${contactCatalog(db)} WHERE entity_id=?`,record.id))
+  // Frozen JSON may retain an identifier after a live link changed. Read, never rewrite.
+  for(const [table,column] of [['budget_versions','snapshot'],['budget_emission_attempts','snapshot'],['work_orders','scope_json'],
+    ['work_order_revisions','scope_json'],['production_experiences','customer_json'],['production_experiences','payer_json']] as const){
+    if(tableExists(db,table))add(table+'.'+column,count(db,`SELECT count(*) AS n FROM ${quote(table)} t
+      WHERE EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(t.${quote(column)}) THEN t.${quote(column)} ELSE '{}' END) j WHERE j.type='text' AND j.atom=?)`,record.id))
+  }
+  return result.sort((a,b)=>a.source.localeCompare(b.source))
+}
+const summarize=(record:ReturnType<typeof row>)=>({id:record.id,kind:record.kind,revision:record.revision,name:record.name,
+  state:record.inactiveAt?'inactive':'active',inactiveAt:record.inactiveAt,canonicalId:record.canonicalId,
+  roleCount:record.registration?.roles.length??0,hasDocument:!!record.registration?.taxId})
+function blocks(record:ReturnType<typeof row>,refs:ReturnType<typeof dependencies>){
+  const reasons:string[]=[]
+  if(refs.length)reasons.push('Há vínculos ou snapshots que exigem tratamento específico.')
+  if(record.ownerId||record.conversationId||record.data.channelProvisional||record.data.ownershipStartedAt||
+    record.data.ownershipEndedAt||record.data.canonicalContactId||record.data.retiredContact||
+    record.data.transferChannelReview||record.data.civilPhone||
+    record.kind==='contact'&&record.data.channelState!=='informed')
+    reasons.push('Titularidade, canal ou histórico protegido.')
+  return reasons
+}
+const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+export function registryLifecyclePreview(db:DatabaseSync,raw:unknown){
+  const a=inputObject(raw,['id','revision','action'])
+  const record=row(db,idValue(a.id))
+  if(a.action!=='deactivate'&&a.action!=='reactivate')return invalid()
+  if(a.revision!==record.revision)conflict('A revisão cadastral mudou. Solicite outra prévia.')
+  const refs=dependencies(db,record),reasons=blocks(record,refs)
+  if(record.canonicalId)reasons.push('Cadastro unificado não pode ser reativado por esta operação.')
+  if(a.action==='deactivate'&&record.inactiveAt||a.action==='reactivate'&&!record.inactiveAt)
+    reasons.push('Estado cadastral incompatível com a ação.')
+  const preview={action:a.action,record:summarize(record),dependencies:refs,blockers:reasons,canApply:!reasons.length}
+  return {...preview,digest:hash(preview)}
+}
+
+export function registryMergePreview(db:DatabaseSync,raw:unknown){
+  const a=inputObject(raw,['canonicalId','canonicalRevision','duplicateId','duplicateRevision'])
+  const canonical=row(db,idValue(a.canonicalId)),duplicate=row(db,idValue(a.duplicateId))
+  if(canonical.id===duplicate.id||canonical.kind!==duplicate.kind)return invalid()
+  if(canonical.revision!==a.canonicalRevision||duplicate.revision!==a.duplicateRevision)conflict('As revisões mudaram. Solicite outra prévia.')
+  const canonicalRefs=dependencies(db,canonical),duplicateRefs=dependencies(db,duplicate)
+  const reasons=blocks(duplicate,duplicateRefs)
+  const c=canonical.registration,d=duplicate.registration
+  const sameDocument=!!c?.taxId&&c.taxId===d?.taxId
+  const documentConflict=!!c?.taxId&&!!d?.taxId&&!sameDocument
+  const typeConflict=!!c?.personType&&!!d?.personType&&c.personType!==d.personType
+  if(canonical.kind!=='entity')reasons.push('Unificação de contatos não implementada; histórico de titularidade deve ser tratado separadamente.')
+  if(canonical.inactiveAt||duplicate.inactiveAt||canonical.canonicalId||duplicate.canonicalId)reasons.push('Ambos devem estar ativos e não unificados.')
+  if(canonical.data.channelProvisional||documentConflict||typeConflict)reasons.push('Identidade ou documento conflitante.')
+  if(d?.taxId&&!sameDocument||d?.personType&&d.personType!==c?.personType||
+    d?.roles.some(role=>!c?.roles.includes(role)))reasons.push('Dados cadastrais da origem não estão integralmente preservados no destino.')
+  const preview={canonical:summarize(canonical),duplicate:summarize(duplicate),canonicalDependencies:canonicalRefs,
+    duplicateDependencies:duplicateRefs,sameDocument,documentConflict,typeConflict,blockers:reasons,
+    canApply:!reasons.length,requiresHumanEvidence:true,redirectedReferences:0}
+  return {...preview,digest:hash(preview)}
+}
+
+export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unknown,now:()=>number){
+  if(!db.isTransaction)throw Error('Transação externa obrigatória.')
+  const merge=operation==='cadastro.unificar'
+  const a=inputObject(raw,merge?['canonicalId','canonicalRevision','duplicateId','duplicateRevision','digest','reason','identityEvidence']:
+    ['id','revision','digest','reason'])
+  if(typeof a.reason!=='string'||a.reason.trim().length<5||a.reason.length>240||typeof a.digest!=='string')return invalid()
+  if(merge&&(typeof a.identityEvidence!=='string'||a.identityEvidence.trim().length<10||a.identityEvidence.length>500))return invalid()
+  const preview=merge?registryMergePreview(db,{canonicalId:a.canonicalId,canonicalRevision:a.canonicalRevision,duplicateId:a.duplicateId,duplicateRevision:a.duplicateRevision}):
+    registryLifecyclePreview(db,{id:a.id,revision:a.revision,action:operation==='cadastro.desativar'?'deactivate':'reactivate'})
+  if(!preview.canApply||preview.digest!==a.digest)conflict('Prévia alterada ou com impedimentos. Revise novamente.')
+  const record=row(db,idValue(merge?a.duplicateId:a.id)),canonicalId=merge?idValue(a.canonicalId):null
+  const table=record.kind==='entity'?'entity_registry':contactCatalog(db)
+  const deactivate=operation!=='cadastro.reativar'
+  const result=deactivate?db.prepare(`UPDATE ${table} SET data=json_set(data,'$.registryInactiveAt',?,'$.registryCanonicalId',?),revision=revision+1 WHERE id=? AND revision=?`)
+    .run(new Date(now()).toISOString(),canonicalId,record.id,record.revision):
+    db.prepare(`UPDATE ${table} SET data=json_remove(data,'$.registryInactiveAt','$.registryCanonicalId'),revision=revision+1 WHERE id=? AND revision=?`)
+      .run(record.id,record.revision)
+  if(result.changes!==1)conflict('Revisão alterada durante a operação.')
+  if(canonicalId){
+    const changed=db.prepare('UPDATE entity_registry SET revision=revision+1 WHERE id=? AND revision=?').run(canonicalId,Number(a.canonicalRevision))
+    if(changed.changes!==1)conflict('Revisão do destino mudou.')
+  }
+  return {id:record.id,data:summarize(row(db,record.id)),change:{beforeRevision:record.revision,afterRevision:record.revision+1,
+    beforeState:record.inactiveAt?'inactive':'active',afterState:deactivate?'inactive':'active',canonicalId,
+    previewDigest:preview.digest,reasonDigest:hash(a.reason),identityEvidenceDigest:merge?hash(a.identityEvidence):null}}
+}

@@ -5,6 +5,8 @@ import {BudgetRepository} from './budgets.ts'
 import {CommercialRepository} from './commercial.ts'
 import {ScenarioRepository} from './scenarios.ts'
 import {ServiceError} from './errors.ts'
+import {registryLifecyclePreview,registryMergePreview} from './registry-lifecycle.ts'
+import {registryLifecycleBatchWrites} from '../shared/ai-commercial-contract.ts'
 
 type ReviewAction={operation:string;arguments?:Record<string,unknown>;recordFrom?:Record<string,string>}
 type Review={title:string;target:string;facts:string[];warning?:string;complete:boolean}
@@ -40,6 +42,24 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
   }
   const at=text(args.atendimentoId)
   try{
+    if(registryLifecycleBatchWrites.some(op=>op===action.operation)){
+      if(result.warning)return result
+      if(action.operation==='cadastro.unificar'){
+        const p=registryMergePreview(db,{canonicalId:args.canonicalId,canonicalRevision:args.canonicalRevision,duplicateId:args.duplicateId,duplicateRevision:args.duplicateRevision})
+        result.target=p.duplicate.name+' → '+p.canonical.name
+        result.facts.push('Evidência informada: '+text(args.identityEvidence),'Motivo: '+text(args.reason),
+          'Origem permanece consultável; nenhuma referência histórica será movida.',...p.blockers)
+        result.complete=p.canApply&&p.digest===args.digest&&text(args.identityEvidence).trim().length>=10&&text(args.identityEvidence).length<=500
+      }else{
+        const p=registryLifecyclePreview(db,{id:args.id,revision:args.revision,action:action.operation==='cadastro.desativar'?'deactivate':'reactivate'})
+        result.target=p.record.name
+        result.facts.push('Motivo: '+text(args.reason),'Estado atual: '+p.record.state,...p.blockers)
+        result.complete=p.canApply&&p.digest===args.digest
+      }
+      result.complete=result.complete&&text(args.reason).trim().length>=5&&text(args.reason).length<=240
+      if(!result.complete)result.warning='Prévia desatualizada, evidência insuficiente ou dependências protegidas.'
+      return result
+    }
     if(at){
       const record=new AtendimentoRepository(db).get(at)
       result.target=[record.displayNumber,record.vehicle||[record.brand,record.model].filter(Boolean).join(' '),record.plate].filter(Boolean).join(' · ')

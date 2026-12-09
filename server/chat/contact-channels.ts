@@ -393,6 +393,7 @@ export class ContactChannels {
   }
   status(id:string):ContactAvailability {
     const c=this.contact(id),phone=this.customers.normalizeContactPhone(c.text)
+    if(c.registryInactiveAt)return {state:'conflict',checkedAt:null,conversationId:null}
     if(this.customers.contactOwnershipEnded(id)||this.customers.contactHasCivilRegularization(id)){
       const endedPeriod=this.previouslyApprovedConversation(id)
       if(endedPeriod)return {state:'history_only',checkedAt:null,conversationId:endedPeriod,historyIsolated:true}
@@ -430,6 +431,7 @@ export class ContactChannels {
     return {...entity,registration:readEntityRegistration(this.db,id),contacts:this.customers.contacts(id).map(c=>({...c,whatsapp:this.status(c.id)}))}
   }
   async verify(id:string) {
+    if(this.contact(id).registryInactiveAt)return this.status(id)
     const approval=this.reactivated(id,false)
     if(approval&&!this.reactivated(id)){
       const checkedAt=this.now()

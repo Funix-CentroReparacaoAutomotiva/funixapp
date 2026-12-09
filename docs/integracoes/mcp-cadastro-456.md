@@ -17,3 +17,7 @@ Implantação futura somente mediante autorização: validar CI, conceder opera�
 ## Validação integrada
 
 Incluído ensaio sintético do executor oficial de AI tools: concessão e revogação de credencial de teste, criação, edição, replay da mesma chave, rejeição de payload diferente com a mesma chave, bloqueio de campo não delegado e inexistência de operação de exclusão. O teste verifica estado persistido, recibo único e FKs. Executar pelo CI; nenhuma evidência de sucesso é presumida antes do resultado.
+
+## Incremento 4 — ciclo cadastral e unificação restrita
+
+Apenas em HML, mediante flag `FUNIX_AI_REGISTRY_LIFECYCLE_HML_ENABLED=true` e aprovação de lote independente por sessão ERP. Flag desligada por padrão e nunca habilita produção. Prévia protegida de ciclo e unificação contém revisão, dependências físicas e snapshots identificados, bloqueios e digest. Executa novamente a prévia dentro da transação. Mantém IDs e dados originais; estado inativo em metadados separados da titularidade do canal; busca comum não lista inativos e telefone permanece reservado. Unificação deste incremento somente para entidade duplicada sem dependências e com dados da origem já preservados no destino, evidência explícita e decisão humana. Não redireciona referências: casos com Atendimento, contatos, documentos ou outros vínculos são bloqueados e aguardam implementação específica. Reativação comum não desfaz unificação. Não habilitar a flag nem fazer deploy sem homologação autorizada.

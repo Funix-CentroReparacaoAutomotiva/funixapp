@@ -3,17 +3,18 @@ import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository,normalizedPlate} from './atendimentos.ts'
 import {CustomerRepository} from './customers.ts'
 import {readEntityRegistration} from './entity-registry.ts'
+import {registryLifecyclePreview,registryMergePreview,registryLifecycleWrite} from './registry-lifecycle.ts'
 import {postTransaction} from './erp/finance.ts'
 import {executeManagementWrite} from './ai-management.ts'
 import {FinanceRepository} from './finance.ts'
 import {normalizeCustomerInputPhone} from './phone.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
-import {registryReads,registryWrites} from '../shared/ai-commercial-contract.ts'
+import {registryReads,registryWrites,registryLifecycleBatchWrites} from '../shared/ai-commercial-contract.ts'
 import type {CustomerReference,ReferenceKind} from '../shared/customer.ts'
 
 export const commercialReads=registryReads
-export const commercialWrites=[...registryWrites,'financeiro.recebimento.registrar','financeiro.recebimento.pendencia','cenario.consolidar_orcamentos'] as const
+export const commercialWrites=[...registryWrites,...registryLifecycleBatchWrites,'financeiro.recebimento.registrar','financeiro.recebimento.pendencia','cenario.consolidar_orcamentos'] as const
 const invalid=(message:string):never=>{throw new ServiceError(400,'AI_INPUT_INVALID',message)}
 const conflict=(message:string):never=>{throw new ServiceError(409,'AI_COMMERCIAL_CONFLICT',message)}
 const fields=['text','brand','model','plate','fabricationYear','modelYear','nickname','entityId','contacts']
@@ -80,6 +81,8 @@ function mergeReferences(repo:CustomerRepository,id:string,raw:unknown){
 
 export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string){
   const repo=new CustomerRepository(db)
+  if(operation==='cadastro.ciclo.previa')return registryLifecyclePreview(db,raw)
+  if(operation==='cadastro.unificacao.previa')return registryMergePreview(db,raw)
   if(operation==='cadastro.duplicidades.buscar'){
     const args=inputObject(raw,['id','offset','limit'])
     const id=identifier(args.id),base=repo.record(id)
@@ -87,10 +90,11 @@ export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,iden
     if(base.kind!=='entity'||!Number.isSafeInteger(offset)||Number(offset)<0||
       !Number.isSafeInteger(limit)||Number(limit)<1||Number(limit)>50)
       return invalid('Informe uma Entidade e paginação válida.')
+    if(base.registryInactiveAt)return conflict('Consulte um cadastro ativo como origem da pesquisa.')
     const registration=readEntityRegistration(db,id)
     const normalize=(name:string)=>nameKey(name).replace(/[^\p{L}\p{N}]+/gu,' ').trim()
     const baseName=normalize(base.text)
-    const candidates=db.prepare("SELECT id,revision,json_extract(data,'$.text') AS name,person_type,tax_id FROM entity_registry WHERE id<>? ORDER BY id").all(id)
+    const candidates=db.prepare("SELECT id,revision,json_extract(data,'$.text') AS name,person_type,tax_id FROM entity_registry WHERE id<>? AND json_extract(data,'$.registryInactiveAt') IS NULL ORDER BY id").all(id)
       .flatMap(row=>{
         if(typeof row.name!=='string')return []
         const candidateName=normalize(row.name)
@@ -123,6 +127,10 @@ export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,iden
 }
 
 export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string,now:()=>number,actor:string,delegated=false){
+  if(registryLifecycleBatchWrites.some(op=>op===operation)){
+    if(delegated)throw new ServiceError(403,'AI_SCOPE_REQUIRED','Ciclo de vida exige supervisão humana.')
+    return registryLifecycleWrite(db,operation,raw,now)
+  }
   if(operation==='cadastro.contato.vincular'){
     const a=inputObject(raw,['contactId','contactRevision','entityId','entityRevision','reason'])
     if(!hasText(a.reason)||a.reason.length>240)return invalid('Informe o motivo do vínculo cadastral.')

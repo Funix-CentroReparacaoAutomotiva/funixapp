@@ -351,6 +351,11 @@ const requiredArguments:Record<string,string[]> = {
   'financeiro.experiencia.consultar':['atendimentoId'],'compras.historico':['experienceId','budgetVersionId','lineId'],
   'tarefas.consultar':['id'],'cadastro.buscar':['kind','q'],'cadastro.consultar':['id'],
   'cadastro.duplicidades.buscar':['id'],
+  'cadastro.ciclo.previa':['id','revision','action'],
+  'cadastro.unificacao.previa':['canonicalId','canonicalRevision','duplicateId','duplicateRevision'],
+  'cadastro.desativar':['id','revision','digest','reason'],
+  'cadastro.reativar':['id','revision','digest','reason'],
+  'cadastro.unificar':['canonicalId','canonicalRevision','duplicateId','duplicateRevision','digest','reason','identityEvidence'],
   'experiencia.reagendar':['atendimentoId','scheduledEntry','expectedAtendimentoRevision','expectedExperienceRevision'],
   'peca.adicionar':['atendimentoId','scenarioId','scenarioRevision','pieceCodes'],
   'peca.substituir':['atendimentoId','id','revision','pieceId','compositionRevision','scenarios'],
@@ -389,6 +394,11 @@ const requiredArguments:Record<string,string[]> = {
   'financeiro.recebimento.pendencia':['atendimentoId','amountCents','missing','evidence'],
 }
 const operationNotes:Record<string,string> = {
+  'cadastro.ciclo.previa':'Consulta de impacto e digest para desativação ou reativação; bloqueia dependências históricas.',
+  'cadastro.unificacao.previa':'Inventário de dependências e conflitos. Não confirma identidade; não modifica registros.',
+  'cadastro.desativar':'Somente lote HML aprovado; exige digest da prévia e motivo. Bloqueia registros com dependências.',
+  'cadastro.reativar':'Somente lote HML aprovado; exige digest da prévia e motivo. Não reativa duplicata unificada.',
+  'cadastro.unificar':'Somente lote HML aprovado; origem sem vínculos ou histórico, dados preservados no destino, prévia e evidência de identidade explícita.',
   'servico.editar':'fields.id é o ID da linha de serviço existente; id externo é a peça. Não substitui toda a lista de serviços. Em delegação, alterações de atributos compartilhados com outro cenário habilitado são bloqueadas; use uma alternativa e flags do cenário.',
   'servico.adicionar':'id externo identifica a peça; fields.serviceId identifica o serviço do catálogo.',
   'componente.adicionar':'Somente composição em elaboração. Preço manual não constitui aprovação do orçamento.',

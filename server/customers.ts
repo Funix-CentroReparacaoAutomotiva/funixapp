@@ -4,6 +4,7 @@ import {normalizeCadastralPhone} from './phone.ts'
 import {finishPrimaryContactRewrite,supportsPrimaryContact} from './primary-contact.ts'
 import {customerCatalog,contactCatalog,contactChannelCatalog,separatedContactPhones,cadastralContactPhoneSql} from './customer-catalog.ts'
 import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
+import {assertRegistryActive,inactiveRegistrySql} from './registry-lifecycle.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
 import {withConfirmedOwnerChange,registerCustomerInputPhoneFunction} from './customer-identity-schema.ts'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone,normalizeKnownContactPhone,phoneSearchFragment} from './phone.ts'
@@ -69,16 +70,16 @@ export class CustomerRepository {
   search(kind:string,q:string) {
     if(!['entity','vehicle','contact'].includes(kind)||q.length>150)invalid()
     const phone=kind==='contact'?this.cadastralPhone(q):null
-    if(phone)return this.phoneMatches(phone).slice(0,20)
+    if(phone)return this.phoneMatches(phone).filter(record=>!record.registryInactiveAt).slice(0,20)
     const digits=kind==='contact'?phoneSearchFragment(q):null
     if(digits){
       return this.db.prepare(`SELECT id FROM ${contactCatalog(this.db)} WHERE kind='contact'
         AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL
         AND json_extract(data,'$.ownershipEndedAt') IS NULL
-        AND instr(${cadastralContactPhoneSql(this.db)},?)>0
+        AND ${inactiveRegistrySql} AND instr(${cadastralContactPhoneSql(this.db)},?)>0
         ORDER BY id LIMIT 20`).all(digits).map(r=>this.record(String(r.id)))
     }
-    return this.db.prepare("SELECT id FROM "+customerCatalog(this.db)+" WHERE kind=? AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL AND data LIKE ? ESCAPE '\\' ORDER BY id LIMIT 20").all(kind,'%'+q.replace(/[\\%_]/g,'\\$&')+'%').map(r=>this.record(String(r.id)))
+    return this.db.prepare("SELECT id FROM "+customerCatalog(this.db)+" WHERE kind=? AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL AND "+inactiveRegistrySql+" AND data LIKE ? ESCAPE '\\' ORDER BY id LIMIT 20").all(kind,'%'+q.replace(/[\\%_]/g,'\\$&')+'%').map(r=>this.record(String(r.id)))
   }
   validateReference(raw:unknown,kind:ReferenceKind):CustomerReference {
     const r=inputObject(raw,['id','text','brand','model','plate','fabricationYear','modelYear','entityId','participantKey','payerType','email','commercialRecipient','primaryContact','primaryEligible','makePrimary','principalEntity','makePrincipalEntity','ownershipEndedAt','vehicleRevision','editVehicle','replaceVehicle','replaceEntity'])
@@ -129,7 +130,7 @@ export class CustomerRepository {
       result.plate=String(r.plate??'').trim().toUpperCase()
       for(const key of ['fabricationYear','modelYear']as const){if(r[key]!==undefined&&r[key]!==null&&(typeof r[key]!=='string'||(r[key]!==''&&!/^(19|20)\d{2}$/.test(String(r[key])))))invalid();result[key]=r[key] as string|null|undefined}
     }
-    if(result.id){const found=this.record(result.id);if(found.kind!==(kind==='person'||kind==='payer'?'entity':kind))invalid();result.id=found.id}
+    if(result.id){assertRegistryActive(this.db,result.id);const found=this.record(result.id);if(found.kind!==(kind==='person'||kind==='payer'?'entity':kind))invalid();result.id=found.id}
     return result
   }
   validate(raw:unknown):CustomerReferences {
@@ -379,6 +380,7 @@ export class CustomerRepository {
       // Existing unresolved legacy text may survive unrelated edits.
       if(previous?.contact[index]?.id===null&&previous.contact[index]?.text===ref.text)return ref
       const matches=this.phoneMatches(phone),existing=matches[0]
+      if(existing)assertRegistryActive(this.db,existing.id)
       if(matches.length>1||ownerIds.length>1)
         throw new ServiceError(409,'CONTACT_OWNER_CONFLICT','Este número possui mais de uma referência ou titular. Revise o cadastro.')
       // A unique canonical phone is sufficient to reuse its known person and
@@ -407,6 +409,7 @@ export class CustomerRepository {
   }
 
   writeReference(at:string,kind:ReferenceKind,position:number,recordId:string|null,data:string) {
+    if(recordId)assertRegistryActive(this.db,recordId)
     if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()){
       if(kind==='contact'&&this.storesKnownPhones()&&JSON.parse(data).text?.trim()
         && (!recordId||!this.db.prepare('SELECT 1 FROM contacts WHERE id=?').get(recordId)))
@@ -557,7 +560,7 @@ export class CustomerRepository {
   }
   contacts(entityId:string) {
     if(this.record(entityId).kind!=='entity')invalid()
-    return this.db.prepare(`SELECT id FROM ${contactCatalog(this.db)} WHERE kind='contact' AND entity_id=? AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL ORDER BY rowid`).all(entityId).map(r=>this.record(String(r.id)))
+    return this.db.prepare(`SELECT id FROM ${contactCatalog(this.db)} WHERE kind='contact' AND entity_id=? AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL AND ${inactiveRegistrySql} ORDER BY rowid`).all(entityId).map(r=>this.record(String(r.id)))
   }
   /** Prevent a new manual registration from duplicating a historical, unindexed
    * dialing-prefix contact. Keep those cases in the offline reconciliation queue. */
@@ -586,6 +589,7 @@ export class CustomerRepository {
    * rebuilding the contact payload through the generic save path. */
   editCadastralLabel(id:string,revision:unknown,raw:unknown,participate=false) {
     return transaction(this.db,()=>{
+      assertRegistryActive(this.db,id)
       const old=this.readRecord(id)
       if(old.canonicalContactId||old.retiredContact||old.ownershipEndedAt||old.channelProvisional===1)
         throw new ServiceError(409,'AI_CADASTRO_PROTECTED','Cadastro histórico ou provisório exige revisão humana.')
@@ -619,6 +623,7 @@ export class CustomerRepository {
    * Existing owners or any channel/commercial history require a different flow. */
   attachUnownedContact(contactId:string,contactRevision:unknown,entityId:string,entityRevision:unknown,participate=false) {
     return transaction(this.db,()=>{
+      assertRegistryActive(this.db,contactId);assertRegistryActive(this.db,entityId)
       const contact=this.readRecord(contactId),entity=this.readRecord(entityId)
       const conflict=()=>{throw new ServiceError(409,'AI_CADASTRO_PROTECTED','Contato ou Entidade exige revisão de titularidade e histórico.')}
       if(contact.kind!=='contact'||entity.kind!=='entity'||entity.channelProvisional===1||
@@ -833,6 +838,8 @@ export class CustomerRepository {
   /** Caller holds the identity confirmation transaction and has checked aliases and ownership. */
   confirmChannelContact(person:CustomerRecord|null,name:string,existing:CustomerRecord|null,phone:string,conversationId:string|null,confirmation?:{conversationId:string;requestId:string;digest:string;atendimentoId:string|null}) {
     const entity=person??this.saveRecord({kind:'entity',text:name})
+    assertRegistryActive(this.db,entity.id)
+    if(existing)assertRegistryActive(this.db,existing.id)
     const previousOwnerId=existing?.entityId
     if(previousOwnerId&&previousOwnerId!==entity.id){
       if(!confirmation||!this.canReplaceProvisionalOwner(previousOwnerId))
@@ -874,6 +881,7 @@ export class CustomerRepository {
     if(ids.size>1)throw new ServiceError(409,'CHAT_IDENTITY_CONFLICT','Identidade do Contato precisa de revisão.')
     const id=[...ids][0]
     const contact=id?this.record(id):null
+    if(contact)assertRegistryActive(this.db,contact.id)
     if(contact&&this.contactOwnershipEnded(contact.id))
       throw new ServiceError(409,'CONTACT_ARCHIVED','O período deste titular já foi encerrado.')
     const originalJid=contact?.conversationId?identities.providerJid(contact.conversationId):null
@@ -925,6 +933,8 @@ export class CustomerRepository {
   }
 
   private bindConfirmedPhone(existing:CustomerRecord|null,phone:string,entityId:string,conversationId:string|null) {
+    assertRegistryActive(this.db,entityId)
+    if(existing)assertRegistryActive(this.db,existing.id)
     this.assertNoUnindexedDialingContact(phone,existing?.id)
     if(this.channelHasEndedOwnership(phone)||existing&&(this.contactNeedsTransferReview(existing.id)||this.contactOwnershipEnded(existing.id)||this.readRecord(existing.id).civilPhone))
       throw new ServiceError(409,'CONTACT_CHANNEL_CONFLICT','A transferência exige revisão do histórico antes de vincular o WhatsApp.')
@@ -1022,6 +1032,7 @@ export class CustomerRepository {
 
   private saveRecord(raw:unknown,id?:string) {
     const source=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId'])
+    if(id)assertRegistryActive(this.db,id)
     const old=id?this.readRecord(id,true):null,kind=old?.kind??source.kind
     if(old?.canonicalContactId||old?.retiredContact||old?.ownershipEndedAt)throw new ServiceError(409,'CONTACT_ARCHIVED','O Contato foi arquivado. Atualize o cadastro para editar o Contato canônico.')
     if(!['entity','contact','vehicle'].includes(String(kind)))invalid()
@@ -1030,6 +1041,7 @@ export class CustomerRepository {
     if(source.nickname!==undefined&&(kind!=='contact'||typeof source.nickname!=='string'||source.nickname.length>250))invalid()
     const entityId=source.entityId===undefined?old?.entityId??null:source.entityId
     if(entityId!==null&&(kind!=='contact'||typeof entityId!=='string'||this.record(entityId).kind!=='entity'))invalid()
+    if(typeof entityId==='string')assertRegistryActive(this.db,entityId)
     if(old?.entityId&&entityId!==old.entityId)throw new ServiceError(409,'CONTACT_OWNER_CONFLICT','Transferência de cadastro exige revisão explícita; o vínculo atual foi preservado.')
     if(kind==='contact'){
       // New Contacts share the same international representation as confirmed inbound phones.

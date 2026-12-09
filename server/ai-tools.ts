@@ -23,7 +23,7 @@ import {recommendations} from './diagnosis-recommendations.ts'
 import {conversationReadOps,executeConversationRead} from './ai-conversations.ts'
 import {aiPilotCapabilities, describeAiOperation, pilotCapability} from './ai-contracts.ts'
 import {commercialReads,commercialWrites,commercialRead,commercialWrite} from './ai-commercial.ts'
-import {registryWrites,productionCommercialBatchWrites,productionReceiptBatchWrites} from '../shared/ai-commercial-contract.ts'
+import {registryWrites,registryLifecycleBatchWrites,productionCommercialBatchWrites,productionReceiptBatchWrites} from '../shared/ai-commercial-contract.ts'
 import type {ConversationRuntime} from './chat/conversation-runtime.ts'
 import type {AtendimentoStage} from '../shared/contracts.ts'
 
@@ -32,8 +32,8 @@ export const aiToolsPath = '/api/integrations/ai-tools/v1'
 export const aiBatchPath = aiToolsPath + '/lotes'
 export const aiToolsHmlOrigin = 'https://hml.funix.com.br'
 type Scope = 'read' | 'operate-read' | 'operate-write' | 'delegate' | 'supervise'
-export type Credential = {delegation?: Delegation, actor: string, sha256: string, scopes: Scope[], environment: 'hml' | 'production', productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
-type AiToolsConfig = {mode?: string, productionOrigin?: string, productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
+export type Credential = {delegation?: Delegation, actor: string, sha256: string, scopes: Scope[], environment: 'hml' | 'production', registryLifecycleEnabled?: boolean, productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
+type AiToolsConfig = {mode?: string, productionOrigin?: string, registryLifecycleEnabled?: boolean, productionRegistryEnabled?: boolean, productionCommercialEnabled?: boolean, productionReceiptsEnabled?: boolean}
 
 const readOps = ['atendimento.buscar', 'atendimento.consultar', 'experiencia.consultar', 'financeiro.consultar', 'titulo.consultar']
 // New operational capabilities require a separately provisioned scope. Existing credentials do not inherit them.
@@ -90,6 +90,7 @@ export function initAiTools(db: DatabaseSync, origin: string | undefined, databa
       const environment = production ? 'production' : 'hml'
       return entries.filter(entry => entry && (entry.environment === environment || (hml && entry.environment === undefined)))
         .map(entry => ({...entry, environment,
+          registryLifecycleEnabled: hml && config.registryLifecycleEnabled===true,
           productionRegistryEnabled: production && config.productionRegistryEnabled===true,
           productionCommercialEnabled: production && config.productionCommercialEnabled===true,
           productionReceiptsEnabled: production && config.productionReceiptsEnabled===true}))
@@ -168,7 +169,8 @@ export function canonical(value: unknown, depth = 0): string {
 export function canBatchWrite(credential: Credential, operation: string) {
   // New direct grant is independent of the existing supervisor fallback.
   if(operation==='cadastro.editar'||operation==='cadastro.contato.vincular')return false
-  if (!credential.scopes.includes('supervise') || !credential.scopes.includes('operate-write')) return false
+  if (!credential.scopes.includes('supervise') || !credential.scopes.includes('operate-write') || credential.delegation) return false
+  if(registryLifecycleBatchWrites.some(op=>op===operation))return credential.environment==='hml'&&credential.registryLifecycleEnabled===true
   if(credential.environment==='production'){
     if(registryWrites.some(name=>name===operation))return credential.productionRegistryEnabled===true
     if(productionCommercialBatchWrites.some(name=>name===operation))return credential.productionCommercialEnabled===true

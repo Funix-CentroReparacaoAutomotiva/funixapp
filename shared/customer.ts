@@ -35,6 +35,8 @@ export type CustomerRecord = CustomerReference & {
   id: string
   kind: 'entity' | 'contact' | 'vehicle'
   revision: number
+  registryInactiveAt?: string|null
+  registryCanonicalId?: string|null
   nickname?: string
   entityId?: string | null
   conversationId?: string | null
