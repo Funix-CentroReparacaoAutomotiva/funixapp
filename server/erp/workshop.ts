@@ -1,4 +1,5 @@
 import {handleEntryInspection} from './entry-inspection.ts'
+import {paintCandidatesForExperience} from './paint-library.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { workshopPhases } from '../../shared/erp.ts'
 import {validDeliveryDate} from '../../shared/delivery-date.ts'
@@ -187,6 +188,11 @@ function workshopHistory(db: DatabaseSync,id: string) {
 export function handleWorkshop(request: ErpRequest): unknown {
   const {db, method, path, query, now} = request
   if(path==='/entry-inspection')return handleEntryInspection(request)
+  if(method==='GET'&&path==='/paint-candidates'){
+    const id=query.get('experienceId')
+    if(!id)throw workshopError('Informe a experiência.')
+    return paintCandidatesForExperience(db,id)
+  }
   if (method === 'GET' && path === '/visual-management') return readVisualManagement(db,now())
   if (path === '/phase-mapping') return method === 'GET' ? phaseSettings(db) : savePhaseSettings(request)
   if (method === 'GET' && path === '/yard') {
