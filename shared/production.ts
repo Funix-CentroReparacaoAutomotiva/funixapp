@@ -50,7 +50,30 @@ export type ProductionBudget = {
   history: BudgetTransition[]
 }
 
+/** Commercial evidence only, not an approved tax base or available fiscal balance. */
+export type FiscalCommercialScope =
+  | {status:'no-authorized-order'|'requires-consolidation'|'incomplete'; sources:[]}
+  | {status:'verified-commercial-scope'; sources:{budgetId:string;serviceNet:string;componentSubtotal:string;commercialTotal:string}[];serviceNet:string;componentSubtotal:string;commercialTotal:string}
+
+/** Only evidence candidates, never official authorization or available balance. */
+export type FiscalHistoryOverview = {
+  status:'unreconciled'
+  financialReferences:{number:string;settlementCount:number;hasReversedSettlement:boolean}[]
+  candidates:{environment:1|2;keySuffix:string;recordedAt:string;status:'pending-verification'}[]
+  archiveProvisioned:boolean
+}
+
+/** Local preparation records only; no assertion of official status or fiscal balance. */
+export type FiscalReservationOverview = {
+  environment:2
+  reservedCount:number
+  uncertaintyMarkedCount:number
+}
+
 export type ProductionOverview = {
+  fiscalReservations?:FiscalReservationOverview
+  fiscalHistory?:FiscalHistoryOverview
+  fiscalCommercialScope?: FiscalCommercialScope
   experience: Experience | null
   atendimentoRevision: number
   deliveryDate: string | null
