@@ -1,0 +1,11 @@
+# Issue #453 — consolidação física da titularidade de Contatos (V52)
+
+## Incremento 1: pré-validação
+Base main `adf65e5272da5c93307d89f17836e4c87ebf1aa3`, incluindo #454. Branch exclusiva; referências #450 (1ff176f7) e #452 (7c0015ab) permanecem independentes, sem duplicação de commits nesta etapa.
+
+Este incremento não altera o schema, o runtime nem a versão de startup. Introduz uma função de pré-validação V51, destinada à futura transação V52, e testes sintéticos. Rejeita divergência null-safe dos dois ponteiros, titular inexistente, FK/integridade inválidas, escolhas principais inconsistentes e contextos de período ativos incompatíveis. Não tenta reconciliar identidades nem invalida períodos históricos por estarem encerrados.
+
+Ainda não é a migração V52. Faltam a conferência exaustiva de consumidores, inventário antes/depois via #452, reconstrução da tabela e objetos dependentes, adaptação dos leitores/escritores, integração experimental da #450, fingerprints, regressões, rollback intermediário e restauração/reexecução. A análise de vínculos ativos além dos contextos selecionados ainda precisa ser completada de acordo com a semântica de histórico.
+
+## Validação e limites
+Checkout direto neste ambiente indisponível (DNS GitHub e Node 22 local). A validação integrada usa o CI existente em PR draft, com checkout Node 24 e npm run check. O resultado deve ser conferido no GitHub Actions antes de qualquer aceite. Nenhuma cópia privada foi acessada. Nenhuma autorização de merge, deploy, HML, produção, bancos reais ou recuperação de contatos. Não fechar #453 por este incremento.
