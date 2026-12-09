@@ -31,10 +31,14 @@ async def run():
                 await page.goto(ORIGIN + "/vendas/funil")
                 await harness.login(page)
                 nav = page.get_by_role("navigation", name="Páginas de Vendas")
-                assert await nav.get_by_role("link").all_text_contents() == [name for _, name in PAGES] + ["Conversas"]
+                assert await nav.get_by_role("link").all_text_contents() == [name for _, name in PAGES] + ["Conversas", "Cilia"]
                 fab = page.get_by_role("button", name="+ Novo Atendimento", exact=True)
                 copilot = page.get_by_role("button", name="Abrir Copiloto FUNIX")
                 await expect(page.locator(".workspace-task-count")).to_have_count(0)
+                await nav.get_by_role("link", name="Cilia", exact=True).click()
+                await expect(page.get_by_role("region", name="Central de Validação Cilia")).to_be_visible()
+                await expect(page.get_by_text("A prévia Cilia está desabilitada neste ambiente.")).to_be_visible()
+                assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
                 for href, name in PAGES + [("conversas", "Conversas")]:
                     await nav.get_by_role("link", name=name, exact=True).click()
                     await expect(fab).to_be_visible()
