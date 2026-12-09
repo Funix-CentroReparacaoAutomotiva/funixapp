@@ -1,4 +1,4 @@
-import {customerCatalog,contactCatalog,contactChannelCatalog} from '../customer-catalog.ts'
+import {customerCatalog,contactCatalog,contactChannelCatalog,contactOwnerColumn} from '../customer-catalog.ts'
 import { recordConfirmedSalesContact } from '../erp/sales-events.ts'
 import {atendimentoDisplayPhone} from './conversation-phones.ts'
 import { randomUUID, createHash } from 'node:crypto'
@@ -155,10 +155,10 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const linkedContact=this.db.prepare(`SELECT 1 FROM ${contactChannelCatalog(this.db)} c
       JOIN atendimento_references r ON r.record_id=c.id AND r.kind='contact'
       JOIN v20_associations a ON a.atendimento_id=r.atendimento_id AND a.unlinked_at IS NULL
-      WHERE c.kind='contact' AND c.phone_normalized IS NULL AND c.entity_id IS NOT NULL
+      WHERE c.kind='contact' AND c.phone_normalized IS NULL AND c.${contactOwnerColumn(this.db)} IS NOT NULL
         AND c.conversation_id IN (${scope}) AND a.conversation_id IN (${scope})
         AND EXISTS(SELECT 1 FROM atendimento_references p WHERE p.atendimento_id=a.atendimento_id
-          AND p.kind='person' AND p.record_id=c.entity_id) LIMIT 1`).get(...ids,...ids)
+          AND p.kind='person' AND p.record_id=c.${contactOwnerColumn(this.db)}) LIMIT 1`).get(...ids,...ids)
     if(holds.length&&(holds.some(hold=>hold.reason!=='autonomous_contact_conflict')||
       !linkedContact&&!new ShortNumberReview(this.db,()=>false).triageCandidate(conversationId)))throw conflict()
     const contacts=this.db.prepare(`SELECT id,phone_normalized,conversation_id FROM ${contactChannelCatalog(this.db)}
@@ -237,7 +237,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     if(!phone||this.contextHeld(jid)||customers.channelHasEndedOwnership(phone))return false
     const scope=this.handles(jid)
     const contacts=this.db.prepare(`SELECT c.id,c.phone_normalized FROM ${contactChannelCatalog(this.db)} c
-      JOIN ${customerCatalog(this.db)} e ON e.id=c.entity_id AND e.kind='entity'
+      JOIN ${customerCatalog(this.db)} e ON e.id=c.${contactOwnerColumn(this.db)} AND e.kind='entity'
       WHERE c.kind='contact' AND c.conversation_id IN (${scope.map(()=>'?').join(',')})`).all(...scope)
     const contact=contacts[0]
     if(contacts.length!==1||!contact||contact.phone_normalized!==phone)return false
@@ -413,7 +413,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const created=!at
     // Only the explicitly assigned Entity participates; provider names and phone text are not identity evidence.
     const owner=this.db.prepare(`SELECT e.id,e.data FROM ${contactCatalog(this.db)} c
-      JOIN ${customerCatalog(this.db)} e ON e.id=c.entity_id AND e.kind='entity'
+      JOIN ${customerCatalog(this.db)} e ON e.id=c.${contactOwnerColumn(this.db)} AND e.kind='entity'
       WHERE c.id=? AND c.kind='contact'`).get(contactId)
     const ownerName=owner?String(JSON.parse(String(owner.data)).text??''):null
     at??=new AtendimentoRepository(this.db).create({...(customers.storesKnownPhones()?{}:{phone}),name:ownerName??name,purpose:'unclassified',...(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_experience_origin'").get()?{channel:'WhatsApp'}:{})},true).id
@@ -589,7 +589,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     const scopes=jids.map(jid=>({jid,members:this.members(jid),ids:this.handles(jid),id:this.rememberProviderConversation(jid)}))
     const ids=[...new Set(scopes.flatMap(s=>s.ids))]
     const placeholders=ids.map(()=>'?').join(',')
-    const contacts=ids.length?this.db.prepare(`SELECT * FROM ${contactChannelCatalog(this.db)} WHERE conversation_id IN (${placeholders}) ORDER BY rowid`).all(...ids):[]
+    const contacts=ids.length?this.db.prepare(`SELECT *,${contactOwnerColumn(this.db)} AS resolved_owner_id FROM ${contactChannelCatalog(this.db)} WHERE conversation_id IN (${placeholders}) ORDER BY rowid`).all(...ids):[]
     const links=ids.length?this.db.prepare(`SELECT l.conversation_id,l.atendimento_id,a.name,r.data,c.data AS record,c.kind,c.id AS record_id
       FROM v20_associations l JOIN atendimentos a ON a.id=l.atendimento_id
       LEFT JOIN atendimento_references r ON r.atendimento_id=a.id AND r.kind='person' AND r.position=0
@@ -614,7 +614,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       const named=(c:typeof canonical)=>c&&String(JSON.parse(String(c.data)).nickname??'').trim()
       // Canonical nickname wins; otherwise retain the seller's exact-alias nickname and editable source.
       const contact=named(canonical)?canonical:contacts.find(c=>scope.ids.includes(String(c.conversation_id))&&named(c))??canonical,data=contact?JSON.parse(String(contact.data)):null
-      const entity=scope.members&&contact?.entity_id?new CustomerRepository(this.db).record(String(contact.entity_id)):null
+      const entity=scope.members&&contact?.resolved_owner_id?new CustomerRepository(this.db).record(String(contact.resolved_owner_id)):null
       const last=messages.find(m=>m.handle===scope.id)
       const period=contact&&this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='contact_period_reads'").get()
         ?this.db.prepare('SELECT id FROM contact_conversations WHERE contact_id=? AND instance=?').get(contact.id!,instance)?.id:null
