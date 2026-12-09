@@ -5,6 +5,7 @@ import type {
  CiliaValidation,CiliaValidationAmount,CiliaValidationCorrections,CiliaValidationDimensions,
  CiliaValidationOperation,CiliaValidationRow,CiliaValidationService,
 } from '../shared/cilia-validation'
+import type {CiliaApplyResult} from '../shared/cilia-import'
 import type {AtendimentoList,Atendimento} from '../shared/contracts'
 import type {CiliaPreviewCapabilities,CiliaSteering} from '../shared/cilia-preview'
 import {CILIA_HOURLY_NATIVE_SERVICES} from '../shared/cilia-hourly'
@@ -38,6 +39,12 @@ async function project(file:File,signal:AbortSignal,steering:CiliaSteering,resul
  return api<CiliaValidation>(endpoint+(rememberIds?.length?'/memorizar':''),{method:'POST',headers:{'Content-Type':'application/json'},signal,
   body:JSON.stringify({format:'pdf',fileBase64:btoa(binary),steering,attendanceId,reviewAttendanceId:result?.attendance?.id,attendanceRevision:result?.attendance?.revision,dictionaryRevision:result?.dictionary?.revision,reviewSteering:result?.dictionary?.steering,context:result?.context,evidenceSha256:result?.evidenceSha256,corrections,dimensions,rememberOperationIds:rememberIds,rememberReviewed:rememberIds?.length?true:undefined})})
 }
+async function createScenario(doc:Document,corrections:CiliaValidationCorrections,dimensions:CiliaValidationDimensions,signal:AbortSignal){
+ if(!doc.result||!doc.attendanceId)throw Error('Selecione e revise o Atendimento.')
+ const result=doc.result,bytes=new Uint8Array(await doc.file.arrayBuffer());let binary=''
+ for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+ return api<CiliaApplyResult>(endpoint+'/criar-cenario',{method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({format:'pdf',fileBase64:btoa(binary),steering:doc.steering,attendanceId:doc.attendanceId,reviewAttendanceId:result.attendance?.id,attendanceRevision:result.attendance?.revision,dictionaryRevision:result.dictionary?.revision,reviewSteering:result.dictionary?.steering,context:result.context,evidenceSha256:result.evidenceSha256,corrections,dimensions,createConfirmed:true})})
+}
 const display=(value:string|null)=>value===null?'Indisponível':money(value)
 const coverage=(value:CiliaValidationAmount)=>value.partial?' · parcial':''
 function Investments({source,native}:{source:CiliaValidationAmount;native:CiliaValidationAmount}){
@@ -46,7 +53,7 @@ function Investments({source,native}:{source:CiliaValidationAmount;native:CiliaV
   <span>FUNIX · {display(native.amount)}{native.amount!==null&&coverage(native)}</span>
  </span>
 }
-const statusLabel=(document:Document)=>document.review?.decision?.state==='approved'?'DE/PARA aprovado':
+const statusLabel=(document:Document)=>document.result?.scenario?.receipt?'Cenário criado':document.review?.decision?.state==='approved'?'DE/PARA aprovado':
  document.review?.decision?.state==='rejected'?'Rejeitado':{queued:'Na fila',reading:'Lendo PDF',ready:'A revisar',error:'Falha na leitura'}[document.state]
 
 export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}){
@@ -125,6 +132,17 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
   catch(error){if((error as RequestFailure).status===401)onAuthRequired();throw error}
   finally{controller.current=null;setWorking(false)}
  }
+ async function applyScenario(doc:Document,corrections:CiliaValidationCorrections,dimensions:CiliaValidationDimensions){
+  if(controller.current||!doc.result)throw Error('Aguarde o processamento dos PDFs.')
+  const request=new AbortController();controller.current=request;setWorking(true)
+  try{
+   const applied=await createScenario(doc,corrections,dimensions,request.signal)
+   const result={...doc.result,scenario:{enabled:true,blockers:[],receipt:applied.receipt}}
+   update(doc.id,{result})
+   return result
+  }catch(error){if((error as RequestFailure).status===401)onAuthRequired();throw error}
+  finally{controller.current=null;setWorking(false)}
+ }
  function save(doc:Document,result:CiliaValidation,review:Review){
   const current={...review,attendanceRevision:result.attendance?.revision,settingsRevision:result.context.settingsRevision,configurationRevision:result.context.configurationRevision,dictionaryRevision:result.dictionary?.revision,steering:doc.steering}
   storeReview(result.evidenceSha256+(doc.attendanceId?':'+doc.attendanceId:''),current)
@@ -168,6 +186,7 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
       </div></>}
       {active.result&&<DocumentReview key={active.id} doc={active} result={active.result} busy={busy}
        onProject={(corrections,dimensions,rememberIds)=>refresh(active,corrections,dimensions,rememberIds)}
+       onCreate={(corrections,dimensions)=>applyScenario(active,corrections,dimensions)}
        onSave={(result,review)=>save(active,result,review)} onAdvance={()=>advance(active.id)}
        onRefresh={()=>update(active.id,{state:'queued',result:undefined,review:undefined})}/>}
      </>}
@@ -210,9 +229,10 @@ const financeLabels={
  partnerIncluded:'Terceiros incluídos',uncoveredIncluded:'Não coberto incluído',adjustment:'Ajuste',
 } as const
 const adjustmentLabels={participation:'Participação',uncovered:'Não coberto','partner-parts':'Peças de terceiros'} as const
-function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
+function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onRefresh}:{
  doc:Document;result:CiliaValidation;busy:boolean
  onProject:(c:CiliaValidationCorrections,d?:CiliaValidationDimensions,rememberIds?:string[])=>Promise<CiliaValidation>
+ onCreate:(c:CiliaValidationCorrections,d:CiliaValidationDimensions)=>Promise<CiliaValidation>
  onSave:(r:CiliaValidation,review:Review)=>void;onAdvance:()=>void;onRefresh:()=>void
 }){
  const corrections=doc.review?.corrections??emptyCorrections
@@ -221,7 +241,9 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
  const [remember,setRemember]=useState(false)
  const [simulation,setSimulation]=useState<CiliaValidation|null>(null)
  const [residual,setResidual]=useState(false),[reason,setReason]=useState(''),[error,setError]=useState(''),[stale,setStale]=useState(false)
- const view=simulation??result,decision=doc.review?.decision
+ const view=result.scenario?.receipt?result:simulation??result,decision=doc.review?.decision
+ const receipt=view.scenario?.receipt
+ const canCreate=!!(view.attendance&&view.scenario?.enabled&&!view.scenario.blockers.length&&!receipt)
  const learnable=view.dictionary?.canRemember?view.dictionary.learnableOperationIds??[]:[]
  const review:Review=doc.review??{catalogDigest:result.context.catalogDigest,corrections,correctionReason:''}
  function updateDraft(kind:keyof CiliaValidationCorrections,id:string,value:string){
@@ -261,6 +283,12 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
    onAdvance()
   }catch(cause){failed(cause)}
  }
+ async function create(){
+  if(!canCreate||busy||stale||!window.confirm('Criar um cenário FUNIX com a composição e o valor de mão de obra revisados? Nenhum orçamento será emitido.'))return
+  const dimensions=Object.fromEntries(Object.entries(dimensionDraft).filter(([,d])=>d.dimensionId&&d.quantity.trim()).map(([id,d])=>[id,{...d,quantity:d.quantity.trim().replace(',','.')}]))
+  try{setError('');const created=await onCreate(corrections,dimensions);setSimulation(created)}catch(cause){failed(cause)}
+ }
+ if(receipt)return <div className="cv-actions"><p role="status"><strong>{receipt.available?'Cenário criado: '+receipt.scenarioName:'Cenário original removido'}</strong></p>{receipt.negotiation&&<p>Mão de obra negociada: {display(receipt.negotiation.final)}</p>}{receipt.available&&view.attendance&&<a href={'/atendimentos/'+encodeURIComponent(view.attendance.id)+'?comercial=1&aba=resumo&cenario='+encodeURIComponent(receipt.scenarioId)}>Abrir Atendimento</a>}<button type="button" onClick={onAdvance}>Avançar</button></div>
  return <>
   <div className="cv-overview cv-summary">
    <div><small>Cilia · mão de obra</small><strong>{display(view.negotiation.target)}</strong></div>
@@ -301,6 +329,7 @@ function DocumentReview({doc,result,busy,onProject,onSave,onAdvance,onRefresh}:{
    <div className="cv-actions">
     {review.correctionReason&&<p>Correção registrada · {review.correctionReason}</p>}
     {view.dictionary?.saved!==undefined&&<p role="status">{view.dictionary.saved} equivalência(s) memorizada(s).</p>}
+    {view.attendance&&view.scenario?.enabled&&<><div className="cilia-batch-actions"><button type="button" className="primary-btn" disabled={busy||stale||!canCreate} onClick={()=>void create()}>Criar orçamento FUNIX</button></div>{view.scenario.blockers.length>0&&<small>{view.scenario.blockers.join(' ')}</small>}<small>Cria um cenário editável. Não emite orçamento.</small></>}
     {decision?<p role="status"><strong>{statusLabel(doc)}</strong>{decision.residualAccepted&&' · residual aceito'}{decision.reason&&' · '+decision.reason}</p>:<>
      {result.needsResidualAcceptance&&<label className="cilia-checkbox"><input type="checkbox" checked={residual} disabled={busy} onChange={e=>setResidual(e.target.checked)}/>Aceito explicitamente os vínculos residuais e itens não atribuídos.</label>}
      {learnable.length>0&&<label className="cilia-checkbox"><input type="checkbox" checked={remember} disabled={busy||stale} onChange={e=>setRemember(e.target.checked)}/>Reutilizar {learnable.length} equivalência(s) corrigida(s) nos próximos orçamentos (somente peça e serviço).</label>}

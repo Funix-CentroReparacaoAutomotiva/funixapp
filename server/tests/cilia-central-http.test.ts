@@ -8,6 +8,7 @@ import {openDatabase} from '../database.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {ciliaBatchFixture} from './fixtures/cilia-batch.ts'
 import {pdf,pdfReconciledLaborLines,upload} from './fixtures/cilia-preview.ts'
+import {createCiliaImportSchema} from '../cilia-import.ts'
 import {CiliaDictionaryRepository,createCiliaDictionarySchema} from '../cilia-dictionary.ts'
 import {consultCiliaPreview} from '../cilia-preview.ts'
 import {ciliaReviewContext} from '../cilia-comparison.ts'
@@ -16,11 +17,12 @@ import type {CiliaValidation} from '../../shared/cilia-validation.ts'
 
 const password='synthetic-cilia-password-123'
 const path='/api/central-validacao-cilia'
-function harness(enabled:boolean,origin='https://hml.funix.com.br',dictionary=false,remember=false){
+function harness(enabled:boolean,origin='https://hml.funix.com.br',dictionary=false,remember=false,scenario=false){
  const db=openDatabase(':memory:',52)
  const f=ciliaBatchFixture(db)
  if(dictionary)createCiliaDictionarySchema(db)
- const handler=createRequestHandler({atendimentos:new AtendimentoRepository(db),password,origin,ciliaPreviewEnabled:enabled,ciliaDictionaryEnabled:dictionary,ciliaDictionaryRememberEnabled:remember})
+ if(scenario)createCiliaImportSchema(db)
+ const handler=createRequestHandler({atendimentos:new AtendimentoRepository(db),password,origin,ciliaPreviewEnabled:enabled,ciliaDictionaryEnabled:dictionary,ciliaDictionaryRememberEnabled:remember,ciliaScenarioEnabled:scenario})
  async function request(url:string,method='GET',body?:unknown,cookie?:string,requestOrigin=origin){
   const req=Object.assign(Readable.from(body===undefined?[]:[JSON.stringify(body)]),{url,method,headers:{origin:requestOrigin,'content-type':'application/json',...(cookie?{cookie}:{})},socket:{remoteAddress:'127.0.0.1'}}) as unknown as IncomingMessage
   const headers=new Headers();let status=200,output=''
@@ -135,5 +137,30 @@ test('Linked Cilia simulation uses the actual attendance settings, rejects misma
   const changed=h.fingerprint()
   assert.equal((await h.request(path,'POST',token,cookie)).status,409)
   assert.equal(h.fingerprint(),changed)
+ }finally{h.db.close()}
+})
+
+// Same synthetic reconciled labor, with zero parts in the financial summary.
+function laborOnlyLines(){
+ return pdfReconciledLaborLines().map(line=>line.replace(/125,00|25,00|100,00|250,00|50,00|200,00/g,'0,00').replaceAll('340,00','40,00').replaceAll('140,00','40,00'))
+}
+test('Central creates a reviewed native labor scenario only when enabled, with replay and no emission',async()=>{
+ const h=harness(true,'https://hml.funix.com.br',false,false,true)
+ try{
+  const a=h.f.at,cookie=await h.login(),file=upload('pdf',pdf(laborOnlyLines())),original=h.f.scenarios.list(a.id)
+  const response=await h.request(path,'POST',{...file,attendanceId:a.id},cookie);assert.equal(response.status,200)
+  const result=await response.json() as CiliaValidation
+  assert.deepEqual(result.scenario?.blockers,[])
+  const body={...file,attendanceId:a.id,reviewAttendanceId:a.id,attendanceRevision:result.attendance!.revision,context:result.context,evidenceSha256:result.evidenceSha256,dictionaryRevision:0,reviewSteering:'left',createConfirmed:true}
+  const before=h.fingerprint()
+  assert.equal((await h.request(path,'POST',body,cookie)).status,422)
+  assert.equal((await h.request(path+'/criar-cenario','POST',body,cookie,'https://invalid.example')).status,403)
+  assert.equal(h.fingerprint(),before)
+  const created=await h.request(path+'/criar-cenario','POST',body,cookie);assert.equal(created.status,201)
+  const applied=await created.json();assert.equal(applied.receipt.negotiation.final,'40')
+  const after=h.fingerprint(),retry=await h.request(path+'/criar-cenario','POST',body,cookie)
+  assert.equal(retry.status,200);assert.equal((await retry.json()).created,false);assert.equal(h.fingerprint(),after)
+  assert.equal(h.f.scenarios.list(a.id).length,original.length+1)
+  assert.equal(h.db.prepare('SELECT count(*) n FROM budget_versions').get()!.n,0)
  }finally{h.db.close()}
 })

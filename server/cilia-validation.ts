@@ -1,7 +1,7 @@
 import type {CatalogItem} from '../shared/commercial.ts'
 import type {PricingConfiguration,PricingSettings,Negotiation} from '../shared/pricing.ts'
 import type {CiliaPreview,CiliaPreviewRow} from '../shared/cilia-preview.ts'
-import type {CiliaScopeReview} from '../shared/cilia-comparison.ts'
+import type {CiliaComparison,CiliaScopeReview} from '../shared/cilia-comparison.ts'
 import {
  CILIA_WHOLE_VEHICLE,ciliaOriginNote,type CiliaValidation,type CiliaValidationAmount,type CiliaValidationCorrections,
  type CiliaValidationDimensions,type CiliaValidationOperation,type CiliaValidationPiece,type CiliaValidationRow,type CiliaValidationService,type CiliaValidationNegotiation,
@@ -51,13 +51,15 @@ export function readCiliaValidationRequest(raw:unknown){
  if(attendanceId===undefined&&(reviewAttendanceId!==undefined||attendanceRevision!==undefined))return invalid()
  if(context&&(!digest(context.catalogDigest)||!Number.isSafeInteger(context.configurationRevision)||(attendanceId===undefined?context.settingsRevision!==0:typeof context.settingsRevision!=='number'||!Number.isSafeInteger(context.settingsRevision)||context.settingsRevision<0)||!digest(r.evidenceSha256)))return invalid()
  if(!context&&(Object.keys(edits.pieces).length||Object.keys(edits.services).length||Object.keys(dimensions).length))return invalid()
+ const createConfirmed=r.createConfirmed
+ if(createConfirmed!==undefined&&(createConfirmed!==true||!context||!attendanceId))return invalid()
  const rememberIds=r.rememberOperationIds
  if(rememberIds!==undefined&&(!Array.isArray(rememberIds)||rememberIds.length<1||rememberIds.length>100||!rememberIds.every(identifier)||new Set(rememberIds).size!==rememberIds.length||r.rememberReviewed!==true||!context))return invalid()
  const dictionaryRevision=r.dictionaryRevision
  if(dictionaryRevision!==undefined&&(typeof dictionaryRevision!=='number'||!Number.isSafeInteger(dictionaryRevision)||dictionaryRevision<0))return invalid()
  const reviewSteering=r.reviewSteering
  if(reviewSteering!==undefined&&reviewSteering!=='unknown'&&reviewSteering!=='left'&&reviewSteering!=='right')return invalid()
- return {upload,attendanceId,attendanceRevision,corrections:edits,dimensions,rememberIds:rememberIds as string[]|undefined,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:context.settingsRevision as number}}:null}
+ return {upload,attendanceId,attendanceRevision,createConfirmed,corrections:edits,dimensions,rememberIds:rememberIds as string[]|undefined,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:context.settingsRevision as number}}:null}
 }
 const exact=(v:string)=>{
  const [whole,fraction='']=v.split('.')
@@ -108,6 +110,7 @@ export function projectCiliaValidation(
  corrections:CiliaValidationCorrections,dimensions:CiliaValidationDimensions,
  expected:ReturnType<typeof readCiliaValidationRequest>['expected']=null,
  attendanceState?:{revision:number;settings:PricingSettings},
+ onPlan?:(review:CiliaScopeReview,comparison:CiliaComparison|null)=>void,
 ):CiliaValidation{
  const context=ciliaReviewContext(catalog,configuration.revision,attendanceState?.revision??0),reviewCatalog=ciliaReviewCatalog(catalog,configuration.config)
  if(expected&&(expected.evidenceSha256!==preview.evidenceSha256||!sameCiliaContext(expected.context,context)))
@@ -230,6 +233,7 @@ export function projectCiliaValidation(
   const additional=adjusted.errors.filter(e=>!comparison.calculation.errors.includes(e))
   if(additional.length)negotiation.message=additional.join(' ')
  }
+ onPlan?.(review,comparison)
  return {context,evidenceSha256:preview.evidenceSha256,catalog:reviewCatalog,pieces:[...pieces.values()],negotiation,
   source:sourceSubtotal(allSourceRows,extraPending),native:subtotal([...pieces.values()].flatMap(p=>p.services.map(s=>s.native.amount)),extraPending||[...pieces.values()].some(p=>p.native.partial)),
   financial:preview.pdfFinancial,labor:preview.pdfLabor,comparison:needsResidualAcceptance?undefined:comparison?.commercial,unresolved,issues,duplicateCount,
@@ -262,4 +266,17 @@ export function ciliaValidationLearningReview(preview:CiliaPreview,result:CiliaV
  return {evidenceSha256:preview.evidenceSha256,attendanceRevision:preview.attendance.revision,context:result.context,vehicleReviewed:true,
   assignments:[...new Map(selected.map(c=>[c.rowId,{rowId:c.rowId,pieceId:c.pieceId,reason:'Equivalência confirmada na Central Cilia.'}])).values()],
   groups:selected.map(c=>({operationIds:[c.operationId],serviceId:c.serviceId,dimensionId:c.dimensionId,quantity:c.quantity,reason:'Equivalência confirmada na Central Cilia.'})),components:[]}
+}
+
+// MVP: no silent omission of billed workshop components or unclassified work.
+// The later component editor will supply explicit costs to the native engine.
+export function ciliaScenarioBlockers(preview:CiliaPreview,result:CiliaValidation,comparison:CiliaComparison|null):string[]{
+ const reasons:string[]=[]
+ if(preview.plateComparison!=='match')reasons.push('Confira a placa do veículo no Atendimento e no PDF.')
+ if(!comparison||result.pricingErrors.length||comparison.calculation.total===null||!comparison.calculation.lines.some(l=>l.included))reasons.push('Complete a composição e os parâmetros comerciais.')
+ if(result.needsResidualAcceptance||result.native.partial||comparison?.pending.operationIds.length||comparison?.pending.unclassifiedRowIds.length||comparison?.pending.unresolvedBlocks)reasons.push('Resolva os serviços e vínculos pendentes.')
+ if(comparison?.pending.componentRowIds.length||preview.pdfFinancial?.values.workshopParts==null||Number(preview.pdfFinancial.values.workshopParts)!==0)reasons.push('Peças fornecidas pela oficina exigem composição e custo próprios.')
+ if(preview.pdfFinancial?.state!=='summary-verified'||preview.pdfLabor?.state!=='verified'||result.negotiation.final===null||result.negotiation.residual!=='0'||result.negotiation.message)reasons.push('Concilie a mão de obra e o valor negociado.')
+ if(comparison?.calculation.lines.some(l=>l.included&&l.execution==='external_confirmation'))reasons.push('Serviços externos exigem confirmação específica.')
+ return reasons
 }

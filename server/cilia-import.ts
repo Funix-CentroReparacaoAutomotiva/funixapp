@@ -39,6 +39,10 @@ export function createCiliaImportSchema(db:DatabaseSync){
  CREATE TRIGGER cilia_import_immutable_update BEFORE UPDATE ON cilia_import_receipts BEGIN SELECT RAISE(ABORT,'Cilia import receipts are immutable'); END;
  CREATE TRIGGER cilia_import_immutable_delete BEFORE DELETE ON cilia_import_receipts BEGIN SELECT RAISE(ABORT,'Cilia import receipts are immutable'); END;`)
 }
+export function hasCiliaImportSchema(db:DatabaseSync):boolean{
+ const objects=db.prepare("SELECT type,name FROM sqlite_schema WHERE name IN ('cilia_import_receipts','cilia_import_attendance','cilia_import_immutable_update','cilia_import_immutable_delete')").all()
+ return [['table','cilia_import_receipts'],['index','cilia_import_attendance'],['trigger','cilia_import_immutable_update'],['trigger','cilia_import_immutable_delete']].every(([type,name])=>objects.some(o=>o.type===type&&o.name===name))
+}
 export function readCiliaApplyRequest(raw:unknown){
  const keys=['format','fileBase64','steering','review','confirmed','externalServicesReviewed','exclusions']
  const optional=['independentGroupAnchors','commercialPartnerId','negotiateLabor'].filter(k=>raw&&typeof raw==='object'&&Object.hasOwn(raw,k))
@@ -76,7 +80,19 @@ export class CiliaImportRepository{
   const latestIssued=issued&&typeof issued.total==='string'?{id:String(issued.id),label:String(issued.label),createdAt:String(issued.created_at),total:issued.total,cancelled:issued.cancelled_at!=null}:undefined
   return {id:r.id,scenarioId:r.scenario_id,scenarioName:r.scenario_name,available:!!this.db.prepare('SELECT 1 FROM scenarios WHERE id=? AND atendimento_id=?').get(r.scenario_id,r.atendimento_id),format:r.format,evidenceSha256:r.evidence_sha,scope:r.scope,createdAt:r.created_at,originalTotal:r.original_total,serviceCount:r.service_count,componentCount:r.component_count,excludedCount:r.excluded_count,...(audit.commercialEvidence?{commercialEvidence:audit.commercialEvidence}:{}),...(latestIssued?{latestIssued}:{}),...(audit.negotiation?{negotiation:audit.negotiation}:{})}}
  list(at:string){new AtendimentoRepository(this.db).get(at);return (this.db.prepare('SELECT * FROM cilia_import_receipts WHERE atendimento_id=? ORDER BY created_at DESC,rowid DESC').all(at) as unknown as ReceiptRow[]).map(r=>this.receipt(r))}
- apply(preview:CiliaPreview,request:ApplyRequest):CiliaApplyResult{
+ replayCentral(at:string,evidence:string,intent:string):CiliaApplyResult|undefined{
+  const row=this.db.prepare('SELECT * FROM cilia_import_receipts WHERE evidence_sha=?').get(evidence) as unknown as ReceiptRow|undefined
+  if(!row)return undefined
+  if(row.atendimento_id!==at||(JSON.parse(row.audit_json) as CiliaImportAudit).centralIntent!==intent)return conflict()
+  const receipt=this.receipt(row)
+  if(!receipt.available)return conflict('O cenário original foi removido; não será recriado automaticamente.')
+  return {receipt,created:false}
+ }
+ findByEvidence(at:string,evidence:string):CiliaImportReceipt|undefined{
+  const row=this.db.prepare('SELECT * FROM cilia_import_receipts WHERE atendimento_id=? AND evidence_sha=?').get(at,evidence) as unknown as ReceiptRow|undefined
+  return row?this.receipt(row):undefined
+ }
+ apply(preview:CiliaPreview,request:ApplyRequest,centralIntent?:string):CiliaApplyResult{
   const at=preview.attendance.id,{format,bytes,steering}=readCiliaPreviewUpload(request.upload)
   const evidence=createHash('sha256').update(bytes).digest('hex')
   if(format!==preview.format||evidence!==preview.evidenceSha256||evidence!==request.review.evidenceSha256)return invalid('Arquivo não corresponde à revisão.')
@@ -169,6 +185,7 @@ export class CiliaImportRepository{
    if(saved.errors.length||actualLines.size!==simToNative.size||(['total','serviceSubtotal','componentSubtotal','energy','days','discount','originalServiceSubtotal','serviceNet','adjustment'] as const).some(k=>saved[k]!==expected[k])||expected.lines.filter(l=>l.included).some(l=>{const other=actualLines.get(simToNative.get(l.id)!);return !other||financialLine(l)!==financialLine(other)}))return conflict('Composição persistida diverge da simulação. Importação revertida integralmente.')
    const usedRows=new Set([...groups.flatMap(({g})=>g.operationIds.map(id=>ops.get(id)!)),...parts.map(({c})=>c.rowId)])
    const audit:CiliaImportAudit={review:request.review,exclusions:request.exclusions,externalServicesReviewed:request.externalServicesReviewed,pieceLinks:request.review.assignments.flatMap(a=>usedRows.has(a.rowId)?[{rowId:a.rowId,nativePieceId:native.get(a.pieceId)!}]:[]),serviceLinks,componentLinks,thirdPartyRows:comparison.thirdParty.map(r=>r.rowId),originNotes,technicalEvidence:ciliaTechnicalEvidence(preview,request.review,serviceLinks,catalog,steering,scope==='complete',request.independentGroupAnchors)}
+   if(centralIntent)audit.centralIntent=centralIntent
    if(negotiated)audit.negotiation=negotiated
    audit.commercialEvidence=ciliaCommercialEvidence(comparison.commercial,partner,request.review,request.independentGroupAnchors)
    const id=randomUUID()
