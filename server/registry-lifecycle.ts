@@ -378,6 +378,22 @@ function draftRedirectPlan(db:DatabaseSync,canonicalId:string,duplicateId:string
     revision:Number(row.revision),data:String(row.data)})),retained,blockers:[...new Set(blockers)]}
 }
 
+/** Evidence is a reviewed claim, not an assertion inferred from the name,
+ * phone, AI output or technical channel. The external reference is an
+ * opaque record locator; the human approver must inspect its source. */
+export function registryIdentityEvidence(raw:unknown,sameDocument:boolean){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null
+  const value=raw as Record<string,unknown>,keys=Object.keys(value)
+  if(value.kind==='same_document'&&keys.length===1&&sameDocument)
+    return {kind:'same_document' as const}
+  if(value.kind!=='external_review'||keys.length!==3||
+    !keys.every(key=>['kind','source','reference'].includes(key))||
+    !['official_document','partner_confirmation','customer_confirmation'].includes(String(value.source))||
+    typeof value.reference!=='string'||!/^REF-[A-Za-z0-9_-]{6,64}$/.test(value.reference)||
+    !/[A-Za-z]/.test(value.reference.slice(4)))return null
+  return {kind:'external_review' as const,source:String(value.source),reference:value.reference}
+}
+
 export function registryMergePreview(db:DatabaseSync,raw:unknown){
   const a=inputObject(raw,['canonicalId','canonicalRevision','duplicateId','duplicateRevision'])
   const canonical=row(db,idValue(a.canonicalId)),duplicate=row(db,idValue(a.duplicateId))
@@ -439,6 +455,7 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
   const preview={canonical:summarize(canonical),duplicate:summarize(duplicate),canonicalDependencies:canonicalRefs,
     duplicateDependencies:duplicateRefs,canonicalImpact:impact(db,canonical),duplicateImpact:impact(db,duplicate),sameDocument,documentConflict,typeConflict,blockers:reasons,
     canApply:!reasons.length,requiresHumanEvidence:true,
+    acceptedIdentityEvidence:sameDocument?['same_document','external_review']:['external_review'],
     plannedRedirects:redirect.rows.map(({atendimentoId,kind,position,revision})=>({atendimentoId,kind,position,revision})),
     retainedHistoricalReferences:redirect.retained.map(({atendimentoId,kind,position,revision,closedAt,terminal})=>({
       atendimentoId,kind,position,revision,closedAt,budgetCount:terminal.budgets.length,attemptCount:terminal.attempts.length,
@@ -484,7 +501,8 @@ export function registryHistory(db:DatabaseSync,raw:unknown){
       canonicalId:c.canonicalId,canonicalBeforeRevision:c.canonicalBeforeRevision??null,canonicalAfterRevision:c.canonicalAfterRevision??null,
       redirects:c.redirectAudit??[],redirectedReferences:c.redirectedReferences??0,
       retainedHistoricalReferences:c.retainedHistoricalReferences??[],retainedContactPeriods:c.retainedContactPeriods??[],contactSuccessions:c.contactSuccessions??[],previewDigest:c.previewDigest,
-      reasonDigest:c.reasonDigest,identityEvidenceDigest:c.identityEvidenceDigest}
+      reasonDigest:c.reasonDigest,identityEvidenceDigest:c.identityEvidenceDigest,identityEvidenceKind:c.identityEvidenceKind??null,
+      identityEvidenceSource:c.identityEvidenceSource??null}
   })
   return {...metadata,total,nextOffset:Number(offset)+items.length<total?Number(offset)+items.length:null,items}
 }
@@ -496,10 +514,11 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
   const a=inputObject(raw,merge?['canonicalId','canonicalRevision','duplicateId','duplicateRevision','digest','reason','identityEvidence']:
     ['id','revision','digest','reason'])
   if(typeof a.reason!=='string'||a.reason.trim().length<5||a.reason.length>240||typeof a.digest!=='string')return invalid()
-  if(merge&&(typeof a.identityEvidence!=='string'||a.identityEvidence.trim().length<10||a.identityEvidence.length>500))return invalid()
   const preview=merge?registryMergePreview(db,{canonicalId:a.canonicalId,canonicalRevision:a.canonicalRevision,duplicateId:a.duplicateId,duplicateRevision:a.duplicateRevision}):
     registryLifecyclePreview(db,{id:a.id,revision:a.revision,action:operation==='cadastro.desativar'?'deactivate':'reactivate'})
   if(!preview.canApply||preview.digest!==a.digest)conflict('Prévia alterada ou com impedimentos. Revise novamente.')
+  const evidence=merge?registryIdentityEvidence(a.identityEvidence,'sameDocument' in preview&&preview.sameDocument):null
+  if(merge&&!evidence)conflict('Evidência de identidade insuficiente: documento coincidente ou fonte externa confirmada com referência opaca obrigatória.')
   const record=row(db,idValue(merge?a.duplicateId:a.id)),canonicalId=merge?idValue(a.canonicalId):null
   let redirectedReferences=0
   const retainedHistoricalReferences=merge&&'retainedHistoricalReferences' in preview?preview.retainedHistoricalReferences:[]
@@ -538,5 +557,6 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
   return {id:record.id,data:{...summarize(row(db,record.id)),redirectedReferences,retainedHistoricalReferences,retainedContactPeriods,contactSuccessions},change:{beforeRevision:record.revision,afterRevision:record.revision+1,redirectedReferences,retainedHistoricalReferences,retainedContactPeriods,contactSuccessions,
     beforeState:record.inactiveAt?'inactive':'active',afterState:deactivate?'inactive':'active',canonicalId,redirectAudit,
     canonicalBeforeRevision:merge?a.canonicalRevision:null,canonicalAfterRevision:merge?Number(a.canonicalRevision)+1:null,
-    previewDigest:preview.digest,reasonDigest:hash(a.reason),identityEvidenceDigest:merge?hash(a.identityEvidence):null}}
+    previewDigest:preview.digest,reasonDigest:hash(a.reason),identityEvidenceDigest:evidence?hash(evidence):null,
+    identityEvidenceKind:evidence?.kind??null,identityEvidenceSource:evidence?.kind==='external_review'?evidence.source:null}}
 }

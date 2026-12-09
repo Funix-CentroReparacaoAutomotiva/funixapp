@@ -26,7 +26,7 @@ import {createConversationStoreSchema} from '../chat/conversation-store.ts'
 import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
 import {ContactChannels} from '../chat/contact-channels.ts'
 const reason='Regularização cadastral sintética'
-const evidence='Documento e confirmação humana sintéticos'
+const evidence={kind:'external_review',source:'official_document',reference:'REF-QA-IDENTITY-001'}
 const now=()=>Date.parse('2026-12-01T12:00:00Z')
 
 for(const version of [47,51,52] as const){
@@ -128,6 +128,16 @@ test('Lote cadastral: gate HML, decisão humana, revisão concorrente, recibo, d
     const args={canonicalId:canonical.id,canonicalRevision:canonical.revision,duplicateId:duplicate.id,duplicateRevision:duplicate.revision}
     const p=registryMergePreview(db,args)
     assert.equal(p.canApply,true)
+    assert.deepEqual(p.acceptedIdentityEvidence,['external_review'])
+    for(const insufficient of ['Mesmo nome e telefone',{kind:'same_document'},
+      {kind:'external_review',source:'name_similarity',reference:'REF-QA-IDENTITY-001'},
+      {kind:'external_review',source:'official_document',reference:'REF-12345678901'},
+      {...evidence,rawDocument:'proibido'}]){
+      assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:p.digest,reason,identityEvidence:insufficient},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+      const unproven=prepare('cadastro.unificar',{...args,digest:p.digest,reason,identityEvidence:insufficient})
+      assert.throws(()=>approve(unproven.id,unproven.plan.digest),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+      assert.equal(repo.record(duplicate.id).registryInactiveAt,undefined)
+    }
     const stale=prepare('cadastro.unificar',{...args,digest:p.digest,reason,identityEvidence:evidence})
     assert.equal(await batches.tick(),false)
     const edited=repo.save({text:duplicate.text,revision:duplicate.revision},duplicate.id)
@@ -169,6 +179,9 @@ test('Lote cadastral: gate HML, decisão humana, revisão concorrente, recibo, d
     assert.deepEqual(sourceHistory.items,targetHistory.items)
     assert.equal(sourceHistory.items[0]?.reason,reason)
     assert.equal(sourceHistory.items[0]?.batchId,accepted.id)
+    assert.equal(sourceHistory.items[0]?.identityEvidenceKind,'external_review')
+    assert.equal(sourceHistory.items[0]?.identityEvidenceSource,'official_document')
+    assert.equal(JSON.stringify(sourceHistory).includes(evidence.reference),false)
     assert.equal(targetHistory.aliases[0]?.id,duplicate.id)
     assert.equal(registryHistory(db,{id:duplicate.id,offset:1}).items.length,0)
     assert.ok(!JSON.stringify(sourceHistory).includes(token))
@@ -520,4 +533,33 @@ test('V52: canal verificado sem contexto ativo é encerrado com corte comprovado
     assert.equal(f.sends(),0)
     assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{f.db.close()}
+})
+
+
+test('V52: evidência de documento coincidente exige correspondência real; documento divergente bloqueia qualquer declaração',()=>{
+  const db=openDatabase(':memory:',52)
+  try{
+    const repo=new CustomerRepository(db)
+    // CPFs matematicamente válidos, usados exclusivamente como valores sintéticos no teste.
+    const registration={personType:'PF',taxId:'52998224725',roles:[]}
+    const a=repo.save({kind:'entity',text:'Pessoa QA canônica',registration})
+    const b=repo.save({kind:'entity',text:'Pessoa QA duplicada',registration})
+    const other=repo.save({kind:'entity',text:'Pessoa QA distinta',registration:{...registration,taxId:'11144477735'}})
+    const args=(duplicate:{id:string;revision:number})=>({canonicalId:a.id,canonicalRevision:a.revision,duplicateId:duplicate.id,duplicateRevision:duplicate.revision})
+    const mismatch=registryMergePreview(db,args(other))
+    assert.equal(mismatch.canApply,false)
+    assert.equal(mismatch.documentConflict,true)
+    assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args(other),digest:mismatch.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    const preview=registryMergePreview(db,args(b))
+    assert.equal(preview.sameDocument,true)
+    assert.equal(preview.canApply,true)
+    assert.deepEqual(preview.acceptedIdentityEvidence,['same_document','external_review'])
+    assert.equal(JSON.stringify(preview).includes(registration.taxId),false)
+    const applied=transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args(b),digest:preview.digest,reason,identityEvidence:{kind:'same_document'}},now))
+    assert.equal(applied.change.identityEvidenceKind,'same_document')
+    assert.equal(applied.change.identityEvidenceSource,null)
+    assert.equal(repo.record(b.id).registryCanonicalId,a.id)
+    assert.equal(repo.record(other.id).registryInactiveAt,undefined)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close()}
 })
