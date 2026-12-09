@@ -9,3 +9,6 @@ Ainda não é a migração V52. Faltam a conferência exaustiva de consumidores,
 
 ## Validação e limites
 Checkout direto neste ambiente indisponível (DNS GitHub e Node 22 local). A validação integrada usa o CI existente em PR draft, com checkout Node 24 e npm run check. O resultado deve ser conferido no GitHub Actions antes de qualquer aceite. Nenhuma cópia privada foi acessada. Nenhuma autorização de merge, deploy, HML, produção, bancos reais ou recuperação de contatos. Não fechar #453 por este incremento.
+
+## Incremento 2: candidato físico, ainda não registrado
+A remoção experimental utiliza ALTER TABLE contacts DROP COLUMN entity_id com foreign_keys=ON em transação e savepoint. Recria somente índice, duas views e quatro guardas mapeados, retira três triggers de espelhamento. O alias customer_catalog.entity_id é mantido; outras colunas entity_id não são alteradas. Objetos não mapeados devem bloquear o DDL, inclusive guardas UPDATE OF com coluna desconhecida. A validação inclui fingerprints de todas as tabelas sintéticas, FK, integrity_check, preservação do alias, guardas de transferência, falha intermediária por dependência desconhecida, rollback e reexecução. Não há registro V52, mudança de startup, alteração de consumidores ou execução fora de testes. Resultados do CI ainda precisam ser conferidos.
