@@ -115,6 +115,7 @@ test('Lote cadastral: gate HML, decisão humana, revisão concorrente, recibo, d
       return {id,plan}
     }
     const approve=(id:string,digest:unknown)=>batches.humanRequest({action:'aprovar',id,digest},'0'.repeat(64),randomUUID())
+    const status=(id:string)=>batches.request(credential,{operation:'lote.consultar',arguments:{id}})
     const args={canonicalId:canonical.id,canonicalRevision:canonical.revision,duplicateId:duplicate.id,duplicateRevision:duplicate.revision}
     const p=registryMergePreview(db,args)
     assert.equal(p.canApply,true)
@@ -129,10 +130,18 @@ test('Lote cadastral: gate HML, decisão humana, revisão concorrente, recibo, d
     const changed=repo.save({text:duplicate.text,revision:edited.revision},duplicate.id)
     assert.equal(await batches.tick(),true)
     assert.equal(repo.record(duplicate.id).registryInactiveAt,undefined)
+    assert.equal(status(plan.id).actions[0]?.state,'failed')
+    assert.equal(status(plan.id).actions[0]?.errorCode,'AI_REGISTRY_REVIEW_REQUIRED')
+    // A tick applies/fails one action; a subsequent tick closes its batch.
+    assert.equal(await batches.tick(),true)
+    assert.equal(status(plan.id).state,'complete')
     const current={...args,duplicateRevision:changed.revision},preview=registryMergePreview(db,current)
     const accepted=prepare('cadastro.unificar',{...current,digest:preview.digest,reason,identityEvidence:evidence})
     assert.equal(approve(accepted.id,accepted.plan.digest).state,'queued')
     assert.equal(await batches.tick(),true)
+    assert.equal(status(accepted.id).actions[0]?.state,'applied')
+    assert.equal(status(accepted.id).actions[0]?.recordId,duplicate.id)
+    assert.ok(status(accepted.id).actions[0]?.mutationRequestId)
     const archived=repo.record(duplicate.id)
     assert.equal(archived.registryCanonicalId,canonical.id)
     assert.ok(archived.registryInactiveAt)
