@@ -43,7 +43,11 @@ export class ScenarioRepository {
   list(at: string): Scenario[] {
     new AtendimentoRepository(this.db).get(at)
     const confirmations=new Map<string,Record<string,string>>()
-    const replacements=new Map(this.db.prepare('SELECT scenario_id,original_budget_id,root_budget_id FROM scenario_budget_replacements WHERE atendimento_id=?').all(at).map(row=>[String(row.scenario_id),{originalBudgetId:String(row.original_budget_id),rootBudgetId:String(row.root_budget_id)}]))
+    // Old migration fixtures may predate the additive extension. Keep one batched read on current schemas.
+    const scenarioRows=()=>{
+      try{return this.db.prepare('SELECT s.*,r.original_budget_id,r.root_budget_id FROM scenarios s LEFT JOIN scenario_budget_replacements r ON r.scenario_id=s.id AND r.atendimento_id=s.atendimento_id WHERE s.atendimento_id=? ORDER BY s.position').all(at)}
+      catch(error){if(!(error instanceof Error)||!error.message.includes('no such table: scenario_budget_replacements'))throw error;return this.db.prepare('SELECT * FROM scenarios WHERE atendimento_id=? ORDER BY position').all(at)}
+    }
     const flags = (table:string,column:string) => {
       const grouped=new Map<string,Record<string,boolean>>()
       for(const row of this.db.prepare(`SELECT f.scenario_id,f.${column} AS id,f.enabled${table==='scenario_service_flags'?',ec.scope':''} FROM ${table} f ${table==='scenario_service_flags'?'LEFT JOIN scenario_service_confirmations ec ON ec.scenario_id=f.scenario_id AND ec.service_line_id=f.service_id':''} JOIN scenarios s ON s.id=f.scenario_id WHERE s.atendimento_id=?`).all(at)){
@@ -53,7 +57,7 @@ export class ScenarioRepository {
       return grouped
     }
     const pieces=flags('scenario_piece_flags','piece_id'),services=flags('scenario_service_flags','service_id'),components=flags('scenario_component_flags','component_id')
-    return this.db.prepare('SELECT * FROM scenarios WHERE atendimento_id=? ORDER BY position').all(at).map(row=>({id:String(row.id),atendimentoId:at,name:String(row.name),position:Number(row.position),deadline:{mode:row.deadline_mode as 'automatic'|'manual',manualDays:row.deadline_days===null?null:Number(row.deadline_days)},negotiationDraft:row.negotiation_draft_json===undefined?{mode:'none' as const,value:''}:JSON.parse(String(row.negotiation_draft_json)) as {mode:'none'|'discount'|'discount_percent'|'adjust';value:string},revision:Number(row.revision),...(replacements.has(String(row.id))?{replacement:replacements.get(String(row.id))!}:{}),pieceFlags:pieces.get(String(row.id))??{},serviceFlags:services.get(String(row.id))??{},componentFlags:components.get(String(row.id))??{},...(confirmations.has(String(row.id))?{serviceConfirmations:confirmations.get(String(row.id))}:{})}))
+    return scenarioRows().map(row=>({id:String(row.id),atendimentoId:at,name:String(row.name),position:Number(row.position),deadline:{mode:row.deadline_mode as 'automatic'|'manual',manualDays:row.deadline_days===null?null:Number(row.deadline_days)},negotiationDraft:row.negotiation_draft_json===undefined?{mode:'none' as const,value:''}:JSON.parse(String(row.negotiation_draft_json)) as {mode:'none'|'discount'|'discount_percent'|'adjust';value:string},revision:Number(row.revision),...(typeof row.original_budget_id==='string'&&typeof row.root_budget_id==='string'?{replacement:{originalBudgetId:row.original_budget_id,rootBudgetId:row.root_budget_id}}:{}),pieceFlags:pieces.get(String(row.id))??{},serviceFlags:services.get(String(row.id))??{},componentFlags:components.get(String(row.id))??{},...(confirmations.has(String(row.id))?{serviceConfirmations:confirmations.get(String(row.id))}:{})}))
   }
 
   create(at: string, input: unknown) {
