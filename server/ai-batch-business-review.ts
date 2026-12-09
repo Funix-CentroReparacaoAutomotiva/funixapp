@@ -48,7 +48,8 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
         const p=registryMergePreview(db,{canonicalId:args.canonicalId,canonicalRevision:args.canonicalRevision,duplicateId:args.duplicateId,duplicateRevision:args.duplicateRevision})
         result.target=p.duplicate.name+' → '+p.canonical.name
         result.facts.push('Evidência informada: '+text(args.identityEvidence),'Motivo: '+text(args.reason),
-          'Origem permanece consultável; nenhuma referência histórica será movida.',...p.blockers)
+          'Origem permanece consultável; nenhuma referência histórica será movida.',
+          'Referências de pagador em rascunho previstas: '+p.plannedRedirects.length,...p.blockers)
         result.complete=p.canApply&&p.digest===args.digest&&text(args.identityEvidence).trim().length>=10&&text(args.identityEvidence).length<=500
       }else{
         const p=registryLifecyclePreview(db,{id:args.id,revision:args.revision,action:action.operation==='cadastro.desativar'?'deactivate':'reactivate'})

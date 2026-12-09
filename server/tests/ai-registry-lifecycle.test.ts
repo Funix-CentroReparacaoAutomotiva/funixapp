@@ -14,6 +14,8 @@ import {operationAllowed,canBatchWrite,executeAiTool,initAiTools,authenticateAiT
 import {registryLifecyclePreview,registryMergePreview,registryLifecycleWrite} from '../registry-lifecycle.ts'
 import {transaction} from '../scenarios.ts'
 import {registryLifecycleBatchWrites} from '../../shared/ai-commercial-contract.ts'
+import {commercialFixture} from './fixtures/commercial.ts'
+import {BudgetRepository} from './fixtures/budget-renderer.ts'
 const reason='Regularização cadastral sintética'
 const evidence='Documento e confirmação humana sintéticos'
 const now=()=>Date.parse('2026-12-01T12:00:00Z')
@@ -52,7 +54,7 @@ for(const version of [47,51] as const){
     }finally{db.close()}
   })
 
-  test('Prévia de unificação bloqueia atendimentos existentes e pessoa distinta V'+version,()=>{
+  test('Unificação redireciona pagador em rascunho e preserva pessoa distinta V'+version,()=>{
     const db=openDatabase(':memory:',version)
     try{
       const repo=new CustomerRepository(db),at=new AtendimentoRepository(db)
@@ -64,15 +66,20 @@ for(const version of [47,51] as const){
       const third=at.create({references:{person:[{id:person.id,text:person.text}],contact:[],vehicle:[],payer:[]}},false,true)
       const args={canonicalId:a.id,canonicalRevision:a.revision,duplicateId:b.id,duplicateRevision:b.revision}
       const preview=registryMergePreview(db,args)
-      assert.equal(preview.canApply,false)
+      assert.equal(preview.canApply,true)
+      assert.equal(preview.plannedRedirects.length,1)
       assert.ok(preview.duplicateDependencies.length>0)
       assert.ok(preview.canonicalImpact.atendimentos.some(x=>x.id===first.id))
       assert.ok(preview.duplicateImpact.atendimentos.some(x=>x.id===second.id))
       assert.ok(!preview.duplicateImpact.atendimentos.some(x=>x.id===third.id))
-      const before=db.prepare('SELECT * FROM atendimento_reference_links ORDER BY atendimento_id,kind,position').all()
-      assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
-      assert.deepEqual(db.prepare('SELECT * FROM atendimento_reference_links ORDER BY atendimento_id,kind,position').all(),before)
-      assert.equal(repo.record(b.id).registryInactiveAt,undefined)
+      const before=db.prepare('SELECT * FROM atendimento_reference_links WHERE atendimento_id<>? ORDER BY atendimento_id,kind,position').all(second.id)
+      const applied=transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now))
+      assert.equal(applied.data.redirectedReferences,1)
+      assert.deepEqual(db.prepare('SELECT * FROM atendimento_reference_links WHERE atendimento_id<>? ORDER BY atendimento_id,kind,position').all(second.id),before)
+      assert.equal(repo.record(b.id).registryCanonicalId,a.id)
+      assert.equal(at.get(second.id,true).references!.payer[0]!.id,a.id)
+      assert.equal(at.get(second.id,true).references!.payer[0]!.payerType,'Associação')
+      assert.equal(at.get(second.id,true).revision,second.revision+1)
       assert.equal(at.get(third.id,true).references!.person[0]!.id,person.id)
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
     }finally{db.close()}
@@ -136,4 +143,26 @@ test('Lote cadastral: gate HML, decisão humana, revisão concorrente, recibo, d
     assert.equal(db.prepare("SELECT count(*) AS n FROM ai_tool_mutations WHERE operation='cadastro.unificar'").get()?.n,1)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('Orçamento emitido permanece idêntico; unificação de pagador com documento é bloqueada',async()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const repo=new CustomerRepository(db),at=new AtendimentoRepository(db)
+    const canonical=repo.save({kind:'entity',text:'Associação QA canônica'})
+    const duplicate=repo.save({kind:'entity',text:'Associação QA origem'})
+    const draft=at.create({references:{person:[{id:null,text:'Cliente QA'}],contact:[],vehicle:[],payer:[{id:duplicate.id,text:duplicate.text,payerType:'Associação'}]}},false,true)
+    const fixture=commercialFixture(db,true,draft.id),budgets=new BudgetRepository(db)
+    const input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'}}
+    const p=budgets.preview(draft.id,input)
+    const version=await budgets.emit(draft.id,{...input,previewToken:p.token,idempotencyKey:randomUUID()})
+    const before=db.prepare('SELECT * FROM budget_versions WHERE id=?').get(version.id)
+    const args={canonicalId:canonical.id,canonicalRevision:canonical.revision,duplicateId:duplicate.id,duplicateRevision:duplicate.revision}
+    const preview=registryMergePreview(db,args)
+    assert.equal(preview.canApply,false)
+    assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.deepEqual(db.prepare('SELECT * FROM budget_versions WHERE id=?').get(version.id),before)
+    assert.equal(at.get(draft.id,true).references!.payer[0]!.id,duplicate.id)
+    assert.equal(repo.record(duplicate.id).registryInactiveAt,undefined)
+  }finally{db.close()}
 })

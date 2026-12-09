@@ -4,6 +4,7 @@ import {customerCatalog,contactCatalog} from './customer-catalog.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
 import {readEntityRegistration} from './entity-registry.ts'
+import {CustomerRepository} from './customers.ts'
 
 export const inactiveRegistrySql="json_extract(data,'$.registryInactiveAt') IS NULL"
 const invalid=():never=>{throw new ServiceError(400,'AI_REGISTRY_INPUT','Informe identificadores, revisões e motivo cadastral válidos.')}
@@ -101,13 +102,44 @@ export function registryLifecyclePreview(db:DatabaseSync,raw:unknown){
   return {...preview,digest:hash([preview,record.data,record.registration])}
 }
 
+/** Narrow redirection: a payer reference on an open, unissued commercial
+ * draft. Never change a participant, contact, operational or frozen document.
+ * Any ambiguous selection or additional dependency prevents the entire merge. */
+function payerRedirectPlan(db:DatabaseSync,canonicalId:string,duplicateId:string){
+  const rows=db.prepare(`SELECT r.atendimento_id,r.kind,r.position,r.data,a.revision,a.closed_at,a.stage
+    FROM atendimento_reference_links r JOIN atendimentos a ON a.id=r.atendimento_id
+    WHERE r.entity_id=? ORDER BY r.atendimento_id,r.kind,r.position LIMIT 101`).all(duplicateId)
+  const blockers:string[]=[]
+  if(rows.length>100)blockers.push('Mais de 100 referências; revisão específica necessária.')
+  const seen=new Set<string>()
+  for(const row of rows){
+    const id=String(row.atendimento_id)
+    const payload=JSON.parse(String(row.data))
+    if(row.kind!=='payer'||row.closed_at!==null||row.stage==='rejeitados'||seen.has(id))
+      blockers.push('Referência não é um único pagador de Atendimento comercial aberto.')
+    seen.add(id)
+    if(!['Particular','Terceiro','Associação','Seguradora'].includes(String(payload.payerType)))
+      blockers.push('Classificação de pagador ausente ou inválida.')
+    if(db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind='payer' AND entity_id=?").get(id,canonicalId))
+      blockers.push('Destino já é pagador no mesmo Atendimento; seleção ambígua.')
+    for(const table of ['budget_versions','budget_emission_attempts','production_experiences','work_orders','commercial_work_orders']){
+      if(tableExists(db,table)&&db.prepare(`SELECT 1 FROM ${quote(table)} WHERE atendimento_id=? LIMIT 1`).get(id))
+        blockers.push('Há orçamento, tentativa de emissão ou operação iniciada no Atendimento.')
+    }
+  }
+  return {rows:rows.map(row=>({atendimentoId:String(row.atendimento_id),kind:String(row.kind),position:Number(row.position),
+    revision:Number(row.revision),data:String(row.data)})),blockers:[...new Set(blockers)]}
+}
+
 export function registryMergePreview(db:DatabaseSync,raw:unknown){
   const a=inputObject(raw,['canonicalId','canonicalRevision','duplicateId','duplicateRevision'])
   const canonical=row(db,idValue(a.canonicalId)),duplicate=row(db,idValue(a.duplicateId))
   if(canonical.id===duplicate.id||canonical.kind!==duplicate.kind)return invalid()
   if(canonical.revision!==a.canonicalRevision||duplicate.revision!==a.duplicateRevision)conflict('As revisões mudaram. Solicite outra prévia.')
   const canonicalRefs=dependencies(db,canonical),duplicateRefs=dependencies(db,duplicate)
-  const reasons=blocks(duplicate,duplicateRefs)
+  const redirect=canonical.kind==='entity'?payerRedirectPlan(db,canonical.id,duplicate.id):{rows:[],blockers:[]}
+  const unexplained=duplicateRefs.filter(ref=>ref.source!=='atendimento_reference_links.entity_id'||ref.count!==redirect.rows.length)
+  const reasons=[...blocks(duplicate,unexplained),...redirect.blockers]
   const c=canonical.registration,d=duplicate.registration
   const sameDocument=!!c?.taxId&&c.taxId===d?.taxId
   const documentConflict=!!c?.taxId&&!!d?.taxId&&!sameDocument
@@ -119,8 +151,10 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
     d?.roles.some(role=>!c?.roles.includes(role)))reasons.push('Dados cadastrais da origem não estão integralmente preservados no destino.')
   const preview={canonical:summarize(canonical),duplicate:summarize(duplicate),canonicalDependencies:canonicalRefs,
     duplicateDependencies:duplicateRefs,canonicalImpact:impact(db,canonical),duplicateImpact:impact(db,duplicate),sameDocument,documentConflict,typeConflict,blockers:reasons,
-    canApply:!reasons.length,requiresHumanEvidence:true,redirectedReferences:0}
-  return {...preview,digest:hash([preview,canonical.data,canonical.registration,duplicate.data,duplicate.registration])}
+    canApply:!reasons.length,requiresHumanEvidence:true,
+    plannedRedirects:redirect.rows.map(({atendimentoId,position,revision})=>({atendimentoId,position,revision})),
+    redirectedReferences:0}
+  return {...preview,digest:hash([preview,canonical.data,canonical.registration,duplicate.data,duplicate.registration,redirect.rows])}
 }
 
 export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unknown,now:()=>number){
@@ -135,6 +169,16 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
     registryLifecyclePreview(db,{id:a.id,revision:a.revision,action:operation==='cadastro.desativar'?'deactivate':'reactivate'})
   if(!preview.canApply||preview.digest!==a.digest)conflict('Prévia alterada ou com impedimentos. Revise novamente.')
   const record=row(db,idValue(merge?a.duplicateId:a.id)),canonicalId=merge?idValue(a.canonicalId):null
+  let redirectedReferences=0
+  if(merge&&canonicalId){
+    const redirect=payerRedirectPlan(db,canonicalId,record.id)
+    if(redirect.blockers.length)conflict('Referências de pagador mudaram.')
+    const customers=new CustomerRepository(db)
+    for(const ref of redirect.rows){
+      customers.redirectDraftPayer(ref.atendimentoId,ref.position,ref.revision,record.id,canonicalId)
+      redirectedReferences++
+    }
+  }
   const table=record.kind==='entity'?'entity_registry':contactCatalog(db)
   const deactivate=operation!=='cadastro.reativar'
   const result=deactivate?db.prepare(`UPDATE ${table} SET data=json_set(data,'$.registryInactiveAt',?,'$.registryCanonicalId',?),revision=revision+1 WHERE id=? AND revision=?`)
@@ -146,7 +190,7 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
     const changed=db.prepare('UPDATE entity_registry SET revision=revision+1 WHERE id=? AND revision=?').run(canonicalId,Number(a.canonicalRevision))
     if(changed.changes!==1)conflict('Revisão do destino mudou.')
   }
-  return {id:record.id,data:summarize(row(db,record.id)),change:{beforeRevision:record.revision,afterRevision:record.revision+1,
+  return {id:record.id,data:{...summarize(row(db,record.id)),redirectedReferences},change:{beforeRevision:record.revision,afterRevision:record.revision+1,redirectedReferences,
     beforeState:record.inactiveAt?'inactive':'active',afterState:deactivate?'inactive':'active',canonicalId,
     previewDigest:preview.digest,reasonDigest:hash(a.reason),identityEvidenceDigest:merge?hash(a.identityEvidence):null}}
 }

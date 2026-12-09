@@ -408,6 +408,31 @@ export class CustomerRepository {
     return {...person,id:entity.id}
   }
 
+  /** Internal payer-only merge primitive. Does not rewrite participant/contact
+   * selections, budgets or operation. Registry preview and human authorization
+   * must already have been revalidated in the caller's write transaction. */
+  redirectDraftPayer(at:string,position:number,revision:number,oldId:string,newId:string){
+    if(!this.db.isTransaction)throw Error('Transação externa obrigatória.')
+    assertRegistryActive(this.db,oldId);assertRegistryActive(this.db,newId)
+    const row=this.db.prepare(`SELECT r.data FROM atendimento_reference_links r JOIN atendimentos a ON a.id=r.atendimento_id
+      WHERE r.atendimento_id=? AND r.kind='payer' AND r.position=? AND r.entity_id=?
+        AND a.revision=? AND a.closed_at IS NULL AND a.stage<>'rejeitados'`).get(at,position,oldId,revision)
+    const conflict=()=>{throw new ServiceError(409,'AI_REGISTRY_REVIEW_REQUIRED','Pagador ou Atendimento mudou. Solicite outra prévia.')}
+    if(!row||this.db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind='payer' AND entity_id=?").get(at,newId))return conflict()
+    for(const table of ['budget_versions','budget_emission_attempts','production_experiences','work_orders','commercial_work_orders']){
+      if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)&&
+        this.db.prepare(`SELECT 1 FROM ${table} WHERE atendimento_id=? LIMIT 1`).get(at))return conflict()
+    }
+    const canonical=this.record(newId)
+    if(canonical.kind!=='entity')return conflict()
+    const data=JSON.parse(String(row.data))
+    if(!['Particular','Terceiro','Associação','Seguradora'].includes(String(data.payerType)))return conflict()
+    this.writeReference(at,'payer',position,newId,JSON.stringify({...data,id:newId,text:canonical.text}))
+    const changed=this.db.prepare('UPDATE atendimentos SET revision=revision+1 WHERE id=? AND revision=?').run(at,revision)
+    if(changed.changes!==1)return conflict()
+    this.updateSearch(at)
+  }
+
   writeReference(at:string,kind:ReferenceKind,position:number,recordId:string|null,data:string) {
     if(recordId)assertRegistryActive(this.db,recordId)
     if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()){
