@@ -465,8 +465,8 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52=47, au
         atendimento_id TEXT NOT NULL,
         original_budget_id TEXT NOT NULL,
         root_budget_id TEXT NOT NULL,
-        FOREIGN KEY(atendimento_id,original_budget_id) REFERENCES budget_versions(atendimento_id,id) ON DELETE RESTRICT,
-        FOREIGN KEY(atendimento_id,root_budget_id) REFERENCES budget_versions(atendimento_id,id) ON DELETE RESTRICT
+        FOREIGN KEY(original_budget_id) REFERENCES budget_versions(id) ON DELETE RESTRICT,
+        FOREIGN KEY(root_budget_id) REFERENCES budget_versions(id) ON DELETE RESTRICT
       );
     `)
     db.exec('COMMIT')
