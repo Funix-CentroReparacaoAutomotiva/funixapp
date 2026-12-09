@@ -5,6 +5,7 @@ import {yardBudgetEmission} from './ai-yard.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject, transaction} from './scenarios.ts'
 import {businessReview} from './ai-batch-business-review.ts'
+import {registryLifecycleBatchWrites} from '../shared/ai-commercial-contract.ts'
 
 type Action = {
   id: string
@@ -99,6 +100,8 @@ export class AiBatches {
           return invalid('Referência deve apontar para uma ação anterior do mesmo grupo e para um campo sem valor fixo.')
         recordFrom[field]=source
       }
+      if(registryLifecycleBatchWrites.some(op=>op===a.operation)&&(items.length!==1||Object.keys(recordFrom).length))
+        return invalid('A alteração de ciclo cadastral exige lote independente sem dependências.')
       earlier.set(actionId,group)
       return {id:actionId,group,operation:a.operation,arguments:args,recordFrom}
     })
@@ -177,6 +180,9 @@ export class AiBatches {
           if(exits.some(row=>!businessReview(this.db,JSON.parse(String(row.action_json)) as Action,this.now()).complete))
             throw new ServiceError(409,'AI_YARD_REVIEW_REQUIRED','Confira a evidência de saída e a situação atual dos veículos antes de aprovar.')
         }
+        const lifecycle=this.db.prepare("SELECT action_json FROM ai_batch_actions WHERE batch_id=? AND operation IN (?,?)").all(id,...registryLifecycleBatchWrites)
+        if(lifecycle.some(row=>!businessReview(this.db,JSON.parse(String(row.action_json)) as Action,this.now()).complete))
+          throw new ServiceError(409,'AI_REGISTRY_REVIEW_REQUIRED','Confira a prévia cadastral atual antes de aprovar.')
         const approvedAt=this.now()
         this.db.prepare('UPDATE ai_batch_human_approvals SET session_digest=?,approved_at=?,request_id=? WHERE batch_id=?').run(human.sessionDigest,approvedAt,human.requestId,id)
         this.db.prepare("UPDATE ai_batches SET state='queued',approved_at=? WHERE id=?").run(approvedAt,id)
@@ -231,6 +237,11 @@ export class AiBatches {
       const marker=this.humanRecord(batchId)
       if (credential.actor!==job.actor || !credential.scopes.includes('supervise') ||
           !marker || (marker.plan_digest!==job.plan_digest||marker.approved_at===null||marker.approved_at!==job.approved_at||!marker.session_digest||!marker.request_id)) {
+        this.db.prepare("UPDATE ai_batches SET state='blocked' WHERE id=?").run(batchId)
+        return true
+      }
+      if(this.db.prepare("SELECT 1 FROM ai_batch_actions WHERE batch_id=? AND operation='cadastro.unificar' AND state='pending'").get(batchId)){
+        this.db.prepare("UPDATE ai_batch_actions SET state='skipped',error_code='AI_BATCH_OPERATION_RETIRED' WHERE batch_id=? AND state='pending'").run(batchId)
         this.db.prepare("UPDATE ai_batches SET state='blocked' WHERE id=?").run(batchId)
         return true
       }

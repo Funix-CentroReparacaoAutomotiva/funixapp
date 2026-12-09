@@ -5,6 +5,8 @@ import {BudgetRepository} from './budgets.ts'
 import {CommercialRepository} from './commercial.ts'
 import {ScenarioRepository} from './scenarios.ts'
 import {ServiceError} from './errors.ts'
+import {registryLifecyclePreview} from './registry-lifecycle.ts'
+import {registryLifecycleBatchWrites} from '../shared/ai-commercial-contract.ts'
 
 type ReviewAction={operation:string;arguments?:Record<string,unknown>;recordFrom?:Record<string,string>}
 type Review={title:string;target:string;facts:string[];warning?:string;complete:boolean}
@@ -40,6 +42,20 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
   }
   const at=text(args.atendimentoId)
   try{
+    if(action.operation==='cadastro.unificar'){
+      result.warning='Operação retirada. Confira as dependências e trate cada vínculo pela rotina autorizada.'
+      return result
+    }
+    if(registryLifecycleBatchWrites.some(op=>op===action.operation)){
+      if(result.warning)return result
+      const p=registryLifecyclePreview(db,{id:args.id,revision:args.revision,action:action.operation==='cadastro.desativar'?'deactivate':'reactivate'})
+      result.target=p.record.name
+      result.facts.push('Motivo: '+text(args.reason),'Estado atual: '+p.record.state,...p.blockers)
+      result.complete=p.canApply&&p.digest===args.digest
+      result.complete=result.complete&&text(args.reason).trim().length>=5&&text(args.reason).length<=240
+      if(!result.complete)result.warning='Prévia desatualizada, motivo inválido ou dependências protegidas.'
+      return result
+    }
     if(at){
       const record=new AtendimentoRepository(db).get(at)
       result.target=[record.displayNumber,record.vehicle||[record.brand,record.model].filter(Boolean).join(' '),record.plate].filter(Boolean).join(' · ')

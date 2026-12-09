@@ -6,6 +6,7 @@ import type {BudgetLifecycleState, BudgetTransition, Experience, ExperienceInOpe
 import {AtendimentoRepository} from './atendimentos.ts'
 import {BudgetRepository} from './budgets.ts'
 import {CustomerRepository} from './customers.ts'
+import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {parseDeliveryDate, writeDeliveryDate} from './delivery-date.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject, transaction} from './scenarios.ts'
@@ -161,6 +162,7 @@ export class ProductionRepository {
       if (!experience) throw new ServiceError(404, 'EXPERIENCE_NOT_FOUND', 'Agende o Atendimento para registrar a operação.')
       const status = Number(inOperation)
       if (experience.in_operation === status) return this.overview(at)
+      assertNoArchivedEntityReference(this.db,at)
       if (this.db.prepare('SELECT 1 FROM erp_workshop_events WHERE experience_id=? LIMIT 1').get(experience.id))
         throw new ServiceError(409, 'WORKSHOP_MANAGED', 'Use o Pátio para registrar a movimentação física da Experiência.')
       this.db.prepare(`UPDATE production_experiences SET in_operation=?,updated_at=?
@@ -181,6 +183,7 @@ export class ProductionRepository {
     if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string'||id.length<1||id.length>100)||new Set(ids).size!==ids.length)
       throw new ServiceError(422,'INVALID_SCHEDULE_BUDGETS','Selecione orçamentos emitidos distintos deste Atendimento.')
     const write = () => {
+      assertNoArchivedEntityReference(this.db,at)
       const record=this.atendimentos.get(at,true)
       const row=this.row(at)
       const previousDate=record.deliveryDate??null
@@ -243,6 +246,7 @@ export class ProductionRepository {
     return transaction(this.db,()=>{
       const state=this.current(at,versionId)
       if(state==='consented'||state==='authorized'||state==='executed')return this.overview(at)
+      assertNoArchivedEntityReference(this.db,at)
       if(state!=='negotiating')
         throw new ServiceError(409,'BUDGET_NOT_CONSENTABLE','Este orçamento está indisponível para consentimento.')
       this.append(at,versionId,'negotiating','consented','commercial',new Date(this.now()).toISOString())
@@ -258,6 +262,7 @@ export class ProductionRepository {
       if(state==='cancelled')throw new ServiceError(409,'BUDGET_CANCELLED','O orçamento está cancelado.')
       const existing=this.orders.getCommercialProvisional(at,versionId)
       if(existing)return existing
+      assertNoArchivedEntityReference(this.db,at)
       if(state!=='consented')
         throw new ServiceError(409,'OS_PROVISIONAL_NOT_AVAILABLE','A OS provisória exige um orçamento consentido e disponível para autorização.')
       return this.orders.createCommercialProvisional(at,this.budgets.get(at,versionId),new Date(this.now()).toISOString())
@@ -283,6 +288,7 @@ export class ProductionRepository {
         }
         return this.orders.get(at,versionId)
       }
+      assertNoArchivedEntityReference(this.db,at)
       const row=this.row(at)
       if(state!=='consented'||!row)
         throw new ServiceError(409,'BUDGET_CONSENT_REQUIRED','Confirme o consentimento comercial e agende a Experiência antes de autorizar.')

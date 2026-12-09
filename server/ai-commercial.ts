@@ -2,17 +2,20 @@ import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository,normalizedPlate} from './atendimentos.ts'
 import {CustomerRepository} from './customers.ts'
+import {customerCatalog} from './customer-catalog.ts'
+import {readEntityRegistration} from './entity-registry.ts'
+import {registryLifecyclePreview,registryDuplicateImpact,registryLifecycleWrite,registryHistory} from './registry-lifecycle.ts'
 import {postTransaction} from './erp/finance.ts'
 import {executeManagementWrite} from './ai-management.ts'
 import {FinanceRepository} from './finance.ts'
 import {normalizeCustomerInputPhone} from './phone.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
-import {registryReads,registryWrites} from '../shared/ai-commercial-contract.ts'
+import {registryReads,registryWrites,registryLifecycleBatchWrites} from '../shared/ai-commercial-contract.ts'
 import type {CustomerReference,ReferenceKind} from '../shared/customer.ts'
 
 export const commercialReads=registryReads
-export const commercialWrites=[...registryWrites,'financeiro.recebimento.registrar','financeiro.recebimento.pendencia','cenario.consolidar_orcamentos'] as const
+export const commercialWrites=[...registryWrites,...registryLifecycleBatchWrites,'financeiro.recebimento.registrar','financeiro.recebimento.pendencia','cenario.consolidar_orcamentos'] as const
 const invalid=(message:string):never=>{throw new ServiceError(400,'AI_INPUT_INVALID',message)}
 const conflict=(message:string):never=>{throw new ServiceError(409,'AI_COMMERCIAL_CONFLICT',message)}
 const fields=['text','brand','model','plate','fabricationYear','modelYear','nickname','entityId','contacts']
@@ -79,6 +82,41 @@ function mergeReferences(repo:CustomerRepository,id:string,raw:unknown){
 
 export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string){
   const repo=new CustomerRepository(db)
+  if(operation==='cadastro.historico')return registryHistory(db,raw)
+  if(operation==='cadastro.ciclo.previa')return registryLifecyclePreview(db,raw)
+  if(operation==='cadastro.unificacao.previa')return registryDuplicateImpact(db,raw)
+  if(operation==='cadastro.duplicidades.buscar'){
+    const args=inputObject(raw,['id','offset','limit'])
+    const id=identifier(args.id),base=repo.record(id)
+    const offset=args.offset??0,limit=args.limit??20
+    if(base.kind!=='entity'||!Number.isSafeInteger(offset)||Number(offset)<0||
+      !Number.isSafeInteger(limit)||Number(limit)<1||Number(limit)>50)
+      return invalid('Informe uma Entidade e paginação válida.')
+    if(base.registryInactiveAt)return conflict('Consulte um cadastro ativo como origem da pesquisa.')
+    const registration=readEntityRegistration(db,id)
+    const normalize=(name:string)=>nameKey(name).replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+    const baseName=normalize(base.text)
+    const candidates=db.prepare("SELECT id,revision,json_extract(data,'$.text') AS name,person_type,tax_id FROM entity_registry WHERE id<>? AND json_extract(data,'$.registryInactiveAt') IS NULL ORDER BY id").all(id)
+      .flatMap(row=>{
+        if(typeof row.name!=='string')return []
+        const candidateName=normalize(row.name)
+        const exact=!!baseName&&candidateName===baseName
+        const contained=baseName.length>=3&&candidateName.length>=3&&(
+          (' '+candidateName+' ').includes(' '+baseName+' ')||(' '+baseName+' ').includes(' '+candidateName+' '))
+        const sameDocument=!!registration?.taxId&&registration.taxId===row.tax_id
+        if(!exact&&!contained&&!sameDocument)return []
+        const documentConflict=!!registration?.taxId&&!!row.tax_id&&!sameDocument
+        const typeConflict=!!registration?.personType&&!!row.person_type&&registration.personType!==row.person_type
+        return [{id:String(row.id),revision:Number(row.revision),text:row.name,personType:row.person_type,
+          evidence:sameDocument?'same_document':exact?'same_normalized_name':'name_contains',
+          documentConflict,typeConflict,requiresReview:true,
+          rank:sameDocument?0:exact?1:2}]
+      }).sort((a,b)=>a.rank-b.rank||a.id.localeCompare(b.id))
+    return {entity:{id,revision:base.revision,text:base.text},total:candidates.length,
+      nextOffset:Number(offset)+Number(limit)<candidates.length?Number(offset)+Number(limit):null,
+      items:candidates.slice(Number(offset),Number(offset)+Number(limit)).map(({rank,...candidate})=>{void rank;return candidate}),
+      automaticMerge:false}
+  }
   if(operation==='cadastro.consultar'){
     const record=repo.record(identifier(inputObject(raw,['id']).id))
     return {record,...(record.kind==='entity'?{contacts:repo.contacts(record.id)}:{})}
@@ -91,6 +129,32 @@ export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,iden
 }
 
 export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string,now:()=>number,actor:string,delegated=false){
+  if(registryLifecycleBatchWrites.some(op=>op===operation)){
+    if(delegated)throw new ServiceError(403,'AI_SCOPE_REQUIRED','Ciclo de vida exige supervisão humana.')
+    return registryLifecycleWrite(db,operation,raw,now)
+  }
+  if(operation==='cadastro.contato.vincular'){
+    const a=inputObject(raw,['contactId','contactRevision','entityId','entityRevision','reason'])
+    if(!hasText(a.reason)||a.reason.length>240)return invalid('Informe o motivo do vínculo cadastral.')
+    const contactId=identifier(a.contactId),entityId=identifier(a.entityId)
+    const linked=new CustomerRepository(db).attachUnownedContact(contactId,a.contactRevision,entityId,a.entityRevision,true)
+    return {id:contactId,data:linked,change:{contactId,entityId,
+      contactBeforeRevision:a.contactRevision,contactAfterRevision:linked.contact.revision,
+      entityBeforeRevision:a.entityRevision,entityAfterRevision:linked.entity.revision,
+      reasonDigest:createHash('sha256').update(a.reason.trim()).digest('hex')}}
+  }
+  if(operation==='cadastro.editar'){
+    const a=inputObject(raw,['id','revision','fields','reason'])
+    if(!hasText(a.reason)||a.reason.length>240)return invalid('Informe o motivo da correção cadastral.')
+    const customers=new CustomerRepository(db)
+    const id=identifier(a.id)
+    const result=customers.editCadastralLabel(id,a.revision,a.fields,true)
+    return {id,data:result.record,change:{kind:result.record.kind,field:result.field,
+      beforeRevision:a.revision,afterRevision:result.record.revision,
+      beforeDigest:createHash('sha256').update(result.before).digest('hex'),
+      afterDigest:createHash('sha256').update(result.after).digest('hex'),
+      reasonDigest:createHash('sha256').update(a.reason.trim()).digest('hex')}}
+  }
   if(operation==='cadastro.atendimento.completar'){
     const a=inputObject(raw,['id','revision','references'])
     const repo=new AtendimentoRepository(db)
@@ -133,13 +197,12 @@ export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,ide
       if(record.text===undefined)record.text=[record.brand,record.model].filter(hasText).join(' ')
     }
     if(kind==='contact'&&(!hasText(record.text)||!normalizeCustomerInputPhone(record.text)))return invalid('Informe um telefone válido.')
-    if(!old&&kind==='entity'&&hasText(record.text)){
-      const name=record.text.trim()
-      if(customers.search('entity',name).some(existing=>existing.text.localeCompare(name,'pt-BR',{sensitivity:'base'})===0))
-        return conflict('Há cadastro com este nome. Confirme a identidade antes de criar outro.')
-    }
+    const name=record.text
+    const nameMatch=!old&&kind==='entity'&&hasText(name)&&
+      db.prepare(`SELECT json_extract(data,'$.text') AS name FROM ${customerCatalog(db)} WHERE kind='entity'`).all()
+        .some(existing=>typeof existing.name==='string'&&nameKey(existing.name)===nameKey(name))
     const data=customers.save(record,id,true)
-    return {id:data.id,data,change:{kind:data.kind,beforeRevision:old?.revision??null,afterRevision:data.revision,fields:Object.keys(patch)}}
+    return {id:data.id,data:{...data,...(nameMatch?{duplicateNameWarning:'Há cadastro ativo ou histórico com nome coincidente. Confira a identidade antes de vincular registros.'}:{})},change:{kind:data.kind,beforeRevision:old?.revision??null,afterRevision:data.revision,fields:Object.keys(patch)}}
   }
   if(operation==='financeiro.recebimento.pendencia'){
     const a=inputObject(raw,['atendimentoId','amountCents','missing','evidence'])

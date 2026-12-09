@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { workshopPhases } from '../../shared/erp.ts'
 import {validDeliveryDate} from '../../shared/delivery-date.ts'
 import {writeDeliveryDate} from '../delivery-date.ts'
+import {assertNoArchivedEntityReference} from '../registry-lifecycle.ts'
 import {requestCommercialReview} from './technical-request.ts'
 import {deliveryPlan,captureDeliveryPlan,capturePlanningClosure,planningHistory} from './delivery-plan.ts'
 import { readVisualManagement } from './visual-management.ts'
@@ -76,6 +77,7 @@ function movement({ db, body, now, participate }: ErpRequest) {
       if (previousRequest.request_json !== payload) throw workshopError('O identificador já foi usado em outra operação.', 409)
       return current
     }
+    assertNoArchivedEntityReference(db,current.atendimentoId)
     if (current.revision !== revision) throw workshopError('O veículo foi atualizado. Confira os dados antes de tentar novamente.', 409)
     const timestamp = new Date(now()).toISOString()
     let {phase: nextPhase, blocked, enteredAt, departedAt, commercialClosedAt} = current
