@@ -5,6 +5,7 @@ import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
 import {readEntityRegistration} from './entity-registry.ts'
 import {CustomerRepository} from './customers.ts'
+import {hasPrincipalEntity} from './primary-entity-v51.ts'
 
 export const inactiveRegistrySql="json_extract(data,'$.registryInactiveAt') IS NULL"
 const invalid=():never=>{throw new ServiceError(400,'AI_REGISTRY_INPUT','Informe identificadores, revisões e motivo cadastral válidos.')}
@@ -102,10 +103,22 @@ export function registryLifecyclePreview(db:DatabaseSync,raw:unknown){
   return {...preview,digest:hash([preview,record.data,record.registration])}
 }
 
-/** Narrow redirection: a payer reference on an open, unissued commercial
- * draft. Never change a participant, contact, operational or frozen document.
- * Any ambiguous selection or additional dependency prevents the entire merge. */
-function payerRedirectPlan(db:DatabaseSync,canonicalId:string,duplicateId:string){
+/** Draft-only redirection of a payer or an isolated participant. The source
+ * must have no owned contacts. A participant draft must have no contact or
+ * conversation links whatsoever, and only one named participant. */
+export function isolatedParticipantDraft(db:DatabaseSync,atendimentoId:string){
+  if(count(db,"SELECT count(*) AS n FROM atendimento_reference_links WHERE atendimento_id=? AND kind='person'",atendimentoId)!==1||
+     count(db,"SELECT count(*) AS n FROM atendimento_reference_links WHERE atendimento_id=? AND kind='contact'",atendimentoId)!==0)return false
+  // Every physical link to this Atendimento in the chat/identity domain is
+  // an explicit reason to defer; even revoked links are historical evidence.
+  for(const table of db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND (name LIKE 'chat_%' OR name LIKE 'v20_%' OR name LIKE 'contact_%')").all()){
+    const name=String(table.name)
+    if(db.prepare(`PRAGMA table_info(${quote(name)})`).all().some(col=>col.name==='atendimento_id')&&
+      count(db,`SELECT count(*) AS n FROM ${quote(name)} WHERE atendimento_id=?`,atendimentoId)>0)return false
+  }
+  return true
+}
+function draftRedirectPlan(db:DatabaseSync,canonicalId:string,duplicateId:string){
   const rows=db.prepare(`SELECT r.atendimento_id,r.kind,r.position,r.data,a.revision,a.closed_at,a.stage
     FROM atendimento_reference_links r JOIN atendimentos a ON a.id=r.atendimento_id
     WHERE r.entity_id=? ORDER BY r.atendimento_id,r.kind,r.position LIMIT 101`).all(duplicateId)
@@ -115,13 +128,19 @@ function payerRedirectPlan(db:DatabaseSync,canonicalId:string,duplicateId:string
   for(const row of rows){
     const id=String(row.atendimento_id)
     const payload=JSON.parse(String(row.data))
-    if(row.kind!=='payer'||row.closed_at!==null||row.stage==='rejeitados'||seen.has(id))
-      blockers.push('Referência não é um único pagador de Atendimento comercial aberto.')
+    if(!['payer','person'].includes(String(row.kind))||row.closed_at!==null||row.stage==='rejeitados'||seen.has(id))
+      blockers.push('Referência não é um vínculo único de Atendimento comercial aberto.')
     seen.add(id)
-    if(!['Particular','Terceiro','Associação','Seguradora'].includes(String(payload.payerType)))
+    if(row.kind==='payer'&&!['Particular','Terceiro','Associação','Seguradora'].includes(String(payload.payerType)))
       blockers.push('Classificação de pagador ausente ou inválida.')
-    if(db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind='payer' AND entity_id=?").get(id,canonicalId))
-      blockers.push('Destino já é pagador no mesmo Atendimento; seleção ambígua.')
+    if(db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind=? AND entity_id=?").get(id,row.kind!,canonicalId))
+      blockers.push('Destino já possui vínculo do mesmo tipo no Atendimento; seleção ambígua.')
+    if(row.kind==='person'){
+      if(!isolatedParticipantDraft(db,id))
+        blockers.push('Participante com contato, conversa, outro participante ou histórico associado.')
+      if(hasPrincipalEntity(db)&&db.prepare('SELECT primary_entity_id FROM atendimentos WHERE id=?').get(id)?.primary_entity_id!==duplicateId)
+        blockers.push('Entidade principal não coincide com a origem.')
+    }
     for(const table of ['budget_versions','budget_emission_attempts','production_experiences','work_orders','commercial_work_orders']){
       if(tableExists(db,table)&&db.prepare(`SELECT 1 FROM ${quote(table)} WHERE atendimento_id=? LIMIT 1`).get(id))
         blockers.push('Há orçamento, tentativa de emissão ou operação iniciada no Atendimento.')
@@ -137,8 +156,12 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
   if(canonical.id===duplicate.id||canonical.kind!==duplicate.kind)return invalid()
   if(canonical.revision!==a.canonicalRevision||duplicate.revision!==a.duplicateRevision)conflict('As revisões mudaram. Solicite outra prévia.')
   const canonicalRefs=dependencies(db,canonical),duplicateRefs=dependencies(db,duplicate)
-  const redirect=canonical.kind==='entity'?payerRedirectPlan(db,canonical.id,duplicate.id):{rows:[],blockers:[]}
-  const unexplained=duplicateRefs.filter(ref=>ref.source!=='atendimento_reference_links.entity_id'||ref.count!==redirect.rows.length)
+  const redirect=canonical.kind==='entity'?draftRedirectPlan(db,canonical.id,duplicate.id):{rows:[],blockers:[]}
+  const primaryCount=hasPrincipalEntity(db)?redirect.rows.filter(ref=>ref.kind==='person'&&
+    db.prepare('SELECT primary_entity_id FROM atendimentos WHERE id=?').get(ref.atendimentoId)?.primary_entity_id===duplicate.id).length:0
+  const unexplained=duplicateRefs.filter(ref=>!(
+    ref.source==='atendimento_reference_links.entity_id'&&ref.count===redirect.rows.length||
+    ref.source==='atendimentos.primary_entity_id'&&ref.count===primaryCount))
   const reasons=[...blocks(duplicate,unexplained),...redirect.blockers]
   const c=canonical.registration,d=duplicate.registration
   const sameDocument=!!c?.taxId&&c.taxId===d?.taxId
@@ -152,7 +175,7 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
   const preview={canonical:summarize(canonical),duplicate:summarize(duplicate),canonicalDependencies:canonicalRefs,
     duplicateDependencies:duplicateRefs,canonicalImpact:impact(db,canonical),duplicateImpact:impact(db,duplicate),sameDocument,documentConflict,typeConflict,blockers:reasons,
     canApply:!reasons.length,requiresHumanEvidence:true,
-    plannedRedirects:redirect.rows.map(({atendimentoId,position,revision})=>({atendimentoId,position,revision})),
+    plannedRedirects:redirect.rows.map(({atendimentoId,kind,position,revision})=>({atendimentoId,kind,position,revision})),
     redirectedReferences:0}
   return {...preview,digest:hash([preview,canonical.data,canonical.registration,duplicate.data,duplicate.registration,redirect.rows])}
 }
@@ -170,12 +193,16 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
   if(!preview.canApply||preview.digest!==a.digest)conflict('Prévia alterada ou com impedimentos. Revise novamente.')
   const record=row(db,idValue(merge?a.duplicateId:a.id)),canonicalId=merge?idValue(a.canonicalId):null
   let redirectedReferences=0
+  const redirectAudit:{atendimentoId:string;kind:string;position:number;beforeRevision:number;afterRevision:number;fromId:string;toId:string}[]=[]
   if(merge&&canonicalId){
-    const redirect=payerRedirectPlan(db,canonicalId,record.id)
+    const redirect=draftRedirectPlan(db,canonicalId,record.id)
     if(redirect.blockers.length)conflict('Referências de pagador mudaram.')
     const customers=new CustomerRepository(db)
     for(const ref of redirect.rows){
-      customers.redirectDraftPayer(ref.atendimentoId,ref.position,ref.revision,record.id,canonicalId)
+      if(ref.kind!=='person'&&ref.kind!=='payer')return conflict('Tipo de vínculo não autorizado.')
+      customers.redirectDraftEntity(ref.atendimentoId,ref.kind,ref.position,ref.revision,record.id,canonicalId)
+      redirectAudit.push({atendimentoId:ref.atendimentoId,kind:ref.kind,position:ref.position,beforeRevision:ref.revision,
+        afterRevision:ref.revision+1,fromId:record.id,toId:canonicalId})
       redirectedReferences++
     }
   }
@@ -191,6 +218,7 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
     if(changed.changes!==1)conflict('Revisão do destino mudou.')
   }
   return {id:record.id,data:{...summarize(row(db,record.id)),redirectedReferences},change:{beforeRevision:record.revision,afterRevision:record.revision+1,redirectedReferences,
-    beforeState:record.inactiveAt?'inactive':'active',afterState:deactivate?'inactive':'active',canonicalId,
+    beforeState:record.inactiveAt?'inactive':'active',afterState:deactivate?'inactive':'active',canonicalId,redirectAudit,
+    canonicalBeforeRevision:merge?a.canonicalRevision:null,canonicalAfterRevision:merge?Number(a.canonicalRevision)+1:null,
     previewDigest:preview.digest,reasonDigest:hash(a.reason),identityEvidenceDigest:merge?hash(a.identityEvidence):null}}
 }

@@ -175,3 +175,43 @@ test('Orçamento emitido permanece idêntico; unificação de pagador com docume
     assert.equal(repo.record(duplicate.id).registryInactiveAt,undefined)
   }finally{db.close()}
 })
+
+for(const version of [47,51] as const)test('Unificação de participante isolado preserva a entidade principal e audita a referência V'+version,()=>{
+  const db=openDatabase(':memory:',version)
+  try{
+    const repo=new CustomerRepository(db),at=new AtendimentoRepository(db)
+    const canonical=repo.save({kind:'entity',text:'Pessoa QA canônica'})
+    const duplicate=repo.save({kind:'entity',text:'Pessoa QA duplicada'})
+    const draft=at.create({references:{person:[{id:duplicate.id,text:duplicate.text,participantKey:'qa-person'}],contact:[],vehicle:[],payer:[]}},false,true)
+    const args={canonicalId:canonical.id,canonicalRevision:canonical.revision,duplicateId:duplicate.id,duplicateRevision:duplicate.revision}
+    const preview=registryMergePreview(db,args)
+    assert.equal(preview.canApply,true,JSON.stringify(preview.blockers))
+    assert.deepEqual(preview.plannedRedirects,[{atendimentoId:draft.id,kind:'person',position:0,revision:draft.revision}])
+    const saved=transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now))
+    assert.deepEqual(saved.change.redirectAudit,[{atendimentoId:draft.id,kind:'person',position:0,beforeRevision:draft.revision,afterRevision:draft.revision+1,fromId:duplicate.id,toId:canonical.id}])
+    const result=at.get(draft.id,true)
+    assert.equal(result.name,canonical.text)
+    assert.equal(result.references!.person[0]!.id,canonical.id)
+    assert.equal(result.references!.person[0]!.participantKey,'qa-person')
+    if(version===51)assert.equal(db.prepare('SELECT primary_entity_id FROM atendimentos WHERE id=?').get(draft.id)?.primary_entity_id,canonical.id)
+    assert.equal(repo.record(duplicate.id).registryCanonicalId,canonical.id)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close()}
+})
+
+test('Participante com contato não é redirecionado por mera confirmação de duplicidade',()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const repo=new CustomerRepository(db),at=new AtendimentoRepository(db)
+    const canonical=repo.save({kind:'entity',text:'Pessoa QA destino'})
+    const duplicate=repo.save({kind:'entity',text:'Pessoa QA origem'})
+    const contact=repo.save({kind:'contact',text:'+5531999990321',entityId:duplicate.id})
+    const draft=at.create({references:{person:[{id:duplicate.id,text:duplicate.text}],contact:[{id:contact.id,text:contact.text}],vehicle:[],payer:[]}},false,true)
+    const args={canonicalId:canonical.id,canonicalRevision:canonical.revision,duplicateId:duplicate.id,duplicateRevision:duplicate.revision}
+    const preview=registryMergePreview(db,args)
+    assert.equal(preview.canApply,false)
+    assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.equal(repo.record(contact.id).entityId,duplicate.id)
+    assert.equal(at.get(draft.id,true).references!.person[0]!.id,duplicate.id)
+  }finally{db.close()}
+})
