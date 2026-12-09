@@ -582,6 +582,39 @@ export class CustomerRepository {
     return this.db.prepare(`SELECT id,data FROM ${contactCatalog(this.db)} WHERE kind='contact' AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL`).all()
       .filter(r=>this.normalizeContactPhone(String(JSON.parse(String(r.data)).text??''))===phone).map(r=>this.record(String(r.id)))
   }
+  /** Narrow MCP edit: preserve every identity/channel attribute instead of
+   * rebuilding the contact payload through the generic save path. */
+  editCadastralLabel(id:string,revision:unknown,raw:unknown,participate=false) {
+    return transaction(this.db,()=>{
+      const old=this.readRecord(id)
+      if(old.canonicalContactId||old.retiredContact||old.ownershipEndedAt||old.channelProvisional===1)
+        throw new ServiceError(409,'AI_CADASTRO_PROTECTED','Cadastro histórico ou provisório exige revisão humana.')
+      if(!Number.isSafeInteger(revision)||revision!==old.revision)
+        throw new ServiceError(409,'VERSION_CONFLICT','Cadastro alterado em outra edição.')
+      if(old.kind!=='entity'&&old.kind!=='contact')return invalid()
+      const field=old.kind==='entity'?'text':'nickname'
+      const patch=inputObject(raw,[field])
+      const value=patch[field]
+      if(typeof value!=='string'||value.length>250||old.kind==='entity'&&!value.trim())return invalid()
+      const next=value.trim()
+      if(old.kind==='entity'){
+        // Compare the complete entity catalog, not the capped operational search.
+        const candidates=this.db.prepare(`SELECT id,json_extract(data,'$.text') AS name FROM ${this.entityWriteTable()} WHERE id<>?`).all(id)
+        if(comparable(next)===comparable('Sem nome')||candidates.some(item=>typeof item.name==='string'&&comparable(item.name)===comparable(next)))
+          throw new ServiceError(409,'AI_CADASTRO_PROTECTED','Nome provisório ou possível duplicidade exige revisão humana.')
+      }
+      const before=field==='text'?old.text:old.nickname??''
+      if(before===next)return {record:old,field,before,after:next}
+      const table=old.kind==='entity'?this.entityWriteTable():contactCatalog(this.db)
+      const changed=this.db.prepare(`UPDATE ${table} SET data=json_set(data,?,?),revision=revision+1 WHERE id=? AND revision=?`)
+        .run('$.'+field,next,id,old.revision)
+      if(changed.changes!==1)throw new ServiceError(409,'VERSION_CONFLICT','Cadastro alterado em outra edição.')
+      for(const affected of this.db.prepare('SELECT DISTINCT atendimento_id FROM atendimento_references WHERE record_id=?').all(id))
+        this.updateSearch(String(affected.atendimento_id))
+      return {record:this.record(id),field,before,after:next}
+    },participate)
+  }
+
   save(raw:unknown,id?:string,participate=false) {
     const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts','retireContacts','registration','confirmedPhones'])
     const {contacts,retireContacts,registration,confirmedPhones:confirmation,...record}=input

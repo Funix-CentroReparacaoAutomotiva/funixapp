@@ -166,6 +166,8 @@ export function canonical(value: unknown, depth = 0): string {
 }
 
 export function canBatchWrite(credential: Credential, operation: string) {
+  // New direct grant is independent of the existing supervisor fallback.
+  if(operation==='cadastro.editar')return false
   if (!credential.scopes.includes('supervise') || !credential.scopes.includes('operate-write')) return false
   if(credential.environment==='production'){
     if(registryWrites.some(name=>name===operation))return credential.productionRegistryEnabled===true

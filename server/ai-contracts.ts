@@ -268,6 +268,7 @@ const editFields: Record<string, string[]> = {
   'componente.editar':['pieceId','name','quantity','manualPrice','notes'],
   'cenario.editar':['name','pieceFlags','serviceFlags','componentFlags','deadline'],
   'cadastro.salvar':['text','brand','model','plate','fabricationYear','modelYear','nickname','entityId','contacts'],
+  'cadastro.editar':['text','nickname'],
   "diagnostico.editar": [
     "diagnosisId",
     "intensity",
@@ -380,6 +381,7 @@ const requiredArguments:Record<string,string[]> = {
   'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence'],
   'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed'],
   'os.autorizar_tecnicamente':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','technicalConfirmed'],
+  'cadastro.editar':['id','revision','fields','reason'],
   'cadastro.salvar':['kind','fields'],'cadastro.atendimento.completar':['id','revision','references'],
   'financeiro.recebimento.registrar':['titleId','expectedBalanceCents','amountCents','date','paymentMethod','account','evidence','receivedConfirmed'],
   'financeiro.recebimento.pendencia':['atendimentoId','amountCents','missing','evidence'],
@@ -504,6 +506,7 @@ export function describeAiOperation(name:string,delegated=false) {
   const required=extra?.requiredArguments??requiredArguments[name]??[]
   const delegatedNotes:Record<string,string>={
     'patio.atendimento.criar':'Cadastro comercial por placa confirmada; não registra presença física. Duplicidade e substituição de identidade são bloqueadas.',
+    'cadastro.editar':'Corrige somente nome de Entidade não provisória ou apelido de Contato vigente; um campo por ação, revisão e motivo obrigatórios. Não altera telefone, titularidade, documento ou papéis.',
     'cadastro.salvar':'Delegação limitada a novo cadastro individual; sem edição de identidade existente ou inclusão em massa de contatos. Use busca e vínculo de registros existentes.',
     'cadastro.atendimento.completar':'Vincula cadastros existentes sem remover ou substituir vínculos; não altera ficha com Experiência ou OS.',
     'experiencia.criar':'Agenda após consentimento da versão já registrado; não confirma presença nem cria autorização técnica.',

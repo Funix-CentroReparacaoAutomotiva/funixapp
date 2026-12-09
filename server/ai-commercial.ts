@@ -91,6 +91,18 @@ export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,iden
 }
 
 export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string,now:()=>number,actor:string,delegated=false){
+  if(operation==='cadastro.editar'){
+    const a=inputObject(raw,['id','revision','fields','reason'])
+    if(!hasText(a.reason)||a.reason.length>240)return invalid('Informe o motivo da correção cadastral.')
+    const customers=new CustomerRepository(db)
+    const id=identifier(a.id)
+    const result=customers.editCadastralLabel(id,a.revision,a.fields,true)
+    return {id,data:result.record,change:{kind:result.record.kind,field:result.field,
+      beforeRevision:a.revision,afterRevision:result.record.revision,
+      beforeDigest:createHash('sha256').update(result.before).digest('hex'),
+      afterDigest:createHash('sha256').update(result.after).digest('hex'),
+      reasonDigest:createHash('sha256').update(a.reason.trim()).digest('hex')}}
+  }
   if(operation==='cadastro.atendimento.completar'){
     const a=inputObject(raw,['id','revision','references'])
     const repo=new AtendimentoRepository(db)
