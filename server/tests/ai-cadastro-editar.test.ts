@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {randomUUID,randomBytes,createHash} from 'node:crypto'
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {CustomerRepository} from '../customers.ts'
 import {openDatabase} from '../database.ts'
 import {commercialRead,commercialWrite} from '../ai-commercial.ts'
 import {delegatedInputAllowed} from '../ai-delegation.ts'
-import {operationAllowed,canBatchWrite,type Credential} from '../ai-tools.ts'
+import {operationAllowed,canBatchWrite,executeAiTool,initAiTools,authenticateAiTool,aiToolsHmlOrigin,type Credential} from '../ai-tools.ts'
+import {AtendimentoRepository} from '../atendimentos.ts'
+import {ProductionRepository} from '../production.ts'
+import {FinanceRepository} from '../finance.ts'
 import {describeAiInventory} from '../ai-inventory.ts'
 import {transaction} from '../scenarios.ts'
 
@@ -65,8 +72,9 @@ test('Busca de candidatos cadastrais é somente leitura e não decide identidade
     const person=repo.save({kind:'entity',text:'Pessoa de teste Associação ZYX'})
     repo.save({kind:'entity',text:'Outra pessoa sintética'})
     const before=db.prepare('SELECT * FROM entity_registry ORDER BY id').all()
-    const result=commercialRead(db,'cadastro.duplicidades.buscar',{id:base.id},String)
-    assert.ok('automaticMerge' in result)
+    const result=commercialRead(db,'cadastro.duplicidades.buscar',{id:base.id},String) as {
+      automaticMerge:boolean;total:number;items:{id:string;evidence:string;requiresReview:boolean}[]}
+    assert.ok(Array.isArray(result.items))
     assert.equal(result.automaticMerge,false)
     assert.equal(result.total,2)
     assert.deepEqual(result.items.map(item=>item.id),[duplicate.id,person.id])
@@ -96,4 +104,44 @@ for(const version of [47,51] as const)test('Vínculo delegado de contato sem tit
     assert.equal(repo.record(c1.id).entityId,entity.id)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
+})
+
+test('API cadastral delegada usa concessão real e recibo idempotente; nega alterações de escopo',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'funix-cadastro-ai-')),path=join(dir,'synthetic.sqlite')
+  const db=openDatabase(path)
+  try{
+    const token=randomBytes(32).toString('base64url')
+    const entry={actor:'qa-cadastro',sha256:createHash('sha256').update(token).digest('hex'),
+      environment:'hml',scopes:['read','operate-read','operate-write','delegate'],
+      delegation:{id:'qa-cadastro',operations:['operacoes.listar','cadastro.salvar','cadastro.consultar','cadastro.editar','cadastro.duplicidades.buscar','cadastro.contato.vincular']}}
+    const file=join(dir,'ai-tools.credentials.json')
+    writeFileSync(file,JSON.stringify([entry]),{mode:0o600})
+    const load=initAiTools(db,aiToolsHmlOrigin,path,{mode:'hml'})
+    assert.ok(load)
+    const credential=authenticateAiTool(token,load)
+    const services={atendimentos:new AtendimentoRepository(db),production:new ProductionRepository(db),finance:new FinanceRepository(db)}
+    const run=(body:unknown)=>executeAiTool(services,credential,body,randomUUID(),Date.now)
+    const create=run({operation:'cadastro.salvar',arguments:{kind:'entity',fields:{text:'Entidade sintética API'}},idempotencyKey:randomUUID()})
+    assert.ok(create.id)
+    const id=create.id
+    const repo=new CustomerRepository(db),before=repo.record(id)
+    const body={operation:'cadastro.editar',arguments:{id,revision:before.revision,fields:{text:'Entidade API corrigida'},reason:'Correção sintética'},idempotencyKey:randomUUID()}
+    const first=run(body)
+    const replay=run(body)
+    assert.equal(first.id,id)
+    assert.equal(replay.id,id)
+    assert.ok('persisted' in replay&&replay.persisted===true)
+    assert.ok('replayed' in replay&&replay.replayed===true)
+    assert.equal(repo.record(id).revision,before.revision+1)
+    assert.equal(repo.record(id).text,'Entidade API corrigida')
+    assert.equal(db.prepare("SELECT count(*) AS n FROM ai_tool_mutations WHERE operation='cadastro.editar'").get()?.n,1)
+    assert.throws(()=>run({...body,arguments:{...body.arguments,fields:{text:'Outro nome'}}}),{code:'AI_IDEMPOTENCY_CONFLICT'})
+    assert.throws(()=>run({...body,idempotencyKey:randomUUID(),arguments:{...body.arguments,fields:{entityId:'outro'}}}),{code:'AI_DELEGATION_REQUIRED'})
+    assert.throws(()=>run({operation:'cadastro.excluir',arguments:{id},idempotencyKey:randomUUID()}),{code:'AI_OPERATION_UNKNOWN'})
+    writeFileSync(file,JSON.stringify([{...entry,delegation:{...entry.delegation,operations:['cadastro.consultar']}}]),{mode:0o600})
+    const restricted=authenticateAiTool(token,load)
+    assert.throws(()=>executeAiTool(services,restricted,{...body,idempotencyKey:randomUUID()},randomUUID(),Date.now),{code:'AI_SCOPE_REQUIRED'})
+    assert.equal(repo.record(id).revision,before.revision+1)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })
