@@ -17,7 +17,11 @@ test('Delegação: matriz de rotinas, escopos e gates existentes, sem lote ou he
     scopes:['read','operate-read','operate-write','delegate'],productionRegistryEnabled:true,productionCommercialEnabled:true,productionReceiptsEnabled:true,
     delegation:{id:'grant-qa',operations:[...routineWrites,'operacoes.listar','oficina.patio']}}
   assert.equal(routineBatchWrites.length,20)
-  assert.equal(routineWrites.length,35)
+  assert.equal(routineWrites.length,37)
+  for(const op of ['cadastro.editar','cadastro.contato.vincular']){
+    assert.ok(routineWrites.includes(op))
+    assert.equal(operationAllowed({...base,productionRegistryEnabled:false},op),false)
+  }
   const supervisor:Credential={...base,delegation:undefined,scopes:['read','operate-read','operate-write','supervise'],productionCommercialEnabled:true}
   assert.equal(canBatchWrite(supervisor,'servico.editar'),false)
   for (const op of ['servico.editar','cenario.criar','cenario.editar',...expandedRoutineWrites,'orcamento.emitir']) {

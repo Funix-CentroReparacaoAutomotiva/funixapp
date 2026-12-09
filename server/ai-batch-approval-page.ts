@@ -35,7 +35,7 @@ async function review(){
       if(p.id!==id||p.digest!==first.digest||p.state!==first.state||p.total!==first.total||!Array.isArray(p.actions))throw Error('O lote mudou. Atualize a revisão.');
       for(const a of p.actions){
         renderAction(a);seen++;
-        if((a.operation==='experiencia.registrar_saida'||p.total===1&&a.operation==='orcamento.emitir')&&!a.review?.complete)unreviewable=true;
+        if((a.operation==='experiencia.registrar_saida'||['cadastro.desativar','cadastro.reativar','cadastro.unificar'].includes(a.operation)||p.total===1&&a.operation==='orcamento.emitir')&&!a.review?.complete)unreviewable=true;
       }
       if(p.nextOffset!==null&&(!Number.isInteger(p.nextOffset)||p.nextOffset<=offset||p.nextOffset>1000))throw Error('Paginação inválida.');
       offset=p.nextOffset;
