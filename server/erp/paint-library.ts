@@ -3,7 +3,8 @@ import {createHash} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {workshopError} from './workshop-read.ts'
 
-export type PaintCandidate={brand:string;model:string;year:number;code:string;names:string[];finishes:string[];alerts:string[];status:string;sources:string[]}
+import type {PaintCandidate} from '../../shared/vehicle-paint.ts'
+export type {PaintCandidate} from '../../shared/vehicle-paint.ts'
 type Library={schema:1;datasetVersion:string;sourceSha256:string;approvals:Record<string,string>;rows:PaintCandidate[]}
 const norm=(s:string)=>s.trim().normalize('NFC').toLocaleLowerCase('pt-BR')
 const text=(x:unknown):x is string=>typeof x==='string'&&x.trim().length>0
@@ -40,7 +41,7 @@ export function lookupPaintLibrary(brand:string,model:string,year:number,env:Nod
  return {status:'ready' as const,datasetVersion:cached.version,candidates}
 }
 export function paintCandidatesForExperience(db:DatabaseSync,id:string){
- const row=db.prepare('SELECT a.brand,a.model,a.model_year FROM production_experiences e JOIN atendimentos a ON a.id=e.atendimento_id WHERE e.id=?').get(id)
+ const row=db.prepare('SELECT json_extract(v.data,'$.brand') brand,json_extract(v.data,'$.model') model,json_extract(v.data,'$.modelYear') model_year FROM production_experiences e LEFT JOIN vehicles v ON v.id=json_extract(e.vehicle_json,'$.id') WHERE e.id=?').get(id)
  if(!row)throw workshopError('Experiência não encontrada.',404)
  const brand=String(row.brand??''),model=String(row.model??''),year=String(row.model_year??'')
  // Never infer a model year from manufacture year or expand a brand-wide interval.
