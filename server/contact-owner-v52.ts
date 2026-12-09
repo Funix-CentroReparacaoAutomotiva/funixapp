@@ -41,7 +41,7 @@ export function applyContactOwnerV52(db: DatabaseSync) {
     // These four trigger definitions address the removed column only through
     // UPDATE OF and OLD/NEW; no other table's entity_id is rewritten.
     const next = sql.replace(/\b(OLD|NEW)\.entity_id\b/g,'$1.owner_entity_id')
-      .replace(/(UPDATE OF\s+[^\n]+?)\bentity_id\b/i,'$1owner_entity_id')
+      .replace(/(UPDATE OF\s+[^\n]*?)\bentity_id\b/i,'$1owner_entity_id')
     if (/\bentity_id\b/.test(next)) throw Error('V52: guarda com dependência não mapeada: '+name)
     return next
   })
