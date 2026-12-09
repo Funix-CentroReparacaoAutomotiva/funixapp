@@ -52,6 +52,7 @@ export function operatorInventory(discovery,{protectedTransportVerified=false}={
   if([...direct,...batch].some(name=>!seen.has(name)))throw Error('Inventário incompleto.')
   const directTools=[],special=[]
   for(const c of inv.capabilities){
+    if(c.name==='cadastro.unificar')continue
     const reason=!c.access.direct?'lote-supervisionado':c.access.protectedResponse&&!protectedTransportVerified?'retorno-protegido':
       c.schemaStatus==='unavailable'?'contrato-pendente':
       c.mode==='write'&&(inv.delegated!==true||c.access.delegated!==true)?'delegacao-pendente':null
@@ -94,6 +95,8 @@ function makeEnvelope(input,ready,operations){
   if(!args||typeof args!=='object'||Array.isArray(args)||
      Object.keys(args).some(key=>!contract.keys.includes(key))||
      contract.required.some(key=>!Object.hasOwn(args,key)))throw Error('ARGUMENTOS_FORA_DO_CONTRATO')
+  if(operation==='lote.preparar'&&Array.isArray(args.actions)&&args.actions.some(action=>action?.operation==='cadastro.unificar'))
+    throw Error('OPERACAO_FORA_DO_CATALOGO')
   if(contract.route&&contract.route!=='/documentos'&&contract.route!=='/lotes')throw Error('ROTA_INVALIDA')
   if(contract.write){
     if(typeof idempotencyKey!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(idempotencyKey))throw Error('UUID_OBRIGATORIO')

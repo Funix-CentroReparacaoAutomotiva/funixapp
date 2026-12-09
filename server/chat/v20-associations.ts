@@ -1,3 +1,4 @@
+import {assertNoArchivedEntityReference} from '../registry-lifecycle.ts'
 import {contactCatalog} from '../customer-catalog.ts'
 import {phoneSearchFragment} from '../phone.ts'
 import {CustomerRepository} from '../customers.ts'
@@ -251,6 +252,7 @@ export class V20AssociationRepository {
       if (replay) return replay
       if (ids.reduce((sum,id)=>sum+this.conversation(validateId(id)),0) !== expectedRevision) return conflict()
       if (!this.db.prepare('SELECT 1 FROM atendimentos WHERE id=?').get(atendimentoId)) return missing()
+      assertNoArchivedEntityReference(this.db,atendimentoId)
       if (this.db.prepare(
         `SELECT 1 FROM v20_associations WHERE conversation_id IN (${placeholders}) AND atendimento_id=? AND unlinked_at IS NULL`,
       ).get(...ids, atendimentoId)) return conflict()

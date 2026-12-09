@@ -1,3 +1,4 @@
+import {assertNoArchivedEntityReference} from '../registry-lifecycle.ts'
 import {customerCatalog,contactCatalog,contactChannelCatalog,contactOwnerColumn,cadastralContactPhoneSql} from '../customer-catalog.ts'
 import {readEntityRegistration} from '../entity-registry.ts'
 import type {ConversationRuntime} from './conversation-runtime.ts'
@@ -115,6 +116,7 @@ export class ContactChannels {
       }
       const period=this.reactivated(id)
       if(period?.conversationId!==conversationId)return conflict()
+      assertNoArchivedEntityReference(this.db,atendimentoId)
       const contact=this.contact(id)
       const record=this.db.prepare('SELECT revision FROM atendimentos WHERE id=?').get(atendimentoId)
       if(!record||record.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Atualize o Atendimento antes de vincular a conversa.')
@@ -393,6 +395,7 @@ export class ContactChannels {
   }
   status(id:string):ContactAvailability {
     const c=this.contact(id),phone=this.customers.normalizeContactPhone(c.text)
+    if(c.registryInactiveAt)return {state:'conflict',checkedAt:null,conversationId:null}
     if(this.customers.contactOwnershipEnded(id)||this.customers.contactHasCivilRegularization(id)){
       const endedPeriod=this.previouslyApprovedConversation(id)
       if(endedPeriod)return {state:'history_only',checkedAt:null,conversationId:endedPeriod,historyIsolated:true}
@@ -430,6 +433,7 @@ export class ContactChannels {
     return {...entity,registration:readEntityRegistration(this.db,id),contacts:this.customers.contacts(id).map(c=>({...c,whatsapp:this.status(c.id)}))}
   }
   async verify(id:string) {
+    if(this.contact(id).registryInactiveAt)return this.status(id)
     const approval=this.reactivated(id,false)
     if(approval&&!this.reactivated(id)){
       const checkedAt=this.now()
