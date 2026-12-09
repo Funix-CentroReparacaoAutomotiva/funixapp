@@ -352,7 +352,8 @@ function SalesExperienceControls({vehicle,reload,onBusy,onAuthRequired}:{vehicle
    {card&&<><CommercialHandoff card={card} refreshing={false} onSave={invalidate} onBusy={v=>{setBusy(v);onBusy(v)}} onAuthRequired={onAuthRequired}/>{card.vehicle.departedAt&&<TrackingDetail card={card} onSave={invalidate}/>}</>}
  </section>
 }
-function SalesExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload}:{vehicle:YardVehicle;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openAtendimento:OpenAtendimento;reload:()=>void}){
+function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload,workshop=false}:{vehicle:YardVehicle;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openAtendimento:OpenAtendimento;reload:()=>void;workshop?:boolean}){
+ const canChange=!vehicle.commercialClosedAt&&(!workshop||vehicle.present)
  const base='/api/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)
  const [data,setData]=useState<ProductionOverview|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[version,setVersion]=useState(0),[refusal,setRefusal]=useState<string|null>(null),[reason,setReason]=useState('')
  const locked=useRef(false)
@@ -366,27 +367,31 @@ function SalesExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,r
   finally{locked.current=false;setBusy(false);onBusy(false)}
  }
  async function newBudget(){
+  if(!canChange||locked.current)return
   if(!window.confirm('Criar um cenário vazio para orçar somente os serviços e componentes adicionais?'))return
   let scenario:Scenario|undefined
   await run(async()=>{scenario=await createComplement(vehicle.atendimentoId)})
   if(scenario)openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,scenario.id)
  }
  async function decide(id:string,accept:boolean){
+  if(!canChange||locked.current)return
   if(accept&&!window.confirm('Registrar o consentimento do cliente para este orçamento?'))return
   await run(async()=>{const result=await api<ProductionOverview>(base+'/orcamentos/'+encodeURIComponent(id)+(accept?'/consentimento-comercial':'/rejeicao-comercial'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(accept?{confirmed:true}:{reason:reason.trim()})});setData(result);setRefusal(null);setReason('');setVersion(v=>v+1);reload()})
  }
  return <section className="experience-section sales-experience-budgets" aria-label="Orçamentos da experiência">
-  <div className="experience-section-heading"><h2>Orçamentos</h2>{!vehicle.commercialClosedAt&&<button type="button" className="primary-btn" disabled={busy||!data} onClick={()=>void newBudget()}>+ Novo orçamento</button>}</div>
+  <div className="experience-section-heading"><h2>{workshop?'Diagnóstico e orçamentos':'Orçamentos'}</h2>{canChange&&<button type="button" className="primary-btn" disabled={busy||!data||!!error} onClick={()=>void newBudget()}>{workshop?'+ Orçamento adicional':'+ Novo orçamento'}</button>}</div>
+  {workshop&&<small>Orçamentos emitidos são imutáveis. Para incluir serviços ou componentes, crie um orçamento adicional. Para retirar ou alterar itens contratados, cancele o orçamento afetado e emita outro, com novo consentimento.</small>}
+  {workshop&&!vehicle.present&&!vehicle.commercialClosedAt&&<p>Registre a entrada do veículo para elaborar orçamentos pela Oficina.</p>}
   {error&&<p role="alert" className="experience-error">{error}</p>}
   {!data&&!error&&<p role="status">Carregando orçamentos…</p>}
   {data&&!data.budgets.length&&<p>Nenhum orçamento emitido.</p>}
-  {!vehicle.commercialClosedAt&&drafts.length>0&&<details className="experience-budget"><summary>Cenários sem emissão ({drafts.length})</summary>{drafts.map(s=><div key={s.id} className="experience-actions"><span>{scenarioLabel(s)} · {s.name}</span><button type="button" className="experience-secondary" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,s.id)}>Retomar edição</button></div>)}</details>}
+  {canChange&&drafts.length>0&&<details className="experience-budget"><summary>Cenários sem emissão ({drafts.length})</summary>{drafts.map(s=><div key={s.id} className="experience-actions"><span>{scenarioLabel(s)} · {s.name}</span><button type="button" className="experience-secondary" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,s.id)}>Retomar edição</button></div>)}</details>}
   {data?.budgets.map(b=><article key={b.id} className="experience-budget">
    <div className="experience-section-heading"><strong>{b.documentNumber??b.label}{b.complementary?' · Complementar':''}</strong><strong>{money(b.total)}</strong></div>
    <p>{b.state==='negotiating'?'Em negociação':b.state==='rejected'&&b.history.at(-1)?.origin==='commercial'?'Recusado pelo cliente':b.state==='rejected'?'Reprovado tecnicamente':b.state==='consented'?'Consentido · aguardando Oficina':b.state==='authorized'?'Autorizado':b.state==='executed'?'Executado':b.state==='cancelled'?'Cancelado':'Histórico'}</p>
    {b.history.at(-1)?.reason&&<small>{b.history.at(-1)?.reason}</small>}
    <div className="experience-actions"><button className="experience-secondary" type="button" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'confirmacao',b.id)}>Consultar orçamento</button>
-   {b.state==='negotiating'&&!vehicle.commercialClosedAt&&<><button className="primary-btn" type="button" disabled={busy} onClick={()=>void decide(b.id,true)}>Registrar consentimento</button><button className="experience-secondary" type="button" disabled={busy} onClick={()=>{setRefusal(b.id);setReason('')}}>Registrar recusa</button></>}</div>
+   {b.state==='negotiating'&&canChange&&<><button className="primary-btn" type="button" disabled={busy} onClick={()=>void decide(b.id,true)}>Registrar consentimento</button><button className="experience-secondary" type="button" disabled={busy} onClick={()=>{setRefusal(b.id);setReason('')}}>Registrar recusa</button></>}</div>
    {refusal===b.id&&<form className="experience-form" onSubmit={e=>{e.preventDefault();void decide(b.id,false)}}><p>A recusa encerra somente este orçamento. A Experiência e os demais orçamentos permanecem.</p><label>Motivo da recusa<textarea required minLength={5} maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label><div className="experience-actions"><button className="primary-btn" disabled={busy||reason.trim().length<5}>Confirmar recusa</button><button type="button" className="experience-secondary" disabled={busy} onClick={()=>setRefusal(null)}>Cancelar</button></div></form>}
   </article>)}
  </section>
@@ -431,8 +436,8 @@ export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthReq
       {details&&vehicle&&<>
         {tab==='dados'&&<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales} editIdentity={sales&&openAtendimento?()=>{if(!busy)openAtendimento(vehicle.atendimentoId,'resumo')}:undefined} commercialActions={sales?<SalesExperienceControls vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>:undefined}/>}
         {sales&&tab==='chat'&&renderChat&&renderChat(vehicle.atendimentoId)}
-        {sales&&tab==='orcamentos'&&openAtendimento&&<SalesExperienceBudgets vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}
-        {!sales&&tab==='oss'&&<ExperienceOrders vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>}
+        {sales&&tab==='orcamentos'&&openAtendimento&&<ExperienceBudgets vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}
+        {!sales&&tab==='oss'&&<><ExperienceOrders vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>{openAtendimento&&<ExperienceBudgets workshop vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}</>}
         {tab==='componentes'&&<section className="experience-section"><AcquisitionComponents experienceId={id} mode={sales?'sales':'workshop'} focusKey={componentFocus} onBusy={lock} onRequest={sales?(vehicle.commercialClosedAt?undefined:()=>void requestComponent()):()=>onTab('pendencias')}/></section>}
         {tab==='pendencias'&&<ExperienceTasks vehicle={vehicle} supervisor={identity?.supervisor??''} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales}/>}
       </>}
