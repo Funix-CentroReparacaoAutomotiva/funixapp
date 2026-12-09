@@ -157,7 +157,7 @@ test('Pintura é vinculada ao veículo permanente e decisões por vistoria prese
  try{
   const f=commercialFixture(db),at=f.at.id,records=new AtendimentoRepository(db)
   const initial=records.get(at,true)
-  records.update(at,{revision:initial.revision,references:{...initial.references!,vehicle:[{id:null,text:'Montadora QA Modelo QA',brand:'Montadora QA',model:'Modelo QA',plate:'ABC1D23',modelYear:'2026'}]}})
+  records.update(at,{revision:initial.revision,references:{...initial.references!,vehicle:[{id:null,text:'Montadora QA Modelo QA',brand:'Montadora QA',model:'Modelo QA',plate:'ABC1D23',modelYear:'2026'}]}},true,true)
   identifyForProduction(db,at)
   const budgets=new BudgetRepository(db),prod=new ProductionRepository(db,now)
   const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
