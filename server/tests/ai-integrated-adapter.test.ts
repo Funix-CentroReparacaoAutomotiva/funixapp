@@ -220,7 +220,7 @@ test('MCP cadastral: descoberta real do ERP, perfis separados, prévia protegida
     const legacy=[{id:'qa-action',group:'qa',operation:'cadastro.unificar',arguments:args}]
     assert.throws(()=>batchGuard(item({operation:'lote.preparar',arguments_json:JSON.stringify({id,actions:legacy})}),requireModule),/OPERACAO_FORA_DO_CATALOGO/)
     const preview=executeAiTool(services,routine,{operation:'cadastro.ciclo.previa',arguments:{id:b.id,revision:b.revision,action:'deactivate'}},randomUUID(),Date.now)
-    assert.ok(preview.data && 'digest' in preview.data)
+    assert.ok(typeof preview.data==='object' && preview.data!==null && 'digest' in preview.data)
     const actions=[{id:'qa-action',group:'qa',operation:'cadastro.desativar',
       arguments:{id:b.id,revision:b.revision,digest:preview.data.digest,reason:'Regularização sintética'}}]
     const draft=batchGuard(item({operation:'lote.preparar',arguments_json:JSON.stringify({id,actions})}),requireModule)[0].json
