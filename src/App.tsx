@@ -64,6 +64,7 @@ function App() {
   const mode = params.get('modo') === 'lista' ? 'lista' : 'quadro', query = params.get('q') || ''
   const isDetail = /^\/atendimentos\/[^/]+$/.test(route.path), detailId = isDetail ? route.path.split('/')[2] : ''
   const salesId=salesExperienceId(route.path),workshopId=workshopExperienceId(route.path),experienceId=salesId??workshopId,isRecordContext=isDetail||Boolean(experienceId)
+  const workshopDiagnosis=isDetail&&Boolean(workshopExperienceId(String(window.history.state?.returnTo??'').split('?')[0]??''))
   const yardPhase=workshopPhases.find(item=>item.id===params.get('fase'))?.id??null
   const removedRoute = route.path.startsWith('/veiculos') || route.path.startsWith('/experiencias')
   // Mapa descontinuado na interface; componentes preservados para eventual reativação.
@@ -183,12 +184,14 @@ function App() {
   }
   function goBack() {
     if(internalScreen){
+      if(workshopDiagnosis&&!window.history.state?.detailParent){navigate(window.history.state.returnTo,true,{returnTo:window.history.state?.workshopParent??'/oficina/patio'});return}
       if(window.history.state?.detailParent && historyState.current?.funixIndex>0)window.history.back()
       else if(salesExperienceId(String(window.history.state?.returnTo??'').split('?')[0]??''))navigate(window.history.state.returnTo,true)
       else {const search=parentDetail(route.search);navigate(route.path+(search?'?'+search:''),true)}
       return
     }
     if (!canLeaveEditor()) return
+    if(workshopDiagnosis){navigate(window.history.state.returnTo,true,{returnTo:window.history.state?.workshopParent??'/oficina/patio'});return}
     navigate(window.history.state?.returnTo||preferredPage(module),true)
   }
   const expireSession = useCallback(() => {
@@ -303,7 +306,7 @@ function App() {
   },[isDetail,tab,screen])
   function touchStart(event:React.TouchEvent<HTMLDivElement>){
     touch.current=null;mapClickUntil.current=0
-    if(!isDetail||internalScreen||editor||event.touches.length!==1||document.querySelector('dialog[open]')||copilotOpen)return
+    if(!isDetail||workshopDiagnosis||internalScreen||editor||event.touches.length!==1||document.querySelector('dialog[open]')||copilotOpen)return
     const target=event.target as Element
     const onMap=Boolean(target.closest('.interactive-map'))
     if(!onMap&&target.closest('input,textarea,select,button,[role="button"],a,label,summary,details,[role="menu"],[role="dialog"],.view-switch,.detail-header,.approved-finance,.scenario-matrix,[data-row-gesture],.disc-wrap,.interactive-map,[contenteditable=true],[role=slider],[role=switch],[role=checkbox]'))return
@@ -414,7 +417,7 @@ function App() {
         }}>
       <TaskRecordContext.Provider value={setTaskRecord}>
       {experienceId ? session?.authenticated ? <WorkshopExperience key={route.path} id={experienceId} mode={salesId?'sales':'workshop'} tab={experienceTab(params.get('aba'),!!salesId)}
-        openAtendimento={(id,aba,version,scenario)=>{if(scenario)scenarioContext.set(id,scenario);const target=new URLSearchParams({aba});if(scenario)target.set('cenario',scenario);if(version){target.set('tela','orcamentos');target.set('versao',version)}return navigate('/atendimentos/'+encodeURIComponent(id)+'?'+target,false,{returnTo:routeKey})}}
+        openAtendimento={(id,aba,version,scenario)=>{if(scenario)scenarioContext.set(id,scenario);const target=new URLSearchParams({aba});if(scenario)target.set('cenario',scenario);if(version){target.set('tela','orcamentos');target.set('versao',version)}return navigate('/atendimentos/'+encodeURIComponent(id)+'?'+target,false,{returnTo:routeKey,...(workshopId?{workshopParent:window.history.state?.returnTo??'/oficina/patio'}:{})})}}
         renderChat={at=><div className="chat-with-scenarios experience-chat-surface"><ConversationContext key={at+':'+chatContextVersion} atendimentoId={at} conversationId={params.get('conversa')} linkedHistory={params.get('leitura')==='1'} lockAtendimento onSelect={(selected,cid,linkedHistory,automatic)=>{if(selected!==at||(automatic&&editor))return;const q=new URLSearchParams({aba:'chat',conversa:cid});if(linkedHistory)q.set('leitura','1');navigate(route.path+'?'+q,true,window.history.state)}}/><ChatPanel key={at+':'+(params.get('conversa')??'')+':'+chatContextVersion} atendimentoId={at} evolutionConversationId={params.get('conversa')} linkedHistory={params.get('leitura')==='1'} drafts={chatDrafts} onUnauthorized={expireSession}><div className="record-summary at-record-summary"><p>Consulte os dados do veículo na aba Dados da Experiência.</p></div></ChatPanel></div>}
         onTab={next=>{if(experienceTab(params.get('aba'),!!salesId)!==next){const q=new URLSearchParams({aba:next});if(salesId)for(const key of ['conversa','leitura']){const value=params.get(key);if(value)q.set(key,value)}navigate(route.path+'?'+q,true,window.history.state)}}}
         onBack={()=>{const target=String(window.history.state?.returnTo??'');const fallback=salesId?'/vendas/acompanhamento':'/oficina/patio';navigate(salesId?(target.startsWith('/vendas/')&&!salesExperienceId(target.split('?')[0]!)?target:fallback):(target==='/oficina/patio'||target.startsWith('/oficina/patio?'))?target:fallback,true,{})}}
@@ -465,11 +468,11 @@ function App() {
         </>}
       </main> : <>
         <header className="detail-header">{internalScreen?<><button aria-label={screen==='peca'?'Voltar aos Diagnósticos':'Voltar à tela anterior'} title="Voltar" className="back-detail" onClick={goBack}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m11 5-7 7 7 7M4 12h16"/></svg></button>{screen==='peca'?<div className="piece-header-slot" ref={setPieceHeaderSlot}/>:<h1 tabIndex={-1}>{(contextTitle?.key===routeKey?contextTitle.title:'')||(screen==='comparacao'?'Comparação de cenários':screen==='experiencia'?'Agendamento e experiência':'Orçamentos emitidos')}</h1>}{screen==='peca'&&<span className="diagnosis-note-slot" ref={setDiagnosisNoteSlot}/>}</>:<>
-          <button aria-label="Voltar à visão anterior" title="Voltar" className="back-detail" onClick={goBack}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m11 5-7 7 7 7M4 12h16"/></svg></button>
+          <button aria-label={workshopDiagnosis?"Voltar à experiência da Oficina":"Voltar à visão anterior"} title={workshopDiagnosis?"Voltar à experiência da Oficina":"Voltar"} className="back-detail" onClick={goBack}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m11 5-7 7 7 7M4 12h16"/></svg></button>
           {record?.displayNumber&&<span className="detail-number">{record.displayNumber}</span>}<div className="detail-contact"><span className="detail-contact-lines"><strong title={record?detailName:undefined}>{record?detailName:'Atendimento'}</strong>{session?.authenticated&&record&&<span className="detail-phone" title={detailPhone}>{detailPhone}</span>}</span></div>
           <div className="detail-identity"><strong>{record?.plate||'—'}</strong><span title={record?vehicleLabel(record):undefined}>{record?vehicleLabel(record)||'Veículo não informado':loading?'Carregando…':''}</span></div>
           {session?.authenticated&&record&&<div className="scenario-slot" ref={setScenarioSlot}/>}
-          {session?.authenticated&&record&&<button type="button" className="workspace-icon record-notes-button" aria-label="Anotações" onClick={()=>{if(commercialSummary){document.querySelector('.sales-comments')?.scrollIntoView({block:'start'});return}navigate(route.path+'?aba=resumo&notas=1',true,{returnTo:window.history.state?.returnTo||preferredPage(module)})}}><ApprovedIcon name="note"/></button>}
+          {!workshopDiagnosis&&session?.authenticated&&record&&<button type="button" className="workspace-icon record-notes-button" aria-label="Anotações" onClick={()=>{if(commercialSummary){document.querySelector('.sales-comments')?.scrollIntoView({block:'start'});return}navigate(route.path+'?aba=resumo&notas=1',true,{returnTo:window.history.state?.returnTo||preferredPage(module)})}}><ApprovedIcon name="note"/></button>}
           {session?.authenticated&&record&&<TaskCenter recordId={record.id} openComponent={href=>navigate(href,false,{returnTo:routeKey})} openRecord={id=>id===detailId||navigate('/atendimentos/'+encodeURIComponent(id)+'?aba=resumo',false,{returnTo:window.history.state?.returnTo||preferredPage(module)})}/>}
         </>}</header>
         {!session?.authenticated ? <div className="detail-content">{login}</div> : loading ? <Notice title="Carregando Atendimento…" /> : failure ? <Notice title="Não foi possível abrir o Atendimento" error retry={() => setReload(value => value + 1)}>{failure}</Notice> : record && <>
@@ -478,10 +481,10 @@ function App() {
             <div className="record-summary at-record-summary"><p>Consulte as informações do cliente e do veículo na aba Dados.</p></div>
           </ChatPanel></>} />}
         </>}
-        {(!internalScreen||screen==='peca')&&session?.authenticated&&record&&<nav className="workspace-record-pages" aria-label="Ações do Atendimento">
+        {(!internalScreen||screen==='peca')&&session?.authenticated&&record&&<nav className="workspace-record-pages" aria-label={workshopDiagnosis?"Diagnóstico e orçamento da Oficina":"Ações do Atendimento"}>
           {([{label:'Dados',icon:'conta',query:'aba=resumo',active:commercialSummary},{label:'WhatsApp',icon:'conversas',query:'aba=chat',active:!commercialSummary&&tab==='chat'&&!screen},
-            {label:'Diagnóstico',icon:'document',query:'aba=diagnosticos',active:quoteWorkspace||screen==='peca'},{label:'Confirmação',icon:'calendar',query:'aba=confirmacao',active:confirmation}] as const).map(item=>
-            <button key={item.label} type="button" aria-current={item.active?'page':undefined} onClick={()=>{if(screen==='peca'||!item.active||window.location.pathname+window.location.search!==routeKey){const next=new URLSearchParams(item.query);for(const key of ['conversa','leitura']){const value=params.get(key);if(value)next.set(key,value)}if(navigate(route.path+'?'+next,true,{returnTo:window.history.state?.returnTo||preferredPage(module)}))setCopilotOpen(false)}}}><WorkspaceIcon name={item.icon}/><span>{item.label}</span></button>)}
+            {label:'Diagnóstico',icon:'document',query:'aba=diagnosticos',active:quoteWorkspace||screen==='peca'},{label:'Confirmação',icon:'calendar',query:'aba=confirmacao',active:confirmation}] as const).filter(item=>!workshopDiagnosis||item.label==='Diagnóstico'||item.label==='Confirmação').map(item=>
+            <button key={item.label} type="button" aria-current={item.active?'page':undefined} onClick={()=>{if(screen==='peca'||!item.active||window.location.pathname+window.location.search!==routeKey){const next=new URLSearchParams(item.query);for(const key of ['conversa','leitura']){const value=params.get(key);if(value)next.set(key,value)}if(navigate(route.path+'?'+next,true,{returnTo:window.history.state?.returnTo||preferredPage(module),...(workshopDiagnosis?{workshopParent:window.history.state?.workshopParent}:{})}))setCopilotOpen(false)}}}><WorkspaceIcon name={item.icon}/><span>{workshopDiagnosis&&item.label==='Confirmação'?'Orçamentos':item.label}</span></button>)}
           <span className="record-emit-slot" ref={setEmitSlot}><button type="button" className="record-emit-placeholder" disabled aria-label="Emitir" title="Carregando valores do cenário"><ApprovedIcon name="receipt-text"/><span>Emitir</span></button></span>
         </nav>}
       </>}
