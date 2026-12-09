@@ -373,6 +373,14 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
   await run(async()=>{scenario=await createComplement(vehicle.atendimentoId)})
   if(scenario)openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,scenario.id)
  }
+ async function prepareReplacement(budget:ProductionBudget){
+  if(!workshop||!canChange||locked.current||budget.legacyOrder||!['negotiating','consented','authorized'].includes(budget.state??''))return
+  const label=budget.documentNumber??budget.label
+  if(!window.confirm('Preparar substituição de '+label+'? O novo cenário recupera os itens incluídos no documento, com atributos e preços atuais. Confira todos os itens e valores. O orçamento original permanece válido até seu cancelamento explícito; não autorize ambos para o mesmo escopo.'))return
+  let scenario:Scenario|undefined
+  await run(async()=>{scenario=await api<Scenario>(base+'/cenarios',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Substituição de '+label,replacementOf:budget.id})})})
+  if(scenario)openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,scenario.id)
+ }
  async function decide(id:string,accept:boolean){
   if(!canChange||locked.current)return
   if(accept&&!window.confirm('Registrar o consentimento do cliente para este orçamento?'))return
@@ -391,6 +399,7 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
    <p>{b.state==='negotiating'?'Em negociação':b.state==='rejected'&&b.history.at(-1)?.origin==='commercial'?'Recusado pelo cliente':b.state==='rejected'?'Reprovado tecnicamente':b.state==='consented'?'Consentido · aguardando Oficina':b.state==='authorized'?'Autorizado':b.state==='executed'?'Executado':b.state==='cancelled'?'Cancelado':'Histórico'}</p>
    {b.history.at(-1)?.reason&&<small>{b.history.at(-1)?.reason}</small>}
    <div className="experience-actions"><button className="experience-secondary" type="button" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'confirmacao',b.id)}>Consultar orçamento</button>
+   {workshop&&canChange&&!b.legacyOrder&&['negotiating','consented','authorized'].includes(b.state??'')&&<button className="experience-secondary" type="button" disabled={busy||!!error} onClick={()=>void prepareReplacement(b)}>Preparar substituição</button>}
    {b.state==='negotiating'&&canChange&&<><button className="primary-btn" type="button" disabled={busy} onClick={()=>void decide(b.id,true)}>Registrar consentimento</button><button className="experience-secondary" type="button" disabled={busy} onClick={()=>{setRefusal(b.id);setReason('')}}>Registrar recusa</button></>}</div>
    {refusal===b.id&&<form className="experience-form" onSubmit={e=>{e.preventDefault();void decide(b.id,false)}}><p>A recusa encerra somente este orçamento. A Experiência e os demais orçamentos permanecem.</p><label>Motivo da recusa<textarea required minLength={5} maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label><div className="experience-actions"><button className="primary-btn" disabled={busy||reason.trim().length<5}>Confirmar recusa</button><button type="button" className="experience-secondary" disabled={busy} onClick={()=>setRefusal(null)}>Cancelar</button></div></form>}
   </article>)}
