@@ -1,5 +1,5 @@
 export const registryReads = ['cadastro.buscar','cadastro.consultar','cadastro.duplicidades.buscar'] as const
-export const registryWrites = ['cadastro.salvar','cadastro.editar','cadastro.atendimento.completar'] as const
+export const registryWrites = ['cadastro.salvar','cadastro.editar','cadastro.contato.vincular','cadastro.atendimento.completar'] as const
 
 // Explicit production gates; new operations remain denied by default and are batch-only.
 export const productionCommercialBatchWrites = ['peca.substituir','cenario.criar','cenario.editar','cenario.consolidar_orcamentos','componente.editar','recomendacoes.aplicar'] as const
@@ -27,6 +27,7 @@ export const protectedCommercialReads: Record<string,string[]> = {
 export const commercialBatchArguments: Record<string,string[]> = {
   'cadastro.salvar':['id','kind','revision','fields'],
   'cadastro.editar':['id','revision','fields','reason'],
+  'cadastro.contato.vincular':['contactId','contactRevision','entityId','entityRevision','reason'],
   'cadastro.atendimento.completar':['id','revision','references'],
   'financeiro.recebimento.registrar':['titleId','expectedBalanceCents','amountCents','date','paymentMethod','installments','account','evidence','receivedConfirmed'],
   'financeiro.recebimento.pendencia':['atendimentoId','amountCents','missing','evidence'],

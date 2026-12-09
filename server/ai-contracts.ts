@@ -383,6 +383,7 @@ const requiredArguments:Record<string,string[]> = {
   'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed'],
   'os.autorizar_tecnicamente':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','technicalConfirmed'],
   'cadastro.editar':['id','revision','fields','reason'],
+  'cadastro.contato.vincular':['contactId','contactRevision','entityId','entityRevision','reason'],
   'cadastro.salvar':['kind','fields'],'cadastro.atendimento.completar':['id','revision','references'],
   'financeiro.recebimento.registrar':['titleId','expectedBalanceCents','amountCents','date','paymentMethod','account','evidence','receivedConfirmed'],
   'financeiro.recebimento.pendencia':['atendimentoId','amountCents','missing','evidence'],
@@ -508,6 +509,7 @@ export function describeAiOperation(name:string,delegated=false) {
   const delegatedNotes:Record<string,string>={
     'patio.atendimento.criar':'Cadastro comercial por placa confirmada; não registra presença física. Duplicidade e substituição de identidade são bloqueadas.',
     'cadastro.duplicidades.buscar':'Busca candidatos por nome normalizado, nome contido ou documento coincidente. Indica conflitos; nunca confirma identidade nem autoriza unificação.',
+    'cadastro.contato.vincular':'Vincula Contato vigente sem titular e sem histórico comercial ou de canal à Entidade existente. Exige revisões de ambos e motivo. Não transfere titularidade nem autoriza WhatsApp.',
     'cadastro.editar':'Corrige somente nome de Entidade não provisória ou apelido de Contato vigente; um campo por ação, revisão e motivo obrigatórios. Não altera telefone, titularidade, documento ou papéis.',
     'cadastro.salvar':'Delegação limitada a novo cadastro individual; sem edição de identidade existente ou inclusão em massa de contatos. Use busca e vínculo de registros existentes.',
     'cadastro.atendimento.completar':'Vincula cadastros existentes sem remover ou substituir vínculos; não altera ficha com Experiência ou OS.',

@@ -123,6 +123,16 @@ export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,iden
 }
 
 export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string,now:()=>number,actor:string,delegated=false){
+  if(operation==='cadastro.contato.vincular'){
+    const a=inputObject(raw,['contactId','contactRevision','entityId','entityRevision','reason'])
+    if(!hasText(a.reason)||a.reason.length>240)return invalid('Informe o motivo do vínculo cadastral.')
+    const contactId=identifier(a.contactId),entityId=identifier(a.entityId)
+    const linked=new CustomerRepository(db).attachUnownedContact(contactId,a.contactRevision,entityId,a.entityRevision,true)
+    return {id:contactId,data:linked,change:{contactId,entityId,
+      contactBeforeRevision:a.contactRevision,contactAfterRevision:linked.contact.revision,
+      entityBeforeRevision:a.entityRevision,entityAfterRevision:linked.entity.revision,
+      reasonDigest:createHash('sha256').update(a.reason.trim()).digest('hex')}}
+  }
   if(operation==='cadastro.editar'){
     const a=inputObject(raw,['id','revision','fields','reason'])
     if(!hasText(a.reason)||a.reason.length>240)return invalid('Informe o motivo da correção cadastral.')

@@ -75,3 +75,25 @@ test('Busca de candidatos cadastrais é somente leitura e não decide identidade
     assert.deepEqual(db.prepare('SELECT * FROM entity_registry ORDER BY id').all(),before)
   }finally{db.close()}
 })
+
+for(const version of [47,51] as const)test('Vínculo delegado de contato sem titular preserva identidade V'+version,()=>{
+  const db=openDatabase(':memory:',version)
+  try{
+    const repo=new CustomerRepository(db)
+    const entity=repo.save({kind:'entity',text:'Entidade sintética'})
+    const other=repo.save({kind:'entity',text:'Outra entidade sintética'})
+    const c1=repo.save({kind:'contact',text:'+5531999991234'})
+    const c2=repo.save({kind:'contact',text:'+5531999991235'})
+    const link=(contactId:string,contactRevision:number,entityId:string,entityRevision:number)=>
+      transaction(db,()=>commercialWrite(db,'cadastro.contato.vincular',
+        {contactId,contactRevision,entityId,entityRevision,reason:'Vínculo sintético'},String,Date.now,'qa',true))
+    link(c1.id,c1.revision,entity.id,entity.revision)
+    assert.throws(()=>link(c2.id,c2.revision,entity.id,entity.revision),{code:'VERSION_CONFLICT'})
+    link(c2.id,c2.revision,entity.id,repo.record(entity.id).revision)
+    assert.deepEqual(repo.contacts(entity.id).map(c=>c.id).sort(),[c1.id,c2.id].sort())
+    assert.equal(repo.record(c1.id).text,c1.text)
+    assert.throws(()=>link(c1.id,repo.record(c1.id).revision,other.id,other.revision),{code:'AI_CADASTRO_PROTECTED'})
+    assert.equal(repo.record(c1.id).entityId,entity.id)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close()}
+})

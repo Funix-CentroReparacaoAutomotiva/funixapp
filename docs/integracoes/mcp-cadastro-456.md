@@ -9,3 +9,7 @@ Implantação futura somente mediante autorização: validar CI, conceder opera�
 ## Incremento 2 — descoberta de possíveis duplicidades
 
 `cadastro.duplicidades.buscar` é somente leitura, protegida e com concessão explícita no perfil delegado. Entrada: ID de uma entidade existente, offset opcional (0), limit opcional (20, máximo 50). Procura coincidência documental, nome normalizado igual ou nome completo contido em outro; retorna IDs, revisões, motivos e indicadores de conflito de documento e tipo, sem devolver CPF/CNPJ bruto. O resultado é uma lista de candidatos, não uma confirmação de identidade. A comparação não é uma busca fuzzy exaustiva. A consulta jamais escreve ou executa unificação. Testes adicionados, aguardando CI.
+
+## Incremento 3 — vínculo de contato sem titular
+
+`cadastro.contato.vincular` exige concessão exata, resposta protegida, ID e revisão do Contato, ID e revisão da Entidade e motivo. Somente aceita contato cadastral vigente, com telefone válido, sem titular, sem histórico de Atendimento, sem conversa ou verificação de canal, sem período anterior ou pendência de transferência. Mantém ID, telefone, dados e canal; muda apenas titularidade cadastral e revisões. Reutiliza os guards e transação existentes. Não transfere contato de outra entidade. Testes sintéticos V47/V51 adicionados; ainda sem execução confirmada.

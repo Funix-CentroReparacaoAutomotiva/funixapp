@@ -615,6 +615,34 @@ export class CustomerRepository {
     },participate)
   }
 
+  /** An unattached contact may be assigned without changing its identity.
+   * Existing owners or any channel/commercial history require a different flow. */
+  attachUnownedContact(contactId:string,contactRevision:unknown,entityId:string,entityRevision:unknown,participate=false) {
+    return transaction(this.db,()=>{
+      const contact=this.readRecord(contactId),entity=this.readRecord(entityId)
+      const conflict=()=>{throw new ServiceError(409,'AI_CADASTRO_PROTECTED','Contato ou Entidade exige revisão de titularidade e histórico.')}
+      if(contact.kind!=='contact'||entity.kind!=='entity'||entity.channelProvisional===1||
+        contact.canonicalContactId||contact.retiredContact||contact.ownershipEndedAt||
+        contact.ownershipStartedAt||contact.transferChannelReview||contact.civilPhone||contact.entityId||
+        contact.conversationId||contact.channelState!=='informed'||this.hasContactReferences(contactId))return conflict()
+      if(contactRevision!==contact.revision||entityRevision!==entity.revision)
+        throw new ServiceError(409,'VERSION_CONFLICT','Consulte a revisão atual do Contato e da Entidade.')
+      for(const table of ['contact_conversations','contact_channel_checks','chat_confirmed_short_numbers']){
+        if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)&&
+          this.db.prepare(`SELECT 1 FROM ${table} WHERE contact_id=? LIMIT 1`).get(contactId))return conflict()
+      }
+      const phone=this.cadastralPhone(contact.text)
+      if(!phone||this.phoneMatches(phone).some(item=>item.id!==contactId)||this.hasUnindexedDialingContact(phone,contactId))return conflict()
+      if(this.contacts(entityId).length>=50)throw new ServiceError(400,'CONTACT_LIMIT','Limite de 50 números por cadastro.')
+      const linked=this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET entity_id=?,revision=revision+1
+        WHERE id=? AND revision=? AND entity_id IS NULL`).run(entityId,contactId,contact.revision)
+      const owner=this.db.prepare(`UPDATE ${this.entityWriteTable()} SET revision=revision+1 WHERE id=? AND revision=?`)
+        .run(entityId,entity.revision)
+      if(linked.changes!==1||owner.changes!==1)throw new ServiceError(409,'VERSION_CONFLICT','Cadastro alterado em outra edição.')
+      return {contact:this.record(contactId),entity:this.record(entityId)}
+    },participate)
+  }
+
   save(raw:unknown,id?:string,participate=false) {
     const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts','retireContacts','registration','confirmedPhones'])
     const {contacts,retireContacts,registration,confirmedPhones:confirmation,...record}=input
