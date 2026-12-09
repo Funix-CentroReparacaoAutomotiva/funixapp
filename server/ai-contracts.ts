@@ -350,6 +350,7 @@ const requiredArguments:Record<string,string[]> = {
   'oficina.veiculo':['experienceId'],'oficina.historico':['experienceId'],
   'financeiro.experiencia.consultar':['atendimentoId'],'compras.historico':['experienceId','budgetVersionId','lineId'],
   'tarefas.consultar':['id'],'cadastro.buscar':['kind','q'],'cadastro.consultar':['id'],
+  'cadastro.duplicidades.buscar':['id'],
   'experiencia.reagendar':['atendimentoId','scheduledEntry','expectedAtendimentoRevision','expectedExperienceRevision'],
   'peca.adicionar':['atendimentoId','scenarioId','scenarioRevision','pieceCodes'],
   'peca.substituir':['atendimentoId','id','revision','pieceId','compositionRevision','scenarios'],
@@ -506,6 +507,7 @@ export function describeAiOperation(name:string,delegated=false) {
   const required=extra?.requiredArguments??requiredArguments[name]??[]
   const delegatedNotes:Record<string,string>={
     'patio.atendimento.criar':'Cadastro comercial por placa confirmada; não registra presença física. Duplicidade e substituição de identidade são bloqueadas.',
+    'cadastro.duplicidades.buscar':'Busca candidatos por nome normalizado, nome contido ou documento coincidente. Indica conflitos; nunca confirma identidade nem autoriza unificação.',
     'cadastro.editar':'Corrige somente nome de Entidade não provisória ou apelido de Contato vigente; um campo por ação, revisão e motivo obrigatórios. Não altera telefone, titularidade, documento ou papéis.',
     'cadastro.salvar':'Delegação limitada a novo cadastro individual; sem edição de identidade existente ou inclusão em massa de contatos. Use busca e vínculo de registros existentes.',
     'cadastro.atendimento.completar':'Vincula cadastros existentes sem remover ou substituir vínculos; não altera ficha com Experiência ou OS.',

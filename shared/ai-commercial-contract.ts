@@ -1,4 +1,4 @@
-export const registryReads = ['cadastro.buscar','cadastro.consultar'] as const
+export const registryReads = ['cadastro.buscar','cadastro.consultar','cadastro.duplicidades.buscar'] as const
 export const registryWrites = ['cadastro.salvar','cadastro.editar','cadastro.atendimento.completar'] as const
 
 // Explicit production gates; new operations remain denied by default and are batch-only.
@@ -11,6 +11,7 @@ export const protectedCommercialReads: Record<string,string[]> = {
   'atendimento.consultar':['id'],
   'cadastro.buscar':['kind','q'],
   'cadastro.consultar':['id'],
+  'cadastro.duplicidades.buscar':['id','offset','limit'],
   'catalogo.consultar':['kind','q','offset','limit'],
   'composicao.consultar':['atendimentoId','scenarioId'],
   'orcamento.listar':['atendimentoId'],

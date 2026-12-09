@@ -5,3 +5,7 @@ Adiciona `cadastro.editar` como escrita direta, de concessão explícita, respos
 Candidato a CI, não homologado. Nenhum deploy, merge, alteração de credencial ou cadastro real. Pendentes: consulta de duplicidades, vínculo controlado, estado reversível e filtros, prévia e unificação supervisionada, testes ponta a ponta. Manter PR draft. Não ativar este incremento como entrega completa.
 
 Implantação futura somente mediante autorização: validar CI, conceder operação exata em HML, gerar catálogo pelo gerador existente, homologar leitura protegida, edição, revisão obsoleta, revogação e replay. Não publicar workflow nem modificar gate produtivo nesta PR.
+
+## Incremento 2 — descoberta de possíveis duplicidades
+
+`cadastro.duplicidades.buscar` é somente leitura, protegida e com concessão explícita no perfil delegado. Entrada: ID de uma entidade existente, offset opcional (0), limit opcional (20, máximo 50). Procura coincidência documental, nome normalizado igual ou nome completo contido em outro; retorna IDs, revisões, motivos e indicadores de conflito de documento e tipo, sem devolver CPF/CNPJ bruto. O resultado é uma lista de candidatos, não uma confirmação de identidade. A comparação não é uma busca fuzzy exaustiva. A consulta jamais escreve ou executa unificação. Testes adicionados, aguardando CI.

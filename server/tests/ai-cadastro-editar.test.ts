@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {CustomerRepository} from '../customers.ts'
 import {openDatabase} from '../database.ts'
-import {commercialWrite} from '../ai-commercial.ts'
+import {commercialRead,commercialWrite} from '../ai-commercial.ts'
 import {delegatedInputAllowed} from '../ai-delegation.ts'
 import {operationAllowed,canBatchWrite,type Credential} from '../ai-tools.ts'
 import {describeAiInventory} from '../ai-inventory.ts'
@@ -54,4 +54,24 @@ test('cadastro.editar exige concessão explícita e descoberta com resposta prot
   assert.equal(entry.access.protectedResponse,true)
   assert.equal(entry.requiresIdempotencyKey,true)
   assert.deepEqual(entry.requiredArguments,['id','revision','fields','reason'])
+})
+
+test('Busca de candidatos cadastrais é somente leitura e não decide identidade',()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const repo=new CustomerRepository(db)
+    const base=repo.save({kind:'entity',text:'Associação ZYX'})
+    const duplicate=repo.save({kind:'entity',text:'ASSOCIACAO ZYX'})
+    const person=repo.save({kind:'entity',text:'Pessoa de teste Associação ZYX'})
+    repo.save({kind:'entity',text:'Outra pessoa sintética'})
+    const before=db.prepare('SELECT * FROM entity_registry ORDER BY id').all()
+    const result=commercialRead(db,'cadastro.duplicidades.buscar',{id:base.id},String)
+    assert.ok('automaticMerge' in result)
+    assert.equal(result.automaticMerge,false)
+    assert.equal(result.total,2)
+    assert.deepEqual(result.items.map(item=>item.id),[duplicate.id,person.id])
+    assert.deepEqual(result.items.map(item=>item.evidence),['same_normalized_name','name_contains'])
+    assert.ok(result.items.every(item=>item.requiresReview))
+    assert.deepEqual(db.prepare('SELECT * FROM entity_registry ORDER BY id').all(),before)
+  }finally{db.close()}
 })

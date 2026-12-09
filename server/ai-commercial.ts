@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository,normalizedPlate} from './atendimentos.ts'
 import {CustomerRepository} from './customers.ts'
+import {readEntityRegistration} from './entity-registry.ts'
 import {postTransaction} from './erp/finance.ts'
 import {executeManagementWrite} from './ai-management.ts'
 import {FinanceRepository} from './finance.ts'
@@ -79,6 +80,37 @@ function mergeReferences(repo:CustomerRepository,id:string,raw:unknown){
 
 export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string){
   const repo=new CustomerRepository(db)
+  if(operation==='cadastro.duplicidades.buscar'){
+    const args=inputObject(raw,['id','offset','limit'])
+    const id=identifier(args.id),base=repo.record(id)
+    const offset=args.offset??0,limit=args.limit??20
+    if(base.kind!=='entity'||!Number.isSafeInteger(offset)||Number(offset)<0||
+      !Number.isSafeInteger(limit)||Number(limit)<1||Number(limit)>50)
+      return invalid('Informe uma Entidade e paginação válida.')
+    const registration=readEntityRegistration(db,id)
+    const normalize=(name:string)=>nameKey(name).replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+    const baseName=normalize(base.text)
+    const candidates=db.prepare("SELECT id,revision,json_extract(data,'$.text') AS name,person_type,tax_id FROM entity_registry WHERE id<>? ORDER BY id").all(id)
+      .flatMap(row=>{
+        if(typeof row.name!=='string')return []
+        const candidateName=normalize(row.name)
+        const exact=!!baseName&&candidateName===baseName
+        const contained=baseName.length>=3&&candidateName.length>=3&&(
+          (' '+candidateName+' ').includes(' '+baseName+' ')||(' '+baseName+' ').includes(' '+candidateName+' '))
+        const sameDocument=!!registration?.taxId&&registration.taxId===row.tax_id
+        if(!exact&&!contained&&!sameDocument)return []
+        const documentConflict=!!registration?.taxId&&!!row.tax_id&&!sameDocument
+        const typeConflict=!!registration?.personType&&!!row.person_type&&registration.personType!==row.person_type
+        return [{id:String(row.id),revision:Number(row.revision),text:row.name,personType:row.person_type,
+          evidence:sameDocument?'same_document':exact?'same_normalized_name':'name_contains',
+          documentConflict,typeConflict,requiresReview:true,
+          rank:sameDocument?0:exact?1:2}]
+      }).sort((a,b)=>a.rank-b.rank||a.id.localeCompare(b.id))
+    return {entity:{id,revision:base.revision,text:base.text},total:candidates.length,
+      nextOffset:Number(offset)+Number(limit)<candidates.length?Number(offset)+Number(limit):null,
+      items:candidates.slice(Number(offset),Number(offset)+Number(limit)).map(({rank,...candidate})=>{void rank;return candidate}),
+      automaticMerge:false}
+  }
   if(operation==='cadastro.consultar'){
     const record=repo.record(identifier(inputObject(raw,['id']).id))
     return {record,...(record.kind==='entity'?{contacts:repo.contacts(record.id)}:{})}
