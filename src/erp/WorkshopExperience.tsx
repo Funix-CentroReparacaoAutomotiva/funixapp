@@ -376,7 +376,7 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
  async function prepareReplacement(budget:ProductionBudget){
   if(!workshop||!canChange||locked.current||budget.legacyOrder||!['negotiating','consented','authorized'].includes(budget.state??''))return
   const label=budget.documentNumber??budget.label
-  if(!window.confirm('Preparar substituição de '+label+'? O novo cenário recupera os itens incluídos no documento, com atributos e preços atuais. Confira todos os itens e valores. O orçamento original permanece válido até seu cancelamento explícito; não autorize ambos para o mesmo escopo.'))return
+  if(!window.confirm('Preparar substituição de '+label+'? O novo cenário recupera os itens incluídos no documento, com atributos e preços atuais. Confira todos os itens e valores. O orçamento original permanece válido até seu cancelamento explícito. O novo OR poderá ser emitido para conferência, mas seu consentimento fica bloqueado até cancelar o anterior.'))return
   let scenario:Scenario|undefined
   await run(async()=>{scenario=await api<Scenario>(base+'/cenarios',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Substituição de '+label,replacementOf:budget.id})})})
   if(scenario)openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,scenario.id)
@@ -395,8 +395,9 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
   {data&&!data.budgets.length&&<p>Nenhum orçamento emitido.</p>}
   {canChange&&drafts.length>0&&<details className="experience-budget"><summary>Cenários sem emissão ({drafts.length})</summary>{drafts.map(s=><div key={s.id} className="experience-actions"><span>{scenarioLabel(s)} · {s.name}</span><button type="button" className="experience-secondary" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,s.id)}>Retomar edição</button></div>)}</details>}
   {data?.budgets.map(b=><article key={b.id} className="experience-budget">
-   <div className="experience-section-heading"><strong>{b.documentNumber??b.label}{b.complementary?' · Complementar':''}</strong><strong>{money(b.total)}</strong></div>
+   <div className="experience-section-heading"><strong>{b.documentNumber??b.label}{b.replacementOf?' · Substituição':b.complementary?' · Complementar':''}</strong><strong>{money(b.total)}</strong></div>
    <p>{b.state==='negotiating'?'Em negociação':b.state==='rejected'&&b.history.at(-1)?.origin==='commercial'?'Recusado pelo cliente':b.state==='rejected'?'Reprovado tecnicamente':b.state==='consented'?'Consentido · aguardando Oficina':b.state==='authorized'?'Autorizado':b.state==='executed'?'Executado':b.state==='cancelled'?'Cancelado':'Histórico'}</p>
+   {b.replacementOf&&<small>Substitui {data?.budgets.find(original=>original.id===b.replacementOf)?.documentNumber??data?.budgets.find(original=>original.id===b.replacementOf)?.label??'orçamento anterior'}</small>}
    {b.history.at(-1)?.reason&&<small>{b.history.at(-1)?.reason}</small>}
    <div className="experience-actions"><button className="experience-secondary" type="button" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'confirmacao',b.id)}>Consultar orçamento</button>
    {workshop&&canChange&&!b.legacyOrder&&['negotiating','consented','authorized'].includes(b.state??'')&&<button className="experience-secondary" type="button" disabled={busy||!!error} onClick={()=>void prepareReplacement(b)}>Preparar substituição</button>}
