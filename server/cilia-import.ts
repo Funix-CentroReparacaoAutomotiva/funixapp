@@ -25,24 +25,7 @@ const strict=(raw:unknown,keys:string[])=>{
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).length!==keys.length||keys.some(k=>!Object.hasOwn(raw,k)))return invalid()
  return raw as Record<string,unknown>
 }
-export function createCiliaImportSchema(db:DatabaseSync){
- db.exec(`CREATE TABLE cilia_import_receipts (
- id TEXT PRIMARY KEY, atendimento_id TEXT NOT NULL REFERENCES atendimentos(id) ON DELETE RESTRICT,
- scenario_id TEXT NOT NULL UNIQUE, scenario_name TEXT NOT NULL,
- format TEXT NOT NULL CHECK(format IN ('xml','pdf')), evidence_sha TEXT NOT NULL UNIQUE CHECK(length(evidence_sha)=64),
- identity_sha TEXT UNIQUE CHECK(identity_sha IS NULL OR length(identity_sha)=64), request_sha TEXT NOT NULL CHECK(length(request_sha)=64),
- scope TEXT NOT NULL CHECK(scope IN ('complete','reviewed-partial')), created_at TEXT NOT NULL,
- original_total TEXT NOT NULL, service_count INTEGER NOT NULL, component_count INTEGER NOT NULL, excluded_count INTEGER NOT NULL,
- audit_json TEXT NOT NULL CHECK(json_valid(audit_json))
- );
- CREATE INDEX cilia_import_attendance ON cilia_import_receipts(atendimento_id,created_at);
- CREATE TRIGGER cilia_import_immutable_update BEFORE UPDATE ON cilia_import_receipts BEGIN SELECT RAISE(ABORT,'Cilia import receipts are immutable'); END;
- CREATE TRIGGER cilia_import_immutable_delete BEFORE DELETE ON cilia_import_receipts BEGIN SELECT RAISE(ABORT,'Cilia import receipts are immutable'); END;`)
-}
-export function hasCiliaImportSchema(db:DatabaseSync):boolean{
- const objects=db.prepare("SELECT type,name FROM sqlite_schema WHERE name IN ('cilia_import_receipts','cilia_import_attendance','cilia_import_immutable_update','cilia_import_immutable_delete')").all()
- return [['table','cilia_import_receipts'],['index','cilia_import_attendance'],['trigger','cilia_import_immutable_update'],['trigger','cilia_import_immutable_delete']].every(([type,name])=>objects.some(o=>o.type===type&&o.name===name))
-}
+export {createCiliaImportSchema,hasCiliaImportSchema} from './cilia-schema.ts'
 export function readCiliaApplyRequest(raw:unknown){
  const keys=['format','fileBase64','steering','review','confirmed','externalServicesReviewed','exclusions']
  const optional=['independentGroupAnchors','commercialPartnerId','negotiateLabor'].filter(k=>raw&&typeof raw==='object'&&Object.hasOwn(raw,k))

@@ -9,27 +9,7 @@ import {ServiceError} from './errors.ts'
 
 // Append-only knowledge, not a commercial document. No source text, file,
 // document identifier, vehicle, time, price, quantity or free-form notes.
-export function createCiliaDictionarySchema(db:DatabaseSync){
- db.exec(`CREATE TABLE cilia_dictionary_events (
-   sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-   signature TEXT NOT NULL CHECK(length(signature)=64),
-   format TEXT NOT NULL CHECK(format IN ('xml','pdf')),
-   steering TEXT NOT NULL CHECK(steering IN ('left','right')),
-   kind TEXT NOT NULL CHECK(kind IN ('T','RI','R','P')),
-   piece_id TEXT NOT NULL, piece_revision INTEGER NOT NULL CHECK(piece_revision>0),
-   service_id TEXT NOT NULL, service_revision INTEGER NOT NULL CHECK(service_revision>0),
-   action TEXT NOT NULL CHECK(action IN ('remember','revoke')),
-   recorded_at TEXT NOT NULL
- );
- CREATE INDEX cilia_dictionary_signature ON cilia_dictionary_events(signature,sequence DESC);
- CREATE TRIGGER cilia_dictionary_immutable_update BEFORE UPDATE ON cilia_dictionary_events BEGIN SELECT RAISE(ABORT,'Cilia dictionary events are immutable'); END;
- CREATE TRIGGER cilia_dictionary_immutable_delete BEFORE DELETE ON cilia_dictionary_events BEGIN SELECT RAISE(ABORT,'Cilia dictionary events are immutable'); END;`)
-}
-// Never creates or repairs schema on an HTTP request.
-export function hasCiliaDictionarySchema(db:DatabaseSync):boolean{
- const objects=db.prepare("SELECT type,name FROM sqlite_schema WHERE name IN ('cilia_dictionary_events','cilia_dictionary_signature','cilia_dictionary_immutable_update','cilia_dictionary_immutable_delete')").all()
- return [['table','cilia_dictionary_events'],['index','cilia_dictionary_signature'],['trigger','cilia_dictionary_immutable_update'],['trigger','cilia_dictionary_immutable_delete']].every(([type,name])=>objects.some(o=>o.type===type&&o.name===name))
-}
+export {createCiliaDictionarySchema,hasCiliaDictionarySchema} from './cilia-schema.ts'
 type Op=CiliaPreviewRow['operations'][number]
 type Signature={signature:string;format:CiliaPreview['format'];steering:Exclude<CiliaSteering,'unknown'>;kind:Exclude<Op['kind'],'manual'>}
 type Event=Signature&{sequence:number;piece_id:string;piece_revision:number;service_id:string;service_revision:number;action:'remember'|'revoke';recorded_at:string}
