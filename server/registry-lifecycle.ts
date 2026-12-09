@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto'
-import type {DatabaseSync, SQLOutputValue} from 'node:sqlite'
+import type {DatabaseSync} from 'node:sqlite'
 import {customerCatalog,contactCatalog} from './customer-catalog.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
@@ -42,14 +42,21 @@ function dependencies(db:DatabaseSync,record:ReturnType<typeof row>){
     const name=String(table.name)
     if(['entity_registry','entity_roles','customer_records','contacts'].includes(name))continue
     for(const fk of db.prepare(`PRAGMA foreign_key_list(${quote(name)})`).all()){
-      if(!targets.has(String(fk.table))||fk.to!=='id')continue
+      if(!targets.has(String(fk.table))||(fk.to!==null&&fk.to!=='id'))continue
       add(name+'.'+String(fk.from),count(db,`SELECT count(*) AS n FROM ${quote(name)} WHERE ${quote(String(fk.from))}=?`,record.id))
     }
   }
-  if(record.kind==='entity')add('contacts.entity_id',count(db,`SELECT count(*) AS n FROM ${contactCatalog(db)} WHERE entity_id=?`,record.id))
+  if(record.kind==='entity'){
+    add('contacts.entity_id',count(db,`SELECT count(*) AS n FROM ${contactCatalog(db)} WHERE entity_id=?`,record.id))
+    // Keep canonical destinations active; do not build chains of inactive aliases.
+    add('registryCanonicalId',count(db,"SELECT count(*) AS n FROM entity_registry WHERE json_extract(data,'$.registryCanonicalId')=?",record.id))
+  }
+  // A historical technical alias may no longer own a live FK.
+  add('contactAliases',count(db,`SELECT count(*) AS n FROM ${contactCatalog(db)}
+    WHERE json_extract(data,'$.canonicalContactId')=? OR json_extract(data,'$.replacedByContactId')=? OR json_extract(data,'$.transferredToContactId')=? OR json_extract(data,'$.transferredToEntityId')=?`,record.id,record.id,record.id,record.id))
   // Frozen JSON may retain an identifier after a live link changed. Read, never rewrite.
   for(const [table,column] of [['budget_versions','snapshot'],['budget_emission_attempts','snapshot'],['work_orders','scope_json'],
-    ['work_order_revisions','scope_json'],['production_experiences','customer_json'],['production_experiences','payer_json']] as const){
+    ['work_order_revisions','scope_json'],['production_experiences','customer_json'],['production_experiences','payer_json'],['v20_association_receipts','result_json']] as const){
     if(tableExists(db,table))add(table+'.'+column,count(db,`SELECT count(*) AS n FROM ${quote(table)} t
       WHERE EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(t.${quote(column)}) THEN t.${quote(column)} ELSE '{}' END) j WHERE j.type='text' AND j.atom=?)`,record.id))
   }
@@ -57,7 +64,7 @@ function dependencies(db:DatabaseSync,record:ReturnType<typeof row>){
 }
 const summarize=(record:ReturnType<typeof row>)=>({id:record.id,kind:record.kind,revision:record.revision,name:record.name,
   state:record.inactiveAt?'inactive':'active',inactiveAt:record.inactiveAt,canonicalId:record.canonicalId,
-  roleCount:record.registration?.roles.length??0,hasDocument:!!record.registration?.taxId})
+  personType:record.registration?.personType??null,roles:record.registration?.roles??[],hasDocument:!!record.registration?.taxId})
 function blocks(record:ReturnType<typeof row>,refs:ReturnType<typeof dependencies>){
   const reasons:string[]=[]
   if(refs.length)reasons.push('Há vínculos ou snapshots que exigem tratamento específico.')
@@ -69,6 +76,17 @@ function blocks(record:ReturnType<typeof row>,refs:ReturnType<typeof dependencie
   return reasons
 }
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+function impact(db:DatabaseSync,record:ReturnType<typeof row>){
+  const refs=db.prepare(`SELECT DISTINCT a.id,n.number,a.stage,a.closed_at,r.kind
+    FROM atendimento_references r JOIN atendimentos a ON a.id=r.atendimento_id
+    LEFT JOIN atendimento_numbers n ON n.atendimento_id=a.id
+    WHERE r.record_id=? OR r.record_id IN (SELECT id FROM ${contactCatalog(db)} WHERE entity_id=?)
+    ORDER BY a.id,r.kind LIMIT 101`).all(record.id,record.id)
+  const contacts=db.prepare(`SELECT id,revision FROM ${contactCatalog(db)} WHERE entity_id=? ORDER BY id LIMIT 101`).all(record.id)
+  return {atendimentos:refs.slice(0,100).map(r=>({id:r.id,displayNumber:r.number===null?null:'AT'+String(r.number).padStart(6,'0'),
+    stage:r.stage,closed:r.closed_at!==null,referenceKind:r.kind})),contacts:contacts.slice(0,100),
+    truncated:refs.length>100||contacts.length>100}
+}
 
 export function registryLifecyclePreview(db:DatabaseSync,raw:unknown){
   const a=inputObject(raw,['id','revision','action'])
@@ -79,8 +97,8 @@ export function registryLifecyclePreview(db:DatabaseSync,raw:unknown){
   if(record.canonicalId)reasons.push('Cadastro unificado não pode ser reativado por esta operação.')
   if(a.action==='deactivate'&&record.inactiveAt||a.action==='reactivate'&&!record.inactiveAt)
     reasons.push('Estado cadastral incompatível com a ação.')
-  const preview={action:a.action,record:summarize(record),dependencies:refs,blockers:reasons,canApply:!reasons.length}
-  return {...preview,digest:hash(preview)}
+  const preview={action:a.action,record:summarize(record),dependencies:refs,impact:impact(db,record),blockers:reasons,canApply:!reasons.length}
+  return {...preview,digest:hash([preview,record.data,record.registration])}
 }
 
 export function registryMergePreview(db:DatabaseSync,raw:unknown){
@@ -100,13 +118,14 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
   if(d?.taxId&&!sameDocument||d?.personType&&d.personType!==c?.personType||
     d?.roles.some(role=>!c?.roles.includes(role)))reasons.push('Dados cadastrais da origem não estão integralmente preservados no destino.')
   const preview={canonical:summarize(canonical),duplicate:summarize(duplicate),canonicalDependencies:canonicalRefs,
-    duplicateDependencies:duplicateRefs,sameDocument,documentConflict,typeConflict,blockers:reasons,
+    duplicateDependencies:duplicateRefs,canonicalImpact:impact(db,canonical),duplicateImpact:impact(db,duplicate),sameDocument,documentConflict,typeConflict,blockers:reasons,
     canApply:!reasons.length,requiresHumanEvidence:true,redirectedReferences:0}
-  return {...preview,digest:hash(preview)}
+  return {...preview,digest:hash([preview,canonical.data,canonical.registration,duplicate.data,duplicate.registration])}
 }
 
 export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unknown,now:()=>number){
   if(!db.isTransaction)throw Error('Transação externa obrigatória.')
+  if(!['cadastro.desativar','cadastro.reativar','cadastro.unificar'].includes(operation))return invalid()
   const merge=operation==='cadastro.unificar'
   const a=inputObject(raw,merge?['canonicalId','canonicalRevision','duplicateId','duplicateRevision','digest','reason','identityEvidence']:
     ['id','revision','digest','reason'])

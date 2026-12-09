@@ -912,6 +912,7 @@ export class CustomerRepository {
    * owner. Keep the provisional UUID and history as evidence.
    */
   reconcileChannelAlias(provisional:CustomerRecord,canonical:CustomerRecord,phone:string,handles:string[]) {
+    assertRegistryActive(this.db,provisional.id);assertRegistryActive(this.db,canonical.id)
     if(!provisional.conversationId||!handles.includes(provisional.conversationId)||provisional.text||
       !provisional.entityId||provisional.entityId!==canonical.entityId||
       canonical.conversationId&&!handles.includes(canonical.conversationId)||

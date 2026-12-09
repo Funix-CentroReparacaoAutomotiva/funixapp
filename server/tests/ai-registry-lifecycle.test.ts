@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {createHash,randomBytes,randomUUID} from 'node:crypto'
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {openDatabase} from '../database.ts'
+import {CustomerRepository} from '../customers.ts'
+import {AtendimentoRepository} from '../atendimentos.ts'
+import {ProductionRepository} from '../production.ts'
+import {FinanceRepository} from '../finance.ts'
+import {AiBatches} from '../ai-batches.ts'
+import {operationAllowed,canBatchWrite,executeAiTool,initAiTools,authenticateAiTool,aiToolsHmlOrigin,type Credential} from '../ai-tools.ts'
+import {registryLifecyclePreview,registryMergePreview,registryLifecycleWrite} from '../registry-lifecycle.ts'
+import {transaction} from '../scenarios.ts'
+import {registryLifecycleBatchWrites} from '../../shared/ai-commercial-contract.ts'
+const reason='Regularização cadastral sintética'
+const evidence='Documento e confirmação humana sintéticos'
+const now=()=>Date.parse('2026-12-01T12:00:00Z')
+
+for(const version of [47,51] as const){
+  test('Ciclo cadastral reversível reserva identificadores e telefones V'+version,()=>{
+    const db=openDatabase(':memory:',version)
+    try{
+      const repo=new CustomerRepository(db)
+      const entity=repo.save({kind:'entity',text:'Entidade sem vínculos QA'})
+      const phone=repo.save({kind:'contact',text:'+5531999990203'})
+      const apply=(op:string,args:unknown)=>transaction(db,()=>registryLifecycleWrite(db,op,args,now))
+      const cycle=(id:string,revision:number,action:'deactivate'|'reactivate')=>{
+        const p=registryLifecyclePreview(db,{id,revision,action})
+        assert.equal(p.canApply,true)
+        return apply(action==='deactivate'?'cadastro.desativar':'cadastro.reativar',{id,revision,digest:p.digest,reason})
+      }
+      const inactive=cycle(entity.id,entity.revision,'deactivate')
+      assert.equal(inactive.data.state,'inactive')
+      assert.equal(repo.record(entity.id).registryInactiveAt,new Date(now()).toISOString())
+      assert.equal(repo.search('entity','Entidade sem vínculos QA').length,0)
+      assert.throws(()=>repo.save({text:'Nome alternativo',revision:entity.revision+1},entity.id),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+      assert.throws(()=>repo.validateReference({id:entity.id,text:entity.text},'person'),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+      assert.throws(()=>repo.save({kind:'contact',entityId:entity.id,text:'+5531999990204'}),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+      cycle(phone.id,phone.revision,'deactivate')
+      assert.equal(repo.search('contact',phone.text).length,0)
+      assert.equal(repo.phoneMatches(phone.text)[0]?.id,phone.id)
+      assert.throws(()=>repo.save({kind:'contact',text:phone.text}),{code:'CONTACT_PHONE_CONFLICT'})
+      assert.throws(()=>repo.validateReference({id:phone.id,text:phone.text},'contact'),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+      cycle(entity.id,entity.revision+1,'reactivate')
+      cycle(phone.id,phone.revision+1,'reactivate')
+      assert.equal(repo.search('entity','Entidade sem vínculos QA')[0]?.id,entity.id)
+      assert.equal(repo.search('contact',phone.text)[0]?.id,phone.id)
+      assert.equal(repo.record(phone.id).text,phone.text)
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+    }finally{db.close()}
+  })
+
+  test('Prévia de unificação bloqueia atendimentos existentes e pessoa distinta V'+version,()=>{
+    const db=openDatabase(':memory:',version)
+    try{
+      const repo=new CustomerRepository(db),at=new AtendimentoRepository(db)
+      const a=repo.save({kind:'entity',text:'Associação QA ZYX'})
+      const b=repo.save({kind:'entity',text:'ASSOCIAÇÃO QA ZYX'})
+      const person=repo.save({kind:'entity',text:'Pessoa teste Associação QA ZYX'})
+      const payer=(id:string,text:string)=>at.create({references:{person:[],contact:[],vehicle:[],payer:[{id,text,payerType:'Associação'}]}},false,true)
+      const first=payer(a.id,a.text),second=payer(b.id,b.text)
+      const third=at.create({references:{person:[{id:person.id,text:person.text}],contact:[],vehicle:[],payer:[]}},false,true)
+      const args={canonicalId:a.id,canonicalRevision:a.revision,duplicateId:b.id,duplicateRevision:b.revision}
+      const preview=registryMergePreview(db,args)
+      assert.equal(preview.canApply,false)
+      assert.ok(preview.duplicateDependencies.length>0)
+      assert.ok(preview.canonicalImpact.atendimentos.some(x=>x.id===first.id))
+      assert.ok(preview.duplicateImpact.atendimentos.some(x=>x.id===second.id))
+      assert.ok(!preview.duplicateImpact.atendimentos.some(x=>x.id===third.id))
+      const before=db.prepare('SELECT * FROM atendimento_reference_links ORDER BY atendimento_id,kind,position').all()
+      assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+      assert.deepEqual(db.prepare('SELECT * FROM atendimento_reference_links ORDER BY atendimento_id,kind,position').all(),before)
+      assert.equal(repo.record(b.id).registryInactiveAt,undefined)
+      assert.equal(at.get(third.id,true).references!.person[0]!.id,person.id)
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+    }finally{db.close()}
+  })
+}
+
+test('Lote cadastral: gate HML, decisão humana, revisão concorrente, recibo, destino preservado',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'funix-lifecycle-')),path=join(dir,'synthetic.sqlite')
+  const db=openDatabase(path)
+  try{
+    const token=randomBytes(32).toString('base64url')
+    const entry={actor:'qa-lifecycle',sha256:createHash('sha256').update(token).digest('hex'),environment:'hml',
+      scopes:['read','operate-read','operate-write','supervise']}
+    writeFileSync(join(dir,'ai-tools.credentials.json'),JSON.stringify([entry]),{mode:0o600})
+    const load=initAiTools(db,aiToolsHmlOrigin,path,{mode:'hml',registryLifecycleEnabled:true})!
+    const credential=authenticateAiTool(token,load)
+    const delegated:Credential={...credential,scopes:['read','operate-read','operate-write','delegate'],
+      delegation:{id:'qa',operations:['cadastro.unificar','cadastro.ciclo.previa']}}
+    for(const op of registryLifecycleBatchWrites){
+      assert.equal(canBatchWrite(credential,op),true)
+      assert.equal(canBatchWrite({...credential,registryLifecycleEnabled:false},op),false)
+      assert.equal(canBatchWrite({...credential,environment:'production',productionRegistryEnabled:true},op),false)
+      assert.equal(canBatchWrite(delegated,op),false)
+      assert.equal(operationAllowed(credential,op),false)
+    }
+    assert.equal(operationAllowed({...credential,registryLifecycleEnabled:false},'cadastro.ciclo.previa'),false)
+    const repo=new CustomerRepository(db),services={atendimentos:new AtendimentoRepository(db),production:new ProductionRepository(db),finance:new FinanceRepository(db)}
+    const batches=new AiBatches(db,load,(identity,body,requestId)=>executeAiTool(services,identity,body,requestId,now,true),now,async()=>{throw Error('Sem emissões neste teste')})
+    const canonical=repo.save({kind:'entity',text:'Associação sintética'})
+    const duplicate=repo.save({kind:'entity',text:'ASSOCIAÇÃO SINTÉTICA'})
+    const prepare=(operation:string,args:unknown)=>{
+      const id=randomUUID(),plan=batches.request(credential,{operation:'lote.preparar',arguments:{id,actions:[{id:'a1',group:'g1',operation,arguments:args}]}})
+      return {id,plan}
+    }
+    const approve=(id:string,digest:unknown)=>batches.humanRequest({action:'aprovar',id,digest},'0'.repeat(64),randomUUID())
+    const args={canonicalId:canonical.id,canonicalRevision:canonical.revision,duplicateId:duplicate.id,duplicateRevision:duplicate.revision}
+    const p=registryMergePreview(db,args)
+    assert.equal(p.canApply,true)
+    const stale=prepare('cadastro.unificar',{...args,digest:p.digest,reason,identityEvidence:evidence})
+    assert.equal(await batches.tick(),false)
+    const edited=repo.save({text:duplicate.text,revision:duplicate.revision},duplicate.id)
+    assert.throws(()=>approve(stale.id,stale.plan.digest),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    const nextArgs={...args,duplicateRevision:edited.revision},next=registryMergePreview(db,nextArgs)
+    const plan=prepare('cadastro.unificar',{...nextArgs,digest:next.digest,reason,identityEvidence:evidence})
+    assert.equal(approve(plan.id,plan.plan.digest).state,'queued')
+    // Change after human approval: executor must reject and leave the origin active.
+    const changed=repo.save({text:duplicate.text,revision:edited.revision},duplicate.id)
+    assert.equal(await batches.tick(),true)
+    assert.equal(repo.record(duplicate.id).registryInactiveAt,undefined)
+    const current={...args,duplicateRevision:changed.revision},preview=registryMergePreview(db,current)
+    const accepted=prepare('cadastro.unificar',{...current,digest:preview.digest,reason,identityEvidence:evidence})
+    assert.equal(approve(accepted.id,accepted.plan.digest).state,'queued')
+    assert.equal(await batches.tick(),true)
+    const archived=repo.record(duplicate.id)
+    assert.equal(archived.registryCanonicalId,canonical.id)
+    assert.ok(archived.registryInactiveAt)
+    assert.equal(repo.record(canonical.id).revision,canonical.revision+1)
+    assert.equal(repo.search('entity','ASSOCIAÇÃO SINTÉTICA').some(x=>x.id===duplicate.id),false)
+    assert.equal(registryLifecyclePreview(db,{id:duplicate.id,revision:archived.revision,action:'reactivate'}).canApply,false)
+    assert.equal(registryLifecyclePreview(db,{id:canonical.id,revision:canonical.revision+1,action:'deactivate'}).canApply,false)
+    assert.equal(db.prepare("SELECT count(*) AS n FROM ai_tool_mutations WHERE operation='cadastro.unificar'").get()?.n,1)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+})
