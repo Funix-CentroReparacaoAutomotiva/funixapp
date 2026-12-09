@@ -1,6 +1,6 @@
 import type {CiliaReviewCatalog,CiliaReviewContext} from './cilia-comparison.ts'
 import type {CiliaHourlyLine} from './cilia-hourly.ts'
-import type {CiliaPdfFinancial,CiliaPdfLaborReconciliation,CiliaPreview,CiliaPreviewRow} from './cilia-preview.ts'
+import type {CiliaPdfFinancial,CiliaPdfLaborReconciliation,CiliaPreview,CiliaPreviewRow,CiliaSteering} from './cilia-preview.ts'
 import type {CiliaCommercialComparison} from './cilia-commercial-history.ts'
 
 export const CILIA_WHOLE_VEHICLE='funix:peca:veiculo_completo'
@@ -35,6 +35,7 @@ export type CiliaValidationNegotiation={
  target:string|null;original:string|null;percent:string|null;adjustment:string|null;final:string|null;residual:string|null;state:'estimated'|'partial'|'unavailable';mode:'none'|'discount'|'increase';message?:string
 }
 export type CiliaValidation={
+ dictionary?:{enabled:boolean;revision:number;steering:CiliaSteering;reused:number};
  context:CiliaReviewContext;evidenceSha256:string;catalog:CiliaReviewCatalog;pieces:CiliaValidationPiece[]
  source:CiliaValidationAmount;native:CiliaValidationAmount;financial?:CiliaPdfFinancial;labor?:CiliaPdfLaborReconciliation
  comparison?:CiliaCommercialComparison;unresolved:CiliaPreview['unresolved'];issues:string[];duplicateCount:number

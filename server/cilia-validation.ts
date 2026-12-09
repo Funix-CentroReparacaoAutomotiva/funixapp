@@ -23,7 +23,7 @@ const digest=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9
 const quantity=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9]\d{0,8})(?:\.\d{1,6})?$/.test(value)&&/[^0.]/.test(value)
 export function readCiliaValidationRequest(raw:unknown){
  const r=record(raw)
- const upload={format:r.format,fileBase64:r.fileBase64,steering:'unknown'}
+ const upload={format:r.format,fileBase64:r.fileBase64,steering:r.steering??'unknown'}
  if(r.format!=='pdf')return invalid()
  readCiliaPreviewUpload(upload)
  const entries=(value:unknown,max:number)=>{
@@ -45,7 +45,11 @@ export function readCiliaValidationRequest(raw:unknown){
  const context=r.context===undefined?null:record(r.context)
  if(context&&(!digest(context.catalogDigest)||!Number.isSafeInteger(context.configurationRevision)||context.settingsRevision!==0||!digest(r.evidenceSha256)))return invalid()
  if(!context&&(Object.keys(edits.pieces).length||Object.keys(edits.services).length||Object.keys(dimensions).length))return invalid()
- return {upload,corrections:edits,dimensions,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:0}}:null}
+ const dictionaryRevision=r.dictionaryRevision
+ if(dictionaryRevision!==undefined&&(typeof dictionaryRevision!=='number'||!Number.isSafeInteger(dictionaryRevision)||dictionaryRevision<0))return invalid()
+ const reviewSteering=r.reviewSteering
+ if(reviewSteering!==undefined&&reviewSteering!=='unknown'&&reviewSteering!=='left'&&reviewSteering!=='right')return invalid()
+ return {upload,corrections:edits,dimensions,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:0}}:null}
 }
 const exact=(v:string)=>{
  const [whole,fraction='']=v.split('.')

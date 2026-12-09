@@ -8,14 +8,19 @@ import {openDatabase} from '../database.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {ciliaBatchFixture} from './fixtures/cilia-batch.ts'
 import {pdf,pdfReconciledLaborLines,upload} from './fixtures/cilia-preview.ts'
+import {CiliaDictionaryRepository,createCiliaDictionarySchema} from '../cilia-dictionary.ts'
+import {consultCiliaPreview} from '../cilia-preview.ts'
+import {ciliaReviewContext} from '../cilia-comparison.ts'
+import type {CiliaScopeReview} from '../../shared/cilia-comparison.ts'
 import type {CiliaValidation} from '../../shared/cilia-validation.ts'
 
 const password='synthetic-cilia-password-123'
 const path='/api/central-validacao-cilia'
-function harness(enabled:boolean,origin='https://hml.funix.com.br'){
+function harness(enabled:boolean,origin='https://hml.funix.com.br',dictionary=false){
  const db=openDatabase(':memory:',52)
  const f=ciliaBatchFixture(db)
- const handler=createRequestHandler({atendimentos:new AtendimentoRepository(db),password,origin,ciliaPreviewEnabled:enabled})
+ if(dictionary)createCiliaDictionarySchema(db)
+ const handler=createRequestHandler({atendimentos:new AtendimentoRepository(db),password,origin,ciliaPreviewEnabled:enabled,ciliaDictionaryEnabled:dictionary})
  async function request(url:string,method='GET',body?:unknown,cookie?:string,requestOrigin=origin){
   const req=Object.assign(Readable.from(body===undefined?[]:[JSON.stringify(body)]),{url,method,headers:{origin:requestOrigin,'content-type':'application/json',...(cookie?{cookie}:{})},socket:{remoteAddress:'127.0.0.1'}}) as unknown as IncomingMessage
   const headers=new Headers();let status=200,output=''
@@ -51,4 +56,30 @@ test('Central gate stays disabled by default and rejects other origins even when
   const h=harness(enabled,origin)
   try{const cookie=await h.login();assert.equal((await (await h.request(path,'GET',undefined,cookie)).json()).enabled,false);assert.equal((await h.request(path,'POST',{},cookie)).status,403)}finally{h.db.close()}
  }
+})
+
+test('Central reuses confirmed dictionary entries only for the matching steering and revision',async()=>{
+ const h=harness(true,'https://hml.funix.com.br',true)
+ try{
+  const file=upload('pdf',pdf(pdfReconciledLaborLines()))
+  const catalog=h.f.commercial.catalogs().items,configuration=h.f.pricing.get()
+  const preview=await consultCiliaPreview(file,catalog,{id:'cilia-validation',plate:'',revision:0})
+  const row=preview.rows[0]!,op=row.operations[0]!,hood=catalog.find(p=>p.code==='capo')!
+  const review:CiliaScopeReview={evidenceSha256:preview.evidenceSha256,attendanceRevision:0,context:ciliaReviewContext(catalog,configuration.revision,0),vehicleReviewed:true,
+   assignments:[{rowId:row.id,pieceId:hood.id,reason:'QA conferida'}],groups:[{operationIds:[op.sourceId],serviceId:h.f.service.id,dimensionId:h.f.dimension.id,quantity:'1',reason:'QA conferida'}],components:[]}
+  const dictionary=new CiliaDictionaryRepository(h.db)
+  assert.equal(dictionary.remember(preview,'left',review,[op.sourceId],0,catalog).saved,1)
+  const cookie=await h.login(),before=h.fingerprint()
+  const response=await h.request(path,'POST',file,cookie);assert.equal(response.status,200)
+  const result=await response.json() as CiliaValidation
+  assert.equal(result.dictionary?.reused,1)
+  assert.equal(result.pieces[0]!.services[0]!.serviceId,h.f.service.id)
+  const other=await h.request(path,'POST',{...file,steering:'right'},cookie);assert.equal(other.status,200)
+  assert.equal((await other.json()).dictionary.reused,0)
+  assert.equal(h.fingerprint(),before)
+  const edit={...file,context:result.context,evidenceSha256:result.evidenceSha256,dictionaryRevision:1,reviewSteering:'left'}
+  assert.equal((await h.request(path,'POST',edit,cookie)).status,200)
+  dictionary.revoke(1,1)
+  assert.equal((await h.request(path,'POST',edit,cookie)).status,409)
+ }finally{h.db.close()}
 })

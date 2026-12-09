@@ -101,7 +101,8 @@ test('Central counts operation IDs once, preserves partial amounts, and excludes
 })
 test('Central accepts only PDFs and requires a current scope token to submit corrections or quantities',()=>{
  const file=upload('pdf',pdf())
- assert.equal(readCiliaValidationRequest(file).upload.steering,'unknown')
+ assert.equal(readCiliaValidationRequest({...file,steering:undefined}).upload.steering,'unknown')
+ assert.equal(readCiliaValidationRequest(file).upload.steering,'left')
  for(const invalid of [{...file,format:'xml'},{...file,corrections:{pieces:{row:'piece'}}},
   {...file,dimensions:{group:{dimensionId:'dimension',quantity:'0'}}},{...file,context:{}}])
   assert.throws(()=>readCiliaValidationRequest(invalid),{code:'CILIA_VALIDATION_INVALID'})
