@@ -2,6 +2,7 @@ import{executionScope,servicePolicy}from'../shared/commercial-curation.ts'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Scenario } from '../shared/commercial.ts'
+import type { BudgetSnapshot } from '../shared/pricing.ts'
 import { AtendimentoRepository } from './atendimentos.ts'
 import { ServiceError } from './errors.ts'
 
@@ -56,12 +57,21 @@ export class ScenarioRepository {
 
   create(at: string, input: unknown) {
     new AtendimentoRepository(this.db).get(at)
-    const data = inputObject(input, ['name','duplicateFrom','sourceRevision'])
+    const data = inputObject(input, ['name','duplicateFrom','sourceRevision','replacementOf'])
+    if(data.replacementOf!==undefined&&(typeof data.replacementOf!=='string'||!data.replacementOf||data.replacementOf.length>100||data.duplicateFrom!==undefined||data.sourceRevision!==undefined))invalid('Escolha um orçamento emitido para substituir, sem duplicar um cenário.')
     if (typeof data.name !== 'string' || !data.name.trim() || data.name.length > 100) invalid('Informe um nome de cenário (até 100 caracteres).')
     const name = data.name.trim()
     return this.transact(() => {
       const source = data.duplicateFrom === undefined ? null : selectedScenario(this.db, at, data.duplicateFrom, data.sourceRevision)
       if (source && !Number.isSafeInteger(data.sourceRevision)) invalid('Informe a revisão do cenário de origem.')
+      // Start from the immutable document's effective line IDs, not from a mutable scenario.
+      const replacement=data.replacementOf===undefined?null:this.db.prepare(`SELECT b.snapshot,c.budget_version_id AS cancelled,
+        (SELECT t.state FROM production_budget_transitions t WHERE t.atendimento_id=b.atendimento_id AND t.budget_version_id=b.id ORDER BY t.id DESC LIMIT 1) AS state
+        FROM budget_versions b LEFT JOIN budget_cancellations c ON c.budget_version_id=b.id WHERE b.atendimento_id=? AND b.id=?`).get(at,String(data.replacementOf))
+      if(data.replacementOf!==undefined&&!replacement)throw new ServiceError(404,'NOT_FOUND','Orçamento não encontrado neste Atendimento.')
+      if(replacement&&(replacement.cancelled!=null||replacement.state==='rejected'||replacement.state==='executed'||replacement.state==='cancelled'))throw new ServiceError(409,'REPLACEMENT_NOT_AVAILABLE','Este orçamento não está disponível para substituição.')
+      const lines=replacement?(JSON.parse(String(replacement.snapshot)) as BudgetSnapshot).calculation.lines.filter(line=>line.included):[]
+      if(replacement&&!lines.length)invalid('O orçamento não contém itens incluídos para recuperar.')
       const id = randomUUID()
       const position = Number(this.db.prepare('SELECT next_scenario_position AS position FROM commercial_state WHERE atendimento_id=?').get(at)!.position)
       this.db.prepare('UPDATE commercial_state SET next_scenario_position=next_scenario_position+1 WHERE atendimento_id=?').run(at)
@@ -74,6 +84,17 @@ export class ScenarioRepository {
         this.db.prepare('UPDATE scenario_service_flags SET enabled=(SELECT f.enabled FROM scenario_service_flags f WHERE f.scenario_id=? AND f.service_id=scenario_service_flags.service_id) WHERE scenario_id=?').run(source,id)
       }
       if (source) this.db.prepare('UPDATE scenario_component_flags SET enabled=(SELECT f.enabled FROM scenario_component_flags f WHERE f.scenario_id=? AND f.component_id=scenario_component_flags.component_id) WHERE scenario_id=?').run(source,id)
+      if(replacement){
+        for(const line of lines){
+          const current=line.kind==='service'
+            ?this.db.prepare('SELECT l.diagnosis_item_id AS parent FROM diagnosis_services l JOIN diagnosis_items p ON p.id=l.diagnosis_item_id WHERE p.atendimento_id=? AND l.id=?').get(at,line.id)
+            :this.db.prepare('SELECT piece_id AS parent FROM component_items WHERE atendimento_id=? AND id=?').get(at,line.id)
+          if(!current||current.parent!==line.pieceId)throw new ServiceError(409,'REPLACEMENT_SCOPE_MISSING','Um item do orçamento não existe mais na composição atual. Reconstrua o escopo em um novo cenário, consultando o documento original.')
+          this.db.prepare('UPDATE scenario_piece_flags SET enabled=1 WHERE scenario_id=? AND piece_id=?').run(id,line.pieceId)
+          if(line.kind==='service')this.db.prepare('UPDATE scenario_service_flags SET enabled=1 WHERE scenario_id=? AND service_id=?').run(id,line.id)
+          else this.db.prepare('UPDATE scenario_component_flags SET enabled=1 WHERE scenario_id=? AND component_id=?').run(id,line.id)
+        }
+      }
       return this.list(at).find(s => s.id === id)!
     })
   }
