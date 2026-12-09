@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {randomUUID} from 'node:crypto'
 import {openDatabase} from '../database.ts'
+import {AtendimentoRepository} from '../atendimentos.ts'
+import type {VehiclePaint} from '../../shared/vehicle-paint.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
@@ -144,6 +146,49 @@ test('Registro persistente de vistoria exige entrada, decisões técnicas e revi
   assert.throws(()=>call(complete),errorCode('WORKSHOP_VALIDATION'))
   assert.throws(()=>db.prepare("UPDATE erp_entry_inspection_events SET notes='alterado' WHERE experience_id=?").run(exp.id),/immutable/)
   assert.equal(new WorkOrderRepository(db).get(at,budget.id).id,order.id)
+  assert.deepEqual(budgets.get(at,budget.id),budget)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+ }finally{db.close()}
+})
+
+test('Pintura é vinculada ao veículo permanente e decisões por vistoria preservam a identificação anterior',async()=>{
+ const db=openDatabase(':memory:')
+ const now=()=>Date.parse('2026-11-23T12:00:00Z')
+ try{
+  const f=commercialFixture(db),at=f.at.id,records=new AtendimentoRepository(db)
+  const initial=records.get(at,true)
+  records.update(at,{revision:initial.revision,references:{...initial.references!,vehicle:[{id:null,text:'Montadora QA Modelo QA',brand:'Montadora QA',model:'Modelo QA',plate:'ABC1D23',modelYear:'2026'}]}})
+  identifyForProduction(db,at)
+  const budgets=new BudgetRepository(db),prod=new ProductionRepository(db,now)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+  const budget=await budgets.emit(at,{...input,previewToken:budgets.preview(at,input).token,idempotencyKey:randomUUID()})
+  const exp=prod.schedule(at,scheduleInput(db,at,[budget.id])).experience!
+  const call=(path:string,body?:unknown)=>handleWorkshop({db,path,query:new URLSearchParams({experienceId:exp.id}),method:body===undefined?'GET':'POST',body,now})
+  const read=()=>call('/vehicle-paint') as VehiclePaint
+  const save=(body:Record<string,unknown>)=>{const state=read();return call('/vehicle-paint',{experienceId:exp.id,vehicleId:state.vehicleId,vehicleRevision:state.vehicleRevision,expectedCurrentId:state.current?.id??null,expectedEventId:state.history[0]?.id??null,operator:'Supervisor QA',notes:'',...body}) as VehiclePaint}
+  assert.ok(read().vehicleId)
+  assert.equal(read().editable,false)
+  const manual={status:'identified',source:'manual',code:'00-A/2',name:'Cor sintética',finish:'Metálica'}
+  assert.throws(()=>save(manual),errorCode('WORKSHOP_VALIDATION'))
+  call('/movement',{experienceId:exp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
+  call('/entry-inspection',{experienceId:exp.id,revision:0,action:'start',operator:'Supervisor QA',notes:''})
+  const first=save(manual)
+  assert.equal(first.current?.identification?.code,'00-A/2')
+  assert.equal(first.history.length,1)
+  assert.throws(()=>save({...manual,expectedEventId:null}),errorCode('WORKSHOP_VALIDATION'))
+  assert.throws(()=>save({...manual,vehicleId:'outro'}),errorCode('WORKSHOP_VALIDATION'))
+  const pending=save({status:'pending'})
+  assert.equal(pending.current?.id,first.current?.id)
+  assert.equal(pending.history[0]?.status,'pending')
+  const confirmed=save({status:'identified',source:'previous'})
+  assert.deepEqual(confirmed.current?.identification,first.current?.identification)
+  prod.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'},true)
+  call('/entry-inspection',{experienceId:exp.id,revision:1,action:'complete',operator:'Supervisor QA',notes:''})
+  const corrected=save({...manual,code:'QA-2'})
+  assert.equal(corrected.history[0]?.afterInspection,true)
+  assert.equal(corrected.history[0]?.identification?.code,'QA-2')
+  assert.equal(corrected.history.find(e=>e.id===first.current?.id)?.identification?.code,'00-A/2')
+  assert.throws(()=>db.prepare("DELETE FROM erp_vehicle_paint_events WHERE vehicle_id=?").run(first.vehicleId),/immutable/)
   assert.deepEqual(budgets.get(at,budget.id),budget)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
  }finally{db.close()}
