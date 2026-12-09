@@ -33,9 +33,22 @@ const quote=(name:string)=>'"'+name.replaceAll('"','""')+'"'
 const count=(db:DatabaseSync,sql:string,...args:(string|number|null)[])=>Number(db.prepare(sql).get(...args)?.n??0)
 const tableExists=(db:DatabaseSync,table:string)=>!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)
 
-/** Inventory physical FKs rather than assuming only the current UI references.
- * The result is deliberately conservative: any dependency blocks mutation in
- * this increment. Anchor rows and the entity's own role memberships are metadata. */
+/** An archived payer may remain attached to a terminal commercial record
+ * only as historical evidence. New business and rewriting that record's
+ * references must not treat the archived ID as a selectable payer. */
+export function hasArchivedPayerReference(db:DatabaseSync,atendimentoId:string){
+  if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_references'").get())return false
+  return !!db.prepare(`SELECT 1 FROM atendimento_references r JOIN ${customerCatalog(db)} c ON c.id=r.record_id
+    WHERE r.atendimento_id=? AND r.kind='payer' AND c.kind='entity'
+    AND json_extract(c.data,'$.registryInactiveAt') IS NOT NULL LIMIT 1`).get(atendimentoId)
+}
+export function assertNoArchivedPayerReference(db:DatabaseSync,atendimentoId:string){
+  if(hasArchivedPayerReference(db,atendimentoId))
+    conflict('Atendimento histórico com pagador unificado. Preserve a ficha original; para nova negociação, selecione o cadastro vigente em outra ficha.')
+}
+
+/** Inventory physical FKs and immutable JSON, not merely current UI links.
+ * Anchor rows and the entity's own role memberships are metadata. */
 function dependencies(db:DatabaseSync,record:ReturnType<typeof row>){
   const result:{source:string;count:number}[]=[]
   const add=(source:string,n:number)=>{if(n>0)result.push({source,count:n})}
@@ -118,6 +131,24 @@ export function isolatedParticipantDraft(db:DatabaseSync,atendimentoId:string){
   }
   return true
 }
+/** A closed payer link may stay exactly as recorded only when all budgets
+ * are terminal, there is no unresolved rendering attempt, and no Experience
+ * or OS. No title, workshop or channel identity is transferred here. */
+function terminalHistoricalPayer(db:DatabaseSync,atendimentoId:string){
+  for(const table of ['production_experiences','work_orders','commercial_work_orders']){
+    if(tableExists(db,table)&&db.prepare(`SELECT 1 FROM ${quote(table)} WHERE atendimento_id=? LIMIT 1`).get(atendimentoId))return null
+  }
+  const budgets=db.prepare(`SELECT b.id,
+    CASE WHEN c.budget_version_id IS NOT NULL THEN 'cancelled' ELSE
+      coalesce((SELECT t.state FROM production_budget_transitions t WHERE t.atendimento_id=b.atendimento_id AND t.budget_version_id=b.id ORDER BY t.id DESC LIMIT 1),'negotiating') END AS state
+    FROM budget_versions b LEFT JOIN budget_cancellations c ON c.budget_version_id=b.id
+    WHERE b.atendimento_id=? ORDER BY b.id LIMIT 101`).all(atendimentoId)
+  const attempts=db.prepare('SELECT serial,state,version_id FROM budget_emission_attempts WHERE atendimento_id=? ORDER BY serial LIMIT 101').all(atendimentoId)
+  if(budgets.length>100||attempts.length>100||budgets.some(b=>!['cancelled','rejected'].includes(String(b.state)))||
+    attempts.some(a=>a.state!=='failed'&&(a.state!=='issued'||!budgets.some(b=>b.id===a.version_id))))return null
+  return {budgets,attempts}
+}
+
 function draftRedirectPlan(db:DatabaseSync,canonicalId:string,duplicateId:string){
   const rows=db.prepare(`SELECT r.atendimento_id,r.kind,r.position,r.data,a.revision,a.closed_at,a.stage
     FROM atendimento_reference_links r JOIN atendimentos a ON a.id=r.atendimento_id
@@ -125,12 +156,25 @@ function draftRedirectPlan(db:DatabaseSync,canonicalId:string,duplicateId:string
   const blockers:string[]=[]
   if(rows.length>100)blockers.push('Mais de 100 referências; revisão específica necessária.')
   const seen=new Set<string>()
+  const retained:{atendimentoId:string;kind:'payer';position:number;revision:number;data:string;closedAt:string;terminal:NonNullable<ReturnType<typeof terminalHistoricalPayer>>}[]=[]
+  const drafts:typeof rows=[]
   for(const row of rows){
     const id=String(row.atendimento_id)
     const payload=JSON.parse(String(row.data))
-    if(!['payer','person'].includes(String(row.kind))||row.closed_at!==null||row.stage==='rejeitados'||seen.has(id))
-      blockers.push('Referência não é um vínculo único de Atendimento comercial aberto.')
+    if(seen.has(id))blockers.push('Mais de um vínculo da origem no mesmo Atendimento; revisão específica necessária.')
     seen.add(id)
+    if(row.kind==='payer'&&row.closed_at!==null){
+      const terminal=terminalHistoricalPayer(db,id)
+      if(terminal){
+        retained.push({atendimentoId:id,kind:'payer',position:Number(row.position),revision:Number(row.revision),
+          data:String(row.data),closedAt:String(row.closed_at),terminal})
+        continue
+      }
+      blockers.push('Pagador histórico com documento ainda negociável, emissão pendente ou operação vinculada.')
+    }
+    drafts.push(row)
+    if(!['payer','person'].includes(String(row.kind))||row.closed_at!==null||row.stage==='rejeitados')
+      blockers.push('Referência não é um vínculo único de Atendimento comercial aberto.')
     if(row.kind==='payer'&&!['Particular','Terceiro','Associação','Seguradora'].includes(String(payload.payerType)))
       blockers.push('Classificação de pagador ausente ou inválida.')
     if(db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind=? AND entity_id=?").get(id,row.kind!,canonicalId))
@@ -146,8 +190,8 @@ function draftRedirectPlan(db:DatabaseSync,canonicalId:string,duplicateId:string
         blockers.push('Há orçamento, tentativa de emissão ou operação iniciada no Atendimento.')
     }
   }
-  return {rows:rows.map(row=>({atendimentoId:String(row.atendimento_id),kind:String(row.kind),position:Number(row.position),
-    revision:Number(row.revision),data:String(row.data)})),blockers:[...new Set(blockers)]}
+  return {rows:drafts.map(row=>({atendimentoId:String(row.atendimento_id),kind:String(row.kind),position:Number(row.position),
+    revision:Number(row.revision),data:String(row.data)})),retained,blockers:[...new Set(blockers)]}
 }
 
 export function registryMergePreview(db:DatabaseSync,raw:unknown){
@@ -156,12 +200,23 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
   if(canonical.id===duplicate.id||canonical.kind!==duplicate.kind)return invalid()
   if(canonical.revision!==a.canonicalRevision||duplicate.revision!==a.duplicateRevision)conflict('As revisões mudaram. Solicite outra prévia.')
   const canonicalRefs=dependencies(db,canonical),duplicateRefs=dependencies(db,duplicate)
-  const redirect=canonical.kind==='entity'?draftRedirectPlan(db,canonical.id,duplicate.id):{rows:[],blockers:[]}
+  const redirect=canonical.kind==='entity'?draftRedirectPlan(db,canonical.id,duplicate.id):{rows:[],retained:[],blockers:[]}
   const primaryCount=hasPrincipalEntity(db)?redirect.rows.filter(ref=>ref.kind==='person'&&
     db.prepare('SELECT primary_entity_id FROM atendimentos WHERE id=?').get(ref.atendimentoId)?.primary_entity_id===duplicate.id).length:0
+  const retainedIds=redirect.retained.map(r=>r.atendimentoId)
+  const preservedSnapshots=new Map<string,number>()
+  for(const table of ['budget_versions','budget_emission_attempts']){
+    if(retainedIds.length&&tableExists(db,table)){
+      const n=count(db,`SELECT count(*) AS n FROM ${quote(table)} t WHERE atendimento_id IN (${retainedIds.map(()=>'?').join(',')})
+        AND EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(t.snapshot) THEN t.snapshot ELSE '{}' END) j
+          WHERE j.type='text' AND j.atom=?)`,...retainedIds,duplicate.id)
+      preservedSnapshots.set(table+'.snapshot',n)
+    }
+  }
   const unexplained=duplicateRefs.filter(ref=>!(
-    ref.source==='atendimento_reference_links.entity_id'&&ref.count===redirect.rows.length||
-    ref.source==='atendimentos.primary_entity_id'&&ref.count===primaryCount))
+    ref.source==='atendimento_reference_links.entity_id'&&ref.count===redirect.rows.length+redirect.retained.length||
+    ref.source==='atendimentos.primary_entity_id'&&ref.count===primaryCount||
+    preservedSnapshots.get(ref.source)===ref.count))
   const reasons=[...blocks(duplicate,unexplained),...redirect.blockers]
   const c=canonical.registration,d=duplicate.registration
   const sameDocument=!!c?.taxId&&c.taxId===d?.taxId
@@ -176,8 +231,10 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
     duplicateDependencies:duplicateRefs,canonicalImpact:impact(db,canonical),duplicateImpact:impact(db,duplicate),sameDocument,documentConflict,typeConflict,blockers:reasons,
     canApply:!reasons.length,requiresHumanEvidence:true,
     plannedRedirects:redirect.rows.map(({atendimentoId,kind,position,revision})=>({atendimentoId,kind,position,revision})),
+    retainedHistoricalReferences:redirect.retained.map(({atendimentoId,kind,position,revision,closedAt,terminal})=>({
+      atendimentoId,kind,position,revision,closedAt,budgetCount:terminal.budgets.length,attemptCount:terminal.attempts.length})),
     redirectedReferences:0}
-  return {...preview,digest:hash([preview,canonical.data,canonical.registration,duplicate.data,duplicate.registration,redirect.rows])}
+  return {...preview,digest:hash([preview,canonical.data,canonical.registration,duplicate.data,duplicate.registration,redirect.rows,redirect.retained])}
 }
 
 /** Exact-ID historical lookup. Never resolves an archived source into a
@@ -213,7 +270,8 @@ export function registryHistory(db:DatabaseSync,raw:unknown){
       batchId:approval?.batch_id??null,approvedAt:approval?new Date(Number(approval.approved_at)).toISOString():null,reason,
       beforeRevision:c.beforeRevision,afterRevision:c.afterRevision,beforeState:c.beforeState,afterState:c.afterState,
       canonicalId:c.canonicalId,canonicalBeforeRevision:c.canonicalBeforeRevision??null,canonicalAfterRevision:c.canonicalAfterRevision??null,
-      redirects:c.redirectAudit??[],redirectedReferences:c.redirectedReferences??0,previewDigest:c.previewDigest,
+      redirects:c.redirectAudit??[],redirectedReferences:c.redirectedReferences??0,
+      retainedHistoricalReferences:c.retainedHistoricalReferences??[],previewDigest:c.previewDigest,
       reasonDigest:c.reasonDigest,identityEvidenceDigest:c.identityEvidenceDigest}
   })
   return {...metadata,total,nextOffset:Number(offset)+items.length<total?Number(offset)+items.length:null,items}
@@ -232,6 +290,7 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
   if(!preview.canApply||preview.digest!==a.digest)conflict('Prévia alterada ou com impedimentos. Revise novamente.')
   const record=row(db,idValue(merge?a.duplicateId:a.id)),canonicalId=merge?idValue(a.canonicalId):null
   let redirectedReferences=0
+  const retainedHistoricalReferences=merge&&'retainedHistoricalReferences' in preview?preview.retainedHistoricalReferences:[]
   const redirectAudit:{atendimentoId:string;kind:string;position:number;beforeRevision:number;afterRevision:number;fromId:string;toId:string}[]=[]
   if(merge&&canonicalId){
     const redirect=draftRedirectPlan(db,canonicalId,record.id)
@@ -256,7 +315,7 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
     const changed=db.prepare('UPDATE entity_registry SET revision=revision+1 WHERE id=? AND revision=?').run(canonicalId,Number(a.canonicalRevision))
     if(changed.changes!==1)conflict('Revisão do destino mudou.')
   }
-  return {id:record.id,data:{...summarize(row(db,record.id)),redirectedReferences},change:{beforeRevision:record.revision,afterRevision:record.revision+1,redirectedReferences,
+  return {id:record.id,data:{...summarize(row(db,record.id)),redirectedReferences,retainedHistoricalReferences},change:{beforeRevision:record.revision,afterRevision:record.revision+1,redirectedReferences,retainedHistoricalReferences,
     beforeState:record.inactiveAt?'inactive':'active',afterState:deactivate?'inactive':'active',canonicalId,redirectAudit,
     canonicalBeforeRevision:merge?a.canonicalRevision:null,canonicalAfterRevision:merge?Number(a.canonicalRevision)+1:null,
     previewDigest:preview.digest,reasonDigest:hash(a.reason),identityEvidenceDigest:merge?hash(a.identityEvidence):null}}

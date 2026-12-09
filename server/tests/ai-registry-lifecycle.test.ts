@@ -16,6 +16,7 @@ import {transaction} from '../scenarios.ts'
 import {registryLifecycleBatchWrites} from '../../shared/ai-commercial-contract.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
+import {commercialWrite} from '../ai-commercial.ts'
 const reason='Regularização cadastral sintética'
 const evidence='Documento e confirmação humana sintéticos'
 const now=()=>Date.parse('2026-12-01T12:00:00Z')
@@ -226,5 +227,53 @@ test('Participante com contato não é redirecionado por mera confirmação de d
     assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
     assert.equal(repo.record(contact.id).entityId,duplicate.id)
     assert.equal(at.get(draft.id,true).references!.person[0]!.id,duplicate.id)
+  }finally{db.close()}
+})
+
+test('Pagador histórico encerrado mantém referência, orçamento e PDF; rascunho ativo é redirecionado',async()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const repo=new CustomerRepository(db),at=new AtendimentoRepository(db)
+    const canonical=repo.save({kind:'entity',text:'Associação QA principal'})
+    const duplicate=repo.save({kind:'entity',text:'Associação QA antiga'})
+    const payer={id:duplicate.id,text:duplicate.text,payerType:'Associação'}
+    const historical=at.create({references:{person:[{id:null,text:'Cliente QA'}],contact:[],vehicle:[],payer:[payer]}},false,true)
+    const draft=at.create({references:{person:[],contact:[],vehicle:[],payer:[payer]}},false,true)
+    const fixture=commercialFixture(db,true,historical.id),budgets=new BudgetRepository(db),production=new ProductionRepository(db)
+    const input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'}}
+    const p=budgets.preview(historical.id,input),key=randomUUID()
+    const issued=await budgets.emit(historical.id,{...input,previewToken:p.token,idempotencyKey:key})
+    const args={canonicalId:canonical.id,canonicalRevision:canonical.revision,duplicateId:duplicate.id,duplicateRevision:duplicate.revision}
+    assert.equal(registryMergePreview(db,args).canApply,false)
+    const closed=at.update(historical.id,{revision:at.get(historical.id).revision,closed:true},true,true)
+    assert.equal(registryMergePreview(db,args).canApply,false,'Encerramento da ficha não substitui decisão comercial do orçamento')
+    production.reject(historical.id,issued.id,'commercial',{reason:'Recusa sintética do orçamento'})
+    const preview=registryMergePreview(db,args)
+    assert.equal(preview.canApply,true,JSON.stringify(preview.blockers))
+    assert.equal(preview.plannedRedirects[0]?.atendimentoId,draft.id)
+    assert.equal(preview.retainedHistoricalReferences[0]?.atendimentoId,historical.id)
+    const frozen=()=>({
+      budget:db.prepare('SELECT * FROM budget_versions WHERE id=?').get(issued.id),
+      attempts:db.prepare('SELECT * FROM budget_emission_attempts WHERE atendimento_id=?').all(historical.id),
+      refs:db.prepare('SELECT * FROM atendimento_reference_links WHERE atendimento_id=? ORDER BY kind,position').all(historical.id),
+      record:db.prepare('SELECT * FROM atendimentos WHERE id=?').get(historical.id)
+    })
+    const before=frozen()
+    const applied=transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now))
+    assert.equal(applied.data.redirectedReferences,1)
+    assert.equal(applied.change.retainedHistoricalReferences.length,1)
+    assert.deepEqual(frozen(),before)
+    assert.equal(at.get(historical.id,true).references!.payer[0]!.id,duplicate.id)
+    assert.equal(at.get(draft.id,true).references!.payer[0]!.id,canonical.id)
+    assert.equal(repo.record(duplicate.id).registryCanonicalId,canonical.id)
+    assert.equal((await budgets.emit(historical.id,{...input,previewToken:p.token,idempotencyKey:key})).id,issued.id)
+    assert.throws(()=>budgets.preview(historical.id,input),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.throws(()=>at.update(historical.id,{revision:closed.revision,closed:false}),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.throws(()=>at.update(historical.id,{revision:closed.revision,references:closed.references}),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.throws(()=>at.create({references:{person:[],contact:[],vehicle:[],payer:[payer]}},false,true),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.throws(()=>transaction(db,()=>commercialWrite(db,'cadastro.salvar',{kind:'entity',fields:{text:'ASSOCIACAO QA ANTIGA'}},String,now,'qa',true)),{code:'AI_COMMERCIAL_CONFLICT'})
+    const note=at.update(historical.id,{revision:closed.revision,notes:'Conferência histórica QA'})
+    assert.equal(note.notes,'Conferência histórica QA')
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })

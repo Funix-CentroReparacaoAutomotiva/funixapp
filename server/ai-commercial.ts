@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository,normalizedPlate} from './atendimentos.ts'
 import {CustomerRepository} from './customers.ts'
+import {customerCatalog} from './customer-catalog.ts'
 import {readEntityRegistration} from './entity-registry.ts'
 import {registryLifecyclePreview,registryMergePreview,registryLifecycleWrite,registryHistory} from './registry-lifecycle.ts'
 import {postTransaction} from './erp/finance.ts'
@@ -198,8 +199,11 @@ export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,ide
     if(kind==='contact'&&(!hasText(record.text)||!normalizeCustomerInputPhone(record.text)))return invalid('Informe um telefone válido.')
     if(!old&&kind==='entity'&&hasText(record.text)){
       const name=record.text.trim()
-      if(customers.search('entity',name).some(existing=>existing.text.localeCompare(name,'pt-BR',{sensitivity:'base'})===0))
-        return conflict('Há cadastro com este nome. Confirme a identidade antes de criar outro.')
+      // Search is active-only; an archived duplicate must not be recreated
+      // simply because it no longer appears in the selection UI.
+      if(db.prepare(`SELECT json_extract(data,'$.text') AS name FROM ${customerCatalog(db)} WHERE kind='entity'`).all()
+        .some(existing=>typeof existing.name==='string'&&nameKey(existing.name)===nameKey(name)))
+        return conflict('Há cadastro ativo ou histórico com este nome. Consulte a identidade antes de criar outro.')
     }
     const data=customers.save(record,id,true)
     return {id:data.id,data,change:{kind:data.kind,beforeRevision:old?.revision??null,afterRevision:data.revision,fields:Object.keys(patch)}}

@@ -50,7 +50,9 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
         result.facts.push('Evidência informada: '+text(args.identityEvidence),'Motivo: '+text(args.reason),
           'Origem permanece consultável; nenhuma referência histórica será movida.',
           'Referências em rascunho previstas: '+p.plannedRedirects.length,
-          ...p.plannedRedirects.map(r=>'Atendimento '+r.atendimentoId+' · '+(r.kind==='payer'?'pagador':'participante')+' · revisão '+r.revision),...p.blockers)
+          ...p.plannedRedirects.map(r=>'Atendimento '+r.atendimentoId+' · '+(r.kind==='payer'?'pagador':'participante')+' · revisão '+r.revision),
+          'Vínculos históricos que permanecerão na origem: '+p.retainedHistoricalReferences.length,
+          ...p.retainedHistoricalReferences.map(r=>'Atendimento encerrado '+r.atendimentoId+' · '+r.budgetCount+' orçamento(s) terminal(is) · sem alteração'),...p.blockers)
         result.complete=p.canApply&&p.digest===args.digest&&text(args.identityEvidence).trim().length>=10&&text(args.identityEvidence).length<=500
       }else{
         const p=registryLifecyclePreview(db,{id:args.id,revision:args.revision,action:action.operation==='cadastro.desativar'?'deactivate':'reactivate'})
