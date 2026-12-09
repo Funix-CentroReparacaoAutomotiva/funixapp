@@ -76,7 +76,13 @@ import type{QuoteService}from'./component-quote-service.ts'
 import{readQuoteContext}from'./component-quote-context.ts'
 import{readSavedComponentQuoteContext}from'./component-quote-saved-context.ts'
 
+import {consultCiliaPreview} from './cilia-preview.ts'
+import {projectCiliaValidation,readCiliaValidationRequest} from './cilia-validation.ts'
+import {ciliaReviewContext,sameCiliaContext} from './cilia-comparison.ts'
+import {CILIA_UPLOAD_MAX_BYTES} from '../shared/cilia-preview.ts'
+
 export interface AppOptions {
+  ciliaPreviewEnabled?:boolean // isolated test injection; no persistence
   aiToolCredentials?: () => unknown
   gmailAnalysis?: GmailAnalysisService
   conversationRuntime?: ConversationRuntime
@@ -158,6 +164,10 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const experienceCopilot=createExperienceCopilot(options.atendimentos.db,options.experienceAdvisor===undefined?openAIExperienceAdvisor():options.experienceAdvisor??undefined,now)
   const ingest = createIngestEndpoint(chat, options.whatsappIngest, now, options.conversationRuntime?.store, options.conversationRuntime?.providerIdentity)
   const origin = options.origin ?? 'http://127.0.0.1:5173'
+  // Keep this rehearsal read-only. No Cilia schema, writes or automatic migrations.
+  const ciliaPreviewEnabled=(origin==='https://hml.funix.com.br'||(process.env.NODE_ENV!=='production'&&['http://127.0.0.1:5173','http://localhost:5173'].includes(origin)))&&
+    (options.ciliaPreviewEnabled??process.env.FUNIX_CILIA_PREVIEW_ENABLED==='true')
+  let ciliaPreviewBusy=false
   const secure = new URL(origin).protocol === 'https:'
   const cookieName = 'funix_session'
   const configured = Boolean(options.password && options.password.length >= 12 && options.password.length <= 256)
@@ -377,6 +387,28 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
 
       if (!authenticated) return fail(401, 'AUTH_REQUIRED', 'Entre no aplicativo para consultar os registros.')
+      if(url.pathname==='/api/central-validacao-cilia'){
+        if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
+        if(req.method==='GET')return send(200,{enabled:ciliaPreviewEnabled,maxBytes:CILIA_UPLOAD_MAX_BYTES,canWrite:false})
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use GET ou POST.')
+        if(!ciliaPreviewEnabled)return fail(403,'CILIA_PREVIEW_DISABLED','A prévia Cilia não está habilitada.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
+        if(ciliaPreviewBusy)return fail(429,'CILIA_PREVIEW_BUSY','Outra prévia Cilia está em andamento. Tente novamente.')
+        ciliaPreviewBusy=true
+        try{
+          const body=await readJson(req,4*Math.ceil(CILIA_UPLOAD_MAX_BYTES/3)+256*1024)
+          if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+          const request=readCiliaValidationRequest(body)
+          const catalog=commercial.catalogs().items,configuration=pricing.get()
+          const preview=await consultCiliaPreview(request.upload,catalog,{id:'cilia-validation',plate:'',revision:0})
+          if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
+          if(!sameCiliaContext(ciliaReviewContext(catalog,configuration.revision,0),ciliaReviewContext(commercial.catalogs().items,pricing.get().revision,0)))
+            return fail(409,'CILIA_REVIEW_STALE','Catálogo ou preços alterados durante a consulta. Tente novamente.')
+          const result=projectCiliaValidation(preview,catalog,configuration,{matches:[],learnableOperationIds:[],revision:0},request.corrections,request.dimensions,request.expected)
+          return send(200,{...result,pricingAssumptions:[...(result.pricingAssumptions??[]),'Dicionário persistente ainda não integrado à base atual.']})
+        }finally{ciliaPreviewBusy=false}
+      }
       const experienceCopilotRoute=/^\/api\/erp\/experiences\/([a-zA-Z0-9-]{1,100})\/copiloto$/.exec(url.pathname)
       if(experienceCopilotRoute){
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use POST para consultar o Copiloto.')
