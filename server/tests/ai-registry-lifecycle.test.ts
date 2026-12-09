@@ -291,6 +291,13 @@ test('Pagador histórico encerrado mantém referência, orçamento e PDF; rascun
     assert.throws(()=>budgets.preview(historical.id,input),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
     assert.throws(()=>at.update(historical.id,{revision:closed.revision,closed:false}),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
     assert.throws(()=>at.update(historical.id,{revision:closed.revision,references:closed.references}),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    // Internal callers cannot bypass the historical guard by writing only a
+    // contact/vehicle reference or using the legacy textual correction path.
+    for(const kind of ['contact','vehicle'] as const){
+      assert.throws(()=>transaction(db,()=>repo.writeReference(historical.id,kind,0,null,JSON.stringify({id:null,text:'QA indevido'}))),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    }
+    assert.throws(()=>transaction(db,()=>repo.applyLegacyFields(historical.id,{name:'QA indevido'})),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.deepEqual(frozen(),before)
     assert.throws(()=>at.create({references:{person:[],contact:[],vehicle:[],payer:[payer]}},false,true),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
     assert.throws(()=>transaction(db,()=>commercialWrite(db,'cadastro.salvar',{kind:'entity',fields:{text:'ASSOCIACAO QA ANTIGA'}},String,now,'qa',true)),{code:'AI_COMMERCIAL_CONFLICT'})
     const note=at.update(historical.id,{revision:closed.revision,notes:'Conferência histórica QA'})

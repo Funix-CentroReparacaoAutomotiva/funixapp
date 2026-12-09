@@ -439,7 +439,8 @@ export class CustomerRepository {
 
   writeReference(at:string,kind:ReferenceKind,position:number,recordId:string|null,data:string) {
     if(recordId)assertRegistryActive(this.db,recordId)
-    if(kind==='payer'||kind==='person')assertNoArchivedEntityReference(this.db,at)
+    // Protect every typed reference, including direct internal contact and vehicle writes.
+    assertNoArchivedEntityReference(this.db,at)
     if(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='atendimento_reference_links'").get()){
       if(kind==='contact'&&this.storesKnownPhones()&&JSON.parse(data).text?.trim()
         && (!recordId||!this.db.prepare('SELECT 1 FROM contacts WHERE id=?').get(recordId)))
@@ -586,6 +587,7 @@ export class CustomerRepository {
       ))throw new ServiceError(409,'SHARED_CUSTOMER_REFERENCE','Edite o cadastro compartilhado ou selecione outra referência neste Atendimento.')
       // Explicit textual correction detaches this ficha reference, never moves messages or edits a shared record.
       const data={id:null,text:fields[key]??r.text,...(kind==='vehicle'?{plate:fields.plate??r.plate??'',fabricationYear:fields.fabricationYear??r.fabricationYear??null,modelYear:fields.modelYear??r.modelYear??null}:{})}
+      assertNoArchivedEntityReference(this.db,at)
       this.db.prepare('UPDATE atendimento_references SET record_id=NULL,data=? WHERE atendimento_id=? AND kind=? AND position=0').run(JSON.stringify(data),at,kind)
     }
   }
