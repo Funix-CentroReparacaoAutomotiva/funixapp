@@ -1,4 +1,5 @@
 import type {V49ProductionPreservation} from './v49-production-preservation.ts'
+import {applyContactOwnerV52} from './contact-owner-v52.ts'
 import {applyPrimaryEntityV51} from './primary-entity-v51.ts'
 import {addPrimaryContact} from './primary-contact.ts'
 import type {AuditedAtendimentoDecisions,AuditedContactTexts} from './v49-audited-discard.ts'
@@ -422,12 +423,13 @@ const migrations: { version: number; apply: (db: DatabaseSync) => unknown }[] = 
   {version:49,apply:applyContactPhoneV49},
   {version:50,apply:addPrimaryContact},
   {version:51,apply:applyPrimaryEntityV51},
+  {version:52,apply:applyContactOwnerV52},
 ]
 
 // V48 is registered, but deliberately not the startup default until its
 // compatibility suite is approved. Only explicit development callers opt in.
-export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts,production?:V49ProductionPreservation) {
-  if(targetVersion!==47&&targetVersion!==48&&targetVersion!==49&&targetVersion!==50&&targetVersion!==51)throw Error('Versão de migração não suportada.')
+export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts,production?:V49ProductionPreservation) {
+  if(targetVersion!==47&&targetVersion!==48&&targetVersion!==49&&targetVersion!==50&&targetVersion!==51&&targetVersion!==52)throw Error('Versão de migração não suportada.')
   registerCustomerPhoneFunction(db)
   // Serialize discovery and upgrades too: concurrent startups must not both apply V2.
   db.exec('BEGIN IMMEDIATE')

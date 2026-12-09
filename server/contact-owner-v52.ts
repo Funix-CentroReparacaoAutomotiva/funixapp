@@ -13,8 +13,7 @@ const redundant = [
   'contact_catalog_owner_guard',
 ] as const
 
-/** Physical schema candidate. Not registered in migrate() until the V52
- * runtime consumers and recovery regressions are validated.
+/** Physical schema migration. Explicit target only; not a startup default.
  * Requires the caller's transaction and keeps FK enforcement enabled. */
 export function applyContactOwnerV52(db: DatabaseSync) {
   if (!db.isTransaction || db.prepare('PRAGMA foreign_keys').get()?.foreign_keys !== 1)

@@ -90,6 +90,18 @@ export function contactCatalog(db:DatabaseSync) {
     ?'contacts':'customer_records'
 }
 
+/** Physical Contact owner column, including historical writable schemas.
+ * Detect the actual schema, not just a receipt: migration rehearsal can run
+ * inside a transaction before the V52 receipt is appended. Never interpolate
+ * arbitrary input into SQL. */
+export function contactOwnerColumn(db:DatabaseSync):'entity_id'|'owner_entity_id' {
+  if(contactCatalog(db)==='customer_records')return 'entity_id'
+  const columns=db.prepare('PRAGMA table_info(contacts)').all()
+  if(columns.some(c=>c.name==='entity_id'))return 'entity_id'
+  if(columns.some(c=>c.name==='owner_entity_id'))return 'owner_entity_id'
+  throw Error('Contact owner column unavailable')
+}
+
 const contactGuards=[
   'customer_phone_key_insert','customer_phone_key_update','customer_active_channel_update',
   'customer_contact_owner_transfer','customer_active_channel_delete','customer_archived_contact_update',

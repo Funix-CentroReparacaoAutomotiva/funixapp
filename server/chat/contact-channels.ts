@@ -1,4 +1,4 @@
-import {customerCatalog,contactCatalog,contactChannelCatalog,cadastralContactPhoneSql} from '../customer-catalog.ts'
+import {customerCatalog,contactCatalog,contactChannelCatalog,contactOwnerColumn,cadastralContactPhoneSql} from '../customer-catalog.ts'
 import {readEntityRegistration} from '../entity-registry.ts'
 import type {ConversationRuntime} from './conversation-runtime.ts'
 import {validateMedia,type MediaGateway,type MediaInput} from './evolution-media.ts'
@@ -555,7 +555,7 @@ export class ContactChannels {
       JOIN ${contactCatalog(this.db)} contact ON contact.id=check_row.contact_id
       WHERE check_row.provider_instance=? AND check_row.state='available'
         AND check_row.next_check_at>? AND check_row.conversation_id IS NOT NULL
-        AND contact.kind='contact' AND contact.entity_id IS NOT NULL
+        AND contact.kind='contact' AND contact.${contactOwnerColumn(this.db)} IS NOT NULL
         AND json_extract(contact.data,'$.canonicalContactId') IS NULL
         AND json_extract(contact.data,'$.retiredContact') IS NULL
         ${useRevision?'AND check_row.contact_revision=contact.revision':''}
@@ -576,7 +576,7 @@ export class ContactChannels {
   presentation(conversationId:string) {
     const jid=this.identities.providerJid(conversationId),members=jid?this.identities.identityJids(jid):null
     if(!members)return null
-    const rows=this.db.prepare(`SELECT c.id,c.entity_id,e.data,coalesce(json_extract(c.data,'$.ownershipEndedAt'),json_extract(c.data,'$.civilPhoneConfirmedAt')) AS isolated FROM ${contactCatalog(this.db)} c JOIN ${customerCatalog(this.db)} e ON e.id=c.entity_id AND e.kind='entity' JOIN chat_provider_conversations p ON p.id=c.conversation_id WHERE p.instance='funix_comercial' AND p.remote_jid IN (${members.map(()=>'?').join(',')})`).all(...members)
+    const rows=this.db.prepare(`SELECT c.id,c.${contactOwnerColumn(this.db)} AS entity_id,e.data,coalesce(json_extract(c.data,'$.ownershipEndedAt'),json_extract(c.data,'$.civilPhoneConfirmedAt')) AS isolated FROM ${contactCatalog(this.db)} c JOIN ${customerCatalog(this.db)} e ON e.id=c.${contactOwnerColumn(this.db)} AND e.kind='entity' JOIN chat_provider_conversations p ON p.id=c.conversation_id WHERE p.instance='funix_comercial' AND p.remote_jid IN (${members.map(()=>'?').join(',')})`).all(...members)
     if(rows.length!==1)return null
     if(rows[0]!.isolated)return {historyIsolated:true,names:[{name:'Canal em revisão',entityId:null}]}
     return {contactId:String(rows[0]!.id),names:[{name:String(JSON.parse(String(rows[0]!.data)).text),entityId:String(rows[0]!.entity_id)}]}
