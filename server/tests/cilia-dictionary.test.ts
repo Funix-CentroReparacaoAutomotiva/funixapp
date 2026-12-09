@@ -8,6 +8,7 @@ import {CiliaDictionaryRepository,ciliaDictionarySignature,createCiliaDictionary
 import {consultCiliaPreview} from '../cilia-preview.ts'
 import {ciliaReviewContext,compareCiliaScope} from '../cilia-comparison.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
+import {AtendimentoRepository} from '../atendimentos.ts'
 import {xml,pdf,upload} from './fixtures/cilia-preview.ts'
 import type {CiliaScopeReview} from '../../shared/cilia-comparison.ts'
 
@@ -15,7 +16,8 @@ test('Cilia dictionary DDL rehearsed explicitly on disposable V52, persists acro
  const dir=mkdtempSync(join(tmpdir(),'qa-cilia-dict-')),path=join(dir,'qa.sqlite')
  let db=openDatabase(path,52)
  try{
-  const f=commercialFixture(db)
+  const attendance=new AtendimentoRepository(db).create({name:'QA Dicionário sem telefone'},false,true)
+  const f=commercialFixture(db,true,attendance.id)
   const before=db.prepare('SELECT * FROM atendimentos').all()
   const schemaBefore=db.prepare("SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all()
   // Only a disposable fixture: no migration receipts or startup activation.

@@ -23,7 +23,7 @@ function harness(enabled:boolean,origin='https://hml.funix.com.br'){
   return new Response(output,{status,headers})
  }
  async function login(){const r=await request('/api/session','POST',{password});assert.equal(r.status,200);return r.headers.get('set-cookie')!.split(';')[0]!}
- function fingerprint(){const hash=createHash('sha256');for(const row of db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all()){const name=String(row.name);hash.update(name);hash.update(JSON.stringify(db.prepare('SELECT * FROM "'+name.replaceAll('"','""')+'" ORDER BY rowid').all()))}return hash.digest('hex')}
+ function fingerprint(){const hash=createHash('sha256');for(const row of db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all()){const name=String(row.name);hash.update(name);hash.update(JSON.stringify(db.prepare('SELECT * FROM "'+name.replaceAll('"','""')+'"').all().map(row=>JSON.stringify(row)).sort()))}return hash.digest('hex')}
  return {db,f,request,login,fingerprint}
 }
 test('Central V52 authenticates, estimates, negotiates and recalculates without database writes',async()=>{
