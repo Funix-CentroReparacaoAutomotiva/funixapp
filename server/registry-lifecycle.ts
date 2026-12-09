@@ -180,6 +180,45 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
   return {...preview,digest:hash([preview,canonical.data,canonical.registration,duplicate.data,duplicate.registration,redirect.rows])}
 }
 
+/** Exact-ID historical lookup. Never resolves an archived source into a
+ * different operational record; expose only relevant lifecycle receipts. */
+export function registryHistory(db:DatabaseSync,raw:unknown){
+  const a=inputObject(raw,['id','offset','limit'])
+  const record=row(db,idValue(a.id))
+  const offset=a.offset??0,limit=a.limit??20
+  if(!Number.isSafeInteger(offset)||Number(offset)<0||Number(offset)>10000||
+    !Number.isSafeInteger(limit)||Number(limit)<1||Number(limit)>50)return invalid()
+  const related=db.prepare(`SELECT id,revision FROM entity_registry WHERE json_extract(data,'$.registryCanonicalId')=? ORDER BY id LIMIT 101`).all(record.id)
+  const aliases=related.slice(0,100)
+  const metadata={record:summarize(record),aliases,aliasesTruncated:related.length>100}
+  if(!tableExists(db,'ai_tool_mutations'))return {...metadata,total:0,nextOffset:null,items:[]}
+  const where="m.operation IN ('cadastro.desativar','cadastro.reativar','cadastro.unificar') AND (m.record_id=? OR json_extract(m.change_json,'$.canonicalId')=?)"
+  const total=count(db,'SELECT count(*) AS n FROM ai_tool_mutations m WHERE '+where,record.id,record.id)
+  const rows=db.prepare(`SELECT m.actor,m.operation,m.record_id,m.request_id,m.occurred_at,m.change_json
+    FROM ai_tool_mutations m WHERE ${where} ORDER BY m.occurred_at DESC,m.request_id DESC LIMIT ? OFFSET ?`)
+    .all(record.id,record.id,Number(limit),Number(offset))
+  const items=rows.map(m=>{
+    const c=JSON.parse(String(m.change_json))
+    // Reasons remain in the approved plan, not a second copy of the raw
+    // evidence. Never return session hashes, credentials or entire plans.
+    const approval=tableExists(db,'ai_batch_actions')&&tableExists(db,'ai_batch_human_approvals')?
+      db.prepare(`SELECT a.batch_id,a.action_json,h.approved_at FROM ai_batch_actions a
+        JOIN ai_batch_human_approvals h ON h.batch_id=a.batch_id JOIN ai_batches b ON b.id=a.batch_id
+        WHERE a.request_id=? AND a.record_id=? AND a.operation=? AND a.state='applied'
+        AND b.actor=? AND h.approved_at IS NOT NULL AND h.plan_digest=b.plan_digest`)
+        .get(m.request_id!,m.record_id!,m.operation!,m.actor!):undefined
+    const plan=approval?JSON.parse(String(approval.action_json)):null
+    const reason=typeof plan?.arguments?.reason==='string'&&hash(plan.arguments.reason)===c.reasonDigest?plan.arguments.reason:null
+    return {actor:m.actor,operation:m.operation,recordId:m.record_id,requestId:m.request_id,occurredAt:m.occurred_at,
+      batchId:approval?.batch_id??null,approvedAt:approval?new Date(Number(approval.approved_at)).toISOString():null,reason,
+      beforeRevision:c.beforeRevision,afterRevision:c.afterRevision,beforeState:c.beforeState,afterState:c.afterState,
+      canonicalId:c.canonicalId,canonicalBeforeRevision:c.canonicalBeforeRevision??null,canonicalAfterRevision:c.canonicalAfterRevision??null,
+      redirects:c.redirectAudit??[],redirectedReferences:c.redirectedReferences??0,previewDigest:c.previewDigest,
+      reasonDigest:c.reasonDigest,identityEvidenceDigest:c.identityEvidenceDigest}
+  })
+  return {...metadata,total,nextOffset:Number(offset)+items.length<total?Number(offset)+items.length:null,items}
+}
+
 export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unknown,now:()=>number){
   if(!db.isTransaction)throw Error('Transação externa obrigatória.')
   if(!['cadastro.desativar','cadastro.reativar','cadastro.unificar'].includes(operation))return invalid()

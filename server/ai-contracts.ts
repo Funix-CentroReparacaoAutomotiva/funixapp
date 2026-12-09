@@ -352,6 +352,7 @@ const requiredArguments:Record<string,string[]> = {
   'tarefas.consultar':['id'],'cadastro.buscar':['kind','q'],'cadastro.consultar':['id'],
   'cadastro.duplicidades.buscar':['id'],
   'cadastro.ciclo.previa':['id','revision','action'],
+  'cadastro.historico':['id'],
   'cadastro.unificacao.previa':['canonicalId','canonicalRevision','duplicateId','duplicateRevision'],
   'cadastro.desativar':['id','revision','digest','reason'],
   'cadastro.reativar':['id','revision','digest','reason'],
@@ -394,6 +395,7 @@ const requiredArguments:Record<string,string[]> = {
   'financeiro.recebimento.pendencia':['atendimentoId','amountCents','missing','evidence'],
 }
 const operationNotes:Record<string,string> = {
+  'cadastro.historico':'Consulta protegida por ID exato, inclusive origem inativa, aliases cadastrais e recibos de ciclo/unificação. Não altera estado nem concede acesso a conversas.',
   'cadastro.ciclo.previa':'Consulta de impacto e digest para desativação ou reativação; bloqueia dependências históricas.',
   'cadastro.unificacao.previa':'Inventário de dependências e conflitos. Não confirma identidade; não modifica registros.',
   'cadastro.desativar':'Somente lote HML aprovado; exige digest da prévia e motivo. Bloqueia registros com dependências.',

@@ -1,4 +1,4 @@
-export const registryReads = ['cadastro.buscar','cadastro.consultar','cadastro.duplicidades.buscar','cadastro.ciclo.previa','cadastro.unificacao.previa'] as const
+export const registryReads = ['cadastro.buscar','cadastro.consultar','cadastro.duplicidades.buscar','cadastro.ciclo.previa','cadastro.unificacao.previa','cadastro.historico'] as const
 export const registryWrites = ['cadastro.salvar','cadastro.editar','cadastro.contato.vincular','cadastro.atendimento.completar'] as const
 
 // New lifecycle mutations require a separate HML-only gate and human batch approval.
@@ -16,6 +16,7 @@ export const protectedCommercialReads: Record<string,string[]> = {
   'cadastro.consultar':['id'],
   'cadastro.duplicidades.buscar':['id','offset','limit'],
   'cadastro.ciclo.previa':['id','revision','action'],
+  'cadastro.historico':['id','offset','limit'],
   'cadastro.unificacao.previa':['canonicalId','canonicalRevision','duplicateId','duplicateRevision'],
   'catalogo.consultar':['kind','q','offset','limit'],
   'composicao.consultar':['atendimentoId','scenarioId'],

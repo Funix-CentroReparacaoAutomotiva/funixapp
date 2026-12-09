@@ -44,7 +44,7 @@ const directWriteOps = [...new Set([...operatorWriteOps,...routineWrites])]
 export const operationAllowed = (credential: Credential, operation: string) => {
   const {scopes, delegation, environment} = credential
   if (delegation ? !delegation.operations.includes(operation) : !scopes.includes('supervise')) return false
-  if(['cadastro.ciclo.previa','cadastro.unificacao.previa'].includes(operation)&&
+  if(['cadastro.ciclo.previa','cadastro.unificacao.previa','cadastro.historico'].includes(operation)&&
     (environment!=='hml'||credential.registryLifecycleEnabled!==true))return false
   if (routineWrites.includes(operation)) {
     if(!delegation||!scopes.includes('operate-write'))return false

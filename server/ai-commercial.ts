@@ -3,7 +3,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository,normalizedPlate} from './atendimentos.ts'
 import {CustomerRepository} from './customers.ts'
 import {readEntityRegistration} from './entity-registry.ts'
-import {registryLifecyclePreview,registryMergePreview,registryLifecycleWrite} from './registry-lifecycle.ts'
+import {registryLifecyclePreview,registryMergePreview,registryLifecycleWrite,registryHistory} from './registry-lifecycle.ts'
 import {postTransaction} from './erp/finance.ts'
 import {executeManagementWrite} from './ai-management.ts'
 import {FinanceRepository} from './finance.ts'
@@ -81,6 +81,7 @@ function mergeReferences(repo:CustomerRepository,id:string,raw:unknown){
 
 export function commercialRead(db:DatabaseSync,operation:string,raw:unknown,identifier:(v:unknown)=>string){
   const repo=new CustomerRepository(db)
+  if(operation==='cadastro.historico')return registryHistory(db,raw)
   if(operation==='cadastro.ciclo.previa')return registryLifecyclePreview(db,raw)
   if(operation==='cadastro.unificacao.previa')return registryMergePreview(db,raw)
   if(operation==='cadastro.duplicidades.buscar'){

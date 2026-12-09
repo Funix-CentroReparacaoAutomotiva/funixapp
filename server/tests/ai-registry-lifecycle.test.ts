@@ -11,7 +11,7 @@ import {ProductionRepository} from '../production.ts'
 import {FinanceRepository} from '../finance.ts'
 import {AiBatches} from '../ai-batches.ts'
 import {operationAllowed,canBatchWrite,executeAiTool,initAiTools,authenticateAiTool,aiToolsHmlOrigin,type Credential} from '../ai-tools.ts'
-import {registryLifecyclePreview,registryMergePreview,registryLifecycleWrite} from '../registry-lifecycle.ts'
+import {registryLifecyclePreview,registryMergePreview,registryLifecycleWrite,registryHistory} from '../registry-lifecycle.ts'
 import {transaction} from '../scenarios.ts'
 import {registryLifecycleBatchWrites} from '../../shared/ai-commercial-contract.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
@@ -150,6 +150,19 @@ test('Lote cadastral: gate HML, decisão humana, revisão concorrente, recibo, d
     assert.equal(registryLifecyclePreview(db,{id:duplicate.id,revision:archived.revision,action:'reactivate'}).canApply,false)
     assert.equal(registryLifecyclePreview(db,{id:canonical.id,revision:canonical.revision+1,action:'deactivate'}).canApply,false)
     assert.equal(db.prepare("SELECT count(*) AS n FROM ai_tool_mutations WHERE operation='cadastro.unificar'").get()?.n,1)
+    assert.equal(operationAllowed(credential,'cadastro.historico'),true)
+    assert.equal(operationAllowed({...credential,registryLifecycleEnabled:false},'cadastro.historico'),false)
+    assert.equal(operationAllowed({...credential,environment:'production'},'cadastro.historico'),false)
+    const sourceHistory=registryHistory(db,{id:duplicate.id}),targetHistory=registryHistory(db,{id:canonical.id})
+    assert.equal(sourceHistory.record.id,duplicate.id)
+    assert.equal(sourceHistory.record.canonicalId,canonical.id)
+    assert.equal(sourceHistory.total,1)
+    assert.deepEqual(sourceHistory.items,targetHistory.items)
+    assert.equal(sourceHistory.items[0]?.reason,reason)
+    assert.equal(sourceHistory.items[0]?.batchId,accepted.id)
+    assert.equal(targetHistory.aliases[0]?.id,duplicate.id)
+    assert.equal(registryHistory(db,{id:duplicate.id,offset:1}).items.length,0)
+    assert.ok(!JSON.stringify(sourceHistory).includes(token))
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })
