@@ -1,3 +1,4 @@
+import {handleVehiclePaint} from './vehicle-paint.ts'
 import {handleEntryInspection} from './entry-inspection.ts'
 import {paintCandidatesForExperience} from './paint-library.ts'
 import type { DatabaseSync } from 'node:sqlite'
@@ -187,6 +188,7 @@ function workshopHistory(db: DatabaseSync,id: string) {
 
 export function handleWorkshop(request: ErpRequest): unknown {
   const {db, method, path, query, now} = request
+  if(path==='/vehicle-paint')return handleVehiclePaint(request)
   if(path==='/entry-inspection')return handleEntryInspection(request)
   if(method==='GET'&&path==='/paint-candidates'){
     const id=query.get('experienceId')
