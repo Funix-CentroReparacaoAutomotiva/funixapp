@@ -7,6 +7,7 @@ import {readEntityRegistration} from './entity-registry.ts'
 import {CustomerRepository} from './customers.ts'
 import {hasPrincipalEntity} from './primary-entity-v51.ts'
 import {ConversationIdentities} from './chat/conversation-identities.ts'
+import {captureHistoryBoundary} from './chat/history-boundary.ts'
 
 export const inactiveRegistrySql="json_extract(data,'$.registryInactiveAt') IS NULL"
 const invalid=():never=>{throw new ServiceError(400,'AI_REGISTRY_INPUT','Informe identificadores, revisões e motivo cadastral válidos.')}
@@ -193,10 +194,59 @@ function isolatedContactEligibility(db:DatabaseSync,contact:ReturnType<typeof ro
     .get(contact.id,phone,phone,...(historicalColumn?[phone]:[]))
   return {eligible:!other,technicalEvidence:false}
 }
-export function assertIsolatedRegistryContact(db:DatabaseSync,contactId:string,sourceId:string,revision:number){
+export function assertRegistryContactSuccession(db:DatabaseSync,contactId:string,sourceId:string,revision:number,channelBound:boolean){
   const contact=row(db,contactId)
-  if(contact.ownerId!==sourceId||contact.revision!==revision||!isolatedContactEligibility(db,contact,dependencies(db,contact)).eligible)
-    conflict('Contato deixou de estar isolado. Revise a prévia; titularidade e canal não serão modificados.')
+  if(contact.ownerId!==sourceId||contact.revision!==revision)conflict('Contato ou revisão alterada.')
+  const p=historicalContactPlan(db,sourceId).periods.find(p=>p.summary.id===contactId)
+  if(!p||p.summary.disposition!==(channelBound?'freeze_channel_and_create_successor':'create_cadastral_successor'))
+    conflict('Contato deixou de ser elegível. Revise a prévia; titularidade e canal não serão modificados.')
+}
+
+/** A conventional verified channel with no live working context can be
+ * frozen by the existing owner-period closure flow. Never reuse a prior
+ * reactivation, invent an attribution, or move a working conversation. */
+function verifiedIdleChannelPlan(db:DatabaseSync,contact:ReturnType<typeof row>,refs:ReturnType<typeof dependencies>,
+    handles:string[],members:string[]|null,native:Record<string,unknown>[],caseIds:string[]){
+  const customers=new CustomerRepository(db),phone=customers.cadastralPhone(contact.name)
+  if(!contact.conversationId||!members?.length||!phone||!members.includes(phone.slice(1)+'@s.whatsapp.net')||
+    customers.normalizeContactPhone(phone)!==phone||customers.phoneMatches(phone).length!==1||
+    customers.phoneMatches(phone)[0]?.id!==contact.id||customers.hasUnindexedDialingContact(phone,contact.id)||
+    customers.channelHasEndedOwnership(phone)||contact.data.channelState!=='informed'||
+    !Object.keys(contact.data).every(key=>['id','text','nickname','channelState'].includes(key)))return null
+  if(!['chat_message_state','chat_message_mutations','chat_send_operations'].every(table=>tableExists(db,table)))return null
+  // Require the actual official mutation-tracking triggers, not just a table.
+  if(['chat_messages_UPDATE','chat_message_state_INSERT','chat_message_state_UPDATE','chat_message_state_DELETE'].some(name=>
+    !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name=?").get('history_boundary_'+name)))return null
+  const boundary=captureHistoryBoundary(db,members)
+  if(!boundary||!Number.isSafeInteger(boundary.revision)||boundary.revision<0)return null
+  const check=db.prepare('SELECT * FROM contact_channel_checks WHERE contact_id=?').get(contact.id)
+  if(!check||check.state!=='available'||check.lease!==null||check.conversation_id!==contact.conversationId||
+    (customers.storesKnownPhones()?check.contact_revision!==contact.revision:check.phone!==phone))return null
+  if(refs.some(ref=>!['contact_channel_checks.contact_id','contact_conversations.contact_id','atendimento_reference_links.contact_id'].includes(ref.source)))return null
+  if(native.some(period=>period.instance!=='funix_comercial'||!handles.includes(String(period.provider_conversation_id))||
+    db.prepare('SELECT 1 FROM contact_channel_reactivations WHERE contact_conversation_id=?').get(String(period.id))))return null
+  // Every case retaining this contact or channel must be closed, terminal
+  // and have the original owner as a participant, not merely share a phone.
+  if(caseIds.some(id=>!db.prepare("SELECT 1 FROM atendimentos WHERE id=? AND closed_at IS NOT NULL").get(id)||
+    !db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind='person' AND entity_id=?").get(id,contact.ownerId!)||
+    !terminalHistoricalPayer(db,id)))return null
+  const marks=members.map(()=>'?').join(',')
+  const channelOwners=db.prepare(`SELECT c.id FROM ${contactCatalog(db)} c JOIN chat_provider_conversations p ON p.id=c.conversation_id
+    WHERE p.instance='funix_comercial' AND p.remote_jid IN (${marks}) ORDER BY c.id`).all(...members)
+  if(channelOwners.length!==1||channelOwners[0]?.id!==contact.id)return null
+  // A pending, uncertain or not-yet-ingested outbound receipt cannot cross
+  // the cutoff. Do not resolve it by guessing or resending.
+  const unsettled=count(db,`SELECT count(*) AS n FROM chat_send_operations o WHERE o.scope IN (${marks}) AND
+    (o.state<>'accepted' OR NOT EXISTS(SELECT 1 FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+      WHERE c.instance='funix_comercial' AND c.remote_jid IN (${marks}) AND m.message_id=o.message_id AND m.from_me=1))`,...members,...members)
+  if(unsettled)return null
+  // Bind the actual cut to the approved digest. Global watermarks are
+  // intentionally conservative: a concurrent message/mutation needs a
+  // fresh preview, even if unrelated to this contact.
+  const ceiling=count(db,'SELECT coalesce(max(sequence),0) AS n FROM chat_messages')
+  const messages=count(db,`SELECT count(*) AS n FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+    WHERE c.instance='funix_comercial' AND c.remote_jid IN (${marks})`,...members)
+  return {boundary,ceiling,messages,check,caseIds}
 }
 
 /** Preserve existing historical periods or plan a new cadastral successor
@@ -236,12 +286,16 @@ function historicalContactPlan(db:DatabaseSync,entityId:string){
       Array.isArray(boundary.members)&&members.every(member=>boundary.members.includes(member))&&
       Number.isSafeInteger(contact.data.ownershipHistoryCeiling)&&contact.data.ownershipHistoryCeiling>=0
     const isolation=ended?{eligible:false,technicalEvidence:false}:isolatedContactEligibility(db,contact,refs)
+    const caseIds=[...new Set([...references,...links,...legacy].map(r=>String(r.atendimento_id)))].sort()
+    const channel=ended||isolation.eligible||selectedNative||selectedLegacy||
+      [references,native,links,legacy].some(items=>items.length>100)?null:
+      verifiedIdleChannelPlan(db,contact,refs,handles,members,native,caseIds)
     const protectedHistory=!!contact.conversationId||native.length>0||refs.length>0||references.length>0||
       legacy.length>0||!!contact.data.ownershipStartedAt||!!contact.data.transferChannelReview||
       !!contact.data.channelVerificationRequired||!!contact.data.civilPhone||!!contact.data.civilRegularized||isolation.technicalEvidence
     const assessment=ended?'historical_period':protectedHistory?'active_with_dependencies':'active_without_detected_history'
     const reasons:string[]=[]
-    if(!ended&&!isolation.eligible)reasons.push('Contato vigente não comprovadamente isolado; titularidade e canal preservados.')
+    if(!ended&&!isolation.eligible&&!channel)reasons.push('Contato vigente não isolado ou canal sem condição comprovada de encerramento seguro.')
     if(contact.inactiveAt||contact.canonicalId||contact.data.canonicalContactId||contact.data.retiredContact)
       reasons.push('Alias ou estado cadastral especial exige revisão própria.')
     if([references,native,links,legacy].some(items=>items.length>100))reasons.push('Volume histórico excede o limite da prévia.')
@@ -251,12 +305,13 @@ function historicalContactPlan(db:DatabaseSync,entityId:string){
     if(ended&&contact.conversationId&&!boundaryProven)
       reasons.push('Limite histórico de canal não comprovado.')
     return {summary:{id:contact.id,revision:contact.revision,ownershipEndedAt:ended?String(endedAt):null,
-      disposition:reasons.length?'blocked':ended?'retain_historical':'create_cadastral_successor',assessment,
+      disposition:reasons.length?'blocked':ended?'retain_historical':channel?'freeze_channel_and_create_successor':'create_cadastral_successor',assessment,
       channelBound:!!contact.conversationId||native.length>0||isolation.technicalEvidence,historyBoundaryProven:boundaryProven,
-      requiresFreshChannelApproval:!ended&&isolation.eligible,
+      requiresFreshChannelApproval:!ended&&(isolation.eligible||!!channel),
+      plannedHistoryCut:channel?{messageCount:channel.messages,sequenceCeiling:channel.ceiling,mutationRevision:channel.boundary.revision}:null,
       dependencies:refs,referenceCount:references.length,
       conversationPeriodCount:native.length,conversationLinkCount:links.length,legacyLinkCount:legacy.length,
-      selectedContextCount:selectedNative+selectedLegacy,blockers:reasons},raw,references,native,links,legacy,handles,members}
+      selectedContextCount:selectedNative+selectedLegacy,blockers:reasons},raw,references,native,links,legacy,handles,members,channel}
   })
   return {periods,blockers:[...(rows.length>100?['Mais de 100 contatos na origem.']:[]),
     ...periods.flatMap(p=>p.summary.blockers.map(reason=>p.summary.id+': '+reason))]}
@@ -353,7 +408,7 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
     ref.source==='contacts.'+contactOwnerColumn(db)&&!contacts.blockers.length&&ref.count===contacts.periods.length||
     preservedSnapshots.get(ref.source)===ref.count))
   const reasons=[...blocks(duplicate,unexplained),...redirect.blockers,...contacts.blockers]
-  const successorCount=contacts.periods.filter(p=>p.summary.disposition==='create_cadastral_successor').length
+  const successorCount=contacts.periods.filter(p=>['create_cadastral_successor','freeze_channel_and_create_successor'].includes(p.summary.disposition)).length
   if(successorCount&&new CustomerRepository(db).contacts(canonical.id).length+successorCount>50)
     reasons.push('Limite de 50 contatos vigentes no cadastro de destino.')
   const c=canonical.registration,d=duplicate.registration
@@ -433,17 +488,17 @@ export function registryLifecycleWrite(db:DatabaseSync,operation:string,raw:unkn
   let redirectedReferences=0
   const retainedHistoricalReferences=merge&&'retainedHistoricalReferences' in preview?preview.retainedHistoricalReferences:[]
   const retainedContactPeriods=merge&&'contactPeriods' in preview?preview.contactPeriods.filter(p=>p.disposition==='retain_historical'):[]
-  const contactSuccessions:{sourceContactId:string;successorContactId:string;sourceEntityId:string;canonicalEntityId:string;sourceBeforeRevision:number;sourceAfterRevision:number;successorRevision:number;requiresFreshChannelApproval:true}[]=[]
+  const contactSuccessions:{sourceContactId:string;successorContactId:string;sourceEntityId:string;canonicalEntityId:string;sourceBeforeRevision:number;sourceAfterRevision:number;successorRevision:number;requiresFreshChannelApproval:true;historyCut:{messageCount:number;sequenceCeiling:number;mutationRevision:number}|null}[]=[]
   const redirectAudit:{atendimentoId:string;kind:string;position:number;beforeRevision:number;afterRevision:number;fromId:string;toId:string}[]=[]
   if(merge&&canonicalId){
     const redirect=draftRedirectPlan(db,canonicalId,record.id)
     if(redirect.blockers.length)conflict('Referências de pagador mudaram.')
     const customers=new CustomerRepository(db)
-    if('contactPeriods' in preview)for(const contact of preview.contactPeriods.filter(p=>p.disposition==='create_cadastral_successor')){
-      const successor=customers.createIsolatedRegistrySuccessor(contact.id,contact.revision,record.id,canonicalId,new Date(now()).toISOString())
+    if('contactPeriods' in preview)for(const contact of preview.contactPeriods.filter(p=>['create_cadastral_successor','freeze_channel_and_create_successor'].includes(p.disposition))){
+      const successor=customers.createRegistrySuccessor(contact.id,contact.revision,record.id,canonicalId,new Date(now()).toISOString(),contact.disposition==='freeze_channel_and_create_successor')
       contactSuccessions.push({sourceContactId:contact.id,successorContactId:successor.id,sourceEntityId:record.id,
         canonicalEntityId:canonicalId,sourceBeforeRevision:contact.revision,sourceAfterRevision:contact.revision+1,
-        successorRevision:successor.revision,requiresFreshChannelApproval:true})
+        successorRevision:successor.revision,requiresFreshChannelApproval:true,historyCut:contact.plannedHistoryCut})
     }
     for(const ref of redirect.rows){
       if(ref.kind!=='person'&&ref.kind!=='payer')return conflict('Tipo de vínculo não autorizado.')

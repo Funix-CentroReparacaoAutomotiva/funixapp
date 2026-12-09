@@ -4,7 +4,7 @@ import {normalizeCadastralPhone} from './phone.ts'
 import {finishPrimaryContactRewrite,supportsPrimaryContact} from './primary-contact.ts'
 import {customerCatalog,contactCatalog,contactChannelCatalog,contactOwnerColumn,separatedContactPhones,cadastralContactPhoneSql} from './customer-catalog.ts'
 import {saveEntityRegistration,validateEntityRegistration} from './entity-registry.ts'
-import {assertRegistryActive,inactiveRegistrySql,isolatedParticipantDraft,assertNoArchivedEntityReference,assertIsolatedRegistryContact} from './registry-lifecycle.ts'
+import {assertRegistryActive,inactiveRegistrySql,isolatedParticipantDraft,assertNoArchivedEntityReference,assertRegistryContactSuccession} from './registry-lifecycle.ts'
 import {captureHistoryBoundary} from './chat/history-boundary.ts'
 import {withConfirmedOwnerChange,registerCustomerInputPhoneFunction} from './customer-identity-schema.ts'
 import {normalizeCustomerPhone as normalizePhone,normalizeCustomerInputPhone,canonicalizeCustomerInputPhone,normalizeKnownContactPhone,phoneSearchFragment} from './phone.ts'
@@ -771,17 +771,23 @@ export class CustomerRepository {
     return this.db.prepare(`SELECT json_extract(data,'$.channelVerificationRequired') AS required FROM ${contactCatalog(this.db)} WHERE id=?`).get(id)?.required===1
   }
 
-  /** Supervised registry merge only: keep the original owner and ID,
-   * create an isolated successor with a fresh channel review. */
-  createIsolatedRegistrySuccessor(contactId:string,revision:number,sourceId:string,canonicalId:string,at:string) {
+  /** Supervised registry merge only: preserve the original owner and ID,
+   * freeze an eligible channel, create a successor without authorization. */
+  createRegistrySuccessor(contactId:string,revision:number,sourceId:string,canonicalId:string,at:string,channelBound=false) {
     if(!this.db.isTransaction)throw Error('Sucessão cadastral exige transação externa.')
     assertRegistryActive(this.db,sourceId);assertRegistryActive(this.db,canonicalId)
     const target=this.readRecord(canonicalId)
     if(sourceId===canonicalId||target.kind!=='entity'||target.channelProvisional===1||this.contacts(canonicalId).length>=50)
       throw new ServiceError(409,'AI_REGISTRY_REVIEW_REQUIRED','Destino inválido ou limite de contatos atingido.')
-    assertIsolatedRegistryContact(this.db,contactId,sourceId,revision)
+    assertRegistryContactSuccession(this.db,contactId,sourceId,revision,channelBound)
     const original=this.readRecord(contactId)
     const endedAt=this.retireContact(sourceId,contactId,revision,at)
+    if(channelBound){
+      const closed=this.db.prepare(`SELECT json_extract(data,'$.commercialHistoryBoundary.revision') AS boundary,
+        json_type(data,'$.commercialHistoryBoundary.members') AS members FROM ${contactCatalog(this.db)} WHERE id=?`).get(contactId)
+      if(typeof closed?.boundary!=='number'||closed.members!=='array')
+        throw new ServiceError(409,'AI_REGISTRY_REVIEW_REQUIRED','Fronteira histórica não registrada; operação revertida.')
+    }
     const successor=this.saveRecord({kind:'contact',text:original.text,entityId:canonicalId,nickname:original.nickname??''})
     // Existing fail-closed channel reactivation gate; separate registry
     // lineage distinguishes consolidation from a change of legal owner.

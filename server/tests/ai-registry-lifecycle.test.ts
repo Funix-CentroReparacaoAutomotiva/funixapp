@@ -23,6 +23,7 @@ import {WorkOrderRepository} from '../work-orders.ts'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {migrate} from '../migrations.ts'
 import {createConversationStoreSchema} from '../chat/conversation-store.ts'
+import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
 const reason='Regularização cadastral sintética'
 const evidence='Documento e confirmação humana sintéticos'
 const now=()=>Date.parse('2026-12-01T12:00:00Z')
@@ -440,4 +441,57 @@ for(const version of [47,51,52] as const)test('Unificação de contato isolado c
     assert.throws(()=>transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
+})
+
+
+test('V52: canal verificado sem contexto ativo é encerrado com corte comprovado; sucessor não herda mensagens nem envio',async()=>{
+  const f=entityContactsFixture({targetVersion:48})
+  try{
+    migrate(f.db,51);migrate(f.db,52)
+    const runtime=loadConversationRuntime({FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'},f.db)!
+    const canonical=f.customers.save({kind:'entity',text:'Entidade QA canônica'})
+    const source=f.customers.save({kind:'entity',text:'Entidade QA duplicada',contacts:[{text:'+5531999992751'}]})
+    const contact=(await f.channels.verifyEntity(source.id)).contacts[0]!
+    const jid='5531999992751@s.whatsapp.net'
+    const ingest=(n:number)=>runtime.store.ingest(JSON.stringify({schemaVersion:2,instance:'funix_comercial',eventId:'qa-registry-event-'+n,type:'message.upsert',
+      occurredAt:'2026-01-01T00:00:00.000Z',displayName:'QA',message:{remoteJid:jid,remoteJidAlt:null,
+        messageId:'qa-registry-message-'+n,timestamp:1767225600,fromMe:false,kind:'text',text:'Histórico sintético '+n,media:null}}))
+    ingest(1)
+    const at=f.at.create({references:{person:[{id:source.id,text:source.text}],contact:[{id:contact.id,text:contact.text}],vehicle:[],payer:[]}},false,true)
+    const args=()=>({canonicalId:canonical.id,canonicalRevision:f.customers.record(canonical.id).revision,duplicateId:source.id,duplicateRevision:f.customers.record(source.id).revision})
+    assert.equal(registryMergePreview(f.db,args()).canApply,false)
+    f.at.update(at.id,{revision:f.at.get(at.id).revision,closed:true})
+    const preview=registryMergePreview(f.db,args())
+    assert.equal(preview.canApply,true,JSON.stringify(preview.blockers))
+    assert.equal(preview.contactPeriods[0]?.disposition,'freeze_channel_and_create_successor')
+    assert.equal(preview.contactPeriods[0]?.plannedHistoryCut?.messageCount,1)
+    ingest(2)
+    assert.throws(()=>transaction(f.db,()=>registryLifecycleWrite(f.db,'cadastro.unificar',{...args(),digest:preview.digest,reason,identityEvidence:evidence},Date.now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.equal(f.customers.contactOwnershipEnded(contact.id),false)
+    const request=randomUUID()
+    f.db.prepare("INSERT INTO chat_send_operations VALUES(?,?,?,'uncertain',NULL,?,?)").run(request,jid,'qa','2026-01-01','2026-01-01')
+    assert.equal(registryMergePreview(f.db,args()).canApply,false)
+    // Only discard the synthetic unresolved-send fixture, never in runtime.
+    f.db.prepare('DELETE FROM chat_send_operations WHERE request_id=?').run(request)
+    const final=registryMergePreview(f.db,args())
+    const tables=['chat_messages','atendimento_reference_links','atendimentos','contact_conversations','atendimento_conversation_links','v20_associations']
+    const freeze=()=>tables.map(table=>f.db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())
+    const before=freeze()
+    const applied=transaction(f.db,()=>registryLifecycleWrite(f.db,'cadastro.unificar',{...args(),digest:final.digest,reason,identityEvidence:evidence},Date.now))
+    const succession=applied.change.contactSuccessions[0]!
+    assert.equal(succession.historyCut?.messageCount,2)
+    assert.deepEqual(freeze(),before)
+    const original=f.customers.record(contact.id),next=f.customers.record(succession.successorContactId)
+    assert.equal(original.entityId,source.id)
+    assert.equal(next.entityId,canonical.id)
+    assert.equal(original.conversationId,contact.conversationId)
+    assert.equal(next.conversationId,null)
+    assert.equal(f.channels.status(original.id).state,'history_only')
+    assert.equal(f.channels.status(next.id).state,'conflict')
+    assert.equal(runtime.authority!.canonicalChannelSendAllowed(jid),false)
+    assert.equal(f.db.prepare('SELECT count(*) AS n FROM contact_channel_checks WHERE contact_id IN (?,?)').get(original.id,next.id)?.n,0)
+    assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,original.id)
+    assert.equal(f.sends(),0)
+    assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{f.db.close()}
 })
