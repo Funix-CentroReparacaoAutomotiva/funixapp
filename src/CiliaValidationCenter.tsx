@@ -3,7 +3,7 @@ import type {ChangeEvent} from 'react'
 import {CILIA_VALIDATION_MAX_FILES} from '../shared/cilia-validation'
 import type {
  CiliaValidation,CiliaValidationAmount,CiliaValidationCorrections,CiliaValidationDimensions,
- CiliaValidationOperation,CiliaValidationRow,CiliaValidationService,
+ CiliaValidationOperation,CiliaValidationRow,CiliaValidationService,CiliaValidationComponent,CiliaComponentCost,
 } from '../shared/cilia-validation'
 import type {CiliaApplyResult} from '../shared/cilia-import'
 import type {AtendimentoList,Atendimento} from '../shared/contracts'
@@ -91,7 +91,7 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
     const initial=await project(file,request.signal,steering,undefined,undefined,undefined,undefined,attendanceId)
     const stored=readRecords()[initial.evidenceSha256+(attendanceId?':'+attendanceId:'')]
     const review=stored?.catalogDigest===initial.context.catalogDigest&&stored.configurationRevision===initial.context.configurationRevision&&stored.settingsRevision===initial.context.settingsRevision&&stored.attendanceRevision===initial.attendance?.revision&&stored.dictionaryRevision===initial.dictionary?.revision&&stored.steering===steering?stored:undefined
-    const corrected=review&&(Object.keys(review.corrections.pieces).length||Object.keys(review.corrections.services).length||Object.keys(review.dimensions??{}).length)
+    const corrected=review&&(Object.keys(review.corrections.pieces).length||Object.keys(review.corrections.services).length||Object.keys(review.corrections.components??{}).length||Object.keys(review.dimensions??{}).length)
     const result=corrected?await project(file,request.signal,steering,initial,review.corrections,review.dimensions,undefined,attendanceId):initial
     if(request.signal.aborted)return
     setDocuments(previous=>{
@@ -243,10 +243,11 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
  const [residual,setResidual]=useState(false),[reason,setReason]=useState(''),[error,setError]=useState(''),[stale,setStale]=useState(false)
  const view=result.scenario?.receipt?result:simulation??result,decision=doc.review?.decision
  const receipt=view.scenario?.receipt
- const canCreate=!!(view.attendance&&view.scenario?.enabled&&!view.scenario.blockers.length&&!receipt)
+ const [componentDirty,setComponentDirty]=useState(false)
+ const canCreate=!!(view.attendance&&view.scenario?.enabled&&!view.scenario.blockers.length&&!receipt&&!componentDirty)
  const learnable=view.dictionary?.canRemember?view.dictionary.learnableOperationIds??[]:[]
  const review:Review=doc.review??{catalogDigest:result.context.catalogDigest,corrections,correctionReason:''}
- function updateDraft(kind:keyof CiliaValidationCorrections,id:string,value:string){
+ function updateDraft(kind:'pieces'|'services',id:string,value:string){
   const next={...draft,[kind]:{...draft[kind],[id]:value}}
   setDraft(next)
   setRemember(false)
@@ -255,6 +256,15 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
  function failed(cause:unknown){
   setError((cause as Error).message)
   if((cause as RequestFailure).status===409){setStale(true);setSimulation(null)}
+ }
+ async function saveComponents(components:Record<string,CiliaComponentCost>){
+  const next={...corrections,components}
+  try{
+   setError('')
+   const projected=await onProject(next,review.dimensions)
+   onSave(projected,{...review,corrections:next,decision:undefined})
+   setDraft(next);setSimulation(projected);setComponentDirty(false);setResidual(false);setRemember(false)
+  }catch(cause){failed(cause)}
  }
  async function simulate(nextDraft=dimensionDraft){
   setError('')
@@ -302,7 +312,7 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
   </div>
   <details className="cv-financial">
    <summary>Detalhes do PDF e pendências {view.issues.length+view.unresolved.length+view.duplicateCount||''}</summary>
-   <p>Simulação de mão de obra. Peças e fornecimentos não integram o ajuste. Aprovação técnica e comercial permanecem em seus fluxos próprios.</p>
+   <p>A negociação ajusta somente a mão de obra. Componentes usam custo unitário informado e MR do Atendimento; fornecimento de terceiros não é faturado pela FUNIX.</p>
    {view.dictionary?.enabled&&<p>Equivalências reaproveitadas: {view.dictionary.reused} · Volante: {view.dictionary.steering==='left'?'esquerda':view.dictionary.steering==='right'?'direita':'não informado'}</p>}
    <p>{view.tableName?'Tabela: '+view.tableName:'Tabela indisponível'}</p>
    {view.financial&&<dl>{Object.entries(view.financial.values).map(([key,value])=><div key={key}><dt>{financeLabels[key as keyof typeof financeLabels]}</dt><dd>{display(value)}</dd></div>)}</dl>}
@@ -319,7 +329,9 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
      onDimension={(value,commit)=>{const next={...dimensionDraft,[service.key]:value};setDimensionDraft(next);if(commit&&value.dimensionId&&/^\d+(?:[.,]\d+)?$/.test(value.quantity)&&Number(value.quantity.replace(',','.'))>0)void simulate(next)}} onCommit={()=>{if(!busy&&dimensionDraft[service.key]?.quantity.trim().replace(',','.')!==service.selection?.quantity)void simulate()}}/>)}
    </details>)}
   </div>
-  {!result.pieces.length&&<p>Nenhum vínculo identificado neste PDF.</p>}
+  {!!view.components?.length&&<ComponentCosts key={doc.id+':'+(view.attendance?.id??'general')+':'+JSON.stringify(corrections.components??{})} rows={view.components} catalog={view.catalog.pieces} busy={busy||stale} onDirty={setComponentDirty} onSave={saveComponents} onPiece={(rowId,id)=>updateDraft('pieces',rowId,id)}/>}
+  {view.componentSubtotal!=null&&view.components?.some(c=>c.selection)&&<div className="cv-overview"><div><small>Revenda de componentes</small><strong>{display(view.componentSubtotal)}</strong></div><div><small>Total cenário FUNIX</small><strong>{display(view.scenarioTotal??null)}</strong></div><div><small>Líquido geral Cilia (referência)</small><strong>{display(view.financial?.values.netTotal??null)}</strong></div></div>}
+  {!result.pieces.length&&!view.components?.length&&<p>Nenhum vínculo identificado neste PDF.</p>}
   {error&&<p className="form-error" role="alert">{error}</p>}
   {stale&&<button type="button" className="fh-filter" disabled={busy} onClick={onRefresh}>Reler PDF</button>}
   <>
@@ -334,7 +346,7 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
      {result.needsResidualAcceptance&&<label className="cilia-checkbox"><input type="checkbox" checked={residual} disabled={busy} onChange={e=>setResidual(e.target.checked)}/>Aceito explicitamente os vínculos residuais e itens não atribuídos.</label>}
      {learnable.length>0&&<label className="cilia-checkbox"><input type="checkbox" checked={remember} disabled={busy||stale} onChange={e=>setRemember(e.target.checked)}/>Reutilizar {learnable.length} equivalência(s) corrigida(s) nos próximos orçamentos (somente peça e serviço).</label>}
      <div className="cilia-batch-actions">
-      <button type="button" className="primary-btn" disabled={busy||stale||!result.pieces.length||result.needsResidualAcceptance&&!residual} onClick={()=>void decide('approved')}>Aprovar DE/PARA e avançar</button>
+      <button type="button" className="primary-btn" disabled={busy||stale||componentDirty||!result.pieces.length||result.needsResidualAcceptance&&!residual} onClick={()=>void decide('approved')}>Aprovar DE/PARA e avançar</button>
      </div>
      <label>Motivo da rejeição<input maxLength={300} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>
      <div className="cilia-batch-actions">
@@ -345,11 +357,36 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
   </>
  </>
 }
+function ComponentCosts({rows,catalog,busy,onDirty,onSave,onPiece}:{rows:CiliaValidationComponent[];catalog:{id:string;name:string}[];busy:boolean;onDirty:(dirty:boolean)=>void;onSave:(costs:Record<string,CiliaComponentCost>)=>Promise<void>;onPiece:(rowId:string,id:string)=>void}){
+ const [draft,setDraft]=useState<Record<string,CiliaComponentCost>>(()=>Object.fromEntries(rows.filter(r=>r.supplyKind==='workshop').map(r=>[r.rowId,r.selection??{quantity:r.sourceQuantity,manualCost:''}])))
+ const workshop=rows.filter(r=>r.supplyKind==='workshop')
+ const [dirty,setDirty]=useState(false)
+ const update=(id:string,field:keyof CiliaComponentCost,value:string)=>{
+  setDraft(current=>({...current,[id]:{...current[id]!,[field]:value}}));setDirty(true);onDirty(true)
+ }
+ const normalized=Object.fromEntries(Object.entries(draft).filter(([,d])=>d.manualCost.trim()).map(([id,d])=>[id,{quantity:d.quantity.trim().replace(',','.'),manualCost:d.manualCost.trim().replace(',','.')}]))
+ const valid=Object.entries(normalized).every(([id,d])=>workshop.some(r=>r.rowId===id&&r.pieceId)&&[d.quantity,d.manualCost].every(v=>/^\d{1,9}(?:\.\d{1,6})?$/.test(v)&&Number(v)>0))
+ return <section className="cilia-panel" aria-label="Componentes Cilia">
+  <h3>Peças e fornecimento</h3>
+  {rows.map(r=><div key={r.rowId} className="cv-origin">
+   <strong>{r.name}</strong> · {r.supplyKind==='partner'?'Terceiros — sem cobrança FUNIX':r.supplyKind==='workshop'?'Oficina':'Fornecimento a revisar'}
+   <small> Cilia: {display(r.sourceNet)}</small>
+   {r.supplyKind==='workshop'&&<>
+    {!r.pieceId&&<label>Peça FUNIX<select value="" disabled={busy||dirty} onChange={e=>onPiece(r.rowId,e.target.value)}><option value="">Selecionar peça</option>{catalog.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+    <div className="cv-dimensions"><label>Quantidade<input inputMode="decimal" value={draft[r.rowId]?.quantity??''} disabled={busy} onChange={e=>update(r.rowId,'quantity',e.target.value)}/></label>
+     <label>Custo unitário de aquisição (R$)<input inputMode="decimal" value={draft[r.rowId]?.manualCost??''} disabled={busy} onChange={e=>update(r.rowId,'manualCost',e.target.value)}/></label>
+     <span>Revenda total FUNIX: {display(r.nativeTotal)}</span></div>
+   </>}
+  </div>)}
+  {!!workshop.length&&<button type="button" disabled={busy||!dirty||!valid} onClick={()=>void onSave(normalized)}>Recalcular peças</button>}
+  {dirty&&<small>Recalcule para confirmar os valores antes de criar o cenário.</small>}
+ </section>
+}
 const colorClass=(id:string|null)=>id===CILIA_HOURLY_NATIVE_SERVICES.assembly?'vb-sector-assembly':
  id===CILIA_HOURLY_NATIVE_SERVICES.repair?'vb-sector-bodywork':id===CILIA_HOURLY_NATIVE_SERVICES.paint?'vb-sector-paint':''
 function Service({service,result,pieceId,editing,busy,draft,update,dimension,onDimension,onCommit}:{
  service:CiliaValidationService;result:CiliaValidation;pieceId:string;editing:boolean;busy:boolean
- draft:CiliaValidationCorrections;update:(kind:keyof CiliaValidationCorrections,id:string,value:string)=>void
+ draft:CiliaValidationCorrections;update:(kind:'pieces'|'services',id:string,value:string)=>void
  dimension?:{dimensionId:string;quantity:string};onDimension:(value:{dimensionId:string;quantity:string},commit?:boolean)=>void;onCommit:()=>void
 }){
  const dimensions=result.catalog.services.find(s=>s.id===service.serviceId)?.dimensions??[]

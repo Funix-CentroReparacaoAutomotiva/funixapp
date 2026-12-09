@@ -76,3 +76,10 @@ export function pdfReconciledLaborLines(plate='ZZZ-0Z00',operation='P 0,80',labo
  const rows=pdfLines().map(line=>line.startsWith('P 0,80')?operation.padEnd(30)+line.slice(30):line)
  return [...pdfVehicleLines(plate),...pdfHourlyRateLines(),...rows,...summary]
 }
+
+/** Independently composed, aligned summary; do not rewrite labor tariff strings. */
+export function pdfLaborOnlyLines(){
+ const lines=pdfReconciledLaborLines(),start=lines.indexOf('RESUMO GERAL')
+ const replacements:Record<string,string>={'125,00':'0,00','25,00':'0,00','100,00':'0,00','250,00':'0,00','50,00':'0,00','200,00':'0,00','340,00':'40,00','140,00':'40,00'}
+ return lines.map((line,i)=>i<start?line:line.replace(/R\$ (125,00|25,00|100,00|250,00|50,00|200,00|340,00|140,00)(?!\d)/g,(match,v:string)=>('R$ '+replacements[v]!).padEnd(match.length)))
+}

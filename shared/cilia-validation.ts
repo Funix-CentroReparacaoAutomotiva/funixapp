@@ -6,7 +6,9 @@ import type {CiliaCommercialComparison} from './cilia-commercial-history.ts'
 
 export const CILIA_WHOLE_VEHICLE='funix:peca:veiculo_completo'
 export const CILIA_VALIDATION_MAX_FILES=12
-export type CiliaValidationCorrections={pieces:Record<string,string>;services:Record<string,string>}
+export type CiliaComponentCost={quantity:string;manualCost:string}
+export type CiliaValidationCorrections={pieces:Record<string,string>;services:Record<string,string>;components?:Record<string,CiliaComponentCost>}
+export type CiliaValidationComponent={rowId:string;name:string;pieceId:string|null;supplyKind:CiliaPreviewRow['supplyKind'];sourceQuantity:string;sourceNet:string|null;selection?:CiliaComponentCost;nativeTotal:string|null}
 export type CiliaValidationDimensions=Record<string,{dimensionId:string;quantity:string}>
 export type CiliaValidationAmount={amount:string|null;priced:number;count:number;partial:boolean}
 export type CiliaOriginNote={
@@ -36,6 +38,9 @@ export type CiliaValidationNegotiation={
  target:string|null;original:string|null;percent:string|null;adjustment:string|null;final:string|null;residual:string|null;state:'estimated'|'partial'|'unavailable';mode:'none'|'discount'|'increase';message?:string
 }
 export type CiliaValidation={
+ components?:CiliaValidationComponent[];
+ componentSubtotal?:string|null;
+ scenarioTotal?:string|null;
  scenario?:{enabled:boolean;blockers:string[];receipt?:CiliaImportReceipt};
  attendance?:{id:string;revision:number;displayNumber?:string;plate:string;plateComparison:CiliaPreview['plateComparison']};
  dictionary?:{enabled:boolean;revision:number;steering:CiliaSteering;reused:number;canRemember?:boolean;learnableOperationIds?:string[];saved?:number};

@@ -7,7 +7,7 @@ import {createRequestHandler} from '../app.ts'
 import {openDatabase} from '../database.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {ciliaBatchFixture} from './fixtures/cilia-batch.ts'
-import {pdf,pdfReconciledLaborLines,upload} from './fixtures/cilia-preview.ts'
+import {pdf,pdfReconciledLaborLines,pdfLaborOnlyLines,upload} from './fixtures/cilia-preview.ts'
 import {createCiliaImportSchema} from '../cilia-import.ts'
 import {CiliaDictionaryRepository,createCiliaDictionarySchema} from '../cilia-dictionary.ts'
 import {consultCiliaPreview} from '../cilia-preview.ts'
@@ -142,7 +142,7 @@ test('Linked Cilia simulation uses the actual attendance settings, rejects misma
 
 // Same synthetic reconciled labor, with zero parts in the financial summary.
 function laborOnlyLines(){
- return pdfReconciledLaborLines().map(line=>line.replace(/125,00|25,00|100,00|250,00|50,00|200,00/g,'0,00').replaceAll('340,00','40,00').replaceAll('140,00','40,00'))
+ return pdfLaborOnlyLines()
 }
 test('Central creates a reviewed native labor scenario only when enabled, with replay and no emission',async()=>{
  const h=harness(true,'https://hml.funix.com.br',false,false,true)
@@ -162,5 +162,28 @@ test('Central creates a reviewed native labor scenario only when enabled, with r
   assert.equal(retry.status,200);assert.equal((await retry.json()).created,false);assert.equal(h.fingerprint(),after)
   assert.equal(h.f.scenarios.list(a.id).length,original.length+1)
   assert.equal(h.db.prepare('SELECT count(*) n FROM budget_versions').get()!.n,0)
+ }finally{h.db.close()}
+})
+
+test('Central refuses unpriced workshop parts and accepts explicit acquisition cost for recognized replacement',async()=>{
+ const h=harness(true,'https://hml.funix.com.br',false,false,true)
+ try{
+  const a=h.f.at,cookie=await h.login()
+  // Change the source row to a replacement operation with explicit workshop net value.
+  const lines=pdfReconciledLaborLines('ZZZ-0Z00','T 1,00','40').map(line=>line.startsWith('T 1,00')?line.slice(0,130)+'R$ 100,00'.padEnd(20)+'0%'.padEnd(20)+'R$ 100,00':line)
+  const file=upload('pdf',pdf(lines)),before=h.fingerprint()
+  const response=await h.request(path,'POST',{...file,attendanceId:a.id},cookie);assert.equal(response.status,200)
+  const result=await response.json() as CiliaValidation
+  const part=result.components?.find(c=>c.supplyKind==='workshop');assert.ok(part)
+  assert.equal(part.nativeTotal,null)
+  assert.ok(result.scenario?.blockers.some(b=>b.includes('custos de aquisição')))
+  const token={...file,attendanceId:a.id,reviewAttendanceId:a.id,attendanceRevision:result.attendance!.revision,context:result.context,evidenceSha256:result.evidenceSha256}
+  const body={...token,corrections:{pieces:{},services:{},components:{[part.rowId]:{quantity:'1',manualCost:'17'}}}}
+  const edited=await h.request(path,'POST',body,cookie);assert.equal(edited.status,200)
+  const priced=await edited.json() as CiliaValidation
+  assert.equal(priced.components?.[0]?.selection?.manualCost,'17')
+  assert.notEqual(priced.components?.[0]?.nativeTotal,null)
+  assert.equal(h.fingerprint(),before)
+  assert.equal((await h.request(path,'POST',{...token,corrections:{components:{[part.rowId]:{quantity:'1',manualCost:'0'}}}},cookie)).status,422)
  }finally{h.db.close()}
 })

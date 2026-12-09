@@ -4,7 +4,7 @@ import type {CiliaPreview,CiliaPreviewRow} from '../shared/cilia-preview.ts'
 import type {CiliaComparison,CiliaScopeReview} from '../shared/cilia-comparison.ts'
 import {
  CILIA_WHOLE_VEHICLE,ciliaOriginNote,type CiliaValidation,type CiliaValidationAmount,type CiliaValidationCorrections,
- type CiliaValidationDimensions,type CiliaValidationOperation,type CiliaValidationPiece,type CiliaValidationRow,type CiliaValidationService,type CiliaValidationNegotiation,
+ type CiliaValidationDimensions,type CiliaValidationComponent,type CiliaValidationOperation,type CiliaValidationPiece,type CiliaValidationRow,type CiliaValidationService,type CiliaValidationNegotiation,
 } from '../shared/cilia-validation.ts'
 import {initialCiliaHourlyPieces,summarizeCiliaHourlyReference,CILIA_HOURLY_NATIVE_SERVICES} from '../shared/cilia-hourly.ts'
 import {ciliaInitialOperations,ciliaOperationClass} from '../shared/cilia-review-batch.ts'
@@ -41,7 +41,12 @@ export function readCiliaValidationRequest(raw:unknown){
   if(!identifier(d.dimensionId)||!quantity(d.quantity))return invalid()
   return [key,{dimensionId:d.dimensionId,quantity:d.quantity}]
  }))
- const edits={pieces:links(corrections.pieces,1000),services:links(corrections.services,4000)}
+ const components=Object.fromEntries(entries(corrections.components,500).map(([rowId,value])=>{
+  const c=record(value)
+  if(!quantity(c.quantity)||!quantity(c.manualCost)||Object.keys(c).length!==2)return invalid()
+  return [rowId,{quantity:c.quantity,manualCost:c.manualCost}]
+ }))
+ const edits:CiliaValidationCorrections={pieces:links(corrections.pieces,1000),services:links(corrections.services,4000),...(Object.keys(components).length?{components}:{})}
  const attendanceId=r.attendanceId
  if(attendanceId!==undefined&&!identifier(attendanceId))return invalid()
  const attendanceRevision=r.attendanceRevision
@@ -50,7 +55,7 @@ export function readCiliaValidationRequest(raw:unknown){
  if(context&&attendanceId!==undefined&&(reviewAttendanceId!==attendanceId||typeof attendanceRevision!=='number'||!Number.isSafeInteger(attendanceRevision)||attendanceRevision<1))return invalid()
  if(attendanceId===undefined&&(reviewAttendanceId!==undefined||attendanceRevision!==undefined))return invalid()
  if(context&&(!digest(context.catalogDigest)||!Number.isSafeInteger(context.configurationRevision)||(attendanceId===undefined?context.settingsRevision!==0:typeof context.settingsRevision!=='number'||!Number.isSafeInteger(context.settingsRevision)||context.settingsRevision<0)||!digest(r.evidenceSha256)))return invalid()
- if(!context&&(Object.keys(edits.pieces).length||Object.keys(edits.services).length||Object.keys(dimensions).length))return invalid()
+ if(!context&&(Object.keys(edits.pieces).length||Object.keys(edits.services).length||Object.keys(dimensions).length||Object.keys(components).length))return invalid()
  const createConfirmed=r.createConfirmed
  if(createConfirmed!==undefined&&(createConfirmed!==true||!context||!attendanceId))return invalid()
  const rememberIds=r.rememberOperationIds
@@ -140,7 +145,7 @@ export function projectCiliaValidation(
   }
   if(selected)assignments.set(row.id,selected.id)
   const serviceRows=new Map<string,CiliaValidationOperation[]>()
-  if(!row.operations.length)serviceRows.set('',[])
+  if(!row.operations.length&&!row.replacement)serviceRows.set('',[])
   for(const op of row.operations){
    if(seen.has(op.sourceId)){duplicateCount++;repeated.add(op.sourceId);continue}
    seen.add(op.sourceId)
@@ -204,10 +209,23 @@ export function projectCiliaValidation(
   piece.source=sourceSubtotal(piece.services.flatMap(s=>s.rows))
  }
  if(Object.keys(dimensions).some(key=>!validKeys.has(key))||review.groups.length>500)return invalid()
- const usedRows=new Set(simulated.flatMap(s=>s.rows.map(r=>r.note.rowId)))
+ const componentRows:CiliaValidationComponent[]=preview.rows.filter(r=>r.replacement).map(row=>({
+  rowId:row.id,name:row.name,pieceId:assignments.get(row.id)??null,supplyKind:row.supplyKind,sourceQuantity:row.quantity,sourceNet:row.netPrice,nativeTotal:null
+ }))
+ for(const [rowId,cost] of Object.entries(corrections.components??{})){
+  const component=componentRows.find(c=>c.rowId===rowId)
+  if(!component||component.supplyKind!=='workshop'||!component.pieceId||!table)return invalid()
+  component.selection=cost
+  review.components.push({rowId,quantity:cost.quantity,manualCost:cost.manualCost,reason:'Custo unitário informado e revisado pelo operador na Central Cilia.'})
+ }
+ const usedRows=new Set([...simulated.flatMap(s=>s.rows.map(r=>r.note.rowId)),...review.components.map(c=>c.rowId)])
  review.assignments=[...usedRows].map(rowId=>({rowId,pieceId:assignments.get(rowId)!,reason:'Vínculo revisado na Central Cilia.'}))
- const comparison=simulated.length?compareCiliaScope(preview,review,catalog,configuration,{revision:context.settingsRevision,settings}):null
+ const comparison=(simulated.length||review.components.length)?compareCiliaScope(preview,review,catalog,configuration,{revision:context.settingsRevision,settings}):null
  const lines=new Map(comparison?.calculation.lines.map(line=>[line.id,line]))
+ for(const component of componentRows){
+  const line=comparison?.components.find(c=>c.rowId===component.rowId)
+  component.nativeTotal=line?lines.get(line.lineId)?.total??null:null
+ }
  const amounts=new Map(simulated.map((service,index)=>[service.key,lines.get(comparison!.groups[index]!.lineId)?.total??null]))
  for(const piece of pieces.values()){
   for(const service of piece.services)service.native=subtotal([amounts.get(service.key)??null])
@@ -220,11 +238,13 @@ export function projectCiliaValidation(
  const target=preview.pdfFinancial?.values.labor??null
  const percent=original!==null&&target!==null&&exact(original).n>0n?new Q(exact(target).div(exact(original)).mul(new Q(10000n)).add(new Q(1n,2n)).floor(),100n).toString():null
  const pending=needsResidualAcceptance||!comparison||!!comparison.pending.operationIds.length||!!comparison.pending.unclassifiedRowIds.length||[...pieces.values()].some(p=>p.services.some(s=>s.native.amount===null))
+ let scenarioTotal=comparison?.calculation.total??null
  const negotiation:CiliaValidationNegotiation={target,original,percent,adjustment:null,final:original,residual:null,state:pending?'partial':'unavailable',mode:'none'}
  if(comparison&&target!==null&&original!==null&&exact(original).n>0n&&/^\d{1,12}(?:\.\d{1,6})?$/.test(target)){
   const gap=exact(target).sub(exact(original))
   const deal:Negotiation=gap.n<0n?{mode:'discount',value:gap.abs().toString(),acknowledgeResidual:false}:gap.n>0n?{mode:'adjust',value:target,acknowledgeResidual:false}:{mode:'none'}
   const adjusted=compareCiliaScope(preview,review,catalog,configuration,{revision:context.settingsRevision,settings},deal).calculation
+  scenarioTotal=adjusted.total
   negotiation.mode=gap.n<0n?'discount':gap.n>0n?'increase':'none'
   negotiation.adjustment=adjusted.adjustment??null
   negotiation.final=adjusted.serviceNet??null
@@ -234,7 +254,7 @@ export function projectCiliaValidation(
   if(additional.length)negotiation.message=additional.join(' ')
  }
  onPlan?.(review,comparison)
- return {context,evidenceSha256:preview.evidenceSha256,catalog:reviewCatalog,pieces:[...pieces.values()],negotiation,
+ return {context,evidenceSha256:preview.evidenceSha256,catalog:reviewCatalog,pieces:[...pieces.values()],negotiation,components:componentRows,componentSubtotal:comparison?.calculation.componentSubtotal??null,scenarioTotal,
   source:sourceSubtotal(allSourceRows,extraPending),native:subtotal([...pieces.values()].flatMap(p=>p.services.map(s=>s.native.amount)),extraPending||[...pieces.values()].some(p=>p.native.partial)),
   financial:preview.pdfFinancial,labor:preview.pdfLabor,comparison:needsResidualAcceptance?undefined:comparison?.commercial,unresolved,issues,duplicateCount,
   needsResidualAcceptance,tableName:table?.name??null,pricingErrors:comparison?.calculation.errors??[],pricingAssumptions}
@@ -275,7 +295,13 @@ export function ciliaScenarioBlockers(preview:CiliaPreview,result:CiliaValidatio
  if(preview.plateComparison!=='match')reasons.push('Confira a placa do veículo no Atendimento e no PDF.')
  if(!comparison||result.pricingErrors.length||comparison.calculation.total===null||!comparison.calculation.lines.some(l=>l.included))reasons.push('Complete a composição e os parâmetros comerciais.')
  if(result.needsResidualAcceptance||result.native.partial||comparison?.pending.operationIds.length||comparison?.pending.unclassifiedRowIds.length||comparison?.pending.unresolvedBlocks)reasons.push('Resolva os serviços e vínculos pendentes.')
- if(comparison?.pending.componentRowIds.length||preview.pdfFinancial?.values.workshopParts==null||Number(preview.pdfFinancial.values.workshopParts)!==0)reasons.push('Peças fornecidas pela oficina exigem composição e custo próprios.')
+ const workshop=result.components?.filter(c=>c.supplyKind==='workshop')??[]
+ const reportedParts=preview.pdfFinancial?.values.workshopParts
+ // Require independent source evidence for billed workshop parts: never infer a cost from the PDF.
+ const pricedParts=workshop.length>0&&workshop.every(c=>c.sourceNet!==null&&c.selection&&c.nativeTotal!==null)
+ const sourcePartsReconciled=reportedParts!=null&&(workshop.length===0?exact(reportedParts).n===0n:
+   pricedParts&&sum(workshop.map(c=>exact(c.sourceNet!))).cmp(exact(reportedParts))===0)
+ if(comparison?.pending.componentRowIds.length||!sourcePartsReconciled)reasons.push('Concilie as peças fornecidas pela oficina e informe seus custos de aquisição.')
  if(preview.pdfFinancial?.state!=='summary-verified'||preview.pdfLabor?.state!=='verified'||result.negotiation.final===null||result.negotiation.residual!=='0'||result.negotiation.message)reasons.push('Concilie a mão de obra e o valor negociado.')
  if(comparison?.calculation.lines.some(l=>l.included&&l.execution==='external_confirmation'))reasons.push('Serviços externos exigem confirmação específica.')
  return reasons
