@@ -5,6 +5,7 @@ import type { Scenario } from '../shared/commercial.ts'
 import type { BudgetSnapshot } from '../shared/pricing.ts'
 import { AtendimentoRepository } from './atendimentos.ts'
 import { ServiceError } from './errors.ts'
+import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 
 export function invalid(message: string): never { throw new ServiceError(400, 'INVALID_COMMERCIAL_DATA', message) }
 export function conflict(): never { throw new ServiceError(409, 'VERSION_CONFLICT', 'A composição ou cenário mudou em outra edição. Reabra antes de salvar; seus campos foram preservados.') }
@@ -78,6 +79,7 @@ export class ScenarioRepository {
       const originalSnapshot=replacement?JSON.parse(String(replacement.snapshot)) as BudgetSnapshot:null
       const lines=originalSnapshot?.calculation.lines.filter(line=>line.included)??[]
       const link=originalSnapshot?{originalBudgetId:String(data.replacementOf),rootBudgetId:originalSnapshot.replacement?.rootBudgetId??String(data.replacementOf)}:source?this.list(at).find(s=>s.id===source)?.replacement:undefined
+      if(link)assertNoArchivedEntityReference(this.db,at)
       if(replacement&&!lines.length)invalid('O orçamento não contém itens incluídos para recuperar.')
       const id = randomUUID()
       const position = Number(this.db.prepare('SELECT next_scenario_position AS position FROM commercial_state WHERE atendimento_id=?').get(at)!.position)

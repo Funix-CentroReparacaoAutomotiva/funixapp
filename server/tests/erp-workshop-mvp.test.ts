@@ -3,6 +3,7 @@ import test from 'node:test'
 import {randomUUID} from 'node:crypto'
 import {openDatabase} from '../database.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
+import {CustomerRepository} from '../customers.ts'
 import type {VehiclePaint} from '../../shared/vehicle-paint.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
@@ -214,6 +215,47 @@ test('Pintura é vinculada ao veículo permanente e decisões por vistoria prese
   assert.equal(reused.history[0]?.experienceId,nextExp.id)
   assert.deepEqual(reused.current?.identification,corrected.current?.identification)
   assert.deepEqual(read().history,corrected.history)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+ }finally{db.close()}
+})
+
+// Defensive reproduction of a historical entity state left by the retired executor.
+test('Oficina preserva consultas históricas e bloqueia novas decisões com entidade arquivada',async()=>{
+ const db=openDatabase(':memory:')
+ const now=()=>Date.parse('2026-12-01T12:00:00Z')
+ try{
+  const registry=new CustomerRepository(db),records=new AtendimentoRepository(db)
+  const canonical=registry.save({kind:'entity',text:'Associação QA vigente'})
+  const archived=registry.save({kind:'entity',text:'Associação QA histórica'})
+  const client=registry.save({kind:'entity',text:'Cliente QA vistoria'})
+  const vehicle=registry.save({kind:'vehicle',text:'Veículo QA vistoria',brand:'Montadora QA',model:'Modelo QA',plate:'QAZ1A99',modelYear:'2026'})
+  const record=records.create({references:{person:[{id:client.id,text:client.text}],contact:[],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[{id:archived.id,text:archived.text,payerType:'Associação'}]}},false,true)
+  const f=commercialFixture(db,true,record.id),budgets=new BudgetRepository(db),prod=new ProductionRepository(db,now)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+  const budget=await budgets.emit(record.id,{...input,previewToken:budgets.preview(record.id,input).token,idempotencyKey:randomUUID()})
+  const exp=prod.schedule(record.id,scheduleInput(db,record.id,[budget.id])).experience!
+  const call=(path:string,body?:unknown)=>handleWorkshop({db,path,query:new URLSearchParams({experienceId:exp.id}),method:body===undefined?'GET':'POST',body,now})
+  call('/movement',{experienceId:exp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
+  call('/entry-inspection',{experienceId:exp.id,revision:0,action:'start',operator:'Supervisor QA',notes:''})
+  const state=call('/vehicle-paint') as VehiclePaint
+  const paint={experienceId:exp.id,vehicleId:state.vehicleId,vehicleRevision:state.vehicleRevision,expectedCurrentId:null,expectedEventId:null,operator:'Supervisor QA',notes:'',status:'identified',source:'manual',code:'QA-01',name:'Cor QA',finish:'Sólida'}
+  const saved=call('/vehicle-paint',paint) as VehiclePaint
+  const draft=f.scenarios.create(record.id,{name:'Substituição QA',replacementOf:budget.id})
+  prod.authorize(record.id,budget.id,{confirmed:true,operator:'Supervisor QA'},true)
+  db.prepare("UPDATE entity_registry SET data=json_set(data,'$.registryInactiveAt',?,'$.registryCanonicalId',?),revision=revision+1 WHERE id=?").run(new Date(now()).toISOString(),canonical.id,archived.id)
+  const tables=['erp_entry_inspection_events','erp_vehicle_paint_events','scenarios','scenario_budget_replacements','budget_versions','work_orders']
+  const snapshot=()=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())
+  const before=snapshot(),inspection=call('/entry-inspection')
+  const historical=call('/vehicle-paint') as VehiclePaint
+  assert.equal(historical.editable,false)
+  assert.deepEqual(historical.history,saved.history)
+  const denied=errorCode('AI_REGISTRY_REVIEW_REQUIRED')
+  assert.throws(()=>call('/entry-inspection',{experienceId:exp.id,revision:1,action:'complete',operator:'Supervisor QA',notes:''}),denied)
+  assert.throws(()=>call('/vehicle-paint',{...paint,expectedCurrentId:saved.current?.id,expectedEventId:saved.history[0]?.id}),denied)
+  assert.throws(()=>f.scenarios.create(record.id,{name:'Substituição proibida',replacementOf:budget.id}),denied)
+  assert.throws(()=>f.scenarios.create(record.id,{name:'Duplicação proibida',duplicateFrom:draft.id,sourceRevision:draft.revision}),denied)
+  assert.deepEqual(call('/entry-inspection'),inspection)
+  assert.deepEqual(snapshot(),before)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
  }finally{db.close()}
 })

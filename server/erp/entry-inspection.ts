@@ -1,6 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite'
 import type {EntryInspection,EntryInspectionEvent} from '../../shared/entry-inspection.ts'
 import {ProductionRepository} from '../production.ts'
+import {assertNoArchivedEntityReference} from '../registry-lifecycle.ts'
 import {inputObject,transaction} from '../scenarios.ts'
 import type {ErpRequest} from './contracts.ts'
 import {workshopError} from './workshop-read.ts'
@@ -59,6 +60,7 @@ export function handleEntryInspection(request:ErpRequest):EntryInspection{
   throw workshopError('Informe a ação, revisão, supervisor e observações válidos.')
  return transaction(db,()=>{
   const {at,record,decisions}=read(db,experienceId,now)
+  assertNoArchivedEntityReference(db,at)
   if(record.revision!==revision)throw workshopError('A vistoria foi alterada. Atualize a consulta.',409)
   if(!requirePhysicalEntry(db,at))throw workshopError('Registre a entrada física do veículo antes da vistoria.')
   if(action==='start'&&record.status!=='not-started'||action==='complete'&&record.status!=='in-progress')throw workshopError('A vistoria não está na situação exigida.',409)
