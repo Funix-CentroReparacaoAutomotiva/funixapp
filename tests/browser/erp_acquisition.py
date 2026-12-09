@@ -334,9 +334,10 @@ db.close()
             assert response.ok
             # A shared note inserted via Vendas appears without a manual refresh.
             await expect(page.locator(".experience-comments")).to_contain_text("Vendas respondeu QA",timeout=20000)
-            await tabs.get_by_role("button",name="OSs",exact=True).click()
+            await tabs.get_by_role("button",name="Vistorias",exact=True).click()
             await expect(page.get_by_role("button",name="Atualizar",exact=True)).to_have_count(0)
-            await expect(page).to_have_url(experience_url+"?aba=oss")
+            await expect(page).to_have_url(experience_url+"?aba=vistorias")
+            await expect(page.get_by_role("region",name="Vistoria de entrada")).to_be_visible()
             # The supervisor uses the same editor without leaving the workshop context.
             base=ORIGIN+"/api/atendimentos/"+item["atendimentoId"]
             before=await (await context.request.get(base+"/experiencia")).json()
@@ -358,13 +359,15 @@ db.close()
             await page.reload()
             await expect(nav).to_be_visible()
             await page.get_by_role("button",name="Voltar à experiência da Oficina",exact=True).click()
-            await expect(page).to_have_url(experience_url+"?aba=oss")
+            await expect(page).to_have_url(experience_url+"?aba=vistorias")
             after=await (await context.request.get(base+"/experiencia")).json()
             assert after["budgets"]==before["budgets"], "A criação de cenário não pode alterar os ORs emitidos"
             await page.get_by_role("button",name="Aprovar com ressalvas",exact=True).click()
             await page.get_by_label("Supervisor",exact=True).fill("Supervisor QA")
             await page.get_by_label("Ressalvas / serviços adicionais").fill("Conferir suporte adicional")
             await page.get_by_role("button",name="Confirmar decisão").click()
+            await expect(page.get_by_role("status").filter(has_text="emitida.")).to_be_visible()
+            await tabs.get_by_role("button",name="OSs",exact=True).click()
             await expect(page.get_by_role("link",name="Consultar PDF da OS")).to_be_visible()
             await expect(page.locator(".experience-order h3")).to_have_text(re.compile(r'^OS-\d+'))
             await expect(page.get_by_text("Vigente",exact=True)).to_be_visible()
@@ -507,7 +510,7 @@ db.close()
             await expect(page.get_by_text("Conferir presilhas QA",exact=True)).not_to_be_visible()
             for width in (320,390,1366):
                 await page.set_viewport_size({"width":width,"height":844})
-                for tab in ("Dados","OSs","Componentes","Solicitações"):
+                for tab in ("Dados","Vistorias","OSs","Componentes","Solicitações"):
                     await tabs.get_by_role("button",name=tab,exact=True).click()
                     await expect(tabs.get_by_role("button",name=tab,exact=True)).to_have_attribute("aria-current","page")
                     await expect(page.locator(".experience-content .experience-section").first).to_be_visible()
