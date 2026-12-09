@@ -47,6 +47,7 @@ export type Negotiation = {mode:'none'} | {mode:'discount'|'discount_percent'|'a
 // Optional input scope translates a requested whole-budget total into the existing service adjustment.
 export type NegotiationInput = Negotiation | {mode:'adjust'; value:string; acknowledgeResidual:boolean; valueIncludesComponents:true}
 export interface BudgetSnapshot {
+ replacement?:import('./commercial.ts').BudgetReplacement
  commercialRecipient?: {entityId:string;contactId:string}
  /** Immutable provenance of a quote emitted after an Experience exists. */
  complementaryExperienceId?:string
