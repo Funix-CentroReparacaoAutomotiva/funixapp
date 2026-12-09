@@ -42,8 +42,14 @@ export function readCiliaValidationRequest(raw:unknown){
   return [key,{dimensionId:d.dimensionId,quantity:d.quantity}]
  }))
  const edits={pieces:links(corrections.pieces,1000),services:links(corrections.services,4000)}
+ const attendanceId=r.attendanceId
+ if(attendanceId!==undefined&&!identifier(attendanceId))return invalid()
+ const attendanceRevision=r.attendanceRevision
+ const reviewAttendanceId=r.reviewAttendanceId
  const context=r.context===undefined?null:record(r.context)
- if(context&&(!digest(context.catalogDigest)||!Number.isSafeInteger(context.configurationRevision)||context.settingsRevision!==0||!digest(r.evidenceSha256)))return invalid()
+ if(context&&attendanceId!==undefined&&(reviewAttendanceId!==attendanceId||typeof attendanceRevision!=='number'||!Number.isSafeInteger(attendanceRevision)||attendanceRevision<1))return invalid()
+ if(attendanceId===undefined&&(reviewAttendanceId!==undefined||attendanceRevision!==undefined))return invalid()
+ if(context&&(!digest(context.catalogDigest)||!Number.isSafeInteger(context.configurationRevision)||(attendanceId===undefined?context.settingsRevision!==0:typeof context.settingsRevision!=='number'||!Number.isSafeInteger(context.settingsRevision)||context.settingsRevision<0)||!digest(r.evidenceSha256)))return invalid()
  if(!context&&(Object.keys(edits.pieces).length||Object.keys(edits.services).length||Object.keys(dimensions).length))return invalid()
  const rememberIds=r.rememberOperationIds
  if(rememberIds!==undefined&&(!Array.isArray(rememberIds)||rememberIds.length<1||rememberIds.length>100||!rememberIds.every(identifier)||new Set(rememberIds).size!==rememberIds.length||r.rememberReviewed!==true||!context))return invalid()
@@ -51,7 +57,7 @@ export function readCiliaValidationRequest(raw:unknown){
  if(dictionaryRevision!==undefined&&(typeof dictionaryRevision!=='number'||!Number.isSafeInteger(dictionaryRevision)||dictionaryRevision<0))return invalid()
  const reviewSteering=r.reviewSteering
  if(reviewSteering!==undefined&&reviewSteering!=='unknown'&&reviewSteering!=='left'&&reviewSteering!=='right')return invalid()
- return {upload,corrections:edits,dimensions,rememberIds:rememberIds as string[]|undefined,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:0}}:null}
+ return {upload,attendanceId,attendanceRevision,corrections:edits,dimensions,rememberIds:rememberIds as string[]|undefined,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:context.settingsRevision as number}}:null}
 }
 const exact=(v:string)=>{
  const [whole,fraction='']=v.split('.')
@@ -101,8 +107,9 @@ export function projectCiliaValidation(
  preview:CiliaPreview,catalog:CatalogItem[],configuration:PricingConfiguration,dictionary:Parameters<typeof initialCiliaHourlyPieces>[0]['dictionary'],
  corrections:CiliaValidationCorrections,dimensions:CiliaValidationDimensions,
  expected:ReturnType<typeof readCiliaValidationRequest>['expected']=null,
+ attendanceState?:{revision:number;settings:PricingSettings},
 ):CiliaValidation{
- const context=ciliaReviewContext(catalog,configuration.revision,0),reviewCatalog=ciliaReviewCatalog(catalog,configuration.config)
+ const context=ciliaReviewContext(catalog,configuration.revision,attendanceState?.revision??0),reviewCatalog=ciliaReviewCatalog(catalog,configuration.config)
  if(expected&&(expected.evidenceSha256!==preview.evidenceSha256||!sameCiliaContext(expected.context,context)))
   throw new ServiceError(409,'CILIA_REVIEW_STALE','Arquivo, catálogo ou configuração mudou. Consulte o PDF novamente.')
  const reviewPreview={...preview,reviewCatalog,reviewContext:context,dictionary}
@@ -161,8 +168,11 @@ export function projectCiliaValidation(
   if(option&&!configured)pricingAssumptions.push(`${label}: ${option.name} (referência provisória, padrão não configurado)`)
   return option
  }
- const table=choose(configuration.config.tables,defaults?.tableId,'Tabela'),color=choose(configuration.config.colors,defaults?.colorId,'Cor'),risk=choose(configuration.config.risks,defaults?.riskId,'Risco')
- const settings:PricingSettings={tableId:table?.id??null,colorId:color?.id??null,riskId:risk?.id??null,mrPercent:defaults?.mrPercent??null}
+ const table=attendanceState?configuration.config.tables.find(t=>t.id===attendanceState.settings.tableId):choose(configuration.config.tables,defaults?.tableId,'Tabela')
+ const color=attendanceState?configuration.config.colors.find(c=>c.id===attendanceState.settings.colorId):choose(configuration.config.colors,defaults?.colorId,'Cor')
+ const risk=attendanceState?configuration.config.risks.find(r=>r.id===attendanceState.settings.riskId):choose(configuration.config.risks,defaults?.riskId,'Risco')
+ const settings:PricingSettings=attendanceState?.settings??{tableId:table?.id??null,colorId:color?.id??null,riskId:risk?.id??null,mrPercent:defaults?.mrPercent??null}
+ if(attendanceState&&(!table||!color||!risk))pricingAssumptions.push('Complete tabela, cor e risco no Atendimento; nenhuma referência genérica foi substituída.')
  const review:CiliaScopeReview={evidenceSha256:preview.evidenceSha256,attendanceRevision:preview.attendance.revision,context,vehicleReviewed:true,assignments:[],groups:[],components:[]}
  const simulated:CiliaValidationService[]=[]
  const validKeys=new Set<string>()
@@ -193,7 +203,7 @@ export function projectCiliaValidation(
  if(Object.keys(dimensions).some(key=>!validKeys.has(key))||review.groups.length>500)return invalid()
  const usedRows=new Set(simulated.flatMap(s=>s.rows.map(r=>r.note.rowId)))
  review.assignments=[...usedRows].map(rowId=>({rowId,pieceId:assignments.get(rowId)!,reason:'Vínculo revisado na Central Cilia.'}))
- const comparison=simulated.length?compareCiliaScope(preview,review,catalog,configuration,{revision:0,settings}):null
+ const comparison=simulated.length?compareCiliaScope(preview,review,catalog,configuration,{revision:context.settingsRevision,settings}):null
  const lines=new Map(comparison?.calculation.lines.map(line=>[line.id,line]))
  const amounts=new Map(simulated.map((service,index)=>[service.key,lines.get(comparison!.groups[index]!.lineId)?.total??null]))
  for(const piece of pieces.values()){
@@ -211,7 +221,7 @@ export function projectCiliaValidation(
  if(comparison&&target!==null&&original!==null&&exact(original).n>0n&&/^\d{1,12}(?:\.\d{1,6})?$/.test(target)){
   const gap=exact(target).sub(exact(original))
   const deal:Negotiation=gap.n<0n?{mode:'discount',value:gap.abs().toString(),acknowledgeResidual:false}:gap.n>0n?{mode:'adjust',value:target,acknowledgeResidual:false}:{mode:'none'}
-  const adjusted=compareCiliaScope(preview,review,catalog,configuration,{revision:0,settings},deal).calculation
+  const adjusted=compareCiliaScope(preview,review,catalog,configuration,{revision:context.settingsRevision,settings},deal).calculation
   negotiation.mode=gap.n<0n?'discount':gap.n>0n?'increase':'none'
   negotiation.adjustment=adjusted.adjustment??null
   negotiation.final=adjusted.serviceNet??null

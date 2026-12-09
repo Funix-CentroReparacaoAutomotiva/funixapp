@@ -110,3 +110,30 @@ test('Central learns only explicitly corrected and selected mappings with indepe
  const blocked=harness(true,'https://hml.funix.com.br',true,false)
  try{const cookie=await blocked.login();assert.equal((await blocked.request(path+'/memorizar','POST',{},cookie)).status,403)}finally{blocked.db.close()}
 })
+
+test('Linked Cilia simulation uses the actual attendance settings, rejects mismatched plate and stale scope',async()=>{
+ const h=harness(true)
+ try{
+  const a=h.f.at,cookie=await h.login(),file=upload('pdf',pdf(pdfReconciledLaborLines()))
+  const configuration=h.f.pricing.get()
+  h.f.pricing.save({revision:configuration.revision,config:{...configuration.config,tables:[...configuration.config.tables,{id:'linked-qa',name:'Tabela vinculada QA',factor:'2'}]}})
+  h.f.pricing.saveSettings(a.id,{revision:h.f.pricing.settings(a.id).revision,tableId:'linked-qa'})
+  const before=h.fingerprint()
+  const response=await h.request(path,'POST',{...file,attendanceId:a.id},cookie)
+  assert.equal(response.status,200)
+  const linked=await response.json() as CiliaValidation
+  assert.equal(linked.attendance?.id,a.id)
+  assert.equal(linked.attendance?.plateComparison,'match')
+  assert.equal(linked.tableName,'Tabela vinculada QA')
+  assert.equal(linked.negotiation.original,'200.05')
+  assert.equal(linked.context.settingsRevision,h.f.pricing.settings(a.id).revision)
+  assert.equal((await h.request(path,'POST',{...upload('pdf',pdf(pdfReconciledLaborLines('AAA-1A11'))),attendanceId:a.id},cookie)).status,422)
+  const token={...file,attendanceId:a.id,reviewAttendanceId:a.id,attendanceRevision:linked.attendance!.revision,context:linked.context,evidenceSha256:linked.evidenceSha256}
+  assert.equal((await h.request(path,'POST',token,cookie)).status,200)
+  assert.equal(h.fingerprint(),before)
+  h.f.pricing.saveSettings(a.id,{revision:h.f.pricing.settings(a.id).revision,tableId:'table'})
+  const changed=h.fingerprint()
+  assert.equal((await h.request(path,'POST',token,cookie)).status,409)
+  assert.equal(h.fingerprint(),changed)
+ }finally{h.db.close()}
+})

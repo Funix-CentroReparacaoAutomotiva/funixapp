@@ -5,6 +5,7 @@ import type {
  CiliaValidation,CiliaValidationAmount,CiliaValidationCorrections,CiliaValidationDimensions,
  CiliaValidationOperation,CiliaValidationRow,CiliaValidationService,
 } from '../shared/cilia-validation'
+import type {AtendimentoList,Atendimento} from '../shared/contracts'
 import type {CiliaPreviewCapabilities,CiliaSteering} from '../shared/cilia-preview'
 import {CILIA_HOURLY_NATIVE_SERVICES} from '../shared/cilia-hourly'
 import {ciliaOperationLabels} from '../shared/cilia-review-batch'
@@ -17,9 +18,9 @@ const endpoint='/api/central-validacao-cilia'
 const emptyCorrections:CiliaValidationCorrections={pieces:{},services:{}}
 const storageKey='funix-cilia-validation-v1'
 type Decision={state:'approved'|'rejected';reason:string;residualAccepted:boolean;at:string}
-type Review={catalogDigest:string;configurationRevision?:number;dictionaryRevision?:number;steering?:CiliaSteering;corrections:CiliaValidationCorrections;correctionReason:string;dimensions?:CiliaValidationDimensions;decision?:Decision}
+type Review={catalogDigest:string;attendanceRevision?:number;settingsRevision?:number;configurationRevision?:number;dictionaryRevision?:number;steering?:CiliaSteering;corrections:CiliaValidationCorrections;correctionReason:string;dimensions?:CiliaValidationDimensions;decision?:Decision}
 type Document={
- id:number;file:File;steering:CiliaSteering;state:'queued'|'reading'|'ready'|'error';error?:string;result?:CiliaValidation;review?:Review
+ id:number;file:File;steering:CiliaSteering;attendanceId?:string;state:'queued'|'reading'|'ready'|'error';error?:string;result?:CiliaValidation;review?:Review
 }
 const readRecords=():Record<string,Review>=>{
  try{return JSON.parse(sessionStorage.getItem(storageKey)??'null')??{}}
@@ -30,12 +31,12 @@ function storeReview(hash:string,review:Review){
  entries.push([hash,review])
  sessionStorage.setItem(storageKey,JSON.stringify(Object.fromEntries(entries.slice(-CILIA_VALIDATION_MAX_FILES))))
 }
-async function project(file:File,signal:AbortSignal,steering:CiliaSteering,result?:CiliaValidation,corrections?:CiliaValidationCorrections,dimensions?:CiliaValidationDimensions,rememberIds?:string[]){
+async function project(file:File,signal:AbortSignal,steering:CiliaSteering,result?:CiliaValidation,corrections?:CiliaValidationCorrections,dimensions?:CiliaValidationDimensions,rememberIds?:string[],attendanceId?:string){
  const bytes=new Uint8Array(await file.arrayBuffer())
  let binary=''
  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
  return api<CiliaValidation>(endpoint+(rememberIds?.length?'/memorizar':''),{method:'POST',headers:{'Content-Type':'application/json'},signal,
-  body:JSON.stringify({format:'pdf',fileBase64:btoa(binary),steering,dictionaryRevision:result?.dictionary?.revision,reviewSteering:result?.dictionary?.steering,context:result?.context,evidenceSha256:result?.evidenceSha256,corrections,dimensions,rememberOperationIds:rememberIds,rememberReviewed:rememberIds?.length?true:undefined})})
+  body:JSON.stringify({format:'pdf',fileBase64:btoa(binary),steering,attendanceId,reviewAttendanceId:result?.attendance?.id,attendanceRevision:result?.attendance?.revision,dictionaryRevision:result?.dictionary?.revision,reviewSteering:result?.dictionary?.steering,context:result?.context,evidenceSha256:result?.evidenceSha256,corrections,dimensions,rememberOperationIds:rememberIds,rememberReviewed:rememberIds?.length?true:undefined})})
 }
 const display=(value:string|null)=>value===null?'Indisponível':money(value)
 const coverage=(value:CiliaValidationAmount)=>value.partial?' · parcial':''
@@ -78,13 +79,13 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
   const request=new AbortController()
   controller.current=request
   update(queued.id,{state:'reading',error:undefined})
-  async function load(id:number,file:File,steering:CiliaSteering){
+  async function load(id:number,file:File,steering:CiliaSteering,attendanceId?:string){
    try{
-    const initial=await project(file,request.signal,steering)
-    const stored=readRecords()[initial.evidenceSha256]
-    const review=stored?.catalogDigest===initial.context.catalogDigest&&stored.configurationRevision===initial.context.configurationRevision&&stored.dictionaryRevision===initial.dictionary?.revision&&stored.steering===steering?stored:undefined
+    const initial=await project(file,request.signal,steering,undefined,undefined,undefined,undefined,attendanceId)
+    const stored=readRecords()[initial.evidenceSha256+(attendanceId?':'+attendanceId:'')]
+    const review=stored?.catalogDigest===initial.context.catalogDigest&&stored.configurationRevision===initial.context.configurationRevision&&stored.settingsRevision===initial.context.settingsRevision&&stored.attendanceRevision===initial.attendance?.revision&&stored.dictionaryRevision===initial.dictionary?.revision&&stored.steering===steering?stored:undefined
     const corrected=review&&(Object.keys(review.corrections.pieces).length||Object.keys(review.corrections.services).length||Object.keys(review.dimensions??{}).length)
-    const result=corrected?await project(file,request.signal,steering,initial,review.corrections,review.dimensions):initial
+    const result=corrected?await project(file,request.signal,steering,initial,review.corrections,review.dimensions,undefined,attendanceId):initial
     if(request.signal.aborted)return
     setDocuments(previous=>{
      if(previous.some(other=>other.id!==id&&other.result?.evidenceSha256===result.evidenceSha256))
@@ -97,7 +98,7 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
     update(id,{state:'error',error:(error as Error).message})
    }finally{if(controller.current===request)controller.current=null}
   }
-  void load(queued.id,queued.file,queued.steering)
+  void load(queued.id,queued.file,queued.steering,queued.attendanceId)
  },[queued,documents])
  function enqueue(event:ChangeEvent<HTMLInputElement>){
   const files=Array.from(event.target.files??[])
@@ -120,13 +121,13 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
   if(controller.current||!doc.result)throw Error('Aguarde o processamento dos PDFs na fila.')
   const request=new AbortController()
   controller.current=request;setWorking(true)
-  try{return await project(doc.file,request.signal,doc.steering,doc.result,corrections,dimensions,rememberIds)}
+  try{return await project(doc.file,request.signal,doc.steering,doc.result,corrections,dimensions,rememberIds,doc.attendanceId)}
   catch(error){if((error as RequestFailure).status===401)onAuthRequired();throw error}
   finally{controller.current=null;setWorking(false)}
  }
  function save(doc:Document,result:CiliaValidation,review:Review){
-  const current={...review,configurationRevision:result.context.configurationRevision,dictionaryRevision:result.dictionary?.revision,steering:doc.steering}
-  storeReview(result.evidenceSha256,current)
+  const current={...review,attendanceRevision:result.attendance?.revision,settingsRevision:result.context.settingsRevision,configurationRevision:result.context.configurationRevision,dictionaryRevision:result.dictionary?.revision,steering:doc.steering}
+  storeReview(result.evidenceSha256+(doc.attendanceId?':'+doc.attendanceId:''),current)
   update(doc.id,{result,review:current})
  }
  function clear(){
@@ -159,6 +160,7 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
     <section className="cilia-panel cv-document" aria-label="Documento em revisão">
      {!active?<h2 tabIndex={-1} ref={heading}>Fila revisada. Selecione um documento para consultar a decisão.</h2>:<>
       <h2 tabIndex={-1} ref={heading}>{active.file.name}</h2>
+      <AttendancePicker key={active.id+':'+(active.attendanceId??'general')} result={active.result} linked={!!active.attendanceId} disabled={busy} onAuthRequired={onAuthRequired} onSelect={id=>update(active.id,{attendanceId:id,state:'queued',result:undefined,review:undefined,error:undefined})}/>
       {active.state==='queued'||active.state==='reading'?<p role="status">{statusLabel(active)}…</p>:null}
       {active.state==='error'&&<><p role="alert">{active.error}</p><div className="cilia-batch-actions">
        <button type="button" disabled={busy||active.error?.startsWith('PDF já presente')} onClick={()=>update(active.id,{state:'queued'})}>Tentar novamente</button>
@@ -175,6 +177,32 @@ export function CiliaValidationCenter({onAuthRequired}:{onAuthRequired:()=>void}
  </section>
 }
 
+function AttendancePicker({result,linked,disabled,onAuthRequired,onSelect}:{result?:CiliaValidation;linked:boolean;disabled:boolean;onAuthRequired:()=>void;onSelect:(id?:string)=>void}){
+ const [query,setQuery]=useState(''),[items,setItems]=useState<Atendimento[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState('')
+ const request=useRef<AbortController|null>(null)
+ useEffect(()=>()=>request.current?.abort(),[])
+ async function search(){
+  if(query.trim().length<2||loading)return
+  request.current?.abort()
+  const controller=new AbortController();request.current=controller;setLoading(true);setError('');setItems([])
+  try{
+   const result=await api<AtendimentoList>('/api/atendimentos?q='+encodeURIComponent(query.trim())+'&limit=20',{signal:controller.signal})
+   if(!controller.signal.aborted)setItems(result.items.filter(a=>!a.closedAt&&a.purpose!=='non_commercial'))
+  }catch(cause){if(!controller.signal.aborted){if((cause as RequestFailure).status===401)onAuthRequired();else setError((cause as Error).message)}}
+  finally{if(!controller.signal.aborted)setLoading(false)}
+ }
+ const attendance=result?.attendance
+ return <details className="cv-financial">
+  <summary>{attendance?'Atendimento '+(attendance.displayNumber??'')+' · '+(attendance.plate||'sem placa'):linked?'Atendimento selecionado':'Vincular Atendimento · simulação genérica'}</summary>
+  {attendance&&<p>{attendance.plateComparison==='match'?'Placa conferida com o PDF.':'Placa não comprovada; criação do cenário ainda não autorizada.'}</p>}
+  <label>Buscar Atendimento<input value={query} maxLength={100} disabled={disabled||loading} onChange={e=>{setQuery(e.target.value);setItems([])}} placeholder="Placa, número ou nome"/></label>
+  <button type="button" disabled={disabled||loading||query.trim().length<2} onClick={()=>void search()}>Buscar</button>
+  {error&&<p role="alert">{error}</p>}
+  {items.map(a=><div key={a.id}><button type="button" disabled={disabled} onClick={()=>onSelect(a.id)}>{[a.displayNumber,a.plate,a.vehicle,a.name].filter(Boolean).join(' · ')}</button></div>)}
+  <small>Vincular recalcula com as condições comerciais do Atendimento e reinicia a revisão.</small>
+  {linked&&<button type="button" disabled={disabled} onClick={()=>onSelect(undefined)}>Voltar à simulação genérica</button>}
+ </details>
+}
 const financeLabels={
  labor:'Mão de obra informada',workshopParts:'Peças da oficina',partnerParts:'Peças de terceiros',
  workshopGross:'Oficina · bruto',workshopDiscount:'Desconto da oficina',partnerGross:'Terceiros · bruto',

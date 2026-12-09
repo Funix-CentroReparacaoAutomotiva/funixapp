@@ -111,7 +111,7 @@ export class CiliaImportRepository{
     const delta=Q.from(target).sub(Q.from(original))
     deal=delta.n<0n?{mode:'discount',value:delta.abs().toString(),acknowledgeResidual:false}:delta.n>0n?{mode:'adjust',value:target,acknowledgeResidual:false}:{mode:'none'}
     expected=compareCiliaScope(preview,request.review,catalog,configuration,state,deal).calculation
-    if(expected.errors.length||expected.serviceNet===null||Q.from(expected.serviceNet).cmp(Q.from(target))!==0)
+    if(expected.errors.length||expected.serviceNet==null||Q.from(expected.serviceNet).cmp(Q.from(target))!==0)
       return invalid('O motor não atingiu exatamente a mão de obra solicitada. Revise desconto, dimensões ou resíduo.')
     negotiated={target,original,final:expected.serviceNet,adjustment:expected.adjustment??'0',draft:{mode:deal.mode,value:deal.mode==='none'?'':deal.value}}
    }
