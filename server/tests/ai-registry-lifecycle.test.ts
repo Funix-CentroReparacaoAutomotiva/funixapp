@@ -17,6 +17,9 @@ import {registryLifecycleBatchWrites} from '../../shared/ai-commercial-contract.
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {commercialWrite} from '../ai-commercial.ts'
+import {scheduleInput} from './fixtures/production.ts'
+import {handleWorkshop} from '../erp/workshop.ts'
+import {WorkOrderRepository} from '../work-orders.ts'
 const reason='Regularização cadastral sintética'
 const evidence='Documento e confirmação humana sintéticos'
 const now=()=>Date.parse('2026-12-01T12:00:00Z')
@@ -274,6 +277,63 @@ test('Pagador histórico encerrado mantém referência, orçamento e PDF; rascun
     assert.throws(()=>transaction(db,()=>commercialWrite(db,'cadastro.salvar',{kind:'entity',fields:{text:'ASSOCIACAO QA ANTIGA'}},String,now,'qa',true)),{code:'AI_COMMERCIAL_CONFLICT'})
     const note=at.update(historical.id,{revision:closed.revision,notes:'Conferência histórica QA'})
     assert.equal(note.notes,'Conferência histórica QA')
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close()}
+})
+
+test('Pagador de Experiência encerrada preserva OS, eventos, títulos e recebimento posterior',async()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const repo=new CustomerRepository(db),at=new AtendimentoRepository(db)
+    const canonical=repo.save({kind:'entity',text:'Associação QA atual'})
+    const duplicate=repo.save({kind:'entity',text:'Associação QA histórica'})
+    const client=repo.save({kind:'entity',text:'Cliente QA da Experiência'})
+    const vehicle=repo.save({kind:'vehicle',text:'Veículo QA',plate:'QAZ1A01'})
+    const record=at.create({references:{person:[{id:client.id,text:client.text}],contact:[],
+      vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[{id:duplicate.id,text:duplicate.text,payerType:'Associação'}]}},false,true)
+    const fixture=commercialFixture(db,true,record.id),budgets=new BudgetRepository(db),production=new ProductionRepository(db)
+    const input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'}}
+    const p=budgets.preview(record.id,input)
+    const issued=await budgets.emit(record.id,{...input,previewToken:p.token,idempotencyKey:randomUUID()})
+    const experience=production.schedule(record.id,scheduleInput(db,record.id,[issued.id])).experience!
+    const order=production.authorize(record.id,issued.id,{confirmed:true})
+    const finance=new FinanceRepository(db)
+    const title=finance.create({id:randomUUID(),kind:'receivable',counterparty:duplicate.text,description:'Serviço QA',amountCents:12345,
+      dueDate:'2026-12-20',experienceId:experience.id})
+    const move=(action:string,revision:number,phase?:string)=>handleWorkshop({db,now,method:'POST',
+      path:'/movement',query:new URLSearchParams(),body:{experienceId:experience.id,action,revision,phase,
+        note:'Conferência sintética',operator:'Operador QA',requestId:randomUUID()}}) as {revision:number}
+    const args={canonicalId:canonical.id,canonicalRevision:canonical.revision,duplicateId:duplicate.id,duplicateRevision:duplicate.revision}
+    at.update(record.id,{revision:at.get(record.id).revision,closed:true})
+    assert.equal(registryMergePreview(db,args).canApply,false)
+    const entered=move('entry',0),finished=move('phase',entered.revision,'finished'),departed=move('departure',finished.revision)
+    assert.equal(registryMergePreview(db,args).canApply,false,'Saída física sem fechamento comercial não basta')
+    move('commercial-close',departed.revision)
+    const preview=registryMergePreview(db,args)
+    assert.equal(preview.canApply,true,JSON.stringify(preview.blockers))
+    assert.equal(preview.retainedHistoricalReferences[0]?.experienceId,experience.id)
+    assert.equal(preview.retainedHistoricalReferences[0]?.workOrderCount,1)
+    assert.equal(preview.retainedHistoricalReferences[0]?.financialTitleCount,1)
+    const freeze=()=>({
+      experience:db.prepare('SELECT * FROM production_experiences WHERE id=?').get(experience.id),
+      budget:db.prepare('SELECT * FROM budget_versions WHERE id=?').get(issued.id),
+      os:db.prepare('SELECT * FROM work_orders WHERE id=?').get(order.id),
+      events:db.prepare('SELECT * FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence').all(experience.id),
+      title:db.prepare('SELECT * FROM financial_titles WHERE id=?').get(title.id),
+      refs:db.prepare('SELECT * FROM atendimento_reference_links WHERE atendimento_id=? ORDER BY kind,position').all(record.id)
+    })
+    const before=freeze()
+    transaction(db,()=>registryLifecycleWrite(db,'cadastro.unificar',{...args,digest:preview.digest,reason,identityEvidence:evidence},now))
+    assert.deepEqual(freeze(),before)
+    assert.equal(production.overview(record.id).experience?.payer.id,duplicate.id)
+    assert.equal(new WorkOrderRepository(db).get(record.id,issued.id).id,order.id)
+    assert.equal(finance.title(title.id).balanceCents,12345)
+    assert.throws(()=>production.schedule(record.id,scheduleInput(db,record.id,[])),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.throws(()=>production.setInOperation(record.id,{inOperation:true}),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    const received=finance.settle(title.id,{id:randomUUID(),amountCents:12345,date:'2026-12-02'})
+    assert.equal(received.balanceCents,0)
+    assert.equal(received.counterparty,duplicate.text)
+    assert.equal(repo.record(duplicate.id).registryCanonicalId,canonical.id)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })

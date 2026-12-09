@@ -10,6 +10,7 @@ import {inputObject,transaction} from './scenarios.ts'
 import {stagePresentation} from './stage-presentation.ts'
 import {correctOpticalWorkOrderScope} from '../shared/optical-work-order.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
+import {assertNoArchivedPayerReference} from './registry-lifecycle.ts'
 import {authorizedOrderSources,currentOrder} from './erp/current-order.ts'
 import {parseDeliveryDate,writeDeliveryDate,deliveryReason} from './delivery-date.ts'
 
@@ -112,6 +113,7 @@ export class WorkOrderRepository {
 
   createCommercialProvisional(at:string,version:BudgetVersion,now:string):WorkOrder {
     if(!this.db.isTransaction)throw new Error('Commercial work order creation requires a transaction.')
+    assertNoArchivedPayerReference(this.db,at)
     const scope=operationalScope(version)
     this.db.prepare(`INSERT INTO commercial_work_orders(id,atendimento_id,budget_version_id,budget_number,budget_label,
       created_at,authorized_at,scope_json) VALUES(?,?,?,?,?,?,?,?)`)
@@ -152,6 +154,7 @@ export class WorkOrderRepository {
   /** Caller holds the transaction and has recorded the technical decision. */
   createAuthorized(at:string,version:BudgetVersion,experience:Experience,createdAt:string,inspection=false):WorkOrder {
     if(!this.db.isTransaction)throw new Error('Work order creation requires a transaction.')
+    assertNoArchivedPayerReference(this.db,at)
     assertBudgetIdentity(version,experience)
     const scope=operationalScope(version)
     if(!identityText(scope.customer.name))scope.customer.name=experience.customer.text
@@ -194,6 +197,7 @@ export class WorkOrderRepository {
     if(confirmation.authorized!==true||(!optical&&confirmation.deliveryChoice===undefined))
       throw new ServiceError(422,'OS_AUTHORIZATION_REQUIRED','Confirme explicitamente a nova emissão.')
     return transaction(this.db,()=>{
+      assertNoArchivedPayerReference(this.db,at)
       const version=new BudgetRepository(this.db).get(at,versionId)
       if(version.cancellation)throw new ServiceError(409,'BUDGET_CANCELLED','Orçamento cancelado. Não é possível reemitir OS.')
       const latest=this.listRevisions(at,versionId)[0]!

@@ -145,6 +145,7 @@ export class ProductionRepository {
       if (!experience) throw new ServiceError(404, 'EXPERIENCE_NOT_FOUND', 'Agende o Atendimento para registrar a operação.')
       const status = Number(inOperation)
       if (experience.in_operation === status) return this.overview(at)
+      assertNoArchivedPayerReference(this.db,at)
       if (this.db.prepare('SELECT 1 FROM erp_workshop_events WHERE experience_id=? LIMIT 1').get(experience.id))
         throw new ServiceError(409, 'WORKSHOP_MANAGED', 'Use o Pátio para registrar a movimentação física da Experiência.')
       this.db.prepare(`UPDATE production_experiences SET in_operation=?,updated_at=?

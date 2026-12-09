@@ -71,7 +71,7 @@ function dependencies(db:DatabaseSync,record:ReturnType<typeof row>){
     WHERE json_extract(data,'$.canonicalContactId')=? OR json_extract(data,'$.replacedByContactId')=? OR json_extract(data,'$.transferredToContactId')=? OR json_extract(data,'$.transferredToEntityId')=?`,record.id,record.id,record.id,record.id))
   // Frozen JSON may retain an identifier after a live link changed. Read, never rewrite.
   for(const [table,column] of [['budget_versions','snapshot'],['budget_emission_attempts','snapshot'],['work_orders','scope_json'],
-    ['work_order_revisions','scope_json'],['production_experiences','customer_json'],['production_experiences','payer_json'],['v20_association_receipts','result_json']] as const){
+    ['work_order_revisions','scope_json'],['commercial_work_orders','scope_json'],['production_experiences','customer_json'],['production_experiences','payer_json'],['v20_association_receipts','result_json']] as const){
     if(tableExists(db,table))add(table+'.'+column,count(db,`SELECT count(*) AS n FROM ${quote(table)} t
       WHERE EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(t.${quote(column)}) THEN t.${quote(column)} ELSE '{}' END) j WHERE j.type='text' AND j.atom=?)`,record.id))
   }
@@ -131,22 +131,39 @@ export function isolatedParticipantDraft(db:DatabaseSync,atendimentoId:string){
   }
   return true
 }
-/** A closed payer link may stay exactly as recorded only when all budgets
- * are terminal, there is no unresolved rendering attempt, and no Experience
- * or OS. No title, workshop or channel identity is transferred here. */
+/** Historical payer links stay on the original record. A completed
+ * Experience requires immutable evidence of physical departure AND commercial
+ * closure. Open receivables are deliberately not transferred or settled. */
 function terminalHistoricalPayer(db:DatabaseSync,atendimentoId:string){
-  for(const table of ['production_experiences','work_orders','commercial_work_orders']){
-    if(tableExists(db,table)&&db.prepare(`SELECT 1 FROM ${quote(table)} WHERE atendimento_id=? LIMIT 1`).get(atendimentoId))return null
-  }
+  const experience=db.prepare('SELECT id,revision,in_operation,payer_id FROM production_experiences WHERE atendimento_id=?').get(atendimentoId)
+  const orders=db.prepare('SELECT id,budget_version_id,experience_id FROM work_orders WHERE atendimento_id=? ORDER BY id LIMIT 101').all(atendimentoId)
+  const provisional=db.prepare('SELECT id,budget_version_id FROM commercial_work_orders WHERE atendimento_id=? ORDER BY id LIMIT 101').all(atendimentoId)
+  const revisions=db.prepare(`SELECT r.id,r.work_order_id,r.revision FROM work_order_revisions r JOIN work_orders w ON w.id=r.work_order_id
+    WHERE w.atendimento_id=? ORDER BY r.id LIMIT 101`).all(atendimentoId)
+  if(orders.length>100||provisional.length>100||revisions.length>100)return null
+  let closure:unknown=null
+  if(experience){
+    const last=db.prepare(`SELECT sequence,phase,blocked,entered_at,departed_at,commercial_closed_at
+      FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1`).get(experience.id!)
+    if(experience.in_operation!==0||!last||last.phase!=='departed'||last.blocked!==0||!last.entered_at||!last.departed_at||!last.commercial_closed_at||
+      !db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='departure' AND departed_at=?").get(experience.id!,last.departed_at)||
+      !db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='commercial-close' AND commercial_closed_at=?").get(experience.id!,last.commercial_closed_at)||
+      orders.some(o=>o.experience_id!==experience.id))return null
+    closure=last
+  }else if(orders.length||provisional.length||revisions.length)return null
   const budgets=db.prepare(`SELECT b.id,
     CASE WHEN c.budget_version_id IS NOT NULL THEN 'cancelled' ELSE
       coalesce((SELECT t.state FROM production_budget_transitions t WHERE t.atendimento_id=b.atendimento_id AND t.budget_version_id=b.id ORDER BY t.id DESC LIMIT 1),'negotiating') END AS state
     FROM budget_versions b LEFT JOIN budget_cancellations c ON c.budget_version_id=b.id
     WHERE b.atendimento_id=? ORDER BY b.id LIMIT 101`).all(atendimentoId)
   const attempts=db.prepare('SELECT serial,state,version_id FROM budget_emission_attempts WHERE atendimento_id=? ORDER BY serial LIMIT 101').all(atendimentoId)
-  if(budgets.length>100||attempts.length>100||budgets.some(b=>!['cancelled','rejected'].includes(String(b.state)))||
+  const terminalBudget=(b:typeof budgets[number])=>['cancelled','rejected'].includes(String(b.state))||
+    !!experience&&['authorized','executed'].includes(String(b.state))&&orders.some(o=>o.budget_version_id===b.id)
+  if(budgets.length>100||attempts.length>100||budgets.some(b=>!terminalBudget(b))||
+    [...orders,...provisional].some(o=>!budgets.some(b=>b.id===o.budget_version_id))||
     attempts.some(a=>a.state!=='failed'&&(a.state!=='issued'||!budgets.some(b=>b.id===a.version_id))))return null
-  return {budgets,attempts}
+  const financialTitleCount=experience?count(db,'SELECT count(*) AS n FROM financial_titles WHERE experience_id=?',String(experience.id)):0
+  return {budgets,attempts,experience,closure,orders,provisional,revisions,financialTitleCount}
 }
 
 function draftRedirectPlan(db:DatabaseSync,canonicalId:string,duplicateId:string){
@@ -205,13 +222,24 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
     db.prepare('SELECT primary_entity_id FROM atendimentos WHERE id=?').get(ref.atendimentoId)?.primary_entity_id===duplicate.id).length:0
   const retainedIds=redirect.retained.map(r=>r.atendimentoId)
   const preservedSnapshots=new Map<string,number>()
-  for(const table of ['budget_versions','budget_emission_attempts']){
-    if(retainedIds.length&&tableExists(db,table)){
-      const n=count(db,`SELECT count(*) AS n FROM ${quote(table)} t WHERE atendimento_id IN (${retainedIds.map(()=>'?').join(',')})
-        AND EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(t.snapshot) THEN t.snapshot ELSE '{}' END) j
+  // Only these immutable snapshots and payer FKs on verified closed cases
+  // may remain. Unknown references, including customer_id, still block.
+  if(retainedIds.length){
+    const marks=retainedIds.map(()=>'?').join(',')
+    for(const [table,column] of [['budget_versions','snapshot'],['budget_emission_attempts','snapshot'],
+      ['production_experiences','payer_json'],['work_orders','scope_json'],['commercial_work_orders','scope_json'],
+      ['work_order_revisions','scope_json']] as const){
+      if(!tableExists(db,table))continue
+      const scope=table==='work_order_revisions'?
+        `t.work_order_id IN (SELECT id FROM work_orders WHERE atendimento_id IN (${marks}))`:
+        `t.atendimento_id IN (${marks})`
+      const n=count(db,`SELECT count(*) AS n FROM ${quote(table)} t WHERE ${scope}
+        AND EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(t.${quote(column)}) THEN t.${quote(column)} ELSE '{}' END) j
           WHERE j.type='text' AND j.atom=?)`,...retainedIds,duplicate.id)
-      preservedSnapshots.set(table+'.snapshot',n)
+      preservedSnapshots.set(table+'.'+column,n)
     }
+    preservedSnapshots.set('production_experiences.payer_id',count(db,
+      `SELECT count(*) AS n FROM production_experiences WHERE atendimento_id IN (${marks}) AND payer_id=?`,...retainedIds,duplicate.id))
   }
   const unexplained=duplicateRefs.filter(ref=>!(
     ref.source==='atendimento_reference_links.entity_id'&&ref.count===redirect.rows.length+redirect.retained.length||
@@ -232,7 +260,9 @@ export function registryMergePreview(db:DatabaseSync,raw:unknown){
     canApply:!reasons.length,requiresHumanEvidence:true,
     plannedRedirects:redirect.rows.map(({atendimentoId,kind,position,revision})=>({atendimentoId,kind,position,revision})),
     retainedHistoricalReferences:redirect.retained.map(({atendimentoId,kind,position,revision,closedAt,terminal})=>({
-      atendimentoId,kind,position,revision,closedAt,budgetCount:terminal.budgets.length,attemptCount:terminal.attempts.length})),
+      atendimentoId,kind,position,revision,closedAt,budgetCount:terminal.budgets.length,attemptCount:terminal.attempts.length,
+      experienceId:terminal.experience?.id??null,workOrderCount:terminal.orders.length,provisionalOrderCount:terminal.provisional.length,
+      workOrderRevisionCount:terminal.revisions.length,financialTitleCount:terminal.financialTitleCount})),
     redirectedReferences:0}
   return {...preview,digest:hash([preview,canonical.data,canonical.registration,duplicate.data,duplicate.registration,redirect.rows,redirect.retained])}
 }
