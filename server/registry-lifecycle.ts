@@ -211,7 +211,7 @@ function verifiedIdleChannelPlan(db:DatabaseSync,contact:ReturnType<typeof row>,
   if(!contact.conversationId||!members?.length||!phone||!members.includes(phone.slice(1)+'@s.whatsapp.net')||
     customers.normalizeContactPhone(phone)!==phone||customers.phoneMatches(phone).length!==1||
     customers.phoneMatches(phone)[0]?.id!==contact.id||customers.hasUnindexedDialingContact(phone,contact.id)||
-    customers.channelHasEndedOwnership(phone)||contact.data.channelState!=='informed'||
+    customers.channelHasEndedOwnership(phone)||!['informed','response_received'].includes(String(contact.data.channelState))||
     !Object.keys(contact.data).every(key=>['id','text','nickname','channelState'].includes(key)))return null
   if(!['chat_message_state','chat_message_mutations','chat_send_operations'].every(table=>tableExists(db,table)))return null
   // Require the actual official mutation-tracking triggers, not just a table.
@@ -222,7 +222,17 @@ function verifiedIdleChannelPlan(db:DatabaseSync,contact:ReturnType<typeof row>,
   const check=db.prepare('SELECT * FROM contact_channel_checks WHERE contact_id=?').get(contact.id)
   if(!check||check.state!=='available'||check.lease!==null||check.conversation_id!==contact.conversationId||
     (customers.storesKnownPhones()?check.contact_revision!==contact.revision:check.phone!==phone))return null
-  if(refs.some(ref=>!['contact_channel_checks.contact_id','contact_conversations.contact_id','atendimento_reference_links.contact_id'].includes(ref.source)))return null
+  // V51/V52 maintains an explicit ordering of the contact references. It
+  // stays intact at the cutoff, unlike a chosen active contact preference,
+  // which is deliberately NOT eligible here because retirement clears it.
+  const allowed=['contact_channel_checks.contact_id','contact_conversations.contact_id','atendimento_reference_links.contact_id']
+  if(tableExists(db,'atendimento_contact_order')){
+    const ordered=db.prepare('SELECT atendimento_id FROM atendimento_contact_order WHERE contact_id=? ORDER BY atendimento_id').all(contact.id)
+    if(ordered.some(r=>!caseIds.includes(String(r.atendimento_id))||
+      !db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind='contact' AND contact_id=?").get(r.atendimento_id!,contact.id)))return null
+    allowed.push('atendimento_contact_order.contact_id')
+  }
+  if(refs.some(ref=>!allowed.includes(ref.source)))return null
   if(native.some(period=>period.instance!=='funix_comercial'||!handles.includes(String(period.provider_conversation_id))||
     db.prepare('SELECT 1 FROM contact_channel_reactivations WHERE contact_conversation_id=?').get(String(period.id))))return null
   // Every case retaining this contact or channel must be closed, terminal
@@ -230,6 +240,7 @@ function verifiedIdleChannelPlan(db:DatabaseSync,contact:ReturnType<typeof row>,
   if(caseIds.some(id=>!db.prepare("SELECT 1 FROM atendimentos WHERE id=? AND closed_at IS NOT NULL").get(id)||
     !db.prepare("SELECT 1 FROM atendimento_reference_links WHERE atendimento_id=? AND kind='person' AND entity_id=?").get(id,contact.ownerId!)||
     !terminalHistoricalPayer(db,id)))return null
+  if(handles.length&&db.prepare(`SELECT 1 FROM chat_local_context_holds WHERE conversation_id IN (${handles.map(()=>'?').join(',')}) LIMIT 1`).get(...handles))return null
   const marks=members.map(()=>'?').join(',')
   const channelOwners=db.prepare(`SELECT c.id FROM ${contactCatalog(db)} c JOIN chat_provider_conversations p ON p.id=c.conversation_id
     WHERE p.instance='funix_comercial' AND p.remote_jid IN (${marks}) ORDER BY c.id`).all(...members)
@@ -287,6 +298,12 @@ function historicalContactPlan(db:DatabaseSync,entityId:string){
       Number.isSafeInteger(contact.data.ownershipHistoryCeiling)&&contact.data.ownershipHistoryCeiling>=0
     const isolation=ended?{eligible:false,technicalEvidence:false}:isolatedContactEligibility(db,contact,refs)
     const caseIds=[...new Set([...references,...links,...legacy].map(r=>String(r.atendimento_id)))].sort()
+    // Exact case IDs/revisions for the operator. Never close, relink or
+    // deselect any of these records as a side effect of a preview.
+    const openCases=[...new Set([...references.filter(r=>r.closed_at===null),
+      ...[...links,...legacy].filter(r=>r.unlinked_at===null&&r.closed_at===null)].map(r=>String(r.atendimento_id)))].sort()
+      .map(id=>{const a=db.prepare('SELECT revision,stage FROM atendimentos WHERE id=?').get(id)!
+        return {atendimentoId:id,revision:Number(a.revision),stage:String(a.stage)}})
     const channel=ended||isolation.eligible||selectedNative||selectedLegacy||
       [references,native,links,legacy].some(items=>items.length>100)?null:
       verifiedIdleChannelPlan(db,contact,refs,handles,members,native,caseIds)
@@ -299,8 +316,7 @@ function historicalContactPlan(db:DatabaseSync,entityId:string){
     if(contact.inactiveAt||contact.canonicalId||contact.data.canonicalContactId||contact.data.retiredContact)
       reasons.push('Alias ou estado cadastral especial exige revisão própria.')
     if([references,native,links,legacy].some(items=>items.length>100))reasons.push('Volume histórico excede o limite da prévia.')
-    if(references.some(r=>r.closed_at===null)||[...links,...legacy].some(r=>r.unlinked_at===null&&r.closed_at===null))
-      reasons.push('Contato possui referência ou conversa vinculada a Atendimento aberto.')
+    if(openCases.length)reasons.push('Contato possui referência ou conversa vinculada a Atendimento aberto.')
     if(selectedNative||selectedLegacy)reasons.push('Contato ainda possui contexto de trabalho selecionado.')
     if(ended&&contact.conversationId&&!boundaryProven)
       reasons.push('Limite histórico de canal não comprovado.')
@@ -311,7 +327,7 @@ function historicalContactPlan(db:DatabaseSync,entityId:string){
       plannedHistoryCut:channel?{messageCount:channel.messages,sequenceCeiling:channel.ceiling,mutationRevision:channel.boundary.revision}:null,
       dependencies:refs,referenceCount:references.length,
       conversationPeriodCount:native.length,conversationLinkCount:links.length,legacyLinkCount:legacy.length,
-      selectedContextCount:selectedNative+selectedLegacy,blockers:reasons},raw,references,native,links,legacy,handles,members,channel}
+      selectedContextCount:selectedNative+selectedLegacy,openCases,blockers:reasons},raw,references,native,links,legacy,handles,members,channel}
   })
   return {periods,blockers:[...(rows.length>100?['Mais de 100 contatos na origem.']:[]),
     ...periods.flatMap(p=>p.summary.blockers.map(reason=>p.summary.id+': '+reason))]}

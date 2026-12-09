@@ -24,6 +24,7 @@ import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {migrate} from '../migrations.ts'
 import {createConversationStoreSchema} from '../chat/conversation-store.ts'
 import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
+import {ContactChannels} from '../chat/contact-channels.ts'
 const reason='Regularização cadastral sintética'
 const evidence='Documento e confirmação humana sintéticos'
 const now=()=>Date.parse('2026-12-01T12:00:00Z')
@@ -457,12 +458,27 @@ test('V52: canal verificado sem contexto ativo é encerrado com corte comprovado
       occurredAt:'2026-01-01T00:00:00.000Z',displayName:'QA',message:{remoteJid:jid,remoteJidAlt:null,
         messageId:'qa-registry-message-'+n,timestamp:1767225600,fromMe:false,kind:'text',text:'Histórico sintético '+n,media:null}}))
     ingest(1)
-    const at=f.at.create({references:{person:[{id:source.id,text:source.text}],contact:[{id:contact.id,text:contact.text}],vehicle:[],payer:[]}},false,true)
+    // The authenticated inbound path already creates the canonical case.
+    // Do not create a second case or suppress the duplicate-review guard.
+    const cases=f.db.prepare("SELECT DISTINCT atendimento_id FROM atendimento_reference_links WHERE kind='contact' AND contact_id=?").all(contact.id)
+    assert.equal(cases.length,1)
+    const at=f.at.get(String(cases[0]!.atendimento_id),true)
+    assert.ok(at.references?.person.some(p=>p.id===source.id))
+    assert.ok(at.references?.contact.some(p=>p.id===contact.id))
+    // Inbound changes the contact revision and channelState. Refresh the
+    // verification through the synthetic provider, as an operator would.
+    const refreshed=(await f.channels.verifyEntity(source.id)).contacts[0]!
+    assert.equal(refreshed.whatsapp.state,'available')
     const args=()=>({canonicalId:canonical.id,canonicalRevision:f.customers.record(canonical.id).revision,duplicateId:source.id,duplicateRevision:f.customers.record(source.id).revision})
-    assert.equal(registryMergePreview(f.db,args()).canApply,false)
+    const blocked=registryMergePreview(f.db,args())
+    assert.equal(blocked.canApply,false)
+    assert.equal(blocked.contactPeriods[0]?.openCases[0]?.atendimentoId,at.id)
+    const beforeBlocked=f.db.prepare('SELECT * FROM atendimentos WHERE id=?').get(at.id)
+    assert.throws(()=>transaction(f.db,()=>registryLifecycleWrite(f.db,'cadastro.unificar',{...args(),digest:blocked.digest,reason,identityEvidence:evidence},Date.now)),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.deepEqual(f.db.prepare('SELECT * FROM atendimentos WHERE id=?').get(at.id),beforeBlocked)
     f.at.update(at.id,{revision:f.at.get(at.id).revision,closed:true})
     const preview=registryMergePreview(f.db,args())
-    assert.equal(preview.canApply,true,JSON.stringify(preview.blockers))
+    assert.equal(preview.canApply,true,JSON.stringify({blockers:preview.blockers,periods:preview.contactPeriods}))
     assert.equal(preview.contactPeriods[0]?.disposition,'freeze_channel_and_create_successor')
     assert.equal(preview.contactPeriods[0]?.plannedHistoryCut?.messageCount,1)
     ingest(2)
@@ -474,7 +490,8 @@ test('V52: canal verificado sem contexto ativo é encerrado com corte comprovado
     // Only discard the synthetic unresolved-send fixture, never in runtime.
     f.db.prepare('DELETE FROM chat_send_operations WHERE request_id=?').run(request)
     const final=registryMergePreview(f.db,args())
-    const tables=['chat_messages','atendimento_reference_links','atendimentos','contact_conversations','atendimento_conversation_links','v20_associations']
+    assert.equal(final.canApply,true,JSON.stringify({blockers:final.blockers,periods:final.contactPeriods}))
+    const tables=['chat_messages','atendimento_reference_links','atendimento_contact_order','atendimento_contact_choices','atendimentos','contact_conversations','atendimento_conversation_links','v20_associations']
     const freeze=()=>tables.map(table=>f.db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())
     const before=freeze()
     const applied=transaction(f.db,()=>registryLifecycleWrite(f.db,'cadastro.unificar',{...args(),digest:final.digest,reason,identityEvidence:evidence},Date.now))
@@ -491,6 +508,15 @@ test('V52: canal verificado sem contexto ativo é encerrado com corte comprovado
     assert.equal(runtime.authority!.canonicalChannelSendAllowed(jid),false)
     assert.equal(f.db.prepare('SELECT count(*) AS n FROM contact_channel_checks WHERE contact_id IN (?,?)').get(original.id,next.id)?.n,0)
     assert.equal(f.at.get(at.id,true).references!.contact[0]!.id,original.id)
+    // Actual historical read with the local runtime, not just status flags.
+    const channels=new ContactChannels(f.db,f.provider,'synthetic-entities',undefined,undefined,undefined,runtime)
+    const historical=await channels.messages(original.id,String(original.conversationId),1)
+    assert.equal(historical.sendTextAvailable,false)
+    assert.ok(historical.items.some(m=>m.messageId==='qa-registry-message-1'))
+    ingest(3)
+    const after=await channels.messages(original.id,String(original.conversationId),1)
+    assert.equal(after.items.some(m=>m.messageId==='qa-registry-message-3'),false)
+    await assert.rejects(()=>channels.messages(next.id,String(original.conversationId),1),{code:'CONTACT_CHANNEL_CONFLICT'})
     assert.equal(f.sends(),0)
     assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{f.db.close()}
