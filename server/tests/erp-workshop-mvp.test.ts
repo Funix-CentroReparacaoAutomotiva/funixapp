@@ -116,3 +116,35 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })
+
+test('Registro persistente de vistoria exige entrada, decisões técnicas e revisão atual, sem reescrever documentos',async()=>{
+ const db=openDatabase(':memory:')
+ const now=()=>Date.parse('2026-11-23T12:00:00Z')
+ try{
+  const f=commercialFixture(db),at=f.at.id
+  identifyForProduction(db,at)
+  const budgets=new BudgetRepository(db),prod=new ProductionRepository(db,now)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+  const budget=await budgets.emit(at,{...input,previewToken:budgets.preview(at,input).token,idempotencyKey:randomUUID()})
+  const exp=prod.schedule(at,scheduleInput(db,at,[budget.id])).experience!
+  const call=(body?:unknown)=>handleWorkshop({db,path:'/entry-inspection',query:new URLSearchParams({experienceId:exp.id}),method:body===undefined?'GET':'POST',body,now}) as import('../../shared/entry-inspection.ts').EntryInspection
+  const start={experienceId:exp.id,revision:0,action:'start',operator:'Supervisor QA',notes:'Entrada conferida'}
+  assert.equal(call().status,'not-started')
+  assert.throws(()=>call(start),errorCode('WORKSHOP_VALIDATION'))
+  handleWorkshop({db,path:'/movement',query:new URLSearchParams(),method:'POST',body:{experienceId:exp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'},now})
+  assert.equal(call(start).status,'in-progress')
+  assert.throws(()=>call(start),errorCode('WORKSHOP_VALIDATION'))
+  const complete={...start,revision:1,action:'complete',notes:'Escopo conferido'}
+  assert.throws(()=>call(complete),errorCode('WORKSHOP_VALIDATION'))
+  const order=prod.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'},true)
+  const result=call(complete)
+  assert.equal(result.status,'completed')
+  assert.deepEqual(result.history[1]!.budgetDecisions,[{budgetId:budget.id,state:'authorized'}])
+  assert.deepEqual(call(),result)
+  assert.throws(()=>call(complete),errorCode('WORKSHOP_VALIDATION'))
+  assert.throws(()=>db.prepare("UPDATE erp_entry_inspection_events SET notes='alterado' WHERE experience_id=?").run(exp.id),/immutable/)
+  assert.equal(new WorkOrderRepository(db).get(at,budget.id).id,order.id)
+  assert.deepEqual(budgets.get(at,budget.id),budget)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+ }finally{db.close()}
+})
