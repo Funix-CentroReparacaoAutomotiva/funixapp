@@ -24,8 +24,8 @@ if (process.env.NODE_ENV === 'production') {
 }
 const databasePath = process.env.FUNIX_DATABASE_PATH ?? (process.env.NODE_ENV === 'production' ? '' : '.runtime/funix.sqlite')
 if (!databasePath || (process.env.NODE_ENV === 'production' && databasePath === ':memory:')) throw new Error('Configure FUNIX_DATABASE_PATH para um arquivo em armazenamento persistente autorizado.')
-// Accept a prepared V49 database without triggering V49 reconciliation at startup.
-// Other supported databases retain the V48 application startup target.
+// Accept prepared V49/V51 and V52 databases; physical cutovers remain explicit.
+// Unprepared historical databases retain the V48 application startup target.
 const db = openDatabase(databasePath,'application')
 const atendimentos = new AtendimentoRepository(db)
 // Separate, OFF-by-default gate. V14 schema_migrations stays unchanged for image rollback.
