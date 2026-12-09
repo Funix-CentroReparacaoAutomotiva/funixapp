@@ -1,5 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite'
 import type {PaintEvent,PaintIdentification,VehiclePaint} from '../../shared/vehicle-paint.ts'
+import {AtendimentoRepository} from '../atendimentos.ts'
 import {inputObject,transaction} from '../scenarios.ts'
 import {workshopError} from './workshop-read.ts'
 import {requirePhysicalEntry} from './technical-request.ts'
@@ -41,7 +42,8 @@ function read(db:DatabaseSync,id:string){
  const history=vehicleId?db.prepare('SELECT * FROM erp_vehicle_paint_events WHERE experience_id=? AND vehicle_id=? ORDER BY id DESC').all(id,vehicleId).map(event):[]
  const currentRow=vehicleId?db.prepare("SELECT * FROM erp_vehicle_paint_events WHERE vehicle_id=? AND status='identified' ORDER BY id DESC LIMIT 1").get(vehicleId):undefined
  const closed=db.prepare('SELECT commercial_closed_at FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(id)
- const result:VehiclePaint={vehicleId,vehicleRevision:vehicle?Number(vehicle.revision):null,current:currentRow?event(currentRow):null,history,inspectionStatus,editable:!!vehicleId&&count>0&&requirePhysicalEntry(db,at)&&!closed?.commercial_closed_at}
+ const linked=new AtendimentoRepository(db).get(at,true).references?.vehicle[0]?.id
+ const result:VehiclePaint={vehicleId,vehicleRevision:vehicle?Number(vehicle.revision):null,current:currentRow?event(currentRow):null,history,inspectionStatus,editable:!!vehicleId&&linked===vehicleId&&count>0&&requirePhysicalEntry(db,at)&&!closed?.commercial_closed_at}
  return result
 }
 const bounded=(x:unknown,max:number):x is string=>typeof x==='string'&&x.trim().length>0&&x.length<=max
