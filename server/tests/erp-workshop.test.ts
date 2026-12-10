@@ -259,7 +259,7 @@ test('Previsão por energia mantém plano registrado, replaneja trabalho restant
     const send=(action:string,revision:number,now:number,fields:Record<string,unknown>={})=>
       call<Yard['vehicles'][number]>('/movement',{experienceId,action,revision,operator:'Equipe QA',requestId:randomUUID(),...fields},now)
     const detail=(now:number)=>call<{plan:DeliveryPlan;planning:{original:{plan:DeliveryPlan};revisions:unknown[];closure:{status:string}|null};vehicle:Yard['vehicles'][number]}>('/vehicle?experienceId='+experienceId,undefined,now)
-    const entry=send('entry',0,monday,{deliveryDate:'2026-12-04',expectedDeliveryDate:null})
+    send('entry',0,monday,{deliveryDate:'2026-12-04',expectedDeliveryDate:null})
     new ProductionRepository(db,()=>monday).authorize(fixture.at.id,issued.id,{confirmed:true,operator:'Supervisor QA'})
     const initial=detail(monday)
     assert.deepEqual(initial.plan.phases.map(item=>[item.phase,item.due]),[['preparation','2026-12-02'],['paint','2026-12-04']])
