@@ -1,3 +1,4 @@
+import {formatPhoneDisplay} from '../shared/phone-display.ts'
 import{pdfExpression,pdfDiagnosis}from'./pdf-text.ts'
 import{technicalGroups,categoryCents}from'./stage-allocation.ts'
 // Presentation only, from frozen values. Never reprice or infer technical activities.
@@ -45,7 +46,7 @@ export function toJsreportData(version:BudgetVersion,terms:JsreportTerms=frozenT
  })
  return{
   meta:{id:version.documentNumber,dataCriacao:new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date(version.createdAt))},
-  cliente:{nome:s.atendimento.name,contato:s.atendimento.phone},
+  cliente:{nome:s.atendimento.name,contato:formatPhoneDisplay(s.atendimento.phone)},
   veiculo:{modelo:s.atendimento.vehicle||[s.atendimento.brand,s.atendimento.model].filter(Boolean).join(' '),placa:s.atendimento.plate},
   diagnosticos:diagnostics,condicoes:{prazo:terms.prazoDiasUteis},parcelamento:structuredClone(terms.parcelamento),
   // The supplied template prints services + components = total. Discount is already included in serviceNet.

@@ -14,7 +14,7 @@ function readOnlyConversation(contact:EntityContact){
  return contact.whatsapp.state==='history_only'?contact.whatsapp.conversationId:
    contact.whatsapp.state==='pending'?(contact.whatsapp.conversationId??contact.conversationId):null
 }
-const contactNumber=(contact:EntityContact)=>formatPhoneDisplay(contact.text||contact.whatsapp.observedPhone)||'Telefone incompleto'
+const contactNumber=(contact:EntityContact)=>formatPhoneDisplay(contact.text)||'Telefone incompleto'
 function WhatsAppPresence({contact}:{contact:EntityContact}){
  const present=whatsappPresence(contact.whatsapp)
  const detail=contact.whatsapp.observedPhone?'Telefone observado no WhatsApp: '+formatPhoneDisplay(contact.whatsapp.observedPhone):contact.whatsapp.state==='pending'&&contact.conversationId?'Conversa existente':labels[contact.whatsapp.state]

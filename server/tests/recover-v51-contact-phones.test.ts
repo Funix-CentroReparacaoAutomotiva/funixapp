@@ -4,7 +4,7 @@ import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {migrate} from '../migrations.ts'
 import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
 import {LocalConversationAssociations} from '../chat/local-associations.ts'
-import {planV51ContactPhones,applyV51ContactPhones} from '../recover-v51-contact-phones.ts'
+import {planV51ContactPhones,applyV51ContactPhones,planV51Recovery,recoveryDigest} from '../recover-v51-contact-phones.ts'
 
 const phone='+553188888888'
 const jid=phone.slice(1)+'@s.whatsapp.net'
@@ -104,5 +104,32 @@ test('V51 dialable PN recovered from an existing LID does not authorize Chat unt
     assert.equal(authority.canonicalChannelSendAllowed(remote),false)
     assert.equal(f.sends(),0)
     assert.equal(f.at.list().total,1)
+  }finally{f.db.close()}
+})
+
+test('V51 private plan inventories missing contacts and repairs an unambiguous projection with matching approval',()=>{
+  const {f,at,id}=fixture()
+  try{
+    applyV51ContactPhones(f.db,new Set([id]))
+    const entity=f.customers.save({kind:'entity',text:'Sem contato sintético'})
+    f.db.prepare('DELETE FROM atendimento_contact_order WHERE atendimento_id=?').run(at.id)
+    f.db.prepare('DELETE FROM atendimento_contact_choices WHERE atendimento_id=?').run(at.id)
+    const before=planV51Recovery(f.db)
+    const digest=recoveryDigest(before)
+    assert.equal(before.entities.find(e=>e.entityId===entity.id)?.reason,'missing_active_contact_review')
+    assert.equal(before.atendimentos.find(a=>a.atendimentoId===at.id)?.reason,'restore_contact_order')
+    const refs=f.db.prepare('SELECT * FROM atendimento_reference_links').all()
+    const choices=f.db.prepare('SELECT * FROM atendimento_contact_choices').all()
+    const batch={digest,atendimentoIds:new Set([at.id])}
+    assert.throws(()=>applyV51ContactPhones(f.db,new Set(),{...batch,digest:'stale'}),/plano mudou/)
+    assert.equal(recoveryDigest(planV51Recovery(f.db)),digest)
+    assert.equal(applyV51ContactPhones(f.db,new Set(),batch),1)
+    assert.equal(f.at.get(at.id,true).principalIdentity?.phone,'(31) 8888-8888')
+    assert.deepEqual(f.db.prepare('SELECT * FROM atendimento_reference_links').all(),refs)
+    assert.deepEqual(f.db.prepare('SELECT * FROM atendimento_contact_choices').all(),choices)
+    const after=planV51Recovery(f.db)
+    assert.ok(!after.atendimentos.some(a=>a.atendimentoId===at.id))
+    assert.equal(applyV51ContactPhones(f.db,new Set(),{digest:recoveryDigest(after),atendimentoIds:new Set()}),0)
+    assert.throws(()=>applyV51ContactPhones(f.db,new Set(),batch),/plano mudou/)
   }finally{f.db.close()}
 })

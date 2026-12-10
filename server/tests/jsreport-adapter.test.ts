@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -20,15 +21,19 @@ test('jsreport receives the documented FUNIX structure from the frozen snapshot,
  const db=openDatabase(':memory:')
  try{
   const f=commercialFixture(db),budgets=new BudgetRepository(db)
-  const saved=f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'QUM7553',name:'Pessoa QA',vehicle:'Carro QA'})
+  const saved=f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'QUM7553',name:'Pessoa QA',vehicle:'Carro QA',phone:'+5531998765432'})
   assert.equal(saved.plate,'QUM7553')
   const payload={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
   const preview=budgets.preview(f.at.id,payload)
+  const renderedPreview=await budgets.previewPdf(f.at.id,{...payload,previewToken:preview.token})
+  assert.match(execFileSync('pdftotext',['-','-'],{input:renderedPreview,encoding:'utf8'}),/\(31\) 99876-5432/)
   const issued=(await budgets.emit(f.at.id,{...payload,previewToken:preview.token,idempotencyKey:randomUUID()}))
   const data=toJsreportData(issued,terms)
   assert.deepEqual(Object.keys(data).sort(),['cliente','condicoes','diagnosticos','financeiro','meta','parcelamento','veiculo'])
   assert.equal(data.meta.id,'OR-000001')
   assert.equal(data.cliente.nome,'Pessoa QA')
+  assert.equal(data.cliente.contato,'(31) 99876-5432')
+  assert.equal(issued.snapshot.atendimento.phone,'+5531998765432')
   assert.equal(data.veiculo.placa,'QUM7553')
   assert.equal(data.financeiro.totalVista,'R$ 300,15')
   assert.equal(data.condicoes.prazo,'7')

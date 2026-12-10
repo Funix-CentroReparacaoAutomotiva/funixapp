@@ -242,7 +242,7 @@ function App() {
   const selectedChat=!commercialSummary&&tab==='chat'&&!!detailConversation
   const chatIdentity=record?.chatIdentity?.conversationId===detailConversation?record?.chatIdentity:undefined
   const detailName=selectedChat?(chatIdentity?.name||'Identidade do Chat pendente'):(record?.name||'Sem nome')
-  const detailPhone=selectedChat?(formatPhoneDisplay(chatIdentity?.phone)||(chatIdentity?.observedPhone?formatPhoneDisplay(chatIdentity.observedPhone)+' · observado':'Telefone pendente')):(formatPhoneDisplay(record?.phone)||'Não informado')
+  const detailPhone=selectedChat?(formatPhoneDisplay(chatIdentity?.phone)||(chatIdentity?.observedPhone?formatPhoneDisplay(chatIdentity.observedPhone)+' · observado':'Telefone pendente')):(formatPhoneDisplay(record?.principalIdentity?record.principalIdentity.phone:record?.phone)||'Não informado')
   const reloadScheduledRecord=useCallback(()=>{
     cache.current.clear()
     const path=`/api/atendimentos/${encodeURIComponent(detailId)}`

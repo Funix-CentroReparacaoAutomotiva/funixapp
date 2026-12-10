@@ -1,43 +1,55 @@
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync,writeFileSync} from 'node:fs'
 import {backupDatabase} from './database.ts'
-import {planV51ContactPhones,applyV51ContactPhones} from './recover-v51-contact-phones.ts'
+import {planV51Recovery,recoveryDigest,applyV51ContactPhones} from './recover-v51-contact-phones.ts'
 
-function report(db:DatabaseSync){
-  const rows=planV51ContactPhones(db)
-  const categories:Record<string,number>={}
-  for(const row of rows)categories[row.reason]=(categories[row.reason]??0)+1
-  return {contactsWithoutPhone:rows.length,categories,
-    atendimentosWithoutPrincipalPhone:db.prepare('SELECT count(*) AS n FROM atendimento_principal_identity WHERE phone_normalized IS NULL').get()?.n}
+type Plan=ReturnType<typeof planV51Recovery>
+function report(plan:Plan){
+  const categories=(rows:readonly Record<string,unknown>[])=>{
+    const counts:Record<string,number>={}
+    for(const {reason} of rows)counts[String(reason)]=(counts[String(reason)]??0)+1
+    return counts
+  }
+  return {
+    contactsWithoutPhone:plan.contacts.length,
+    entitiesWithoutActiveContact:plan.entities.length,
+    atendimentosWithoutPrincipalPhone:plan.atendimentos.length,
+    categories:{contacts:categories(plan.contacts),entities:categories(plan.entities),atendimentos:categories(plan.atendimentos)},
+  }
+}
+
+function approvedIds(value:unknown){
+  if(!Array.isArray(value)||value.some(id=>typeof id!=='string'||!id)||new Set(value).size!==value.length)
+    throw Error('A lista de IDs aprovados é inválida.')
+  return new Set<string>(value)
 }
 
 async function main(){
-  const [source,destination,approvalFile]=process.argv.slice(2)
-  if(source&&destination==='--plan'&&approvalFile&&process.argv.length===5){
+  const [source,destination,file]=process.argv.slice(2)
+  if(!source||process.argv.length!==3&&process.argv.length!==5||destination&&!file)
+    throw Error('Uso: node server/rehearse-v51-contact-phones.ts ORIGEM_V51 [NOVA_COPIA APROVACAO_JSON | --plan NOVO_ARQUIVO_PRIVADO]')
+  if(!destination||destination==='--plan'){
     const db=new DatabaseSync(source,{readOnly:true})
     try{
-      writeFileSync(approvalFile,JSON.stringify(planV51ContactPhones(db),null,2)+'\n',{flag:'wx',mode:0o600})
-      console.log(JSON.stringify({before:report(db),privatePlanWritten:true}))
+      db.exec('BEGIN')
+      const plan=planV51Recovery(db)
+      if(file)writeFileSync(file,JSON.stringify({digest:recoveryDigest(plan),plan},null,2)+'\n',{flag:'wx',mode:0o600})
+      console.log(JSON.stringify({before:report(plan),privatePlanWritten:!!file}))
     }finally{db.close()}
     return
   }
-  if(!source||process.argv.length!==3&&process.argv.length!==5||destination&&!approvalFile)
-    throw Error('Uso: node server/rehearse-v51-contact-phones.ts ORIGEM_V51 [NOVA_COPIA APROVACAO_JSON | --plan NOVO_ARQUIVO_PRIVADO]')
+  const {digest,contactIds,atendimentoIds}=JSON.parse(readFileSync(file!,'utf8'))
+  if(typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest))throw Error('Digest de aprovação inválido.')
+  const contacts=approvedIds(contactIds),atendimentos=approvedIds(atendimentoIds)
   const original=new DatabaseSync(source,{readOnly:true})
-  let before:ReturnType<typeof report>
-  try{
-    before=report(original)
-    if(destination)await backupDatabase(original,destination)
-  }finally{original.close()}
-  if(!destination){console.log(JSON.stringify({before}));return}
-  const approved:unknown=JSON.parse(readFileSync(approvalFile!,'utf8'))
-  if(!Array.isArray(approved)||approved.some(id=>typeof id!=='string')||new Set(approved).size!==approved.length)
-    throw Error('A lista de IDs aprovados é inválida.')
+  try{await backupDatabase(original,destination)}
+  finally{original.close()}
   const copy=new DatabaseSync(destination)
   try{
     copy.exec('PRAGMA foreign_keys=ON')
-    const applied=applyV51ContactPhones(copy,new Set<string>(approved))
-    console.log(JSON.stringify({before,applied,after:report(copy)}))
+    const before=report(planV51Recovery(copy))
+    const applied=applyV51ContactPhones(copy,contacts,{digest,atendimentoIds:atendimentos})
+    console.log(JSON.stringify({before,applied,after:report(planV51Recovery(copy))}))
   }finally{copy.close()}
 }
-try{await main()}catch{console.error('Ensaio V51 não concluído. Nenhum dado da origem foi escrito.');process.exitCode=1}
+try{await main()}catch{console.error('Ensaio V51 não concluído. Confira schema, digest, IDs aprovados e destino. A origem foi aberta somente para leitura.');process.exitCode=1}

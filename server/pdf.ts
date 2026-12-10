@@ -1,3 +1,4 @@
+import {formatPhoneDisplay} from '../shared/phone-display.ts'
 import {readFileSync} from 'node:fs'
 import {deflateSync} from 'node:zlib'
 import type {BudgetVersion} from '../shared/pricing.ts'
@@ -60,7 +61,7 @@ export function budgetPdf(version:BudgetVersion):Buffer {
  const documentId=version.documentNumber??`Orçamento ${version.label}`
  if(c.errors.length||c.total===null||c.days===null)throw new Error('Não gerar PDF de emissão incompleta.')
  const paragraphs=[`FUNIX | ${documentId}`,`Versão ${version.sequence} | ${version.createdAt} | Cenário: ${s.scenarioName}`,
-  `Atendimento: ${s.atendimento.id}`,`Contato: ${s.atendimento.name||'Não informado'} | Telefone: ${s.atendimento.phone}`,
+  `Atendimento: ${s.atendimento.id}`,`Contato: ${s.atendimento.name||'Não informado'} | Telefone: ${formatPhoneDisplay(s.atendimento.phone)}`,
   `Veículo: ${s.atendimento.vehicle||[s.atendimento.brand,s.atendimento.model].filter(Boolean).join(' ')||'Não informado'} | Placa: ${s.atendimento.plate||'Não informada'}`,
   'Escopo comercial da versão emitida:']
  for(const line of c.lines.filter(l=>l.included)){
