@@ -29,14 +29,12 @@ import {openDatabase} from './server/database.ts'
 import {commercialFixture} from './server/tests/fixtures/commercial.ts'
 import {BudgetRepository} from './server/tests/fixtures/budget-renderer.ts'
 import {issueProductionOrder} from './server/tests/fixtures/production.ts'
-import {BudgetCancellationRepository} from './server/budget-cancellations.ts'
 const db=openDatabase(process.argv[1]), f=commercialFixture(db), b=new BudgetRepository(db), versions=[]
 for(let n=0;n<4;n++){
  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}, p=b.preview(f.at.id,input)
  versions.push(await b.emit(f.at.id,{...input,previewToken:p.token,idempotencyKey:randomUUID()}))
 }
 for(const i of [1,2])issueProductionOrder(db,f.at.id,versions[i].id)
-new BudgetCancellationRepository(db).cancel(f.at.id,versions[2].id,{})
 writeFileSync(process.argv[2],JSON.stringify({at:f.at.id,versions:versions.map(v=>({id:v.id,number:v.documentNumber}))}))
 db.close()
 """
@@ -64,15 +62,32 @@ db.close()
         await expect(page.locator(".budget-history-row")).to_have_count(4)
         def row(v):
             return page.locator(".budget-history-row").filter(has=page.locator('.budget-action-or[href*="' + v["id"] + '"]'))
-        # Exercise the actual cancellation UI for D, with no OS and no reason prompt.
+        # Positive control for #475: C is an authorized OS in an experience without
+        # financial commitments. Cancel via the actual UI, not a pre-cancelled fixture.
+        # D remains a separate unapproved budget with no OS.
+        third = row(ids["versions"][2])
         last = row(ids["versions"][3])
         dialog_types = []
         page.on("dialog", lambda d: dialog_types.append(d.type))
-        async with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/cancelamento")) as event:
+        async with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/" + ids["versions"][2]["id"] + "/cancelamento")) as event:
+            await third.get_by_role("button", name="Cancelar orçamento e OS").click()
+        response = await event.value
+        assert response.status == 200, (response.status, await response.text())
+        assert (await response.json())["reason"] == "Cancelamento sem motivo informado"
+        await expect(third).to_have_class(re.compile("is-cancelled"))
+        order_path = ORIGIN + "/api/atendimentos/" + ids["at"] + "/orcamentos/" + ids["versions"][2]["id"] + "/os"
+        order_response = await ctx.request.get(order_path)
+        assert order_response.status == 200
+        assert (await order_response.json())["cancellation"]["reason"] == "Cancelamento sem motivo informado"
+        revisions = await ctx.request.get(order_path + "/revisoes")
+        assert revisions.status == 200
+        order_revisions = await revisions.json()
+        assert order_revisions and all(item.get("cancellation") for item in order_revisions)
+        async with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/" + ids["versions"][3]["id"] + "/cancelamento")) as event:
             await last.locator(".budget-action-cancel").click()
         assert (await event.value).status == 200
         await expect(last.locator(".budget-action-os")).to_be_disabled()
-        assert dialog_types == ["confirm"], dialog_types
+        assert dialog_types == ["confirm", "confirm"], dialog_types
         assert originals() == frozen, "Cancellation must preserve frozen snapshot and original PDF"
         async def button(locator, state, marker):
             css, rgb = COLORS[state]
