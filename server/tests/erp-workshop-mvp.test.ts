@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {randomUUID} from 'node:crypto'
 import {openDatabase} from '../database.ts'
+import {AtendimentoRepository} from '../atendimentos.ts'
+import {CustomerRepository} from '../customers.ts'
+import type {VehiclePaint} from '../../shared/vehicle-paint.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
@@ -115,4 +118,144 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     assert.equal(detail().plan.reason,'consolidation')
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
+})
+
+test('Registro persistente de vistoria exige entrada, decisões técnicas e revisão atual, sem reescrever documentos',async()=>{
+ const db=openDatabase(':memory:')
+ const now=()=>Date.parse('2026-11-23T12:00:00Z')
+ try{
+  const f=commercialFixture(db),at=f.at.id
+  identifyForProduction(db,at)
+  const budgets=new BudgetRepository(db),prod=new ProductionRepository(db,now)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+  const budget=await budgets.emit(at,{...input,previewToken:budgets.preview(at,input).token,idempotencyKey:randomUUID()})
+  const exp=prod.schedule(at,scheduleInput(db,at,[budget.id])).experience!
+  const call=(body?:unknown)=>handleWorkshop({db,path:'/entry-inspection',query:new URLSearchParams({experienceId:exp.id}),method:body===undefined?'GET':'POST',body,now}) as import('../../shared/entry-inspection.ts').EntryInspection
+  const start={experienceId:exp.id,revision:0,action:'start',operator:'Supervisor QA',notes:'Entrada conferida'}
+  assert.equal(call().status,'not-started')
+  assert.throws(()=>call(start),errorCode('WORKSHOP_VALIDATION'))
+  handleWorkshop({db,path:'/movement',query:new URLSearchParams(),method:'POST',body:{experienceId:exp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'},now})
+  assert.equal(call(start).status,'in-progress')
+  assert.throws(()=>call(start),errorCode('WORKSHOP_VALIDATION'))
+  const complete={...start,revision:1,action:'complete',notes:'Escopo conferido'}
+  assert.throws(()=>call(complete),errorCode('WORKSHOP_VALIDATION'))
+  const order=prod.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'},true)
+  const result=call(complete)
+  assert.equal(result.status,'completed')
+  assert.deepEqual(result.history[1]!.budgetDecisions,[{budgetId:budget.id,state:'authorized'}])
+  assert.deepEqual(call(),result)
+  assert.throws(()=>call(complete),errorCode('WORKSHOP_VALIDATION'))
+  assert.throws(()=>db.prepare("UPDATE erp_entry_inspection_events SET notes='alterado' WHERE experience_id=?").run(exp.id),/immutable/)
+  assert.equal(new WorkOrderRepository(db).get(at,budget.id).id,order.id)
+  assert.deepEqual(budgets.get(at,budget.id),budget)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+ }finally{db.close()}
+})
+
+test('Pintura é vinculada ao veículo permanente e decisões por vistoria preservam a identificação anterior',async()=>{
+ const db=openDatabase(':memory:')
+ const now=()=>Date.parse('2026-11-23T12:00:00Z')
+ try{
+  const f=commercialFixture(db),at=f.at.id,records=new AtendimentoRepository(db)
+  const initial=records.get(at,true)
+  records.update(at,{revision:initial.revision,references:{...initial.references!,vehicle:[{id:null,text:'Montadora QA Modelo QA',brand:'Montadora QA',model:'Modelo QA',plate:'ABC1D23',modelYear:'2026'}]}},true,true)
+  identifyForProduction(db,at)
+  const budgets=new BudgetRepository(db),prod=new ProductionRepository(db,now)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+  const budget=await budgets.emit(at,{...input,previewToken:budgets.preview(at,input).token,idempotencyKey:randomUUID()})
+  const exp=prod.schedule(at,scheduleInput(db,at,[budget.id])).experience!
+  const call=(path:string,body?:unknown)=>handleWorkshop({db,path,query:new URLSearchParams({experienceId:exp.id}),method:body===undefined?'GET':'POST',body,now})
+  const read=()=>call('/vehicle-paint') as VehiclePaint
+  const save=(body:Record<string,unknown>)=>{const state=read();return call('/vehicle-paint',{experienceId:exp.id,vehicleId:state.vehicleId,vehicleRevision:state.vehicleRevision,expectedCurrentId:state.current?.id??null,expectedEventId:state.history[0]?.id??null,operator:'Supervisor QA',notes:'',...body}) as VehiclePaint}
+  assert.ok(read().vehicleId)
+  assert.equal(read().editable,false)
+  const manual={status:'identified',source:'manual',code:'00-A/2',name:'Cor sintética',finish:'Metálica'}
+  assert.throws(()=>save(manual),errorCode('WORKSHOP_VALIDATION'))
+  call('/movement',{experienceId:exp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
+  call('/entry-inspection',{experienceId:exp.id,revision:0,action:'start',operator:'Supervisor QA',notes:''})
+  const first=save(manual)
+  assert.equal(first.current?.identification?.code,'00-A/2')
+  assert.equal(first.history.length,1)
+  assert.throws(()=>save({...manual,expectedEventId:null}),errorCode('WORKSHOP_VALIDATION'))
+  assert.throws(()=>save({...manual,vehicleId:'outro'}),errorCode('WORKSHOP_VALIDATION'))
+  const pending=save({status:'pending'})
+  assert.equal(pending.current?.id,first.current?.id)
+  assert.equal(pending.history[0]?.status,'pending')
+  const confirmed=save({status:'identified',source:'previous'})
+  assert.deepEqual(confirmed.current?.identification,first.current?.identification)
+  prod.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'},true)
+  call('/entry-inspection',{experienceId:exp.id,revision:1,action:'complete',operator:'Supervisor QA',notes:''})
+  const corrected=save({...manual,code:'QA-2'})
+  assert.equal(corrected.history[0]?.afterInspection,true)
+  assert.equal(corrected.history[0]?.identification?.code,'QA-2')
+  assert.equal(corrected.history.find(e=>e.id===first.current?.id)?.identification?.code,'00-A/2')
+  assert.throws(()=>db.prepare("DELETE FROM erp_vehicle_paint_events WHERE vehicle_id=?").run(first.vehicleId),/immutable/)
+  assert.deepEqual(budgets.get(at,budget.id),budget)
+  // A distinct Atendimento and Experiência resolve the same permanent vehicle.
+  const returning=records.create({phone:'456',name:'Retorno sintético QA'})
+  const returningBefore=records.get(returning.id,true)
+  records.update(returning.id,{revision:returningBefore.revision,references:{...returningBefore.references!,vehicle:[{id:null,text:'Montadora QA Modelo QA',brand:'Montadora QA',model:'Modelo QA',plate:'ABC1D23',modelYear:'2026'}]}},true,true)
+  identifyForProduction(db,returning.id)
+  const p=f.commercial.add(returning.id,{pieceCodes:['capo']})[0]!
+  f.commercial.updateDiagnosis(returning.id,p.id,{revision:p.revision,services:[{serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'1'}]})
+  f.pricing.saveSettings(returning.id,{revision:f.pricing.settings(returning.id).revision,tableId:'table',colorId:'color',riskId:'risk',mrId:'mr'})
+  const nextInput={scenarioId:f.scenarios.list(returning.id)[0]!.id,negotiation:{mode:'none'} as const}
+  const nextBudget=await budgets.emit(returning.id,{...nextInput,previewToken:budgets.preview(returning.id,nextInput).token,idempotencyKey:randomUUID()})
+  const nextExp=prod.schedule(returning.id,scheduleInput(db,returning.id,[nextBudget.id])).experience!
+  const visit=(path:string,body?:unknown)=>handleWorkshop({db,path,query:new URLSearchParams({experienceId:nextExp.id}),method:body===undefined?'GET':'POST',body,now})
+  const restored=visit('/vehicle-paint') as VehiclePaint
+  assert.equal(restored.vehicleId,first.vehicleId)
+  assert.equal(restored.current?.identification?.code,'QA-2')
+  assert.deepEqual(restored.history,[])
+  assert.equal(restored.editable,false)
+  visit('/movement',{experienceId:nextExp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
+  visit('/entry-inspection',{experienceId:nextExp.id,revision:0,action:'start',operator:'Supervisor QA',notes:''})
+  const reused=visit('/vehicle-paint',{experienceId:nextExp.id,vehicleId:restored.vehicleId,vehicleRevision:restored.vehicleRevision,expectedCurrentId:restored.current?.id,expectedEventId:null,status:'identified',source:'previous',operator:'Supervisor QA',notes:''}) as VehiclePaint
+  assert.equal(reused.history.length,1)
+  assert.equal(reused.history[0]?.experienceId,nextExp.id)
+  assert.deepEqual(reused.current?.identification,corrected.current?.identification)
+  assert.deepEqual(read().history,corrected.history)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+ }finally{db.close()}
+})
+
+// Defensive reproduction of a historical entity state left by the retired executor.
+test('Oficina preserva consultas históricas e bloqueia novas decisões com entidade arquivada',async()=>{
+ const db=openDatabase(':memory:')
+ const now=()=>Date.parse('2026-12-01T12:00:00Z')
+ try{
+  const registry=new CustomerRepository(db),records=new AtendimentoRepository(db)
+  const canonical=registry.save({kind:'entity',text:'Associação QA vigente'})
+  const archived=registry.save({kind:'entity',text:'Associação QA histórica'})
+  const client=registry.save({kind:'entity',text:'Cliente QA vistoria'})
+  const vehicle=registry.save({kind:'vehicle',text:'Veículo QA vistoria',brand:'Montadora QA',model:'Modelo QA',plate:'QAZ1A99',modelYear:'2026'})
+  const record=records.create({references:{person:[{id:client.id,text:client.text}],contact:[],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[{id:archived.id,text:archived.text,payerType:'Associação'}]}},false,true)
+  const f=commercialFixture(db,true,record.id),budgets=new BudgetRepository(db),prod=new ProductionRepository(db,now)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+  const budget=await budgets.emit(record.id,{...input,previewToken:budgets.preview(record.id,input).token,idempotencyKey:randomUUID()})
+  const exp=prod.schedule(record.id,scheduleInput(db,record.id,[budget.id])).experience!
+  const call=(path:string,body?:unknown)=>handleWorkshop({db,path,query:new URLSearchParams({experienceId:exp.id}),method:body===undefined?'GET':'POST',body,now})
+  call('/movement',{experienceId:exp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
+  call('/entry-inspection',{experienceId:exp.id,revision:0,action:'start',operator:'Supervisor QA',notes:''})
+  const state=call('/vehicle-paint') as VehiclePaint
+  const paint={experienceId:exp.id,vehicleId:state.vehicleId,vehicleRevision:state.vehicleRevision,expectedCurrentId:null,expectedEventId:null,operator:'Supervisor QA',notes:'',status:'identified',source:'manual',code:'QA-01',name:'Cor QA',finish:'Sólida'}
+  const saved=call('/vehicle-paint',paint) as VehiclePaint
+  const draft=f.scenarios.create(record.id,{name:'Substituição QA',replacementOf:budget.id})
+  prod.authorize(record.id,budget.id,{confirmed:true,operator:'Supervisor QA'},true)
+  db.prepare("UPDATE entity_registry SET data=json_set(data,'$.registryInactiveAt',?,'$.registryCanonicalId',?),revision=revision+1 WHERE id=?").run(new Date(now()).toISOString(),canonical.id,archived.id)
+  const tables=['erp_entry_inspection_events','erp_vehicle_paint_events','scenarios','scenario_budget_replacements','budget_versions','work_orders']
+  const snapshot=()=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())
+  const before=snapshot(),inspection=call('/entry-inspection')
+  const historical=call('/vehicle-paint') as VehiclePaint
+  assert.equal(historical.editable,false)
+  assert.deepEqual(historical.history,saved.history)
+  const denied=errorCode('AI_REGISTRY_REVIEW_REQUIRED')
+  assert.throws(()=>call('/entry-inspection',{experienceId:exp.id,revision:1,action:'complete',operator:'Supervisor QA',notes:''}),denied)
+  assert.throws(()=>call('/vehicle-paint',{...paint,expectedCurrentId:saved.current?.id,expectedEventId:saved.history[0]?.id}),denied)
+  assert.throws(()=>f.scenarios.create(record.id,{name:'Substituição proibida',replacementOf:budget.id}),denied)
+  assert.throws(()=>f.scenarios.create(record.id,{name:'Duplicação proibida',duplicateFrom:draft.id,sourceRevision:draft.revision}),denied)
+  assert.deepEqual(call('/entry-inspection'),inspection)
+  assert.deepEqual(snapshot(),before)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+ }finally{db.close()}
 })

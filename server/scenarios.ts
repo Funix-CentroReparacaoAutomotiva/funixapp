@@ -2,8 +2,10 @@ import{executionScope,servicePolicy}from'../shared/commercial-curation.ts'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Scenario } from '../shared/commercial.ts'
+import type { BudgetSnapshot } from '../shared/pricing.ts'
 import { AtendimentoRepository } from './atendimentos.ts'
 import { ServiceError } from './errors.ts'
+import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 
 export function invalid(message: string): never { throw new ServiceError(400, 'INVALID_COMMERCIAL_DATA', message) }
 export function conflict(): never { throw new ServiceError(409, 'VERSION_CONFLICT', 'A composição ou cenário mudou em outra edição. Reabra antes de salvar; seus campos foram preservados.') }
@@ -42,6 +44,11 @@ export class ScenarioRepository {
   list(at: string): Scenario[] {
     new AtendimentoRepository(this.db).get(at)
     const confirmations=new Map<string,Record<string,string>>()
+    // Old migration fixtures may predate the additive extension. Keep one batched read on current schemas.
+    const scenarioRows=()=>{
+      try{return this.db.prepare('SELECT s.*,r.original_budget_id,r.root_budget_id FROM scenarios s LEFT JOIN scenario_budget_replacements r ON r.scenario_id=s.id AND r.atendimento_id=s.atendimento_id WHERE s.atendimento_id=? ORDER BY s.position').all(at)}
+      catch(error){if(!(error instanceof Error)||!error.message.includes('no such table: scenario_budget_replacements'))throw error;return this.db.prepare('SELECT * FROM scenarios WHERE atendimento_id=? ORDER BY position').all(at)}
+    }
     const flags = (table:string,column:string) => {
       const grouped=new Map<string,Record<string,boolean>>()
       for(const row of this.db.prepare(`SELECT f.scenario_id,f.${column} AS id,f.enabled${table==='scenario_service_flags'?',ec.scope':''} FROM ${table} f ${table==='scenario_service_flags'?'LEFT JOIN scenario_service_confirmations ec ON ec.scenario_id=f.scenario_id AND ec.service_line_id=f.service_id':''} JOIN scenarios s ON s.id=f.scenario_id WHERE s.atendimento_id=?`).all(at)){
@@ -51,21 +58,34 @@ export class ScenarioRepository {
       return grouped
     }
     const pieces=flags('scenario_piece_flags','piece_id'),services=flags('scenario_service_flags','service_id'),components=flags('scenario_component_flags','component_id')
-    return this.db.prepare('SELECT * FROM scenarios WHERE atendimento_id=? ORDER BY position').all(at).map(row=>({id:String(row.id),atendimentoId:at,name:String(row.name),position:Number(row.position),deadline:{mode:row.deadline_mode as 'automatic'|'manual',manualDays:row.deadline_days===null?null:Number(row.deadline_days)},negotiationDraft:row.negotiation_draft_json===undefined?{mode:'none' as const,value:''}:JSON.parse(String(row.negotiation_draft_json)) as {mode:'none'|'discount'|'discount_percent'|'adjust';value:string},revision:Number(row.revision),pieceFlags:pieces.get(String(row.id))??{},serviceFlags:services.get(String(row.id))??{},componentFlags:components.get(String(row.id))??{},...(confirmations.has(String(row.id))?{serviceConfirmations:confirmations.get(String(row.id))}:{})}))
+    return scenarioRows().map(row=>({id:String(row.id),atendimentoId:at,name:String(row.name),position:Number(row.position),deadline:{mode:row.deadline_mode as 'automatic'|'manual',manualDays:row.deadline_days===null?null:Number(row.deadline_days)},negotiationDraft:row.negotiation_draft_json===undefined?{mode:'none' as const,value:''}:JSON.parse(String(row.negotiation_draft_json)) as {mode:'none'|'discount'|'discount_percent'|'adjust';value:string},revision:Number(row.revision),...(typeof row.original_budget_id==='string'&&typeof row.root_budget_id==='string'?{replacement:{originalBudgetId:row.original_budget_id,rootBudgetId:row.root_budget_id}}:{}),pieceFlags:pieces.get(String(row.id))??{},serviceFlags:services.get(String(row.id))??{},componentFlags:components.get(String(row.id))??{},...(confirmations.has(String(row.id))?{serviceConfirmations:confirmations.get(String(row.id))}:{})}))
   }
 
   create(at: string, input: unknown) {
     new AtendimentoRepository(this.db).get(at)
-    const data = inputObject(input, ['name','duplicateFrom','sourceRevision'])
+    const data = inputObject(input, ['name','duplicateFrom','sourceRevision','replacementOf'])
+    if(data.replacementOf!==undefined&&(typeof data.replacementOf!=='string'||!data.replacementOf||data.replacementOf.length>100||data.duplicateFrom!==undefined||data.sourceRevision!==undefined))invalid('Escolha um orçamento emitido para substituir, sem duplicar um cenário.')
     if (typeof data.name !== 'string' || !data.name.trim() || data.name.length > 100) invalid('Informe um nome de cenário (até 100 caracteres).')
     const name = data.name.trim()
     return this.transact(() => {
       const source = data.duplicateFrom === undefined ? null : selectedScenario(this.db, at, data.duplicateFrom, data.sourceRevision)
       if (source && !Number.isSafeInteger(data.sourceRevision)) invalid('Informe a revisão do cenário de origem.')
+      // Start from the immutable document's effective line IDs, not from a mutable scenario.
+      const replacement=data.replacementOf===undefined?null:this.db.prepare(`SELECT b.snapshot,c.budget_version_id AS cancelled,
+        (SELECT t.state FROM production_budget_transitions t WHERE t.atendimento_id=b.atendimento_id AND t.budget_version_id=b.id ORDER BY t.id DESC LIMIT 1) AS state
+        FROM budget_versions b LEFT JOIN budget_cancellations c ON c.budget_version_id=b.id WHERE b.atendimento_id=? AND b.id=?`).get(at,String(data.replacementOf))
+      if(data.replacementOf!==undefined&&!replacement)throw new ServiceError(404,'NOT_FOUND','Orçamento não encontrado neste Atendimento.')
+      if(replacement&&(replacement.cancelled!=null||replacement.state==='rejected'||replacement.state==='executed'||replacement.state==='cancelled'))throw new ServiceError(409,'REPLACEMENT_NOT_AVAILABLE','Este orçamento não está disponível para substituição.')
+      const originalSnapshot=replacement?JSON.parse(String(replacement.snapshot)) as BudgetSnapshot:null
+      const lines=originalSnapshot?.calculation.lines.filter(line=>line.included)??[]
+      const link=originalSnapshot?{originalBudgetId:String(data.replacementOf),rootBudgetId:originalSnapshot.replacement?.rootBudgetId??String(data.replacementOf)}:source?this.list(at).find(s=>s.id===source)?.replacement:undefined
+      if(link)assertNoArchivedEntityReference(this.db,at)
+      if(replacement&&!lines.length)invalid('O orçamento não contém itens incluídos para recuperar.')
       const id = randomUUID()
       const position = Number(this.db.prepare('SELECT next_scenario_position AS position FROM commercial_state WHERE atendimento_id=?').get(at)!.position)
       this.db.prepare('UPDATE commercial_state SET next_scenario_position=next_scenario_position+1 WHERE atendimento_id=?').run(at)
       this.db.prepare('INSERT INTO scenarios(id,atendimento_id,name,position,created_at) VALUES(?,?,?,?,?)').run(id,at,name,position,new Date().toISOString())
+      if(link)this.db.prepare('INSERT INTO scenario_budget_replacements(scenario_id,atendimento_id,original_budget_id,root_budget_id) VALUES(?,?,?,?)').run(id,at,link.originalBudgetId,link.rootBudgetId)
       this.db.prepare('INSERT INTO scenario_piece_flags SELECT ?,id,0 FROM diagnosis_items WHERE atendimento_id=?').run(id,at)
       this.db.prepare('INSERT INTO scenario_service_flags SELECT ?,l.id,0 FROM diagnosis_services l JOIN diagnosis_items p ON p.id=l.diagnosis_item_id WHERE p.atendimento_id=?').run(id,at)
       this.db.prepare('INSERT INTO scenario_component_flags SELECT ?,id,0 FROM component_items WHERE atendimento_id=?').run(id,at)
@@ -74,6 +94,17 @@ export class ScenarioRepository {
         this.db.prepare('UPDATE scenario_service_flags SET enabled=(SELECT f.enabled FROM scenario_service_flags f WHERE f.scenario_id=? AND f.service_id=scenario_service_flags.service_id) WHERE scenario_id=?').run(source,id)
       }
       if (source) this.db.prepare('UPDATE scenario_component_flags SET enabled=(SELECT f.enabled FROM scenario_component_flags f WHERE f.scenario_id=? AND f.component_id=scenario_component_flags.component_id) WHERE scenario_id=?').run(source,id)
+      if(replacement){
+        for(const line of lines){
+          const current=line.kind==='service'
+            ?this.db.prepare('SELECT l.diagnosis_item_id AS parent FROM diagnosis_services l JOIN diagnosis_items p ON p.id=l.diagnosis_item_id WHERE p.atendimento_id=? AND l.id=?').get(at,line.id)
+            :this.db.prepare('SELECT piece_id AS parent FROM component_items WHERE atendimento_id=? AND id=?').get(at,line.id)
+          if(!current||current.parent!==line.pieceId)throw new ServiceError(409,'REPLACEMENT_SCOPE_MISSING','Um item do orçamento não existe mais na composição atual. Reconstrua o escopo em um novo cenário, consultando o documento original.')
+          this.db.prepare('UPDATE scenario_piece_flags SET enabled=1 WHERE scenario_id=? AND piece_id=?').run(id,line.pieceId)
+          if(line.kind==='service')this.db.prepare('UPDATE scenario_service_flags SET enabled=1 WHERE scenario_id=? AND service_id=?').run(id,line.id)
+          else this.db.prepare('UPDATE scenario_component_flags SET enabled=1 WHERE scenario_id=? AND component_id=?').run(id,line.id)
+        }
+      }
       return this.list(at).find(s => s.id === id)!
     })
   }

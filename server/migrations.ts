@@ -1,4 +1,6 @@
 import {applyCiliaV53,assertCiliaV53Lineage} from './cilia-schema.ts'
+import {ensureVehiclePaintSchema} from './erp/vehicle-paint.ts'
+import {ensureEntryInspectionSchema} from './erp/entry-inspection.ts'
 import type {V49ProductionPreservation} from './v49-production-preservation.ts'
 import {applyContactOwnerV52,assertContactOwnerV52Lineage} from './contact-owner-v52.ts'
 import {applyPrimaryEntityV51} from './primary-entity-v51.ts'
@@ -460,6 +462,20 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53=47,
       db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?,?)').run(migration.version, new Date().toISOString())
     }
     createShortNumberReviewSchema(db)
+    // Independent additive commercial extension, common to every supported contact-schema lineage (47–52).
+    // No changes to existing tables, historical snapshots or contact cutover target versions.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS scenario_budget_replacements (
+        scenario_id TEXT PRIMARY KEY REFERENCES scenarios(id) ON DELETE CASCADE,
+        atendimento_id TEXT NOT NULL,
+        original_budget_id TEXT NOT NULL,
+        root_budget_id TEXT NOT NULL,
+        FOREIGN KEY(original_budget_id) REFERENCES budget_versions(id) ON DELETE RESTRICT,
+        FOREIGN KEY(root_budget_id) REFERENCES budget_versions(id) ON DELETE RESTRICT
+      );
+    `)
+    ensureEntryInspectionSchema(db)
+    ensureVehiclePaintSchema(db)
     db.exec('COMMIT')
     return finalReport
   } catch (error) {

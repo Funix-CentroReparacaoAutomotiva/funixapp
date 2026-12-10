@@ -31,7 +31,9 @@ export interface DiagnosisItem {
   services: DiagnosisService[]
 }
 
+export interface BudgetReplacement { originalBudgetId:string; rootBudgetId:string }
 export interface Scenario {
+  replacement?: BudgetReplacement
   id: string; atendimentoId: string; name: string; position: number; revision: number
   pieceFlags: Record<string, boolean>; serviceFlags: Record<string, boolean>
   componentFlags: Record<string, boolean>

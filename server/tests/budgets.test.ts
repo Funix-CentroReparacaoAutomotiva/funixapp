@@ -192,3 +192,30 @@ test('new budget asks for a recipient instead of taking the first name in ambigu
   assert.throws(()=>repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode:'none'}}),/Selecione o destinatário/)
  }finally{db.close()}
 })
+
+test('replacement draft restores only issued line masks and never mutates or cancels the original document',async()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const f=commercialFixture(db),repo=new BudgetRepository(db),input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
+  const p=repo.preview(f.at.id,input),original=await repo.emit(f.at.id,{...input,previewToken:p.token,idempotencyKey:randomUUID()})
+  const pdf=repo.pdf(f.at.id,original.id),line=f.item.services[0]!
+  const source=f.scenarios.list(f.at.id).find(s=>s.id===f.scenario.id)!
+  f.scenarios.update(f.at.id,source.id,{revision:source.revision,serviceFlags:{[line.id]:false}})
+  const replacement=f.scenarios.create(f.at.id,{name:'Substituição',replacementOf:original.id})
+  assert.notEqual(replacement.id,source.id)
+  assert.equal(replacement.serviceFlags[line.id],true)
+  assert.equal(replacement.pieceFlags[f.item.id],true)
+  assert.equal(f.scenarios.list(f.at.id).find(s=>s.id===source.id)!.serviceFlags[line.id],false)
+  assert.deepEqual(repo.get(f.at.id,original.id),original)
+  assert.deepEqual(repo.pdf(f.at.id,original.id),pdf)
+  const other=f.atendimentos.create({phone:'456'})
+  assert.throws(()=>f.scenarios.create(other.id,{name:'Inválido',replacementOf:original.id}))
+  const old=f.commercial.list(f.at.id,replacement.id)[0]!
+  f.commercial.updateDiagnosis(f.at.id,old.id,{revision:old.revision,scenarioId:replacement.id,services:[]})
+  const before=f.scenarios.list(f.at.id)
+  assert.throws(()=>f.scenarios.create(f.at.id,{name:'Item ausente',replacementOf:original.id}),/não existe mais/)
+  assert.deepEqual(f.scenarios.list(f.at.id),before)
+  assert.deepEqual(repo.get(f.at.id,original.id),original)
+  assert.deepEqual(repo.pdf(f.at.id,original.id),pdf)
+ }finally{db.close()}
+})
