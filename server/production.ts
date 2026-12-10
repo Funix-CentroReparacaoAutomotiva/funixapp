@@ -5,6 +5,7 @@ import {validDeliveryDate} from '../shared/delivery-date.ts'
 import type {BudgetLifecycleState, BudgetTransition, Experience, ExperienceInOperation, ExperienceParties, ProductionOverview} from '../shared/production.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
 import {BudgetRepository} from './budgets.ts'
+import {assertBudgetFinanciallyClear} from './budget-financial-guard.ts'
 import {CustomerRepository} from './customers.ts'
 import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {parseDeliveryDate, writeDeliveryDate} from './delivery-date.ts'
@@ -71,6 +72,10 @@ export class ProductionRepository {
     if(!link)return
     if(this.current(at,link.originalBudgetId)!=='cancelled'||this.current(at,link.rootBudgetId)!=='cancelled')
       throw new ServiceError(409,'REPLACEMENT_ORIGINAL_ACTIVE','Cancele explicitamente o orçamento substituído antes de registrar o consentimento do novo documento.')
+    // Old releases could cancel an authorized budget without financial reconciliation.
+    // Do not activate its replacement while these effects are still outstanding.
+    for(const source of new Set([link.originalBudgetId,link.rootBudgetId]))
+      assertBudgetFinanciallyClear(this.db,at,source)
     const active=this.db.prepare(`SELECT b.id FROM budget_versions b
       WHERE b.atendimento_id=? AND b.id<>?
       AND json_extract(b.snapshot,'$.replacement.rootBudgetId')=?
