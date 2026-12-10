@@ -54,14 +54,63 @@ test('Central V52 authenticates, estimates, negotiates and recalculates without 
  }finally{h.db.close()}
 })
 test('Central gate stays disabled by default and rejects other origins even when requested',async()=>{
- for(const [enabled,origin] of [[false,'https://hml.funix.com.br'],[true,'https://funix.com.br']] as const){
+ for(const [enabled,origin] of [[false,'https://hml.funix.com.br'],[false,'https://app.funix.com.br'],[true,'https://funix.com.br'],[true,'https://other.example']] as const){
   const h=harness(enabled,origin)
   try{const cookie=await h.login();assert.equal((await (await h.request(path,'GET',undefined,cookie)).json()).enabled,false);assert.equal((await h.request(path,'POST',{},cookie)).status,403)}finally{h.db.close()}
  }
 })
 
-test('Central reuses confirmed dictionary entries only for the matching steering and revision',async()=>{
- const h=harness(true,'https://hml.funix.com.br',true)
+test('Official production origin permits preview independently of dictionary and scenario flags',async()=>{
+ const h=harness(true,'https://app.funix.com.br',false,false,false)
+ try{
+  const file=upload('pdf',pdf(laborOnlyLines())),cookie=await h.login(),before=h.fingerprint()
+  assert.equal((await h.request(path)).status,401)
+  assert.equal((await h.request(path,'POST',file)).status,401)
+  assert.equal((await h.request(path,'POST',file,cookie,'https://invalid.example')).status,403)
+  const capability=await h.request(path,'GET',undefined,cookie)
+  assert.equal(capability.status,200)
+  const cap=await capability.json()
+  assert.equal(cap.enabled,true)
+  for(const key of ['canWrite','dictionaryAvailable','dictionaryCanRemember','scenarioAvailable'])assert.equal(cap[key],false)
+  const response=await h.request(path,'POST',{...file,attendanceId:h.f.at.id},cookie)
+  assert.equal(response.status,200)
+  const result=await response.json() as CiliaValidation
+  assert.equal(result.negotiation.original,'100.05')
+  assert.equal(result.negotiation.final,'40')
+  assert.equal(result.attendance?.plateComparison,'match')
+  const body={...file,attendanceId:h.f.at.id,reviewAttendanceId:h.f.at.id,attendanceRevision:result.attendance!.revision,context:result.context,evidenceSha256:result.evidenceSha256,dictionaryRevision:0,reviewSteering:'left'}
+  assert.equal((await h.request(path,'POST',{...body,createConfirmed:true},cookie)).status,422)
+  assert.equal((await h.request(path+'/criar-cenario','POST',{...body,createConfirmed:true},cookie)).status,403)
+  assert.equal((await h.request(path+'/memorizar','POST',{...body,rememberReviewed:true,rememberOperationIds:[result.pieces[0]!.services[0]!.rows[0]!.operations[0]!.id]},cookie)).status,403)
+  assert.equal((await h.request(path,'PATCH',body,cookie)).status,405)
+  assert.equal(h.fingerprint(),before)
+ }finally{h.db.close()}
+})
+
+test('Production all capabilities are opt-in and retain authentication and origin checks',async()=>{
+ for(const [enabled,origin,expected] of [[false,'https://app.funix.com.br',false],[true,'https://invalid.example',false],[true,'https://app.funix.com.br',true]] as const){
+  const h=harness(enabled,origin,true,true,true)
+  try{
+   const cookie=await h.login(),before=h.fingerprint()
+   const capability=await h.request(path,'GET',undefined,cookie)
+   assert.equal(capability.status,200)
+   const cap=await capability.json()
+   for(const key of ['enabled','dictionaryAvailable','dictionaryCanRemember','scenarioAvailable'])assert.equal(cap[key],expected)
+   assert.equal(cap.canWrite,false)
+   for(const endpoint of [path,path+'/memorizar',path+'/criar-cenario']){
+    assert.equal((await h.request(endpoint,'POST',{})).status,401)
+    assert.equal((await h.request(endpoint,'POST',{},cookie,'https://external.example')).status,403)
+    if(!expected)assert.equal((await h.request(endpoint,'POST',{},cookie)).status,403)
+   }
+   assert.equal(h.fingerprint(),before)
+  }finally{h.db.close()}
+ }
+})
+
+function laborOnlyLines(){return pdfLaborOnlyLines()}
+for(const origin of ['https://hml.funix.com.br','https://app.funix.com.br']){
+test(`Central reuses confirmed dictionary entries only for the matching steering and revision (${origin})`,async()=>{
+ const h=harness(true,origin,true)
  try{
   const file=upload('pdf',pdf(pdfReconciledLaborLines()))
   const catalog=h.f.commercial.catalogs().items,configuration=h.f.pricing.get()
@@ -86,8 +135,8 @@ test('Central reuses confirmed dictionary entries only for the matching steering
  }finally{h.db.close()}
 })
 
-test('Central learns only explicitly corrected and selected mappings with independent permission',async()=>{
- const h=harness(true,'https://hml.funix.com.br',true,true)
+test(`Central learns only explicitly corrected and selected mappings with independent permission (${origin})`,async()=>{
+ const h=harness(true,origin,true,true)
  try{
   const file=upload('pdf',pdf(pdfReconciledLaborLines())),cookie=await h.login()
   const initial=await (await h.request(path,'POST',file,cookie)).json() as CiliaValidation
@@ -109,12 +158,12 @@ test('Central learns only explicitly corrected and selected mappings with indepe
   assert.equal(next.dictionary?.reused,1)
   assert.equal(next.pieces[0]!.services[0]!.serviceId,h.f.service.id)
  }finally{h.db.close()}
- const blocked=harness(true,'https://hml.funix.com.br',true,false)
+ const blocked=harness(true,origin,true,false)
  try{const cookie=await blocked.login();assert.equal((await blocked.request(path+'/memorizar','POST',{},cookie)).status,403)}finally{blocked.db.close()}
 })
 
-test('Linked Cilia simulation uses the actual attendance settings, rejects mismatched plate and stale scope',async()=>{
- const h=harness(true)
+test(`Linked Cilia simulation uses the actual attendance settings, rejects mismatched plate and stale scope (${origin})`,async()=>{
+ const h=harness(true,origin)
  try{
   const a=h.f.at,cookie=await h.login(),file=upload('pdf',pdf(pdfReconciledLaborLines()))
   const configuration=h.f.pricing.get()
@@ -141,11 +190,8 @@ test('Linked Cilia simulation uses the actual attendance settings, rejects misma
 })
 
 // Same synthetic reconciled labor, with zero parts in the financial summary.
-function laborOnlyLines(){
- return pdfLaborOnlyLines()
-}
-test('Central creates a reviewed native labor scenario only when enabled, with replay and no emission',async()=>{
- const h=harness(true,'https://hml.funix.com.br',false,false,true)
+test(`Central creates a reviewed native labor scenario only when enabled, with replay and no emission (${origin})`,async()=>{
+ const h=harness(true,origin,false,false,true)
  try{
   const a=h.f.at,cookie=await h.login(),file=upload('pdf',pdf(laborOnlyLines())),original=h.f.scenarios.list(a.id)
   const response=await h.request(path,'POST',{...file,attendanceId:a.id},cookie);assert.equal(response.status,200)
@@ -165,8 +211,8 @@ test('Central creates a reviewed native labor scenario only when enabled, with r
  }finally{h.db.close()}
 })
 
-test('Central refuses unpriced workshop parts and accepts explicit acquisition cost for recognized replacement',async()=>{
- const h=harness(true,'https://hml.funix.com.br',false,false,true)
+test(`Central refuses unpriced workshop parts and accepts explicit acquisition cost for recognized replacement (${origin})`,async()=>{
+ const h=harness(true,origin,false,false,true)
  try{
   const a=h.f.at,cookie=await h.login()
   // Change the source row to a replacement operation with explicit workshop net value.
@@ -187,3 +233,5 @@ test('Central refuses unpriced workshop parts and accepts explicit acquisition c
   assert.equal((await h.request(path,'POST',{...token,corrections:{components:{[part.rowId]:{quantity:'1',manualCost:'0'}}}},cookie)).status,422)
  }finally{h.db.close()}
 })
+
+}
