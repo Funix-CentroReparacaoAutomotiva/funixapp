@@ -191,7 +191,7 @@ db.close()
         await expect(reception.get_by_role("button", name="Registrar entrega")).to_have_count(0)
         await page.goto(workshop_url + "?aba=dados")
         await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Inspeção de entrada")
-        await page.get_by_role("button", name="OSs", exact=True).click()
+        await page.get_by_role("button", name="Vistorias", exact=True).click()
 
         def budget_card(number):
             return page.locator(".experience-order").filter(has=page.get_by_role("heading", name=number, exact=True))
@@ -227,6 +227,8 @@ db.close()
             mark("reenvio após resposta perdida retorna a OS do primeiro commit")
         else:
             await authorize.click()
+        await expect(page.get_by_text("OS-000001 emitida.", exact=False)).to_be_visible()
+        await page.get_by_role("button", name="OSs", exact=True).click()
         await expect(page.get_by_role("heading", name="OS-000001", exact=True)).to_be_visible()
         await expect(page.get_by_text("Vigente", exact=True)).to_be_visible()
         assert count_orders() == 1

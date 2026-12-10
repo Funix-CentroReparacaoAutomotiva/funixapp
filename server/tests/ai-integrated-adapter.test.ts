@@ -137,8 +137,8 @@ test('MCP integrado: descrições fromAI não contêm delimitadores internos de 
 })
 
 
-test('MCP cadastral: descoberta real do ERP, perfis separados, prévia protegida e gate exclusivo HML',()=>{
-  const db=openDatabase(':memory:',52)
+for(const version of [52,53] as const) test('MCP cadastral: descoberta real do ERP, perfis separados, prévia protegida e gate exclusivo HML V'+version,()=>{
+  const db=openDatabase(':memory:',version)
   try{
     const services={atendimentos:new AtendimentoRepository(db),production:new ProductionRepository(db),finance:new FinanceRepository(db)}
     const routine:Credential={actor:'qa-routine',sha256:'0'.repeat(64),environment:'hml',registryLifecycleEnabled:true,
