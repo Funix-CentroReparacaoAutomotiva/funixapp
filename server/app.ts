@@ -170,8 +170,10 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const experienceCopilot=createExperienceCopilot(options.atendimentos.db,options.experienceAdvisor===undefined?openAIExperienceAdvisor():options.experienceAdvisor??undefined,now)
   const ingest = createIngestEndpoint(chat, options.whatsappIngest, now, options.conversationRuntime?.store, options.conversationRuntime?.providerIdentity)
   const origin = options.origin ?? 'http://127.0.0.1:5173'
-  // Keep this rehearsal read-only. No Cilia schema, writes or automatic migrations.
-  const ciliaPreviewEnabled=(origin==='https://hml.funix.com.br'||(process.env.NODE_ENV!=='production'&&['http://127.0.0.1:5173','http://localhost:5173'].includes(origin)))&&
+  // Authorized origins only. Each Cilia capability retains its explicit opt-in,
+  // authenticated session, review and separate confirmation requirements.
+  const ciliaHomologationOrigin=origin==='https://hml.funix.com.br'||(process.env.NODE_ENV!=='production'&&['http://127.0.0.1:5173','http://localhost:5173'].includes(origin))
+  const ciliaPreviewEnabled=(ciliaHomologationOrigin||origin==='https://app.funix.com.br')&&
     (options.ciliaPreviewEnabled??process.env.FUNIX_CILIA_PREVIEW_ENABLED==='true')
   const ciliaDictionaryAvailable=()=>ciliaPreviewEnabled&&(options.ciliaDictionaryEnabled??process.env.FUNIX_CILIA_DICTIONARY_ENABLED==='true')&&hasCiliaDictionarySchema(options.atendimentos.db)
   const ciliaDictionaryCanRemember=()=>ciliaDictionaryAvailable()&&(options.ciliaDictionaryRememberEnabled??process.env.FUNIX_CILIA_DICTIONARY_REMEMBER_ENABLED==='true')
