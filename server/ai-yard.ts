@@ -211,7 +211,7 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
     return {id:version,data,change:{atendimentoId:at,before:budget.state,after:'consented',approvalSource:args.approvalSource}}
   }
   if (args.technicalConfirmed!==true) return invalid('A emissão exige autorização técnica explícita do supervisor.')
-  const data=production.authorize(at,version,{confirmed:true,operator:args.operator,...(args.reason===undefined?{}:{reason:args.reason})},true,true)
+  const data=production.authorize(at,version,{confirmed:true,operator:args.operator,...(args.reason===undefined?{}:{reason:args.reason})},true)
   return {id:data.id,data,change:{atendimentoId:at,budgetVersionId:version,operator:args.operator,orderNumber:data.number}}
 }
 
