@@ -9,7 +9,7 @@ Decisão expressa da direção: simplicidade, funcionamento real e autonomia ope
 - Acesso administrativo por n8n já comprovado; limitação definitiva de privilégios e obtenção de **novos** artefatos ainda não foram validadas ponta a ponta. Não tratar essas pendências como dependência de recuperação do legado. Não criar outra arquitetura de controle, serviço ou protocolo sem benefício demonstrável.
 - Separar HML de produção; manter autenticação HTTPS, configurações de integração isoladas, imagens de origem verificável e proteção dos dados reais. Dados exclusivamente sintéticos da HML são descartáveis quando autorizado; não preservar histórico de teste como bloqueio. Backups e reversão proporcionais ao risco da intervenção.
 - Autorização de merge/deploy ou alteração produtiva continua específica ao escopo. O acesso administrativo não autoriza por si só mudanças. Não expor credenciais, não publicar webhooks administrativos nem dar a entradas externas controle de shell.
-- Publicação apenas Web do painel: preservar API e banco, confirmar identidade da imagem e testar a rota real; não exigir igualdade de revisão Web/API se a diferença é intencional. PR #353 não depende de #330 ou #346.
+- Central de Orquestração: iniciativa descontinuada por decisão da direção; não retomar a manutenção ou publicação do mapa. Preservar o histórico no Git e a operação normal do ERP. A retirada instalada na HML exige validação e autorização de implantação específicas.
 - Entrega técnica só é considerada operacionalmente validada após teste no ambiente pertinente. Não confundir CI verde, execução n8n iniciada ou status de workflow com sucesso do comando remoto.
 
 ## Política de uso ChatGPT / Codex
