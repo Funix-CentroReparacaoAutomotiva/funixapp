@@ -5,6 +5,7 @@ import {validDeliveryDate} from '../shared/delivery-date.ts'
 import type {BudgetLifecycleState, BudgetTransition, Experience, ExperienceInOperation, ExperienceParties, ProductionOverview} from '../shared/production.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
 import {BudgetRepository} from './budgets.ts'
+import {assertBudgetFinanciallyClear} from './budget-financial-guard.ts'
 import {CustomerRepository} from './customers.ts'
 import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {parseDeliveryDate, writeDeliveryDate} from './delivery-date.ts'
@@ -65,8 +66,32 @@ export class ProductionRepository {
     return this.db.prepare('SELECT * FROM production_experiences WHERE atendimento_id=?').get(at)
   }
 
+  // Both direct consent and schedule() use append inside the same write transaction.
+  private assertReplacementAvailable(at:string,version:string) {
+    const link=this.budgets.get(at,version).snapshot.replacement
+    if(!link)return
+    if(this.current(at,link.originalBudgetId)!=='cancelled'||this.current(at,link.rootBudgetId)!=='cancelled')
+      throw new ServiceError(409,'REPLACEMENT_ORIGINAL_ACTIVE','Cancele explicitamente o orçamento substituído antes de registrar o consentimento do novo documento.')
+    // Old releases could cancel an authorized budget without financial reconciliation.
+    // Do not activate its replacement while these effects are still outstanding.
+    const cancelledSources=this.db.prepare(`SELECT b.id FROM budget_versions b
+      JOIN budget_cancellations c ON c.budget_version_id=b.id AND c.atendimento_id=b.atendimento_id
+      WHERE b.atendimento_id=? AND (b.id=? OR json_extract(b.snapshot,'$.replacement.rootBudgetId')=?)`)
+      .all(at,link.rootBudgetId,link.rootBudgetId)
+    for(const source of new Set([link.originalBudgetId,link.rootBudgetId,...cancelledSources.map(row=>String(row.id))]))
+      assertBudgetFinanciallyClear(this.db,at,source)
+    const active=this.db.prepare(`SELECT b.id FROM budget_versions b
+      WHERE b.atendimento_id=? AND b.id<>?
+      AND json_extract(b.snapshot,'$.replacement.rootBudgetId')=?
+      AND NOT EXISTS (SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=b.id)
+      AND (SELECT t.state FROM production_budget_transitions t WHERE t.atendimento_id=b.atendimento_id AND t.budget_version_id=b.id ORDER BY t.id DESC LIMIT 1) IN ('consented','authorized','executed')
+      LIMIT 1`).get(at,version,link.rootBudgetId)
+    if(active)throw new ServiceError(409,'REPLACEMENT_SCOPE_ACTIVE','Já existe outro orçamento consentido ou autorizado nesta cadeia de substituição.')
+  }
+
   private append(at: string, version: string, from: BudgetLifecycleState, to: BudgetLifecycleState,
     origin: BudgetTransition['origin'], occurredAt: string, reason: string | null = null, operator: string|null=null) {
+    if(to==='consented'||to==='authorized')this.assertReplacementAvailable(at,version)
     this.db.prepare(`INSERT INTO production_budget_transitions
       (atendimento_id,budget_version_id,previous_state,state,origin,occurred_at,reason,operator_id) VALUES(?,?,?,?,?,?,?,?)`)
       .run(at,version,from,to,origin,occurredAt,reason,operator)
@@ -106,6 +131,7 @@ export class ProductionRepository {
         return {
           id, label:String(item.label), total:String(item.total),
           ...(typeof item.scenarioId==='string'?{scenarioId:item.scenarioId}:{}),
+          ...(typeof item.replacementOf==='string'?{replacementOf:item.replacementOf}:{}),
           ...(row&&item.complementaryExperienceId===row.id?{complementary:true}:{}),
           ...(item.documentNumber ? {documentNumber:item.documentNumber} : {}),
           ...(item.workOrderNumber ? {workOrderNumber:item.workOrderNumber,

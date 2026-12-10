@@ -191,7 +191,7 @@ db.close()
         await expect(reception.get_by_role("button", name="Registrar entrega")).to_have_count(0)
         await page.goto(workshop_url + "?aba=dados")
         await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Inspeção de entrada")
-        await page.get_by_role("button", name="OSs", exact=True).click()
+        await page.get_by_role("button", name="Vistorias", exact=True).click()
 
         def budget_card(number):
             return page.locator(".experience-order").filter(has=page.get_by_role("heading", name=number, exact=True))
@@ -227,6 +227,8 @@ db.close()
             mark("reenvio após resposta perdida retorna a OS do primeiro commit")
         else:
             await authorize.click()
+        await expect(page.get_by_text("OS-000001 emitida.", exact=False)).to_be_visible()
+        await page.get_by_role("button", name="OSs", exact=True).click()
         await expect(page.get_by_role("heading", name="OS-000001", exact=True)).to_be_visible()
         await expect(page.get_by_text("Vigente", exact=True)).to_be_visible()
         assert count_orders() == 1
@@ -448,20 +450,36 @@ db.close()
         assert not h.external and not h.page_errors, (h.external, h.page_errors)
         mark("replanejamento não cria revisão da OS; PDF e OR preservados")
 
-        # Cancel after all immutable-document checks; do not depend on external jsreport.
+        # #475: this experience still has an active receipt and an open receivable.
+        # A rejected cancellation must not modify finance, documents or lifecycle.
+        finance_before = await get("/api/financeiro")
+        experience_before = await get(overview_path)
+        order_before = await get(base + "/os")
+        revisions_before = await get(base + "/os/revisoes")
         async with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(base + "/cancelamento")) as cancelled_response:
             await order_row.get_by_role("button", name="Cancelar orçamento e OS").click()
-        assert (await cancelled_response.value).status == 200
-        await expect(order_row).to_have_class(re.compile("is-cancelled"))
-        await expect(order_row.locator(".budget-action-or")).to_have_class(re.compile("budget-action-cancelled"))
-        await expect(order_row.locator(".budget-action-os")).to_have_class(re.compile("budget-action-cancelled"))
-        assert (await get(base + "/os"))["cancellation"]["reason"] == "Cancelamento sem motivo informado"
-        assert all(item.get("cancellation") for item in await get(base + "/os/revisoes"))
+        response = await cancelled_response.value
+        assert response.status == 409, (response.status, await response.text())
+        error = (await response.json())["error"]
+        assert error["code"] == "BUDGET_FINANCIAL_RECONCILIATION_REQUIRED", error
+        assert "Regularize as pendências financeiras" in error["message"], error
+        await expect(history.get_by_role("alert").filter(has_text=error["message"])).to_be_visible()
+        await expect(order_row).not_to_have_class(re.compile("is-cancelled"))
+        await expect(order_row.locator(".budget-action-or")).to_have_class(re.compile("budget-action-issued"))
+        await expect(order_row.locator(".budget-action-os")).to_have_class(re.compile("budget-action-issued"))
+        await shot("04-cancelamento-financeiro-bloqueado")
         await page.reload()
-        await expect(order_row).to_have_class(re.compile("is-cancelled"))
-        await expect(order_row.locator(".budget-action-or")).to_have_class(re.compile("budget-action-cancelled"))
-        await expect(order_row.locator(".budget-action-os")).to_have_class(re.compile("budget-action-cancelled"))
-        mark("cancelamento sem motivo solicitado, documentos vermelhos e linha cinza persistem após reload")
+        await expect(order_row.locator(".budget-action-or")).to_have_class(re.compile("budget-action-issued"))
+        await expect(order_row.locator(".budget-action-os")).to_have_class(re.compile("budget-action-issued"))
+        await expect(order_row).not_to_have_class(re.compile("is-cancelled"))
+        assert await get("/api/financeiro") == finance_before
+        assert await get(overview_path) == experience_before
+        assert await get(base + "/os") == order_before
+        assert await get(base + "/os/revisoes") == revisions_before
+        assert hashlib.sha256(await (await ctx.request.get(ORIGIN + base + "/os/pdf")).body()).hexdigest() == pdf_sha
+        assert hashlib.sha256(await (await ctx.request.get(ORIGIN + base + "/pdf")).body()).hexdigest() == ids["originalPdfSha"]
+        assert count_orders() == 1
+        mark("cancelamento com efeitos financeiros bloqueado no backend, mensagem visível e documentos e financeiro preservados após reload")
 
     except Exception as exc:
         if page:

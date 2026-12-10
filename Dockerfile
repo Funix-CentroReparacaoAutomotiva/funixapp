@@ -29,6 +29,8 @@ CMD ["-g", "daemon off;"]
 FROM node:24.19.0-bookworm-slim AS api
 ENV NODE_ENV=production FUNIX_API_HOST=0.0.0.0 FUNIX_API_PORT=8787
 WORKDIR /app
+# Read-only Cilia PDF extraction; fixed commands in the non-root runtime.
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
 # Node 24 runs the erasable TypeScript directly; no runtime npm dependencies.
 COPY --chown=node:node package.json ./
 COPY --chown=node:node server/*.ts ./server/

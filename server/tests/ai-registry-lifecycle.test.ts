@@ -34,7 +34,7 @@ function archiveFixture(db:DatabaseSync,id:string,canonicalId:string){
     .run(new Date(now()).toISOString(),canonicalId,id)
 }
 
-for(const version of [47,51,52] as const){
+for(const version of [47,51,52,53] as const){
   test('Ciclo cadastral reversível reserva identificadores e telefones V'+version,()=>{
     const db=openDatabase(':memory:',version)
     try{
@@ -100,9 +100,9 @@ for(const version of [47,51,52] as const){
   })
 }
 
-test('Lote cadastral: gate HML, decisão humana, revisão concorrente, recibo e rejeição de lote legado',async()=>{
+for(const version of [47,53] as const) test('Lote cadastral: gate HML, decisão humana, revisão concorrente, recibo e rejeição de lote legado V'+version,async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-lifecycle-')),path=join(dir,'synthetic.sqlite')
-  const db=openDatabase(path)
+  const db=openDatabase(path,version)
   try{
     const token=randomBytes(32).toString('base64url')
     const entry={actor:'qa-lifecycle',sha256:createHash('sha256').update(token).digest('hex'),environment:'hml',
@@ -314,10 +314,11 @@ test('Pagador de Experiência encerrada preserva OS, eventos, títulos e recebim
   }finally{db.close()}
 })
 
-test('V52: diagnóstico e operação retirada preservam titularidade e canal verificado',async()=>{
+for(const version of [52,53] as const) test('V'+version+': diagnóstico e operação retirada preservam titularidade e canal verificado',async()=>{
   const f=entityContactsFixture({targetVersion:48})
   try{
     migrate(f.db,51);migrate(f.db,52)
+    if(version===53)migrate(f.db,53)
     const runtime=loadConversationRuntime({FUNIX_CHAT_LOCAL_ENABLED:'true',FUNIX_CHAT_LOCAL_READ_ENABLED:'true'},f.db)!
     const canonical=f.customers.save({kind:'entity',text:'Entidade QA canônica'})
     const source=f.customers.save({kind:'entity',text:'Entidade QA duplicada',contacts:[{text:'+5531999992751'}]})
@@ -363,8 +364,8 @@ test('V52: diagnóstico e operação retirada preservam titularidade e canal ver
   }finally{f.db.close()}
 })
 
-test('V52: documento coincidente bloqueia nova criação e continua detectável no legado',()=>{
-  const db=openDatabase(':memory:',52)
+for(const version of [52,53] as const) test('V'+version+': documento coincidente bloqueia nova criação e continua detectável no legado',()=>{
+  const db=openDatabase(':memory:',version)
   try{
     const repo=new CustomerRepository(db)
     // CPFs matematicamente válidos, usados exclusivamente como valores sintéticos no teste.

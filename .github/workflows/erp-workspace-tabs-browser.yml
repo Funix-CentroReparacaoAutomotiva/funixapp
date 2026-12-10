@@ -7,6 +7,11 @@ on:
       - 'src/erp/navigation.ts'
       - 'src/erp/navigation.css'
       - 'src/erp/TaskCenter.tsx'
+      - 'src/ExperienceFinancePanel.tsx'
+      - 'src/ProductionPanel.tsx'
+      - 'src/erp/WorkshopExperience.tsx'
+      - 'src/erp/workshop-experience.css'
+      - 'tests/browser/erp_operacional.py'
       - 'tests/browser/erp_workspaces.py'
       - 'tests/browser/erp_sales_mobile.py'
       - '.github/workflows/erp-workspace-tabs-browser.yml'
@@ -32,6 +37,9 @@ jobs:
         env:
           FUNIX_ERP_WORKSPACE_EVIDENCE: artifacts/workspaces
       - run: python tests/browser/erp_sales_mobile.py
+      - run: python tests/browser/erp_operacional.py
+        env:
+          FUNIX_ERP_EVIDENCE: artifacts/workspaces
       - uses: actions/upload-artifact@v4
         if: always()
         with:

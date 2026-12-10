@@ -90,7 +90,8 @@
 .experience-section details summary {cursor:pointer;padding:7px 0;font-weight:600}
 .experience-content .experience-error,.experience-section .experience-error {color:#b91c1c}
 .experience-section .experience-success {color:#166534}
-.workspace-record-context .workspace-record-pages.experience-pages {grid-template-columns:repeat(4,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom,0px)}
+.workspace-record-context .workspace-record-pages.experience-pages {grid-template-columns:repeat(5,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom,0px)}
+.experience-pages button span{font-size:clamp(.62rem,2.3vw,.8rem)}
 @media (min-width:760px){.experience-data{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.experience-data .experience-plan{grid-column:1/-1;grid-row:1}.experience-data .experience-overview{grid-column:1;grid-row:2}.experience-data .experience-comments{grid-column:2;grid-row:2}.experience-data .experience-legacy-control{grid-column:1/-1}}
 @media (max-width:390px){.workspace-record-context .experience-header{gap:7px;padding-inline:8px}.experience-fields{gap:10px}.experience-plate{font-size:.73rem;padding:5px}.experience-heading small{font-size:.65rem}}
 
@@ -127,7 +128,7 @@
 .experience-order .experience-actions .primary-btn,.experience-order .experience-actions .experience-secondary{flex:1 1 auto}
 .experience-task-description{white-space:pre-wrap;overflow-wrap:anywhere}
 
-.workspace-record-context .workspace-record-pages.sales-experience-pages{grid-template-columns:repeat(5,minmax(0,1fr))}.sales-experience-pages button span{font-size:clamp(.62rem,2.3vw,.8rem)}.sales-experience-budgets .experience-budget{border-top:1px solid #d6e0ed;padding:.8rem 0;display:grid;gap:.45rem}.sales-experience-budgets .experience-budget p{margin:0}.sales-experience-budgets .experience-section-heading{flex-wrap:wrap}
+.workspace-record-context .workspace-record-pages.sales-experience-pages{grid-template-columns:repeat(6,minmax(0,1fr))}.sales-experience-pages button span{font-size:clamp(.55rem,1.7vw,.8rem)}.sales-experience-budgets .experience-budget{border-top:1px solid #d6e0ed;padding:.8rem 0;display:grid;gap:.45rem}.sales-experience-budgets .experience-budget p{margin:0}.sales-experience-budgets .experience-section-heading{flex-wrap:wrap}
 
 .experience-copilot p{margin:.4rem 0}.experience-copilot-answer{border:1px solid #d6e0ed;border-radius:.55rem;padding:.65rem}.experience-copilot-answer p{white-space:pre-wrap;overflow-wrap:anywhere}.experience-copilot .experience-actions button{white-space:normal;text-align:left}
 
@@ -153,3 +154,8 @@
 .workspace-record-context:has(.sales-experience-pages) .experience-chat-surface .chat-send-text{padding-right:76px}
 
 .app-shell>.experience-copilot-launcher{right:calc(10px + var(--funix-safe-right,0px));border-radius:50%;box-shadow:0 4px 16px #14244238}
+
+.experience-finance-panel .production-form{display:grid;gap:12px;min-width:0}
+.experience-finance-panel .production-form label{display:grid;gap:4px;font-size:.85rem;min-width:0}
+.experience-finance-panel .production-form input,.experience-finance-panel .production-form select{max-width:100%;width:100%;min-width:0;min-height:44px;box-sizing:border-box}
+.experience-finance-panel .production-actions button{min-height:44px;white-space:normal}
