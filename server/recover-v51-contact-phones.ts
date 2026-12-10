@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {assertContactOwnerV52Lineage} from './contact-owner-v52.ts'
 import {updatePrincipalChoices} from './primary-entity-v51.ts'
 import {hasArchivedEntityReference} from './registry-lifecycle.ts'
 import type {DatabaseSync} from 'node:sqlite'
@@ -13,13 +14,26 @@ export type RecoveryCase={contactId:string;atendimentoIds:string[];reason:Reason
 type Candidate=RecoveryCase & {revision:number;entityId:string|null;phone?:string;
   evidence?:{providerConversationIds:string[];source:'local_pn_and_active_typed_reference'}}
 
-/** V51-only, no legacy columns, no writes and no inference of civil identity. */
+/** Supported schemas are explicit; never migrate the supplied database. */
+function recoverySchema(db:DatabaseSync):51|52 {
+  const versions=db.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+  const schema=versions.length
+  if((schema!==51&&schema!==52)||versions.some((row,i)=>row.version!==i+1))
+    throw Error('A recuperação exige uma cópia V51 ou V52 com histórico íntegro.')
+  const columns=db.prepare('PRAGMA table_xinfo(contacts)').all()
+  if(!columns.some(c=>c.name==='owner_entity_id')||
+    columns.some(c=>c.name==='entity_id')!==(schema===51))
+    throw Error('A titularidade física não corresponde ao schema da recuperação.')
+  if(schema===52)assertContactOwnerV52Lineage(db)
+  return schema
+}
+
+/** No writes and no inference of civil identity. */
 function plan(db:DatabaseSync):Candidate[] {
-  if(db.prepare('SELECT max(version) AS n FROM schema_migrations').get()?.n!==51)
-    throw Error('A recuperação exige uma cópia V51.')
+  const schema=recoverySchema(db)
   registerCustomerPhoneFunction(db)
   const identities=new ConversationIdentities(db)
-  const rows=db.prepare(`SELECT c.id,c.revision,c.entity_id,c.owner_entity_id,c.ownership_ended_at,c.data,p.remote_jid,p.instance
+  const rows=db.prepare(`SELECT c.id,c.revision,${schema===51?'c.entity_id':'c.owner_entity_id AS entity_id'},c.owner_entity_id,c.ownership_ended_at,c.data,p.remote_jid,p.instance
     FROM contacts c LEFT JOIN chat_provider_conversations p ON p.id=c.conversation_id
     WHERE c.phone_normalized IS NULL ORDER BY c.id`).all()
   const refs=db.prepare(`SELECT DISTINCT atendimento_id FROM atendimento_reference_links
@@ -101,6 +115,7 @@ export function applyV51ContactPhones(db:DatabaseSync,approved:ReadonlySet<strin
   if(db.isTransaction)throw Error('A recuperação controla sua própria transação.')
   db.exec('BEGIN IMMEDIATE')
   try{
+    const schema=recoverySchema(db)
     const preview=batch?planV51Recovery(db):undefined
     if(batch&&preview&&batch.digest!==recoveryDigest(preview))
       throw Error('O plano mudou desde a aprovação.')
@@ -136,7 +151,9 @@ export function applyV51ContactPhones(db:DatabaseSync,approved:ReadonlySet<strin
       })
       const exception=`OLD.phone_normalized IS NULL AND NEW.phone_normalized IS NOT NULL
         AND NEW.revision=OLD.revision+1 AND NEW.id IS OLD.id AND NEW.kind IS OLD.kind
-        AND NEW.entity_id IS OLD.entity_id AND NEW.owner_entity_id IS OLD.owner_entity_id
+        ${schema===51?'AND NEW.entity_id IS OLD.entity_id':''}
+        AND NEW.owner_entity_id IS OLD.owner_entity_id
+        AND NEW.ownership_started_at IS OLD.ownership_started_at AND NEW.ownership_ended_at IS OLD.ownership_ended_at
         AND NEW.conversation_id IS OLD.conversation_id
         AND NEW.data IS json_set(json_remove(OLD.data,'$.shortNumberReviewPending'),'$.channelVerificationRequired',1)
         AND funix_v51_recovery_permitted(OLD.id,NEW.phone_normalized,OLD.revision)=1`
@@ -205,6 +222,7 @@ function projectionCases(db:DatabaseSync) {
       WHEN owner_id IS NULL THEN 'principal_entity_review'
       WHEN contacts=0 THEN 'missing_typed_contact_review'
       WHEN contacts<>1 OR phone_normalized IS NULL THEN 'principal_contact_review'
+      WHEN EXISTS(SELECT 1 FROM contacts c WHERE c.id=candidate_id AND json_extract(c.data,'$.registryInactiveAt') IS NOT NULL) THEN 'inactive_contact_review'
       WHEN primary_entity_id IS NULL AND (
         NOT EXISTS(SELECT 1 FROM atendimento_contact_choices contato WHERE atendimento_id=candidates.id AND entity_id=owner_id)
         OR EXISTS(SELECT 1 FROM atendimento_contact_choices contato WHERE atendimento_id=candidates.id AND entity_id=owner_id AND contato.contact_id=candidate_id)
@@ -223,9 +241,10 @@ export function planV51Recovery(db:DatabaseSync) {
   const entities=db.prepare(`SELECT e.id AS entityId,e.revision,'missing_active_contact_review' AS reason
     FROM entity_registry e WHERE json_extract(e.data,'$.registryInactiveAt') IS NULL AND NOT EXISTS(
       SELECT 1 FROM contacts c WHERE c.owner_entity_id=e.id AND c.ownership_ended_at IS NULL
-        AND json_extract(c.data,'$.retiredContact') IS NULL AND json_extract(c.data,'$.canonicalContactId') IS NULL)
+        AND json_extract(c.data,'$.retiredContact') IS NULL AND json_extract(c.data,'$.canonicalContactId') IS NULL
+        AND json_extract(c.data,'$.registryInactiveAt') IS NULL)
     ORDER BY e.id`).all()
-  return {schema:51,contacts,entities,atendimentos:projectionCases(db)}
+  return {schema:recoverySchema(db),contacts,entities,atendimentos:projectionCases(db)}
 }
 
 export function recoveryDigest(plan:ReturnType<typeof planV51Recovery>) {

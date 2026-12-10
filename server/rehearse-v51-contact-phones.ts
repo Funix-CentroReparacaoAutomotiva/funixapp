@@ -11,6 +11,7 @@ function report(plan:Plan){
     return counts
   }
   return {
+    schema:plan.schema,
     contactsWithoutPhone:plan.contacts.length,
     entitiesWithoutActiveContact:plan.entities.length,
     atendimentosWithoutPrincipalPhone:plan.atendimentos.length,
@@ -27,7 +28,7 @@ function approvedIds(value:unknown){
 async function main(){
   const [source,destination,file]=process.argv.slice(2)
   if(!source||process.argv.length!==3&&process.argv.length!==5||destination&&!file)
-    throw Error('Uso: node server/rehearse-v51-contact-phones.ts ORIGEM_V51 [NOVA_COPIA APROVACAO_JSON | --plan NOVO_ARQUIVO_PRIVADO]')
+    throw Error('Uso: node server/rehearse-v51-contact-phones.ts ORIGEM_V51_OU_V52 [NOVA_COPIA APROVACAO_JSON | --plan NOVO_ARQUIVO_PRIVADO]')
   if(!destination||destination==='--plan'){
     const db=new DatabaseSync(source,{readOnly:true})
     try{
@@ -52,4 +53,4 @@ async function main(){
     console.log(JSON.stringify({before,applied,after:report(planV51Recovery(copy))}))
   }finally{copy.close()}
 }
-try{await main()}catch{console.error('Ensaio V51 não concluído. Confira schema, digest, IDs aprovados e destino. A origem foi aberta somente para leitura.');process.exitCode=1}
+try{await main()}catch{console.error('Ensaio V51/V52 não concluído. Confira schema, digest, IDs aprovados e destino. A origem foi aberta somente para leitura.');process.exitCode=1}
