@@ -51,8 +51,8 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     const entry=call<WorkshopVehicle & {revision:number}>('/movement',{experienceId:exp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
     assert.equal(entry.phase,'entry-inspection')
     const reject={reason:'Escopo não corresponde ao veículo',operator:'Supervisor QA'}
-    prod.reject(f.at.id,rejected.id,'technical',reject,true)
-    prod.reject(f.at.id,rejected.id,'technical',reject,true)
+    prod.reject(f.at.id,rejected.id,'technical',reject)
+    prod.reject(f.at.id,rejected.id,'technical',reject)
     assert.equal(db.prepare('SELECT COUNT(*) n FROM work_orders').get()!.n,0)
     const order=prod.authorize(f.at.id,first.id,approval,true)
     assert.equal(order.operationalStatus,'current')

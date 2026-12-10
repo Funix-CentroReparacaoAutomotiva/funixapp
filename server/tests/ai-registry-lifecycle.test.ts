@@ -278,7 +278,7 @@ test('Pagador de Experiência encerrada preserva OS, eventos, títulos e recebim
     const issued=await budgets.emit(record.id,{...input,previewToken:p.token,idempotencyKey:randomUUID()})
     const experience=production.schedule(record.id,scheduleInput(db,record.id,[issued.id])).experience!
     const entered=enterForProduction(db,record.id,now)
-    const order=production.authorize(record.id,issued.id,{confirmed:true})
+    const order=production.authorize(record.id,issued.id,{confirmed:true,operator:'Supervisor QA'})
     const finance=new FinanceRepository(db)
     const title=finance.create({id:randomUUID(),kind:'receivable',counterparty:duplicate.text,description:'Serviço QA',amountCents:12345,
       dueDate:'2026-12-20',experienceId:experience.id})

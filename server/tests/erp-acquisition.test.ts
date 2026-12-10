@@ -68,7 +68,7 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     assert.equal(approved.statusUpdatedAt,new Date(now).toISOString())
     assert.throws(()=>update(id,{action:'receive',origin:'Seguradora'}),error=>error instanceof ServiceError&&error.status===409)
     enterForProduction(db,f.at.id,()=>now)
-    production.authorize(f.at.id,issued.id,{confirmed:true})
+    production.authorize(f.at.id,issued.id,{confirmed:true,operator:'Supervisor QA'})
     items=listAcquisition(db,id.experienceId)
     assert.deepEqual(items.map(item=>item.status),['approved','identified'])
     const order=new WorkOrderRepository(db).get(f.at.id,issued.id)

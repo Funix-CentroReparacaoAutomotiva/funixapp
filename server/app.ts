@@ -1312,7 +1312,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const [,at,versionId,action]=productionBudgetRoute!
         if(action==='consentimento-comercial')return send(200,production.confirmCommercialConsent(at!,versionId!,body))
         if(action==='autorizacao-tecnica')return send(200,production.authorize(at!,versionId!,body,true))
-        return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body,true))
+        return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body))
       }
       if (url.pathname === '/api/workspace' || url.pathname.startsWith('/api/experiencias')) {
         return fail(req.method === 'GET' ? 410 : 405, 'FEATURE_UNAVAILABLE', 'Esta função operacional não pertence ao MVP Comercial.')

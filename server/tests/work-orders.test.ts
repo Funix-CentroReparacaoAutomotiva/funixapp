@@ -42,7 +42,7 @@ test('Technical authorization creates a frozen, operational-only OS, with no com
   assert.throws(()=>orders.get(fixture.at.id,version.id),error(404,'OS_NOT_FOUND'))
   const production=new ProductionRepository(db)
   assert.throws(()=>production.authorize(fixture.at.id,version.id,{confirmed:false}),error(422,'OS_AUTHORIZATION_REQUIRED'))
-  assert.throws(()=>production.authorize(fixture.at.id,version.id,{confirmed:true,operator:'invented'}),error(400,'INVALID_COMMERCIAL_DATA'))
+  assert.throws(()=>production.authorize(fixture.at.id,version.id,{confirmed:true}),error(422,'SUPERVISOR_REQUIRED'))
   const original=structuredClone(version),pdf=budgets.pdf(fixture.at.id,version.id)
   const os=issueProductionOrder(db,fixture.at.id,version.id)
   assert.equal(os.number,'OS-000001')
@@ -348,8 +348,8 @@ test('Separate SQLite connections cannot create two OS records for the same issu
   const a=new ProductionRepository(firstDb),b=new ProductionRepository(secondDb)
   a.schedule(fixture.at.id,scheduleInput(firstDb,fixture.at.id,[version.id]))
   enterForProduction(firstDb,fixture.at.id)
-  const results=await Promise.all([Promise.resolve().then(()=>a.authorize(fixture.at.id,version.id,{confirmed:true})),
-    Promise.resolve().then(()=>b.authorize(fixture.at.id,version.id,{confirmed:true}))])
+  const results=await Promise.all([Promise.resolve().then(()=>a.authorize(fixture.at.id,version.id,{confirmed:true,operator:'Supervisor QA'})),
+    Promise.resolve().then(()=>b.authorize(fixture.at.id,version.id,{confirmed:true,operator:'Supervisor QA'}))])
   assert.equal(results[0]!.id,results[1]!.id)
   assert.equal(firstDb.prepare('SELECT COUNT(*) AS n FROM work_orders').get()!.n,1)
  }finally{firstDb.close();secondDb.close();rmSync(directory,{recursive:true,force:true})}
@@ -373,7 +373,7 @@ test('Manual delivery choice is independent from the estimated duration and atom
   const input={...choose,deliveryDate:'2026-11-27'}
   const scheduled=production.schedule(at,input)
   enterForProduction(db,at)
-  const first=production.authorize(at,version.id,{confirmed:true})
+  const first=production.authorize(at,version.id,{confirmed:true,operator:'Supervisor QA'})
   assert.equal(first.scope.deliveryDate,'2026-11-27')
   assert.equal(first.scope.deadlineDays,operationalScope(version).deadlineDays)
   assert.equal(repo.get(at).deliveryDate,'2026-11-27')

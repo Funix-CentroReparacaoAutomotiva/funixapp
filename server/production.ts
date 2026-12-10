@@ -246,18 +246,18 @@ export class ProductionRepository {
   }
 
   authorize(at: string, versionId: string, input: unknown, inspection=false, participate=false) {
-    const data=inputObject(input,inspection?['confirmed','operator','reason']:['confirmed'])
+    const data=inputObject(input,['confirmed','operator','reason'])
     const operator=typeof data.operator==='string'?data.operator.trim():''
     const reason=typeof data.reason==='string'?data.reason.trim():''
-    if(inspection&&(!operator||operator.length>120))throw new ServiceError(422,'SUPERVISOR_REQUIRED','Informe o supervisor responsável pela aprovação.')
     if(data.reason!==undefined&&(reason.length<5||reason.length>500))throw new ServiceError(422,'REJECTION_REASON_REQUIRED','Informe as ressalvas de 5 a 500 caracteres.')
     if(data.confirmed!==true)
       throw new ServiceError(422,'OS_AUTHORIZATION_REQUIRED','Confirme a autorização técnica do orçamento emitido.')
+    if(!operator||operator.length>120)throw new ServiceError(422,'SUPERVISOR_REQUIRED','Informe o supervisor responsável pela aprovação.')
     return transaction(this.db,()=>{
       const state=this.current(at,versionId)
       if(state==='cancelled')throw new ServiceError(409,'BUDGET_CANCELLED','O orçamento está cancelado.')
       if(state==='authorized'||state==='executed'){
-        if(inspection){
+        {
           const prior=this.db.prepare("SELECT reason,operator_id FROM production_budget_transitions WHERE budget_version_id=? AND state='authorized' ORDER BY id DESC LIMIT 1").get(versionId)
           if(prior?.reason!==(reason||null)||prior?.operator_id!==operator)
             throw new ServiceError(409,'INSPECTION_ALREADY_DECIDED','Este orçamento já possui uma decisão técnica. Consulte a OS.')
@@ -288,10 +288,10 @@ export class ProductionRepository {
     },participate)
   }
 
-  reject(at: string, versionId: string, origin: BudgetTransition['origin'], input: unknown, inspection=false) {
-    const data=inputObject(input,inspection&&origin==='technical'?['reason','operator']:['reason'])
+  reject(at: string, versionId: string, origin: BudgetTransition['origin'], input: unknown) {
+    const data=inputObject(input,origin==='technical'?['reason','operator']:['reason'])
     const operator=typeof data.operator==='string'?data.operator.trim():''
-    if(origin==='technical'&&inspection&&(!operator||operator.length>120))throw new ServiceError(422,'SUPERVISOR_REQUIRED','Informe o supervisor responsável pela inspeção.')
+    if(origin==='technical'&&(!operator||operator.length>120))throw new ServiceError(422,'SUPERVISOR_REQUIRED','Informe o supervisor responsável pela inspeção.')
     const reason=typeof data.reason==='string'?data.reason.trim():''
     if(reason.length<5 || reason.length>500)
       throw new ServiceError(422,'REJECTION_REASON_REQUIRED','Informe um motivo de 5 a 500 caracteres.')
@@ -301,7 +301,7 @@ export class ProductionRepository {
       if(state==='rejected'){
         const last=this.db.prepare(`SELECT origin,reason,operator_id FROM production_budget_transitions
           WHERE atendimento_id=? AND budget_version_id=? ORDER BY id DESC LIMIT 1`).get(at,versionId)
-        if(last?.origin===origin && last.reason===reason && (!inspection||origin==='commercial'||last.operator_id===operator))return this.overview(at)
+        if(last?.origin===origin && last.reason===reason && (origin==='commercial'||last.operator_id===operator))return this.overview(at)
       }
       if(state!==from)
         throw new ServiceError(409,'BUDGET_REJECTION_CONFLICT','O orçamento não está no estado exigido para esta rejeição.')

@@ -18,7 +18,7 @@ import {ProductionRepository} from '../production.ts'
 import {workOrderPdf} from '../work-order-pdf.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
-import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
+import {enterForProduction,identifyForProduction,scheduleInput} from './fixtures/production.ts'
 
 test('documentos autenticados são localizados e entregues como arquivos originais ou ZIP',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-docs-')),path=join(dir,'funix.sqlite'),db=openDatabase(path)
@@ -41,7 +41,8 @@ test('documentos autenticados são localizados e entregues como arquivos origina
   const preview=b.preview(at,input)
   const budget=await b.emit(at,{...input,previewToken:preview.token,idempotencyKey:randomUUID()})
   const ex=p.schedule(at,scheduleInput(db,at,[budget.id])).experience!
-  const order=p.authorize(at,budget.id,{confirmed:true})
+  enterForProduction(db,at)
+  const order=p.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
   const pdf=workOrderPdf(order)
   new WorkOrderPdfCache(db).save(order.id,pdf)
   const note=Buffer.from('Anexo sintético para homologação do fluxo de arquivos.\n')

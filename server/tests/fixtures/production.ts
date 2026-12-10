@@ -123,5 +123,5 @@ export function issueProductionOrder(db: DatabaseSync, at: string, version: stri
     production.schedule(at,scheduleInput(db,at,[version]))
   }
   if(production.get(at).budgets.find(item=>item.id===version)?.state==='consented')enterForProduction(db,at)
-  return production.authorize(at,version,{confirmed:true})
+  return production.authorize(at,version,{confirmed:true,operator:'Supervisor QA'})
 }
