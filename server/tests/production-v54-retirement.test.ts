@@ -8,6 +8,9 @@ import {backupDatabase,openDatabase} from '../database.ts'
 import {rehearseProductionV54} from '../rehearse-production-v54.ts'
 import {migrate} from '../migrations.ts'
 import {ProductionRepository} from '../production.ts'
+import {executeAiDocuments} from '../ai-documents.ts'
+import type {Credential} from '../ai-tools.ts'
+import {WorkOrderPdfCache} from '../os-pdf-cache.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {CustomerRepository} from '../customers.ts'
 import type {DatabaseSync} from 'node:sqlite'
@@ -39,6 +42,15 @@ test('V54 removes only provisional OS schema with audited count, preserves offic
   db.prepare(`INSERT INTO commercial_work_orders(id,atendimento_id,budget_version_id,budget_number,budget_label,created_at,authorized_at,scope_json)
     VALUES(?,?,?,?,?,?,?,?)`).run(randomUUID(),at,version.id,String(old.budget_number),String(old.budget_label),String(old.created_at),String(old.authorized_at),String(old.scope_json))
   const original=budgets.pdf(at,version.id)
+  const cache=new WorkOrderPdfCache(db),osPdf=Buffer.from('%PDF-1.7\nOriginal OS QA\n%%EOF')
+  cache.save(order.id,osPdf)
+  const credential:Credential={actor:'QA V54',sha256:'0'.repeat(64),scopes:['read','operate-read','supervise'],environment:'hml'}
+  const search=()=>executeAiDocuments(db,cache,credential,{operation:'documentos.buscar',arguments:{atendimentoId:at}})
+  const download=(ref:string)=>executeAiDocuments(db,cache,credential,{operation:'documentos.baixar',arguments:{ref}})
+  const beforeDocuments=search()
+  assert.deepEqual(beforeDocuments.data?.items.map(item=>item.kind).sort(),['orcamento','os'])
+  assert.throws(()=>executeAiDocuments(db,cache,credential,{operation:'documentos.buscar',arguments:{atendimentoId:at,kind:'os-provisoria'}}),{code:'AI_DOCUMENT_INVALID'})
+  assert.throws(()=>download('os-provisoria:'+randomUUID()),{code:'AI_DOCUMENT_INVALID'})
   const preserve=()=>({orders:db.prepare('SELECT * FROM work_orders').all(),budgets:db.prepare('SELECT * FROM budget_versions').all(),
     experiences:db.prepare('SELECT * FROM production_experiences').all(),events:db.prepare('SELECT * FROM erp_workshop_events').all(),
     transitions:db.prepare('SELECT * FROM production_budget_transitions').all()})
@@ -54,6 +66,9 @@ test('V54 removes only provisional OS schema with audited count, preserves offic
   assert.deepEqual(preserve(),before)
   assert.deepEqual(new WorkOrderRepository(db).get(at,version.id),order)
   assert.deepEqual(budgets.pdf(at,version.id),original)
+  assert.deepEqual(search(),beforeDocuments)
+  assert.deepEqual(download('orcamento:'+version.id).archive?.bytes,original)
+  assert.deepEqual(download('os:'+order.id).archive?.bytes,osPdf)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   assert.equal(db.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok')
  }finally{db.close()}
