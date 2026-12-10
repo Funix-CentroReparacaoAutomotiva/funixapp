@@ -11,7 +11,7 @@ import { ServiceError } from '../errors.ts'
 import { ProductionRepository } from '../production.ts'
 import { BudgetRepository } from './fixtures/budget-renderer.ts'
 import { commercialFixture } from './fixtures/commercial.ts'
-import { identifyForProduction, scheduleInput } from './fixtures/production.ts'
+import {enterForProduction, identifyForProduction, scheduleInput } from './fixtures/production.ts'
 
 const instant = Date.parse('2026-11-27T12:00:00Z')
 type Db = ReturnType<typeof openDatabase>
@@ -107,6 +107,7 @@ test('Planejamento usa escopo autorizado, conserva energia, histórico e datas r
     const complement = await budgets.emit(fixture.at.id,{...input,previewToken:budgets.preview(fixture.at.id,input).token,idempotencyKey:randomUUID()})
     production.schedule(fixture.at.id,scheduleInput(db,fixture.at.id,[issued.id,complement.id]))
     assert.equal(call<Planning>('/planning').sources.length,0)
+    enterForProduction(db,fixture.at.id,()=>instant)
     production.authorize(fixture.at.id,issued.id,{confirmed:true})
     production.authorize(fixture.at.id,complement.id,{confirmed:true})
     const configured = call<Planning>('/planning')
@@ -244,13 +245,13 @@ test('Previsão por energia mantém plano registrado, replaneja trabalho restant
     const budgets=new BudgetRepository(db),input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'} as const}
     const issued=await budgets.emit(fixture.at.id,{...input,previewToken:budgets.preview(fixture.at.id,input).token,idempotencyKey:randomUUID()})
     production.schedule(fixture.at.id,scheduleInput(db,fixture.at.id,[issued.id]))
-    production.authorize(fixture.at.id,issued.id,{confirmed:true})
     const experienceId=call<Yard>('/yard').vehicles.find(item=>item.atendimentoId===fixture.at.id)!.experienceId
     const monday=Date.parse('2026-11-30T12:00:00Z'),wednesday=monday+2*86400000,thursday=monday+3*86400000
     const send=(action:string,revision:number,now:number,fields:Record<string,unknown>={})=>
       call<Yard['vehicles'][number]>('/movement',{experienceId,action,revision,operator:'Equipe QA',requestId:randomUUID(),...fields},now)
     const detail=(now:number)=>call<{plan:DeliveryPlan;planning:{original:{plan:DeliveryPlan};revisions:unknown[];closure:{status:string}|null};vehicle:Yard['vehicles'][number]}>('/vehicle?experienceId='+experienceId,undefined,now)
     const entry=send('entry',0,monday,{deliveryDate:'2026-12-04',expectedDeliveryDate:null})
+    new ProductionRepository(db,()=>monday).authorize(fixture.at.id,issued.id,{confirmed:true})
     const initial=detail(monday)
     assert.deepEqual(initial.plan.phases.map(item=>[item.phase,item.due]),[['preparation','2026-12-02'],['paint','2026-12-04']])
     assert.equal(initial.plan.totalPoints,'30')

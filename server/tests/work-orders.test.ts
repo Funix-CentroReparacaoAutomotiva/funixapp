@@ -1,4 +1,4 @@
-import {identifyForProduction,issueProductionOrder,legacyOrder,removeV24FixtureSchema,scheduleInput} from './fixtures/production.ts'
+import {enterForProduction,identifyForProduction,issueProductionOrder,legacyOrder,removeV24FixtureSchema,scheduleInput} from './fixtures/production.ts'
 import {ProductionRepository} from '../production.ts'
 import {migrate} from '../migrations.ts'
 import test from 'node:test'
@@ -347,6 +347,7 @@ test('Separate SQLite connections cannot create two OS records for the same issu
   identifyForProduction(firstDb,fixture.at.id)
   const a=new ProductionRepository(firstDb),b=new ProductionRepository(secondDb)
   a.schedule(fixture.at.id,scheduleInput(firstDb,fixture.at.id,[version.id]))
+  enterForProduction(firstDb,fixture.at.id)
   const results=await Promise.all([Promise.resolve().then(()=>a.authorize(fixture.at.id,version.id,{confirmed:true})),
     Promise.resolve().then(()=>b.authorize(fixture.at.id,version.id,{confirmed:true}))])
   assert.equal(results[0]!.id,results[1]!.id)
@@ -371,6 +372,7 @@ test('Manual delivery choice is independent from the estimated duration and atom
   assert.deepEqual(repo.get(at),before)
   const input={...choose,deliveryDate:'2026-11-27'}
   const scheduled=production.schedule(at,input)
+  enterForProduction(db,at)
   const first=production.authorize(at,version.id,{confirmed:true})
   assert.equal(first.scope.deliveryDate,'2026-11-27')
   assert.equal(first.scope.deadlineDays,operationalScope(version).deadlineDays)

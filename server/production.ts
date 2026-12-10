@@ -268,8 +268,10 @@ export class ProductionRepository {
       const row=this.row(at)
       if(state!=='consented'||!row)
         throw new ServiceError(409,'BUDGET_CONSENT_REQUIRED','Confirme o consentimento comercial e agende a Experiência antes de autorizar.')
-      if(inspection&&!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da aprovação técnica.')
       const version=this.budgets.get(at,versionId)
+      // Identity and physical presence are invariant, including internal callers.
+      assertBudgetIdentity(version,experienceFrom(row,this.atendimentos.get(at).deliveryDate??null))
+      if(!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da aprovação técnica.')
       if(inspection){
         const previous=new Set(authorizedOrderSources(this.db,String(row.id)).flatMap(source=>
           source.scope.lines.filter(line=>(line.sourceBudgetId??source.budgetId)===source.budgetId).map(line=>line.sourceLineId??line.id)))
@@ -303,7 +305,7 @@ export class ProductionRepository {
       }
       if(state!==from)
         throw new ServiceError(409,'BUDGET_REJECTION_CONFLICT','O orçamento não está no estado exigido para esta rejeição.')
-      if(origin==='technical'&&inspection&&!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da inspeção.')
+      if(origin==='technical'&&!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da inspeção.')
       const now=new Date(this.now()).toISOString()
       this.append(at,versionId,from,'rejected',origin,now,reason,operator||null)
       if(origin==='technical') {

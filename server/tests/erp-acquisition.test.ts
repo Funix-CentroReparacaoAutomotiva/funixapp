@@ -14,7 +14,7 @@ import {renderOrderV1} from '../os-template.ts'
 import {ServiceError} from '../errors.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
-import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
+import {enterForProduction,identifyForProduction,scheduleInput} from './fixtures/production.ts'
 import type {AcquisitionComponent} from '../../shared/acquisition.ts'
 
 test('Aquisição manual compartilha a referência e código da OS; saída física não muda recebimento',async()=>{
@@ -67,6 +67,7 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     const approved=update(requested,{action:'approve'})
     assert.equal(approved.statusUpdatedAt,new Date(now).toISOString())
     assert.throws(()=>update(id,{action:'receive',origin:'Seguradora'}),error=>error instanceof ServiceError&&error.status===409)
+    enterForProduction(db,f.at.id,()=>now)
     production.authorize(f.at.id,issued.id,{confirmed:true})
     items=listAcquisition(db,id.experienceId)
     assert.deepEqual(items.map(item=>item.status),['approved','identified'])
@@ -88,7 +89,7 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     const move=(action:string,extra:Record<string,unknown>={})=>handleWorkshop({db,method:'POST',path:'/movement',
       query:new URLSearchParams(),now:()=>now,body:{experienceId:id.experienceId,requestId:randomUUID(),action,
         revision:listWorkshopVehicles(db).find(vehicle=>vehicle.experienceId===id.experienceId)!.revision,operator:'QA',...extra}})
-    move('entry');move('phase',{phase:'finished',note:'Etapas sintéticas concluídas'});move('departure')
+    move('phase',{phase:'finished',note:'Etapas sintéticas concluídas'});move('departure')
     assert.equal(listAcquisition(db).find(item=>item.lineId===received.lineId)?.custody,'stored')
     now+=86400000
     const resolved=update(received,{action:'validate'})

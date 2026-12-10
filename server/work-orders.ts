@@ -11,6 +11,7 @@ import {correctOpticalWorkOrderScope} from '../shared/optical-work-order.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
 import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {authorizedOrderSources,currentOrder} from './erp/current-order.ts'
+import {requirePhysicalEntry} from './erp/technical-request.ts'
 import {parseDeliveryDate,writeDeliveryDate,deliveryReason} from './delivery-date.ts'
 
 function issuedIdentity(version:BudgetVersion):Pick<WorkOrderScope,'customer'|'vehicle'> {
@@ -138,6 +139,7 @@ export class WorkOrderRepository {
     if(!this.db.isTransaction)throw new Error('Work order creation requires a transaction.')
     assertNoArchivedEntityReference(this.db,at)
     assertBudgetIdentity(version,experience)
+    if(!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da emissão da OS.')
     const scope=operationalScope(version)
     if(!identityText(scope.customer.name))scope.customer.name=experience.customer.text
     if(!identityText(scope.vehicle.description))scope.vehicle.description=experience.vehicle.text

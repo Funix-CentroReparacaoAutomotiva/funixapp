@@ -18,7 +18,7 @@ import {registryLifecycleBatchWrites} from '../../shared/ai-commercial-contract.
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {commercialWrite} from '../ai-commercial.ts'
-import {scheduleInput} from './fixtures/production.ts'
+import {enterForProduction,scheduleInput} from './fixtures/production.ts'
 import {handleWorkshop} from '../erp/workshop.ts'
 import {WorkOrderRepository} from '../work-orders.ts'
 import {entityContactsFixture} from './fixtures/entity-contacts.ts'
@@ -277,6 +277,7 @@ test('Pagador de Experiência encerrada preserva OS, eventos, títulos e recebim
     const p=budgets.preview(record.id,input)
     const issued=await budgets.emit(record.id,{...input,previewToken:p.token,idempotencyKey:randomUUID()})
     const experience=production.schedule(record.id,scheduleInput(db,record.id,[issued.id])).experience!
+    const entered=enterForProduction(db,record.id,now)
     const order=production.authorize(record.id,issued.id,{confirmed:true})
     const finance=new FinanceRepository(db)
     const title=finance.create({id:randomUUID(),kind:'receivable',counterparty:duplicate.text,description:'Serviço QA',amountCents:12345,
@@ -285,7 +286,7 @@ test('Pagador de Experiência encerrada preserva OS, eventos, títulos e recebim
       path:'/movement',query:new URLSearchParams(),body:{experienceId:experience.id,action,revision,phase,
         note:'Conferência sintética',operator:'Operador QA',requestId:randomUUID()}}) as {revision:number}
     at.update(record.id,{revision:at.get(record.id).revision,closed:true})
-    const entered=move('entry',0),finished=move('phase',entered.revision,'finished'),departed=move('departure',finished.revision)
+    const finished=move('phase',entered.revision,'finished'),departed=move('departure',finished.revision)
     move('commercial-close',departed.revision)
     archiveFixture(db,duplicate.id,canonical.id)
     const freeze=()=>({

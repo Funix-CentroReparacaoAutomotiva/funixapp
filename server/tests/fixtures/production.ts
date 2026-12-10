@@ -4,6 +4,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import type {BudgetVersion} from '../../../shared/pricing.ts'
 import {AtendimentoRepository} from '../../atendimentos.ts'
 import {ProductionRepository} from '../../production.ts'
+import {handleWorkshop,listWorkshopVehicles} from '../../erp/workshop.ts'
 import {operationalScope, WorkOrderRepository} from '../../work-orders.ts'
 
 // This helper only operates on synthetic, empty ERP fixture tables.
@@ -105,6 +106,15 @@ export function scheduleInput(db: DatabaseSync, at: string, budgetIds: string[])
   }
 }
 
+/** Register the actual Pátio event in a synthetic fixture, never just set in_operation. */
+export function enterForProduction(db:DatabaseSync,at:string,now:()=>number=Date.now) {
+  const vehicle=listWorkshopVehicles(db,now()).find(item=>item.atendimentoId===at)
+  if(!vehicle)throw Error('Synthetic fixture requires a scheduled Experience.')
+  if(vehicle.present)return vehicle
+  return handleWorkshop({db,method:'POST',path:'/movement',query:new URLSearchParams(),now,
+    body:{experienceId:vehicle.experienceId,revision:vehicle.revision,requestId:randomUUID(),action:'entry',operator:'Recepção QA'}}) as typeof vehicle
+}
+
 export function issueProductionOrder(db: DatabaseSync, at: string, version: string) {
   const production=new ProductionRepository(db)
   const budget=production.get(at).budgets.find(item=>item.id===version)
@@ -112,5 +122,6 @@ export function issueProductionOrder(db: DatabaseSync, at: string, version: stri
     identifyForProduction(db,at)
     production.schedule(at,scheduleInput(db,at,[version]))
   }
+  if(production.get(at).budgets.find(item=>item.id===version)?.state==='consented')enterForProduction(db,at)
   return production.authorize(at,version,{confirmed:true})
 }
