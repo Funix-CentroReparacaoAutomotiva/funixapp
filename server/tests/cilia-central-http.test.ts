@@ -54,10 +54,37 @@ test('Central V52 authenticates, estimates, negotiates and recalculates without 
  }finally{h.db.close()}
 })
 test('Central gate stays disabled by default and rejects other origins even when requested',async()=>{
- for(const [enabled,origin] of [[false,'https://hml.funix.com.br'],[true,'https://funix.com.br']] as const){
+ for(const [enabled,origin] of [[false,'https://hml.funix.com.br'],[false,'https://app.funix.com.br'],[true,'https://funix.com.br'],[true,'https://other.example']] as const){
   const h=harness(enabled,origin)
   try{const cookie=await h.login();assert.equal((await (await h.request(path,'GET',undefined,cookie)).json()).enabled,false);assert.equal((await h.request(path,'POST',{},cookie)).status,403)}finally{h.db.close()}
  }
+})
+
+test('Official production origin permits explicit read-only preview but never dictionary or scenario access',async()=>{
+ const h=harness(true,'https://app.funix.com.br',true,true,true)
+ try{
+  const file=upload('pdf',pdf(laborOnlyLines())),cookie=await h.login(),before=h.fingerprint()
+  assert.equal((await h.request(path)).status,401)
+  assert.equal((await h.request(path,'POST',file)).status,401)
+  assert.equal((await h.request(path,'POST',file,cookie,'https://invalid.example')).status,403)
+  const capability=await h.request(path,'GET',undefined,cookie)
+  assert.equal(capability.status,200)
+  const cap=await capability.json()
+  assert.equal(cap.enabled,true)
+  for(const key of ['canWrite','dictionaryAvailable','dictionaryCanRemember','scenarioAvailable'])assert.equal(cap[key],false)
+  const response=await h.request(path,'POST',{...file,attendanceId:h.f.at.id},cookie)
+  assert.equal(response.status,200)
+  const result=await response.json() as CiliaValidation
+  assert.equal(result.negotiation.original,'100.05')
+  assert.equal(result.negotiation.final,'40')
+  assert.equal(result.attendance?.plateComparison,'match')
+  const body={...file,attendanceId:h.f.at.id,reviewAttendanceId:h.f.at.id,attendanceRevision:result.attendance!.revision,context:result.context,evidenceSha256:result.evidenceSha256,dictionaryRevision:0,reviewSteering:'left'}
+  assert.equal((await h.request(path,'POST',{...body,createConfirmed:true},cookie)).status,422)
+  assert.equal((await h.request(path+'/criar-cenario','POST',{...body,createConfirmed:true},cookie)).status,403)
+  assert.equal((await h.request(path+'/memorizar','POST',{...body,rememberReviewed:true,rememberOperationIds:[result.pieces[0]!.services[0]!.rows[0]!.operations[0]!.id]},cookie)).status,403)
+  assert.equal((await h.request(path,'PATCH',body,cookie)).status,405)
+  assert.equal(h.fingerprint(),before)
+ }finally{h.db.close()}
 })
 
 test('Central reuses confirmed dictionary entries only for the matching steering and revision',async()=>{
