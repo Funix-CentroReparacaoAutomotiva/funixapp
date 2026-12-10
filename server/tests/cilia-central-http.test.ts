@@ -87,6 +87,26 @@ test('Official production origin permits preview independently of dictionary and
  }finally{h.db.close()}
 })
 
+test('Production all capabilities are opt-in and retain authentication and origin checks',async()=>{
+ for(const [enabled,origin,expected] of [[false,'https://app.funix.com.br',false],[true,'https://invalid.example',false],[true,'https://app.funix.com.br',true]] as const){
+  const h=harness(enabled,origin,true,true,true)
+  try{
+   const cookie=await h.login(),before=h.fingerprint()
+   const capability=await h.request(path,'GET',undefined,cookie)
+   assert.equal(capability.status,200)
+   const cap=await capability.json()
+   for(const key of ['enabled','dictionaryAvailable','dictionaryCanRemember','scenarioAvailable'])assert.equal(cap[key],expected)
+   assert.equal(cap.canWrite,false)
+   for(const endpoint of [path,path+'/memorizar',path+'/criar-cenario']){
+    assert.equal((await h.request(endpoint,'POST',{})).status,401)
+    assert.equal((await h.request(endpoint,'POST',{},cookie,'https://external.example')).status,403)
+    if(!expected)assert.equal((await h.request(endpoint,'POST',{},cookie)).status,403)
+   }
+   assert.equal(h.fingerprint(),before)
+  }finally{h.db.close()}
+ }
+})
+
 function laborOnlyLines(){return pdfLaborOnlyLines()}
 for(const origin of ['https://hml.funix.com.br','https://app.funix.com.br']){
 test(`Central reuses confirmed dictionary entries only for the matching steering and revision (${origin})`,async()=>{
