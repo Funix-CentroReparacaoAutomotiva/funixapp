@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import test from 'node:test'
-import {openDatabase} from '../database.ts'
+import {backupDatabase,openDatabase} from '../database.ts'
+import {rehearseProductionV54} from '../rehearse-production-v54.ts'
 import {migrate} from '../migrations.ts'
 import {ProductionRepository} from '../production.ts'
 import {WorkOrderRepository} from '../work-orders.ts'
@@ -61,4 +65,32 @@ test('V54 clean schema rejects raw technical transition without presence, even i
   assert.ok(order.experienceId)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
  }finally{db.close()}
+})
+
+
+test('V54 rehearses a V53 snapshot twice, verifies the complete preserved schema and data, and leaves the source unchanged',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'funix-v54-source-')),db=openDatabase(':memory:',53)
+ try{
+  const f=commercialFixture(db),at=f.at.id
+  identifyForProduction(db,at)
+  const budgets=new BudgetRepository(db),production=new ProductionRepository(db)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+  const version=await budgets.emit(at,{...input,previewToken:budgets.preview(at,input).token,idempotencyKey:randomUUID()})
+  production.schedule(at,scheduleInput(db,at,[version.id]))
+  enterForProduction(db,at)
+  const order=production.authorize(at,version.id,{confirmed:true,operator:'Supervisor QA'})
+  const old=db.prepare('SELECT * FROM work_orders WHERE id=?').get(order.id)!
+  db.prepare(`INSERT INTO commercial_work_orders(id,atendimento_id,budget_version_id,budget_number,budget_label,created_at,authorized_at,scope_json)
+    VALUES(?,?,?,?,?,?,?,?)`).run(randomUUID(),at,version.id,String(old.budget_number),String(old.budget_label),String(old.created_at),String(old.authorized_at),String(old.scope_json))
+  const source=join(dir,'source.sqlite')
+  await backupDatabase(db,source)
+  const hash=()=>createHash('sha256').update(readFileSync(source)).digest('hex')
+  const before=hash()
+  await assert.rejects(()=>rehearseProductionV54(source,before,0),/contagem/)
+  const report=await rehearseProductionV54(source,before,1)
+  assert.equal(report.rounds,2)
+  assert.equal(report.removedProvisionalCount,1)
+  assert.equal(report.sourceUnchanged,true)
+  assert.equal(hash(),before)
+ }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })
