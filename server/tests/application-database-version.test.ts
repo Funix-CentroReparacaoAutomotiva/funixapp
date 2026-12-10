@@ -59,11 +59,11 @@ test('application startup refuses a database newer than the supported schema', (
   try {
     const future=openDatabase(filename,52)
     try {
-      future.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(53,?)').run('2026-01-01')
+      future.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(54,?)').run('2026-01-01')
     } finally { future.close() }
     assert.throws(()=>openDatabase(filename,'application'),/Banco de versão mais recente/)
     const check=new DatabaseSync(filename,{readOnly:true})
-    try { assert.equal(check.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,53) }
+    try { assert.equal(check.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,54) }
     finally { check.close() }
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })
@@ -82,4 +82,49 @@ test('application startup rejects a false V52 receipt without modifying the V51 
       assert.ok(check.prepare("SELECT 1 FROM pragma_table_info('contacts') WHERE name='entity_id'").get())
     } finally { check.close() }
   } finally { rmSync(dir,{recursive:true,force:true}) }
+})
+
+test('V53 Cilia upgrade is explicit, additive, restart-safe and rejects false receipts',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'funix-cilia-v53-')),filename=join(dir,'synthetic.sqlite')
+ try{
+  let db=openDatabase(filename,52)
+  const customers=new CustomerRepository(db),owner=customers.save({kind:'entity',text:'Titular QA V53'})
+  const contact=customers.save({kind:'contact',text:'+5531999990299',entityId:owner.id})
+  const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(r=>String(r.name)).filter(n=>n!=='schema_migrations')
+  const quote=(n:string)=>'"'+n.replaceAll('"','""')+'"'
+  const snapshot=(db:DatabaseSync)=>tables.map(n=>[n,db.prepare('SELECT * FROM '+quote(n)).all().map(row=>JSON.stringify(row)).sort()])
+  const before=snapshot(db);db.close()
+  db=openDatabase(filename,'application')
+  assert.equal(db.prepare('SELECT max(version) v FROM schema_migrations').get()?.v,52)
+  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name LIKE 'cilia_%'").get()?.n,0)
+  db.close()
+  db=openDatabase(filename,53)
+  assert.equal(db.prepare('SELECT max(version) v FROM schema_migrations').get()?.v,53)
+  assert.deepEqual(snapshot(db),before)
+  assert.equal(db.prepare('SELECT count(*) n FROM cilia_dictionary_events').get()?.n,0)
+  assert.equal(db.prepare('SELECT count(*) n FROM cilia_import_receipts').get()?.n,0)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  db.close()
+  db=openDatabase(filename,'application')
+  assert.equal(db.prepare('SELECT max(version) v FROM schema_migrations').get()?.v,53)
+  assert.equal(new CustomerRepository(db).record(contact.id).text,'+5531999990299')
+  assert.deepEqual(snapshot(db),before)
+  db.exec('DROP TRIGGER cilia_import_immutable_delete')
+  db.close()
+  assert.throws(()=>openDatabase(filename,'application'),/linhagem Cilia incompleta/)
+ }finally{rmSync(dir,{recursive:true,force:true})}
+})
+test('V53 refuses preexisting Cilia objects and rolls back without advancing V52 receipt',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'funix-cilia-v53-conflict-')),filename=join(dir,'synthetic.sqlite')
+ try{
+  const db=openDatabase(filename,52)
+  db.exec('CREATE TABLE cilia_import_receipts(id TEXT)')
+  db.close()
+  assert.throws(()=>openDatabase(filename,53),/objetos Cilia preexistentes/)
+  const check=new DatabaseSync(filename,{readOnly:true})
+  try{
+   assert.equal(check.prepare('SELECT max(version) v FROM schema_migrations').get()?.v,52)
+   assert.equal(check.prepare("SELECT count(*) n FROM sqlite_schema WHERE name='cilia_dictionary_events'").get()?.n,0)
+  }finally{check.close()}
+ }finally{rmSync(dir,{recursive:true,force:true})}
 })

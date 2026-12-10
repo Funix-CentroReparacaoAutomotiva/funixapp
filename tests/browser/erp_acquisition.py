@@ -1,5 +1,7 @@
 """Synthetic acquisition flow through the same API and three ERP views."""
 import asyncio
+import hashlib
+import json
 import os
 import re
 from datetime import date, datetime, timedelta
@@ -11,8 +13,17 @@ from m1_atendimentos import Harness, ORIGIN
 
 async def run():
     harness = Harness()
+    paint_env = {key: os.environ.get(key) for key in ('FUNIX_PAINT_LIBRARY_PATH','FUNIX_PAINT_LIBRARY_SHA256')}
     try:
         harness.check_ports()
+        # Isolated test catalog; no actual V18 source data or commercial permission implied.
+        source='https://example.invalid/qa-paint'
+        fixture={'schema':1,'datasetVersion':'V18','sourceSha256':'0'*64,'approvals':{source:'Synthetic QA only'},'rows':[{'brand':'Montadora QA','model':'Modelo QA','year':2026,'code':'QA/TEST-02','names':['Pintura de teste'],'finishes':['Metálica'],'alerts':['Divergência sintética'],'status':'REVISAR','sources':[source]}]}
+        raw=json.dumps(fixture,ensure_ascii=False).encode('utf-8')
+        catalog=harness.folder/'paint-qa.json'
+        catalog.write_bytes(raw)
+        os.environ['FUNIX_PAINT_LIBRARY_PATH']=str(catalog)
+        os.environ['FUNIX_PAINT_LIBRARY_SHA256']=hashlib.sha256(raw).hexdigest()
         await harness.start_api()
         seed = harness.start(["node", "--input-type=module", "-e", """
 import {randomUUID} from 'node:crypto'
@@ -25,6 +36,9 @@ import {ProductionRepository} from './server/production.ts'
 import {CustomerRepository} from './server/customers.ts'
 const db=openDatabase(process.env.FUNIX_DATABASE_PATH,48)
 const f=commercialFixture(db)
+const qaVehicle=new CustomerRepository(db).save({kind:'vehicle',text:'Veículo sintético QA',brand:'Montadora QA',model:'Modelo QA',plate:'QAP9Z87',modelYear:'2026'})
+const qaRecord=f.atendimentos.get(f.at.id,true)
+f.atendimentos.update(f.at.id,{revision:qaRecord.revision,references:{...qaRecord.references,vehicle:[{id:qaVehicle.id,text:qaVehicle.text,brand:qaVehicle.brand,model:qaVehicle.model,plate:qaVehicle.plate,modelYear:qaVehicle.modelYear}]}},true)
 new ComponentRepository(db).save(f.at.id,{pieceId:f.item.id,name:'Farol sintético QA',quantity:'1',manualPrice:'20',notes:''})
 identifyForProduction(db,f.at.id)
 const budgets=new BudgetRepository(db), production=new ProductionRepository(db)
@@ -290,13 +304,13 @@ db.close()
             await page.goto(ORIGIN+"/oficina/patio")
             await page.get_by_role("button",name="Agendado",exact=False).first.click()
             await expect(page.locator(".workshop-phase-list")).to_be_visible()
-            await page.locator(".workshop-phase-list").get_by_role("button",name="QA-000",exact=False).click()
+            await page.locator(".workshop-phase-list").get_by_role("button",name="QAP9Z87",exact=False).click()
             experience_url=ORIGIN+"/oficina/experiencias/"+item["experienceId"]
             await expect(page).to_have_url(experience_url+"?aba=dados")
             # Opening from the patio must preserve its phase filter on return.
             await page.get_by_role("button",name="Voltar ao Pátio").click()
             await expect(page).to_have_url(ORIGIN+"/oficina/patio?fase=scheduled")
-            await page.locator(".workshop-phase-list").get_by_role("button",name="QA-000",exact=False).click()
+            await page.locator(".workshop-phase-list").get_by_role("button",name="QAP9Z87",exact=False).click()
             await expect(page).to_have_url(experience_url+"?aba=dados")
             tabs=page.get_by_role("navigation",name="Abas da experiência")
             await expect(tabs.get_by_role("button",name="Dados",exact=True)).to_have_attribute("aria-current","page")
@@ -334,13 +348,73 @@ db.close()
             assert response.ok
             # A shared note inserted via Vendas appears without a manual refresh.
             await expect(page.locator(".experience-comments")).to_contain_text("Vendas respondeu QA",timeout=20000)
-            await tabs.get_by_role("button",name="OSs",exact=True).click()
+            await tabs.get_by_role("button",name="Vistorias",exact=True).click()
             await expect(page.get_by_role("button",name="Atualizar",exact=True)).to_have_count(0)
-            await expect(page).to_have_url(experience_url+"?aba=oss")
+            await expect(page).to_have_url(experience_url+"?aba=vistorias")
+            await expect(page.get_by_role("region",name="Vistoria de entrada")).to_be_visible()
+            # Persist an inspection and manual paint identification through the real UI/API.
+            inspection=page.get_by_role("region",name="Registro da vistoria")
+            paint=page.get_by_role("region",name="Identificação da pintura")
+            await inspection.get_by_label("Responsável pela vistoria").fill("Supervisor QA")
+            await inspection.get_by_role("button",name="Iniciar vistoria").click()
+            await expect(inspection.get_by_text("Em andamento",exact=True)).to_be_visible()
+            await paint.get_by_label("Código OEM").fill("QA-001")
+            await paint.get_by_label("Nome da pintura").fill("Cor sintética QA")
+            await paint.get_by_label("Acabamento técnico").fill("Metálica")
+            await paint.get_by_label("Responsável pela pintura").fill("Supervisor QA")
+            await paint.get_by_role("button",name="Registrar pintura").click()
+            await expect(paint.get_by_text("QA-001 · Cor sintética QA",exact=True)).to_be_visible()
+            await paint.get_by_label("Identificação",exact=True).select_option("library")
+            await paint.get_by_label("Código OEM").select_option("QA/TEST-02")
+            await expect(paint.get_by_text("Conferir divergências: Divergência sintética")).to_be_visible()
+            await paint.get_by_label("Responsável pela pintura").fill("Supervisor QA")
+            await paint.get_by_role("button",name="Registrar pintura").click()
+            await expect(paint.get_by_text("QA/TEST-02 · Pintura de teste",exact=True)).to_be_visible()
+            endpoint=ORIGIN+"/api/erp/workshop/vehicle-paint?experienceId="+item["experienceId"]
+            response=await context.request.get(endpoint)
+            assert response.ok, await response.text()
+            saved=await response.json()
+            assert saved["current"]["identification"]["source"]=="library"
+            assert saved["current"]["identification"]["candidate"]==fixture["rows"][0]
+            assert saved["current"]["identification"]["datasetVersion"]=="V18"
+            assert saved["history"][1]["identification"]["source"]=="manual"
+            await page.reload()
+            await expect(paint.get_by_text("QA/TEST-02 · Pintura de teste",exact=True)).to_be_visible()
+            await expect(paint.get_by_text("Biblioteca V18 · Cadastro do veículo")).to_be_visible()
+            await expect(inspection.get_by_role("button",name="Concluir vistoria")).to_be_disabled()
+            # The supervisor uses the same editor without leaving the workshop context.
+            base=ORIGIN+"/api/atendimentos/"+item["atendimentoId"]
+            before=await (await context.request.get(base+"/experiencia")).json()
+            await page.get_by_role("button",name="+ Orçamento adicional",exact=True).click()
+            await expect(page).to_have_url(re.compile(r"/atendimentos/.*aba=diagnosticos.*cenario="))
+            workshop_sid=parse_qs(urlparse(page.url).query)["cenario"][0]
+            workspace=await (await context.request.get(base+"/cenarios?scenarioId="+workshop_sid)).json()
+            scenario=next(s for s in workspace["scenarios"] if s["id"]==workshop_sid)
+            assert not any(scenario["serviceFlags"].values()) and not any(scenario["componentFlags"].values())
+            nav=page.get_by_role("navigation",name="Diagnóstico e orçamento da Oficina")
+            await expect(nav).to_be_visible()
+            await expect(nav.get_by_role("button",name="Dados",exact=True)).to_have_count(0)
+            await expect(nav.get_by_role("button",name="WhatsApp",exact=True)).to_have_count(0)
+            await nav.get_by_role("button",name="Orçamentos",exact=True).click()
+            await expect(page).to_have_url(re.compile(r"/atendimentos/.*aba=confirmacao.*cenario="))
+            await nav.get_by_role("button",name="Diagnóstico",exact=True).click()
+            await expect(page).to_have_url(re.compile(r"/atendimentos/.*aba=diagnosticos.*cenario="))
+            assert parse_qs(urlparse(page.url).query)["cenario"][0]==workshop_sid
+            await page.reload()
+            await expect(nav).to_be_visible()
+            await page.get_by_role("button",name="Voltar à experiência da Oficina",exact=True).click()
+            await expect(page).to_have_url(experience_url+"?aba=vistorias")
+            after=await (await context.request.get(base+"/experiencia")).json()
+            assert after["budgets"]==before["budgets"], "A criação de cenário não pode alterar os ORs emitidos"
             await page.get_by_role("button",name="Aprovar com ressalvas",exact=True).click()
             await page.get_by_label("Supervisor",exact=True).fill("Supervisor QA")
             await page.get_by_label("Ressalvas / serviços adicionais").fill("Conferir suporte adicional")
             await page.get_by_role("button",name="Confirmar decisão").click()
+            await expect(page.get_by_role("status").filter(has_text="emitida.")).to_be_visible()
+            await inspection.get_by_label("Responsável pela vistoria").fill("Supervisor QA")
+            await inspection.get_by_role("button",name="Concluir vistoria").click()
+            await expect(inspection.get_by_text("Concluída",exact=True)).to_be_visible()
+            await tabs.get_by_role("button",name="OSs",exact=True).click()
             await expect(page.get_by_role("link",name="Consultar PDF da OS")).to_be_visible()
             await expect(page.locator(".experience-order h3")).to_have_text(re.compile(r'^OS-\d+'))
             await expect(page.get_by_text("Vigente",exact=True)).to_be_visible()
@@ -483,7 +557,7 @@ db.close()
             await expect(page.get_by_text("Conferir presilhas QA",exact=True)).not_to_be_visible()
             for width in (320,390,1366):
                 await page.set_viewport_size({"width":width,"height":844})
-                for tab in ("Dados","OSs","Componentes","Solicitações"):
+                for tab in ("Dados","Vistorias","OSs","Componentes","Solicitações"):
                     await tabs.get_by_role("button",name=tab,exact=True).click()
                     await expect(tabs.get_by_role("button",name=tab,exact=True)).to_have_attribute("aria-current","page")
                     await expect(page.locator(".experience-content .experience-section").first).to_be_visible()
@@ -559,6 +633,11 @@ db.close()
         raise
     finally:
         harness.cleanup()
+        for key,value in paint_env.items():
+            if value is None:
+                os.environ.pop(key,None)
+            else:
+                os.environ[key]=value
 
 
 if __name__=="__main__":
