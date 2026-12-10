@@ -1,6 +1,6 @@
 # FunixERP — Roadmap técnico de evolução modular
 
-**Versão:** proposta v0.3 — 24/11/2026.  
+**Versão:** proposta v0.3 — 24/11/2026, com retirada das referências à Central de Orquestração em dezembro de 2026. A linha de base e prioridades históricas não foram revalidadas nesta edição.  
 **Escopo:** evolução do FunixApp existente para FunixERP; não é o roadmap de todos os projetos FUNIX. A direção autorizou estruturar o planejamento, não aprovou automaticamente cada regra de negócio, desenvolvimento, migração ou publicação. Prazos e capacidade são hipóteses. Este documento é uma visão de marcos e dependências; tarefas executáveis ficam nas issues canônicas. Não substitui contratos técnicos vigentes nem o registro empresarial privado.
 
 ## Prioridade vigente — MVP integrado horizontal (#358)
@@ -28,7 +28,7 @@ Consulta ao repositório em 24/11/2026. Não constitui auditoria da instalação
 | Produção | #292, #305, #310, PR #267, [Produção V1](../PRODUCAO_V1.md) | PR #267 integrada em 19/11; fundação de agendamento, consentimento e OS. Pátio, vistoria de entrada, planejamento e registro de execução são próximos incrementos, não funcionalidades presumidas. |
 | Documentos | #295, #312, #313 | Reutilizar OS/PDF e revisões; definir documentos da operação. |
 | Plataforma | #291, #299, #302, #303; PR #356 | Operação HML simplificada vigente; #330 encerrada por obsolescência. Conferir ambiente e novo artefato antes de publicação. |
-| Governança | #301, #329, #347, PRs #353 e #355 | Central de Orquestração multiprojeto; mapa v4 publicado com FunixERP, SGF e Painel de Orquestração. Interface #353 ainda sem confirmação de instalação. |
+| Governança | #301 | Preservar coordenação e rastreabilidade das entregas; a iniciativa do painel foi descontinuada. |
 | Financeiro/fiscal/gestão | #167, #176, #212 | Requisitos futuros já registrados para extrato, emissão fiscal e indicadores; não são capacidades operacionais confirmadas. |
 
 Blueprint de descoberta: citado em #301, não localizado em `main` nem nas buscas iniciais autorizadas no Drive. Reconciliar versão e decisões antes de congelar modelo de domínio; não recriar uma especificação anterior sem verificar a fonte.
@@ -47,7 +47,7 @@ Marcos podem sobrepor desenvolvimento, nunca substituir gates. A designação 1.
 
 ## 4. Mapa de frentes e propriedade
 
-Esta divisão é uma proposta inicial, não uma taxonomia permanente do painel. A Central/ChatGPT pode reagrupar, renomear, criar ou arquivar frentes por dados, a pedido da direção e preservando as referências. O limite de simultaneidade é adaptável.
+Esta divisão é uma proposta inicial de organização do trabalho do ERP. A direção pode ajustar as frentes preservando as referências e evitando duplicidade. O limite de simultaneidade é adaptável.
 
 | Frente | Referência existente ou candidata | Limite e primeiro incremento |
 | --- | --- | --- |
@@ -104,6 +104,6 @@ C1: inventário, contratos, estabilização e especificação V1 de Pátio/Finan
 4. Fila HML: verificar ambiente real, procedência do artefato, backups/reversão e isolamento pelo procedimento HML simplificado. Homologação sintética/funcional e aceite explícito. Produção só com autorização específica.
 5. Encerrar apenas após evidência de resultado e registrar o próximo passo. Contabilizar tempo até aceite, fila de revisão, bloqueios e retrabalho, não commits por agente.
 
-## 9. Interface com o portfólio
+## 9. Limites entre projetos
 
-A Central de Orquestração FUNIX é transversal a projetos, frentes e demandas avulsas. O SGF é projeto independente de assistência à gestão (assistentes e automações); o ERP mantém a responsabilidade pelos registros e processamento dos dados. O FunixERP é apenas um projeto (manter ID estável `proj-funixapp` durante evolução). Ver [escopo e roadmap da Central de Orquestração v0.3](../governanca/painel-desenvolvimento-portfolio.md). Não reclassificar projetos externos como módulos do ERP. ChatGPT é o curador e editor dos dados de acompanhamento sob demanda; o painel é uma interface de leitura, não um cadastro obrigatório. Não exigir que toda demanda tenha issue quando não se tratar de tarefa técnica que necessite desse registro. O GitHub é a fonte das tarefas deste repositório, não de toda necessidade empresarial.
+O SGF permanece independente do ERP, que mantém a responsabilidade pelos registros e processamento dos dados. Não reclassificar projetos externos como módulos do ERP. O GitHub é a fonte das tarefas deste repositório, não de toda necessidade empresarial.
