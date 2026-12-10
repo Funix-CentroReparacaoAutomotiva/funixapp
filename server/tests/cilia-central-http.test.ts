@@ -60,8 +60,8 @@ test('Central gate stays disabled by default and rejects other origins even when
  }
 })
 
-test('Official production origin permits explicit read-only preview but never dictionary or scenario access',async()=>{
- const h=harness(true,'https://app.funix.com.br',true,true,true)
+test('Official production origin permits preview independently of dictionary and scenario flags',async()=>{
+ const h=harness(true,'https://app.funix.com.br',false,false,false)
  try{
   const file=upload('pdf',pdf(laborOnlyLines())),cookie=await h.login(),before=h.fingerprint()
   assert.equal((await h.request(path)).status,401)
@@ -87,8 +87,10 @@ test('Official production origin permits explicit read-only preview but never di
  }finally{h.db.close()}
 })
 
-test('Central reuses confirmed dictionary entries only for the matching steering and revision',async()=>{
- const h=harness(true,'https://hml.funix.com.br',true)
+function laborOnlyLines(){return pdfLaborOnlyLines()}
+for(const origin of ['https://hml.funix.com.br','https://app.funix.com.br']){
+test(`Central reuses confirmed dictionary entries only for the matching steering and revision (${origin})`,async()=>{
+ const h=harness(true,origin,true)
  try{
   const file=upload('pdf',pdf(pdfReconciledLaborLines()))
   const catalog=h.f.commercial.catalogs().items,configuration=h.f.pricing.get()
@@ -113,8 +115,8 @@ test('Central reuses confirmed dictionary entries only for the matching steering
  }finally{h.db.close()}
 })
 
-test('Central learns only explicitly corrected and selected mappings with independent permission',async()=>{
- const h=harness(true,'https://hml.funix.com.br',true,true)
+test(`Central learns only explicitly corrected and selected mappings with independent permission (${origin})`,async()=>{
+ const h=harness(true,origin,true,true)
  try{
   const file=upload('pdf',pdf(pdfReconciledLaborLines())),cookie=await h.login()
   const initial=await (await h.request(path,'POST',file,cookie)).json() as CiliaValidation
@@ -136,12 +138,12 @@ test('Central learns only explicitly corrected and selected mappings with indepe
   assert.equal(next.dictionary?.reused,1)
   assert.equal(next.pieces[0]!.services[0]!.serviceId,h.f.service.id)
  }finally{h.db.close()}
- const blocked=harness(true,'https://hml.funix.com.br',true,false)
+ const blocked=harness(true,origin,true,false)
  try{const cookie=await blocked.login();assert.equal((await blocked.request(path+'/memorizar','POST',{},cookie)).status,403)}finally{blocked.db.close()}
 })
 
-test('Linked Cilia simulation uses the actual attendance settings, rejects mismatched plate and stale scope',async()=>{
- const h=harness(true)
+test(`Linked Cilia simulation uses the actual attendance settings, rejects mismatched plate and stale scope (${origin})`,async()=>{
+ const h=harness(true,origin)
  try{
   const a=h.f.at,cookie=await h.login(),file=upload('pdf',pdf(pdfReconciledLaborLines()))
   const configuration=h.f.pricing.get()
@@ -168,11 +170,8 @@ test('Linked Cilia simulation uses the actual attendance settings, rejects misma
 })
 
 // Same synthetic reconciled labor, with zero parts in the financial summary.
-function laborOnlyLines(){
- return pdfLaborOnlyLines()
-}
-test('Central creates a reviewed native labor scenario only when enabled, with replay and no emission',async()=>{
- const h=harness(true,'https://hml.funix.com.br',false,false,true)
+test(`Central creates a reviewed native labor scenario only when enabled, with replay and no emission (${origin})`,async()=>{
+ const h=harness(true,origin,false,false,true)
  try{
   const a=h.f.at,cookie=await h.login(),file=upload('pdf',pdf(laborOnlyLines())),original=h.f.scenarios.list(a.id)
   const response=await h.request(path,'POST',{...file,attendanceId:a.id},cookie);assert.equal(response.status,200)
@@ -192,8 +191,8 @@ test('Central creates a reviewed native labor scenario only when enabled, with r
  }finally{h.db.close()}
 })
 
-test('Central refuses unpriced workshop parts and accepts explicit acquisition cost for recognized replacement',async()=>{
- const h=harness(true,'https://hml.funix.com.br',false,false,true)
+test(`Central refuses unpriced workshop parts and accepts explicit acquisition cost for recognized replacement (${origin})`,async()=>{
+ const h=harness(true,origin,false,false,true)
  try{
   const a=h.f.at,cookie=await h.login()
   // Change the source row to a replacement operation with explicit workshop net value.
@@ -214,3 +213,5 @@ test('Central refuses unpriced workshop parts and accepts explicit acquisition c
   assert.equal((await h.request(path,'POST',{...token,corrections:{components:{[part.rowId]:{quantity:'1',manualCost:'0'}}}},cookie)).status,422)
  }finally{h.db.close()}
 })
+
+}
