@@ -8,6 +8,7 @@ import {backupDatabase,openDatabase} from '../database.ts'
 import {rehearseProductionV54} from '../rehearse-production-v54.ts'
 import {migrate} from '../migrations.ts'
 import {ProductionRepository} from '../production.ts'
+import {registryLifecyclePreview} from '../registry-lifecycle.ts'
 import {executeAiDocuments} from '../ai-documents.ts'
 import type {Credential} from '../ai-tools.ts'
 import {WorkOrderPdfCache} from '../os-pdf-cache.ts'
@@ -39,8 +40,18 @@ test('V54 removes only provisional OS schema with audited count, preserves offic
   enterForProduction(db,at)
   const order=production.authorize(at,version.id,{confirmed:true,operator:'Supervisor QA'})
   const old=db.prepare('SELECT * FROM work_orders WHERE id=?').get(order.id)!
+  const registry=new CustomerRepository(db)
+  const retiredOnly=registry.save({kind:'entity',text:'Cadastro apenas em documento retirado QA'})
+  const registryPreview=()=>registryLifecyclePreview(db,{id:retiredOnly.id,revision:retiredOnly.revision,action:'deactivate'})
+  const officialCustomer=production.get(at).experience!.customer.id!
+  const officialPreview=()=>registryLifecyclePreview(db,{id:officialCustomer,revision:registry.record(officialCustomer).revision,action:'deactivate'})
   db.prepare(`INSERT INTO commercial_work_orders(id,atendimento_id,budget_version_id,budget_number,budget_label,created_at,authorized_at,scope_json)
-    VALUES(?,?,?,?,?,?,?,?)`).run(randomUUID(),at,version.id,String(old.budget_number),String(old.budget_label),String(old.created_at),String(old.authorized_at),String(old.scope_json))
+    VALUES(?,?,?,?,?,?,?,?)`).run(randomUUID(),at,version.id,String(old.budget_number),String(old.budget_label),String(old.created_at),String(old.authorized_at),JSON.stringify({legacyReference:retiredOnly.id}))
+  assert.equal(registryPreview().canApply,true)
+  assert.deepEqual(registryPreview().dependencies,[])
+  const beforeRegistry=registryPreview(),beforeOfficial=officialPreview()
+  assert.equal(beforeOfficial.canApply,false)
+  assert.ok(beforeOfficial.dependencies.length>0)
   const original=budgets.pdf(at,version.id)
   const cache=new WorkOrderPdfCache(db),osPdf=Buffer.from('%PDF-1.7\nOriginal OS QA\n%%EOF')
   cache.save(order.id,osPdf)
@@ -67,6 +78,8 @@ test('V54 removes only provisional OS schema with audited count, preserves offic
   assert.deepEqual(new WorkOrderRepository(db).get(at,version.id),order)
   assert.deepEqual(budgets.pdf(at,version.id),original)
   assert.deepEqual(search(),beforeDocuments)
+  assert.deepEqual(registryPreview(),beforeRegistry)
+  assert.deepEqual(officialPreview(),beforeOfficial)
   assert.deepEqual(download('orcamento:'+version.id).archive?.bytes,original)
   assert.deepEqual(download('os:'+order.id).archive?.bytes,osPdf)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
