@@ -1,3 +1,10 @@
+import {randomUUID} from 'node:crypto'
+import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
+import {ProductionRepository} from '../production.ts'
+import {WorkOrderRepository} from '../work-orders.ts'
+import {handleWorkshop} from '../erp/workshop.ts'
+import type {VehiclePaint} from '../../shared/vehicle-paint.ts'
+import type {EntryInspection} from '../../shared/entry-inspection.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {existsSync,mkdtempSync,rmSync} from 'node:fs'
@@ -119,4 +126,79 @@ test('Cilia rejects negotiated import with unverified source labor without modif
   assert.throws(()=>f.imports.apply(p.preview,readCiliaApplyRequest({...p.raw,negotiateLabor:true})),{code:'CILIA_APPLY_INVALID'})
   assert.deepEqual(snapshot(db),before)
  }finally{db.close()}
+})
+
+test('Integrated V53: existing Cilia receipt and issued OR survive Oficina extension, consent, inspection, paint and OS reopen',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'qa-cilia-oficina-v53-')),path=join(dir,'qa.sqlite')
+ let db=openDatabase(path,53)
+ const now=()=>Date.parse('2026-11-23T12:00:00Z')
+ const extensionTables=['scenario_budget_replacements','erp_entry_inspection_events','erp_vehicle_paint_events']
+ const persisted=(database:ReturnType<typeof openDatabase>)=>Object.fromEntries(database.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(r=>{
+  const name=String(r.name)
+  const stmt=database.prepare('SELECT * FROM "'+name.replaceAll('"','""')+'"')
+  stmt.setReadBigInts(true)
+  const rows=stmt.all().map(row=>JSON.stringify(row,(_,v)=>typeof v==='bigint'?{integer:v.toString()}:v instanceof Uint8Array?{blob:Buffer.from(v).toString('hex')}:v)).sort()
+  return [name,rows]
+ }))
+ try{
+  const f=setup(db),at=f.at.id,records=new AtendimentoRepository(db)
+  const initial=records.get(at,true)
+  records.update(at,{revision:initial.revision,references:{...initial.references!,vehicle:[{id:null,text:'Montadora QA Modelo QA',brand:'Montadora QA',model:'Modelo QA',plate:'ZZZ0Z00',modelYear:'2026'}]}},true,true)
+  identifyForProduction(db,at)
+  const b=new BudgetRepository(db)
+  const originalInput={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+  const original=await b.emit(at,{...originalInput,previewToken:b.preview(at,originalInput).token,idempotencyKey:'qa-integrated-original'})
+  const originalPdf=b.pdf(at,original.id)
+  const p=await prepared(f),imported=f.imports.apply(p.preview,p.request())
+  assert.equal(imported.created,true)
+  assert.equal(imported.receipt.scope,'complete')
+  // Reconstruct the relevant shape of the deployed Cilia-only V53.
+  // These synthetic extension tables must be empty; no production data is used.
+  for(const name of extensionTables){
+   assert.equal(db.prepare('SELECT count(*) n FROM '+name).get()?.n,0)
+   db.exec('DROP TABLE '+name)
+  }
+  const before=persisted(db)
+  const objects=db.prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name').all()
+  db.close();db=openDatabase(path,'application')
+  assert.equal(db.prepare('SELECT max(version) v FROM schema_migrations').get()?.v,53)
+  const after=persisted(db)
+  for(const name of extensionTables)assert.deepEqual(after[name],[])
+  assert.deepEqual(Object.fromEntries(Object.entries(after).filter(([name])=>!extensionTables.includes(name))),before)
+  assert.deepEqual(db.prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name').all().filter(r=>!extensionTables.includes(String(r.tbl_name))),objects)
+  const budgets=new BudgetRepository(db),prod=new ProductionRepository(db,now)
+  assert.deepEqual(budgets.get(at,original.id),original)
+  assert.deepEqual(budgets.pdf(at,original.id),originalPdf)
+  assert.deepEqual(new CiliaImportRepository(db).list(at).find(r=>r.id===imported.receipt.id)?.scenarioId,imported.receipt.scenarioId)
+  const input={scenarioId:imported.receipt.scenarioId,negotiation:{mode:'none'} as const}
+  const preview=budgets.preview(at,input)
+  assert.equal(preview.canEmit,true)
+  const issued=await budgets.emit(at,{...input,previewToken:preview.token,idempotencyKey:randomUUID()})
+  const exp=prod.schedule(at,scheduleInput(db,at,[issued.id])).experience!
+  const call=(route:string,body?:unknown)=>handleWorkshop({db,path:route,query:new URLSearchParams({experienceId:exp.id}),method:body===undefined?'GET':'POST',body,now})
+  call('/movement',{experienceId:exp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
+  call('/entry-inspection',{experienceId:exp.id,revision:0,action:'start',operator:'Supervisor QA',notes:''})
+  const state=call('/vehicle-paint') as VehiclePaint
+  assert.ok(state.vehicleId)
+  const paint=call('/vehicle-paint',{experienceId:exp.id,vehicleId:state.vehicleId,vehicleRevision:state.vehicleRevision,expectedCurrentId:null,expectedEventId:null,status:'identified',source:'manual',code:'QA-01',name:'Cor sintética',finish:'Sólida',operator:'Supervisor QA',notes:''}) as VehiclePaint
+  assert.equal(paint.current?.identification?.code,'QA-01')
+  const order=prod.authorize(at,issued.id,{confirmed:true,operator:'Supervisor QA'},true)
+  assert.deepEqual(order.scope.sourceBudgetIds,[issued.id])
+  const inspection=call('/entry-inspection',{experienceId:exp.id,revision:1,action:'complete',operator:'Supervisor QA',notes:''}) as EntryInspection
+  assert.equal(inspection.status,'completed')
+  assert.deepEqual(inspection.history[1]?.budgetDecisions,[{budgetId:issued.id,state:'authorized'}])
+  assert.deepEqual(budgets.get(at,original.id),original)
+  assert.deepEqual(budgets.pdf(at,original.id),originalPdf)
+  const final=persisted(db)
+  db.close();db=openDatabase(path,'application')
+  assert.deepEqual(persisted(db),final)
+  assert.deepEqual(call('/entry-inspection'),inspection)
+  assert.deepEqual(call('/vehicle-paint'),paint)
+  assert.equal(new WorkOrderRepository(db).get(at,issued.id).id,order.id)
+  assert.equal(new BudgetRepository(db).get(at,issued.id).id,issued.id)
+  assert.equal(new CiliaImportRepository(db).list(at).length,1)
+  assert.equal(db.prepare('SELECT max(version) v FROM schema_migrations').get()?.v,53)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
+ }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })
