@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import subprocess
 
-import fitz
 from playwright.async_api import async_playwright, expect
 
 from m1_atendimentos import Harness, ORIGIN, ROOT
@@ -79,21 +78,17 @@ db.close()
         row = page.locator(".budget-history-row")
         await expect(row.get_by_role("button", name="OS ainda não emitida")).to_be_disabled()
         await row.get_by_role("button", name="Registrar consentimento").click()
-        await expect(row.get_by_role("button", name="Emitir OS provisória")).to_be_enabled()
-        await row.get_by_role("button", name="Emitir OS provisória").click()
-        await expect(row.locator('[aria-current="step"]')).to_have_text("Autorizado (provisório)")
-        link = row.get_by_role("link", name=re.compile(r"Visualizar OS provisória OS-P-\d+"))
-        pdf = await context.request.get(ORIGIN + await link.get_attribute("href"))
-        assert pdf.ok
-        with fitz.open(stream=await pdf.body(), filetype="pdf") as document:
-            contents = " ".join(p.get_text() for p in document)
-            assert "PROVISÓRIA" in contents
-            assert "QAP1A01" in contents and "QAP1A02" not in contents
+        await expect(row.locator('[aria-current="step"]')).to_have_text("Consentido")
+        await expect(row.get_by_role("button", name="OS ainda não emitida")).to_be_disabled()
+        await expect(row.get_by_role("button", name="Emitir OS provisória")).to_have_count(0)
+        await expect(row.get_by_role("link", name=re.compile(r"Visualizar OS provisória"))).to_have_count(0)
         experience = await context.request.get(ORIGIN + "/api" + at + "/experiencia")
         assert experience.ok and (await experience.json())["experience"] is None
         assert (await context.request.get(ORIGIN + budget + "/os")).status == 404
+        assert (await context.request.get(ORIGIN + budget + "/os-provisoria/pdf")).status == 404
         await page.reload()
-        await expect(link).to_be_visible()
+        await expect(row.locator('[aria-current="step"]')).to_have_text("Consentido")
+        await expect(row.get_by_role("button", name="OS ainda não emitida")).to_be_disabled()
         cancel = row.get_by_role("button", name="Cancelar orçamento e OS")
         await expect(cancel).to_have_text("")
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -103,12 +98,10 @@ db.close()
             await page.screenshot(path=folder / f"confirmacao-{width}.png")
         await cancel.click()
         await expect(row).to_have_class(re.compile("is-cancelled"))
-        cancelled = await context.request.get(ORIGIN + await link.get_attribute("href"))
-        assert cancelled.ok, (cancelled.status, await cancelled.text())
-        with fitz.open(stream=await cancelled.body(), filetype="pdf") as document:
-            assert "CANCELADO" in " ".join(p.get_text() for p in document)
+        assert (await context.request.get(ORIGIN + budget + "/os-provisoria/pdf")).status == 404
+        assert (await context.request.get(ORIGIN + budget + "/os")).status == 404
         assert not harness.external and not harness.page_errors
-        harness.mark(f"{width}px: card/modal de veículo, cancelamento, consentimento, OS provisória, persistência e cancelamento")
+        harness.mark(f"{width}px: card/modal de veículo, consentimento sem OS, persistência e cancelamento")
     finally:
         if context:
             await context.close()

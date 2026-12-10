@@ -305,7 +305,7 @@ test('Pagador de Experiência encerrada preserva OS, eventos, títulos e recebim
     assert.equal(new WorkOrderRepository(db).get(record.id,issued.id).id,order.id)
     assert.equal(finance.title(title.id).balanceCents,12345)
     assert.throws(()=>production.schedule(record.id,scheduleInput(db,record.id,[])),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
-    assert.throws(()=>production.setInOperation(record.id,{inOperation:true}),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
+    assert.throws(()=>move('entry',departed.revision),{code:'AI_REGISTRY_REVIEW_REQUIRED'})
     const received=finance.settle(title.id,{id:randomUUID(),amountCents:12345,date:'2026-12-02'})
     assert.equal(received.balanceCents,0)
     assert.equal(received.counterparty,duplicate.text)

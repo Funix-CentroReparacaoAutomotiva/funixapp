@@ -149,15 +149,12 @@ test('V35 preserva eventos V33 em banco V34, histórico, previsão opcional e v�
     const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
     const version=await budgets.emit(f.at.id,{...input,previewToken:budgets.preview(f.at.id,input).token,idempotencyKey:randomUUID()})
     production.confirmCommercialConsent(f.at.id,version.id,{confirmed:true})
-    const provisional=production.issueCommercialProvisionalOrder(f.at.id,version.id,{confirmed:true})
-    const existingOrders=db.prepare('SELECT * FROM commercial_work_orders').all()
     const experience=production.schedule(f.at.id,scheduleInput(db,f.at.id,[version.id])).experience!
     const line=version.snapshot.calculation.lines.find(item=>item.kind==='component')!
     db.prepare('INSERT INTO erp_component_events(budget_version_id,line_id,experience_id,status,origin,status_updated_at,custody,custody_updated_at,recorded_at) VALUES(?,?,?,?,?,?,?,?,?)').run(version.id,line.id,experience.id,'received','FUNIX',now,'stored',now,now)
     const old=db.prepare('SELECT sequence,status,origin,custody,recorded_at FROM erp_component_events').all()
     migrate(db);migrate(db)
-    assert.deepEqual(db.prepare('SELECT * FROM commercial_work_orders').all(),existingOrders)
-    assert.deepEqual(new WorkOrderRepository(db).getCommercialProvisional(f.at.id,version.id),provisional)
+    assert.equal(production.get(f.at.id).budgets.find(item=>item.id===version.id)?.state,'consented')
     assert.deepEqual(db.prepare('SELECT sequence,status,origin,custody,recorded_at FROM erp_component_events').all(),old)
     const item=listAcquisition(db)[0]!
     assert.equal(item.status,'received');assert.equal(item.custody,'stored');assert.equal(item.arrivalDate,null)
