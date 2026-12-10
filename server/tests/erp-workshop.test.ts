@@ -104,6 +104,15 @@ test('Planejamento usa escopo autorizado, conserva energia, histórico e datas r
     const budgets = new BudgetRepository(db)
     const input = {scenarioId:fixture.scenario.id,negotiation:{mode:'none'} as const}
     const issued = await budgets.emit(fixture.at.id,{...input,previewToken:budgets.preview(fixture.at.id,input).token,idempotencyKey:randomUUID()})
+    // A complement must contain a distinct service line, not a copy of the authorized scope.
+    const originalLine=fixture.item.services[0]!
+    const changed=fixture.commercial.updateDiagnosis(fixture.at.id,fixture.item.id,{revision:fixture.item.revision,services:[
+      {id:originalLine.id,serviceId:originalLine.serviceId,dimensionId:originalLine.dimensionId,quantity:originalLine.quantity},
+      {serviceId:originalLine.serviceId,dimensionId:originalLine.dimensionId,quantity:originalLine.quantity}
+    ]})
+    const scenario=fixture.scenarios.list(fixture.at.id)[0]!
+    const added=changed.services.find(line=>line.id!==originalLine.id)!
+    fixture.scenarios.update(fixture.at.id,scenario.id,{revision:scenario.revision,serviceFlags:{[originalLine.id]:false,[added.id]:true}})
     const complement = await budgets.emit(fixture.at.id,{...input,previewToken:budgets.preview(fixture.at.id,input).token,idempotencyKey:randomUUID()})
     production.schedule(fixture.at.id,scheduleInput(db,fixture.at.id,[issued.id,complement.id]))
     assert.equal(call<Planning>('/planning').sources.length,0)

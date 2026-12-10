@@ -219,10 +219,8 @@ test('Agendamento múltiplo e complementos compartilham a Experiência, com rast
     assert.throws(()=>production.schedule(at,scheduleInput(db,at,[unselected])),code('BUDGET_NOT_SCHEDULABLE'))
     const next=production.schedule(at,scheduleInput(db,at,[complement]))
     assert.equal(next.experience?.id,scheduled.experience.id)
-    const extra=production.authorize(at,complement,{confirmed:true,operator:'Supervisor QA'})
-    assert.equal(extra.experienceId,scheduled.experience.id)
-    assert.notEqual(extra.number,receipt.number)
-    assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,2)
+    assert.throws(()=>production.authorize(at,complement,{confirmed:true,operator:'Supervisor QA'}),code('OS_SCOPE_OVERLAP'))
+    assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,1)
     assert.deepEqual(production.get(at).budgets.find(b=>b.id===first)?.history,[
       {from:'negotiating',to:'consented',origin:'commercial',occurredAt:new Date(instant).toISOString(),
         reason:null,actorSource:'authenticated-session-confirmation',operatorId:null},
@@ -392,9 +390,7 @@ test('Identificação ausente pode ser completada e dados já emitidos mantêm a
     const order=production.authorize(at,partial.id,{confirmed:true,operator:'Supervisor QA'})
     assert.deepEqual(order.scope.customer,{name:'Cliente Sintético'})
     assert.deepEqual(order.scope.vehicle,{description:'Modelo Sintético',plate:'SYN-1A01'})
-    const complete=production.authorize(at,missingPlate.id,{confirmed:true,operator:'Supervisor QA'})
-    assert.deepEqual(complete.scope.customer,{name:'cliente  sintético'})
-    assert.deepEqual(complete.scope.vehicle,{description:'Modelo Sintético',plate:'SYN1A01'})
+    assert.throws(()=>production.authorize(at,missingPlate.id,{confirmed:true,operator:'Supervisor QA'}),code('OS_SCOPE_OVERLAP'))
     for(const [index,version] of [partial,missingPlate].entries()){
       assert.deepEqual(budgets.get(at,version.id),version)
       assert.deepEqual(budgets.pdf(at,version.id),pdfs[index])
@@ -479,7 +475,7 @@ test('Escritores SQLite paralelos convergem em uma Experiência e uma OS, com ex
     const competing=await simultaneous(file,at,[{...authorization,version:second},
       {action:'reject',version:second,input:{reason:'Rejeição técnica sintética',operator:'Supervisor QA'}}])
     assert.equal(competing.filter(result=>result.ok).length,1)
-    assert(competing.some(result=>['BUDGET_REJECTION_CONFLICT','BUDGET_CONSENT_REQUIRED'].includes(result.code??'')))
+    assert(competing.some(result=>['BUDGET_REJECTION_CONFLICT','BUDGET_CONSENT_REQUIRED','OS_SCOPE_OVERLAP'].includes(result.code??'')))
     const overview=new ProductionRepository(db).get(at)
     assert.deepEqual(overview.budgets.find(b=>b.id===first)?.history.map(e=>e.to),['consented','authorized'])
     assert.equal(overview.budgets.find(b=>b.id===second)?.history.length,2)
@@ -500,11 +496,10 @@ test('Consentimento comercial não autoriza execução nem cria uma Experiência
     assert.equal(accepted.experience,null)
     assert.equal(accepted.budgets.find(item=>item.id===id)?.state,'consented')
     assert.equal(budgets.list(at).find(item=>item.id===id)?.workOrderNumber,undefined)
-    assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'},true),code('BUDGET_CONSENT_REQUIRED'))
+    assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'}),code('BUDGET_CONSENT_REQUIRED'))
     const record=new AtendimentoRepository(db).get(at,true)
     production.schedule(at,{budgetIds:[id],scheduledEntry:'2026-11-20',deliveryDate:null,
       expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null})
-    assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'},true),code('INSPECTION_ENTRY_REQUIRED'))
     assert.throws(()=>production.authorize(at,id,{confirmed:true}),code('SUPERVISOR_REQUIRED'))
     assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'}),code('INSPECTION_ENTRY_REQUIRED'))
     assert.throws(()=>production.reject(at,id,'technical',{reason:'Sem entrada física',operator:'Supervisor QA'}),code('INSPECTION_ENTRY_REQUIRED'))

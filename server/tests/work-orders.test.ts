@@ -49,7 +49,7 @@ test('Technical authorization creates a frozen, operational-only OS, with no com
   assert.equal(os.budgetVersionId,version.id)
   assert.equal(os.authorization.operatorId,null)
   assert.equal(os.authorization.source,'authenticated-session-confirmation')
-  assert.deepEqual(os.scope,{...operationalScope(version),vehicle:{description:'Veículo sintético',plate:'QA-000'},deliveryDate:null})
+  assert.deepEqual(os.scope,{...operationalScope(version),vehicle:{description:'Veículo sintético',plate:'QA-000'},deliveryDate:null,sourceBudgetIds:[version.id]})
   assert.deepEqual(os.scope.lines.map(l=>l.id),version.snapshot.calculation.lines.filter(l=>l.included).map(l=>l.id))
   const only=JSON.stringify(os)
   for(const privateKey of ['finalUnit','manualPrice','discount','subtotal','installments','factors','energy','conditions','residual','unit','total'])
@@ -115,7 +115,7 @@ test('OS persists after restart, later changes to Atendimento and scenario canno
  }finally{db.close();rmSync(folder,{recursive:true,force:true})}
 })
 
-test('Different emitted versions can produce distinct OSs while each version has a unique OS',async()=>{
+test('Repeated scope in another emitted budget cannot create a second OS',async()=>{
  const db=openDatabase(':memory:')
  try{
   const{fixture,budgets,version}=await emitted(db)
@@ -123,11 +123,9 @@ test('Different emitted versions can produce distinct OSs while each version has
   const preview=budgets.preview(fixture.at.id,nextRequest)
   const second=await budgets.emit(fixture.at.id,{...nextRequest,previewToken:preview.token,idempotencyKey:randomUUID()})
   const first=issueProductionOrder(db,fixture.at.id,version.id)
-  const other=issueProductionOrder(db,fixture.at.id,second.id)
-  assert.notEqual(first.id,other.id)
-  assert.equal(other.number,'OS-000002')
+  assert.throws(()=>issueProductionOrder(db,fixture.at.id,second.id),error(409,'OS_SCOPE_OVERLAP'))
   assert.equal(issueProductionOrder(db,fixture.at.id,version.id).id,first.id)
-  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM work_orders').get()!.count,2)
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM work_orders').get()!.count,1)
   assert.equal((budgets.list(fixture.at.id) as unknown as {id:string;workOrderNumber?:string}[]).find(v=>v.id===version.id)?.workOrderNumber,first.number)
  }finally{db.close()}
 })
@@ -391,7 +389,11 @@ test('Optional empty delivery, explicit reissue, historical PDFs and cancellatio
  try{
   const {fixture,budgets,version}=await emitted(db)
   const at=fixture.at.id,repo=new AtendimentoRepository(db),orders=new WorkOrderRepository(db)
-  const first=issueProductionOrder(db,at,version.id)
+  // Historical document fixture, not an alternate runtime issuance path.
+  removeV24FixtureSchema(db)
+  legacyOrder(db,version,{...operationalScope(version),deliveryDate:null})
+  migrate(db)
+  const first=orders.get(at,version.id)
   assert.equal(first.scope.deliveryDate,null)
   assert.equal(repo.get(at).deliveryDate??null,null)
   assert.equal(db.prepare('SELECT COUNT(*) n FROM atendimento_delivery_date_history').get()!.n,0)

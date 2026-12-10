@@ -1311,7 +1311,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(scheduleRoute)return send(200,production.schedule(scheduleRoute[1]!,body))
         const [,at,versionId,action]=productionBudgetRoute!
         if(action==='consentimento-comercial')return send(200,production.confirmCommercialConsent(at!,versionId!,body))
-        if(action==='autorizacao-tecnica')return send(200,production.authorize(at!,versionId!,body,true))
+        if(action==='autorizacao-tecnica')return send(200,production.authorize(at!,versionId!,body))
         return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body))
       }
       if (url.pathname === '/api/workspace' || url.pathname.startsWith('/api/experiencias')) {

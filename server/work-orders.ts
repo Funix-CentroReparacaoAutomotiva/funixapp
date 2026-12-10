@@ -135,7 +135,7 @@ export class WorkOrderRepository {
     return date
   }
   /** Caller holds the transaction and has recorded the technical decision. */
-  createAuthorized(at:string,version:BudgetVersion,experience:Experience,createdAt:string,inspection=false):WorkOrder {
+  createAuthorized(at:string,version:BudgetVersion,experience:Experience,createdAt:string):WorkOrder {
     if(!this.db.isTransaction)throw new Error('Work order creation requires a transaction.')
     assertNoArchivedEntityReference(this.db,at)
     assertBudgetIdentity(version,experience)
@@ -166,7 +166,7 @@ export class WorkOrderRepository {
       scope.lines=lines
       scope.sourceBudgetIds=[...previous.map(row=>row.budgetId),version.id]
     }
-    if(inspection&&!scope.sourceBudgetIds)scope.sourceBudgetIds=[version.id]
+    if(!scope.sourceBudgetIds)scope.sourceBudgetIds=[version.id]
     const id=randomUUID()
     this.db.prepare(`INSERT INTO work_orders(id,atendimento_id,budget_version_id,created_at,authorized_at,authorization_source,
       authorized_by,budget_number,budget_label,scope_json,experience_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)

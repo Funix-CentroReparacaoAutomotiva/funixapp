@@ -245,7 +245,7 @@ export class ProductionRepository {
     },participate)
   }
 
-  authorize(at: string, versionId: string, input: unknown, inspection=false, participate=false) {
+  authorize(at: string, versionId: string, input: unknown, participate=false) {
     const data=inputObject(input,['confirmed','operator','reason'])
     const operator=typeof data.operator==='string'?data.operator.trim():''
     const reason=typeof data.reason==='string'?data.reason.trim():''
@@ -269,10 +269,11 @@ export class ProductionRepository {
       if(state!=='consented'||!row)
         throw new ServiceError(409,'BUDGET_CONSENT_REQUIRED','Confirme o consentimento comercial e agende a Experiência antes de autorizar.')
       const version=this.budgets.get(at,versionId)
+      this.assertReplacementAvailable(at,versionId)
       // Identity and physical presence are invariant, including internal callers.
       assertBudgetIdentity(version,experienceFrom(row,this.atendimentos.get(at).deliveryDate??null))
       if(!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da aprovação técnica.')
-      if(inspection){
+      {
         const previous=new Set(authorizedOrderSources(this.db,String(row.id)).flatMap(source=>
           source.scope.lines.filter(line=>(line.sourceBudgetId??source.budgetId)===source.budgetId).map(line=>line.sourceLineId??line.id)))
         if(version.snapshot.calculation.lines.some(line=>line.included&&previous.has(line.id)))
@@ -281,7 +282,7 @@ export class ProductionRepository {
       const experience=experienceFrom(row,this.atendimentos.get(at).deliveryDate??null)
       const now=new Date(this.now()).toISOString()
       this.append(at,versionId,'consented','authorized','technical',now,reason||null,operator||null)
-      const order=this.orders.createAuthorized(at,version,experience,now,inspection)
+      const order=this.orders.createAuthorized(at,version,experience,now)
       capturePlansForAtendimento(this.db,at,now,operator||'Sistema','autorização de OS')
       if(reason)requestCommercialReview(this.db,at,'Aprovado com ressalvas: '+reason,now,operator,version.documentNumber??version.label)
       return order
