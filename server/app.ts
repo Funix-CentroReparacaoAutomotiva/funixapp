@@ -170,16 +170,15 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const experienceCopilot=createExperienceCopilot(options.atendimentos.db,options.experienceAdvisor===undefined?openAIExperienceAdvisor():options.experienceAdvisor??undefined,now)
   const ingest = createIngestEndpoint(chat, options.whatsappIngest, now, options.conversationRuntime?.store, options.conversationRuntime?.providerIdentity)
   const origin = options.origin ?? 'http://127.0.0.1:5173'
-  // Explicit opt-in to read-only preview on the official production origin.
-  // Dictionary access and scenario creation remain restricted to HML/development,
-  // even if their environment flags are accidentally enabled in production.
+  // Authorized origins only. Each Cilia capability retains its explicit opt-in,
+  // authenticated session, review and separate confirmation requirements.
   const ciliaHomologationOrigin=origin==='https://hml.funix.com.br'||(process.env.NODE_ENV!=='production'&&['http://127.0.0.1:5173','http://localhost:5173'].includes(origin))
   const ciliaPreviewEnabled=(ciliaHomologationOrigin||origin==='https://app.funix.com.br')&&
     (options.ciliaPreviewEnabled??process.env.FUNIX_CILIA_PREVIEW_ENABLED==='true')
-  const ciliaDictionaryAvailable=()=>ciliaHomologationOrigin&&ciliaPreviewEnabled&&(options.ciliaDictionaryEnabled??process.env.FUNIX_CILIA_DICTIONARY_ENABLED==='true')&&hasCiliaDictionarySchema(options.atendimentos.db)
+  const ciliaDictionaryAvailable=()=>ciliaPreviewEnabled&&(options.ciliaDictionaryEnabled??process.env.FUNIX_CILIA_DICTIONARY_ENABLED==='true')&&hasCiliaDictionarySchema(options.atendimentos.db)
   const ciliaDictionaryCanRemember=()=>ciliaDictionaryAvailable()&&(options.ciliaDictionaryRememberEnabled??process.env.FUNIX_CILIA_DICTIONARY_REMEMBER_ENABLED==='true')
   const ciliaDictionary=new CiliaDictionaryRepository(options.atendimentos.db)
-  const ciliaScenarioAvailable=()=>ciliaHomologationOrigin&&ciliaPreviewEnabled&&(options.ciliaScenarioEnabled??process.env.FUNIX_CILIA_SCENARIO_ENABLED==='true')&&hasCiliaImportSchema(options.atendimentos.db)
+  const ciliaScenarioAvailable=()=>ciliaPreviewEnabled&&(options.ciliaScenarioEnabled??process.env.FUNIX_CILIA_SCENARIO_ENABLED==='true')&&hasCiliaImportSchema(options.atendimentos.db)
   const ciliaImports=new CiliaImportRepository(options.atendimentos.db)
   let ciliaPreviewBusy=false
   const secure = new URL(origin).protocol === 'https:'
