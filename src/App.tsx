@@ -30,6 +30,7 @@ import { OperationPanel } from './OperationPanel'
 import{VoiceCopilot}from'./VoiceCopilot'
 import type{VoiceCaptureContext}from'../shared/voice-input'
 import { CommercialPanel } from './CommercialPanel'
+import { CiliaValidationCenter } from './CiliaValidationCenter'
 import {detailScreen,parentDetail,swipeTab,isTabSwipe} from './detail-navigation'
 import type {DetailScreen} from './detail-navigation'
 import { ChatPanel } from './chat/ChatPanel'
@@ -433,7 +434,8 @@ function App() {
           <div key={route.path} className="erp-view">
             {erp.area === 'inicio' && <h1>Início</h1>}
             {erp.area === 'oficina' && <Workshop view={erp.view} onOpen={id=>{navigate(workshopExperiencePath(id)+'?aba=dados',false,{returnTo:routeKey})}} phase={yardPhase} onPhase={phase=>updateParams({fase:phase??''})}/>}
-            {erp.area === 'vendas' && <Sales view={erp.view} openRecord={openCommercial} openExperience={openSalesExperience} openComplement={openComplement} search={route.search} updateFilters={updateParams}
+            {erp.area === 'vendas' && erp.view === 'validacao-cilia' && <CiliaValidationCenter onAuthRequired={expireSession}/>}
+            {erp.area === 'vendas' && erp.view !== 'validacao-cilia' && <Sales view={erp.view} openRecord={openCommercial} openExperience={openSalesExperience} openComplement={openComplement} search={route.search} updateFilters={updateParams}
               dashboardQuery={dashboardQuery} setDashboardQuery={setDashboardQuery} onBusy={onBusy}/>}
             {erp.area === 'estoque' && <Stock view={erp.view} onBusy={onBusy} term={query}/>}
             {erp.area === 'tarefas' && <Tasks view={erp.view} />}

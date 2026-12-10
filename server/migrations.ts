@@ -1,3 +1,4 @@
+import {applyCiliaV53,assertCiliaV53Lineage} from './cilia-schema.ts'
 import {ensureVehiclePaintSchema} from './erp/vehicle-paint.ts'
 import {ensureEntryInspectionSchema} from './erp/entry-inspection.ts'
 import type {V49ProductionPreservation} from './v49-production-preservation.ts'
@@ -426,12 +427,13 @@ const migrations: { version: number; apply: (db: DatabaseSync) => unknown }[] = 
   {version:50,apply:addPrimaryContact},
   {version:51,apply:applyPrimaryEntityV51},
   {version:52,apply:applyContactOwnerV52},
+  {version:53,apply:applyCiliaV53},
 ]
 
 // V48 is registered, but deliberately not the startup default until its
 // compatibility suite is approved. Only explicit development callers opt in.
-export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts,production?:V49ProductionPreservation) {
-  if(targetVersion!==47&&targetVersion!==48&&targetVersion!==49&&targetVersion!==50&&targetVersion!==51&&targetVersion!==52)throw Error('Versão de migração não suportada.')
+export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts,production?:V49ProductionPreservation) {
+  if(targetVersion!==47&&targetVersion!==48&&targetVersion!==49&&targetVersion!==50&&targetVersion!==51&&targetVersion!==52&&targetVersion!==53)throw Error('Versão de migração não suportada.')
   registerCustomerPhoneFunction(db)
   // Serialize discovery and upgrades too: concurrent startups must not both apply V2.
   db.exec('BEGIN IMMEDIATE')
@@ -444,6 +446,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52=47, au
       applied = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => Number(row.version))
       if (applied.some(version => version > targetVersion)) throw new Error('Banco de versão mais recente; restaure o aplicativo compatível.')
       if (!applied.length || applied.some((version, index) => version !== index + 1)) throw new Error('Histórico de migrações inconsistente; banco preservado.')
+      if(applied.includes(53))assertCiliaV53Lineage(db)
       if(applied.includes(52))assertContactOwnerV52Lineage(db)
       if(applied.includes(49))assertContactPhoneV49Lineage(db)
       else if(applied.includes(48))assertContactPhoneV48Lineage(db)
