@@ -1,9 +1,9 @@
-import {execFileSync} from 'node:child_process'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {openDatabase} from '../database.ts'
-import {BudgetRepository} from './fixtures/budget-renderer.ts'
+import {BudgetRepository} from '../budgets.ts'
+import {syntheticRenderer} from './fixtures/budget-renderer.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {toJsreportData,type JsreportTerms} from '../jsreport-adapter.ts'
 
@@ -20,18 +20,23 @@ const terms:JsreportTerms={
 test('jsreport receives the documented FUNIX structure from the frozen snapshot, with explicit terms only',async ()=>{
  const db=openDatabase(':memory:')
  try{
-  const f=commercialFixture(db),budgets=new BudgetRepository(db)
+  const f=commercialFixture(db),renderedPhones:string[]=[]
+  const budgets=new BudgetRepository(db,{render:version=>{
+   renderedPhones.push(version.snapshot.document!.data.cliente.contato)
+   return syntheticRenderer(version)
+  }})
   const saved=f.atendimentos.update(f.at.id,{revision:f.at.revision,plate:'QUM7553',name:'Pessoa QA',vehicle:'Carro QA',phone:'+5531998765432'})
   assert.equal(saved.plate,'QUM7553')
   const payload={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
   const preview=budgets.preview(f.at.id,payload)
   const renderedPreview=await budgets.previewPdf(f.at.id,{...payload,previewToken:preview.token})
-  assert.match(execFileSync('pdftotext',['-','-'],{input:renderedPreview,encoding:'utf8'}),/\(31\) 99876-5432/)
+  assert.equal(renderedPreview.subarray(0,5).toString(),'%PDF-')
   const issued=(await budgets.emit(f.at.id,{...payload,previewToken:preview.token,idempotencyKey:randomUUID()}))
   const data=toJsreportData(issued,terms)
   assert.deepEqual(Object.keys(data).sort(),['cliente','condicoes','diagnosticos','financeiro','meta','parcelamento','veiculo'])
   assert.equal(data.meta.id,'OR-000001')
   assert.equal(data.cliente.nome,'Pessoa QA')
+  assert.deepEqual(renderedPhones,['(31) 99876-5432','(31) 99876-5432'])
   assert.equal(data.cliente.contato,'(31) 99876-5432')
   assert.equal(issued.snapshot.atendimento.phone,'+5531998765432')
   assert.equal(data.veiculo.placa,'QUM7553')
@@ -48,7 +53,7 @@ test('jsreport receives the documented FUNIX structure from the frozen snapshot,
 test('jsreport adapter always reads the issued snapshot, not a subsequently changed vehicle',async ()=>{
  const db=openDatabase(':memory:')
  try{
-  const f=commercialFixture(db),budgets=new BudgetRepository(db)
+  const f=commercialFixture(db),budgets=new BudgetRepository(db,{render:syntheticRenderer})
   const payload={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
   const preview=budgets.preview(f.at.id,payload)
   const v=(await budgets.emit(f.at.id,{...payload,previewToken:preview.token,idempotencyKey:randomUUID()}))
