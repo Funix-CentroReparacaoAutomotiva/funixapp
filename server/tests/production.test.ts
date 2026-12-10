@@ -67,10 +67,6 @@ test('V25 e V26 migram com Experiência preservada, operação desligada e baixa
       assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v,47)
       assert.deepEqual(production.get(at).experience,scheduled)
       assert.deepEqual(production.listInOperation(),[])
-      assert.equal(production.setInOperation(at,{inOperation:true}).experience?.inOperation,true)
-      assert.equal(production.listInOperation()[0]?.id,scheduled.id)
-      assert.equal(production.setInOperation(at,{inOperation:false}).experience?.inOperation,false)
-      assert.deepEqual(production.listInOperation(),[])
       assert.deepEqual(finance.overview(),financialBefore)
       assert.deepEqual(new WorkOrderRepository(db).get(at,budget.id),order)
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
@@ -483,45 +479,24 @@ test('Escritores SQLite paralelos convergem em uma Experiência e uma OS, com ex
   }finally{db.close();rmSync(folder,{recursive:true,force:true})}
 })
 
-test('Confirmação registra o aceite e emite OSs provisórias por OR sem alterar a operação',async()=>{
+test('Consentimento comercial não autoriza execução nem cria uma Experiência',async()=>{
   const db=openDatabase(':memory:')
   try{
-    const {at,budgets,versions:[first,second]}=await issued(db,2)
+    const {at,budgets,versions:[first]}=await issued(db,1)
     const production=new ProductionRepository(db,()=>instant)
-    const orders=new WorkOrderRepository(db)
-    const firstId=first!.id,secondId=second!.id
-    assert.throws(()=>production.issueCommercialProvisionalOrder(at,firstId,{confirmed:true}),code('OS_PROVISIONAL_NOT_AVAILABLE'))
-    assert.throws(()=>production.confirmCommercialConsent(at,firstId,{confirmed:false}),code('BUDGET_CONSENT_REQUIRED'))
-    for(const id of [firstId,secondId]){
-      const accepted=production.confirmCommercialConsent(at,id,{confirmed:true})
-      assert.equal(accepted.experience,null)
-      assert.equal(accepted.budgets.find(item=>item.id===id)?.state,'consented')
-      production.confirmCommercialConsent(at,id,{confirmed:true})
-    }
-    const provisional=production.issueCommercialProvisionalOrder(at,firstId,{confirmed:true})
-    const other=production.issueCommercialProvisionalOrder(at,secondId,{confirmed:true})
-    assert.notEqual(provisional.number,other.number)
-    assert.match(provisional.number,/^OS-P-\d{6}$/)
-    assert.equal(provisional.budgetVersionId,firstId)
-    assert.equal(provisional.purpose,'commercial-provisional')
-    assert.equal(provisional.experienceId,undefined)
-    assert.deepEqual(production.issueCommercialProvisionalOrder(at,firstId,{confirmed:true}),provisional)
-    assert.equal(budgets.list(at).find(item=>item.id===firstId)?.commercialWorkOrderNumber,provisional.number)
-    assert.equal(budgets.list(at).find(item=>item.id===firstId)?.workOrderNumber,undefined)
-    assert.throws(()=>orders.get(at,firstId),code('OS_NOT_FOUND'))
-    assert.throws(()=>production.authorize(at,firstId,{confirmed:true}),code('BUDGET_CONSENT_REQUIRED'))
+    const id=first!.id
+    assert.throws(()=>production.confirmCommercialConsent(at,id,{confirmed:false}),code('BUDGET_CONSENT_REQUIRED'))
+    const accepted=production.confirmCommercialConsent(at,id,{confirmed:true})
+    assert.equal(accepted.experience,null)
+    assert.equal(accepted.budgets.find(item=>item.id===id)?.state,'consented')
+    assert.equal(budgets.list(at).find(item=>item.id===id)?.workOrderNumber,undefined)
+    assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'},true),code('BUDGET_CONSENT_REQUIRED'))
     const record=new AtendimentoRepository(db).get(at,true)
-    production.schedule(at,{budgetIds:[firstId,secondId],scheduledEntry:'2026-11-20',deliveryDate:null,
+    production.schedule(at,{budgetIds:[id],scheduledEntry:'2026-11-20',deliveryDate:null,
       expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null})
-    assert.throws(()=>production.authorize(at,firstId,{confirmed:true,operator:'Supervisor QA'},true),code('INSPECTION_ENTRY_REQUIRED'))
-    const technical=production.authorize(at,firstId,{confirmed:true})
-    assert.match(technical.number,/^OS-\d{6}$/)
-    assert.ok(technical.experienceId)
-    assert.deepEqual(orders.getCommercialProvisional(at,firstId),provisional)
+    assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'},true),code('INSPECTION_ENTRY_REQUIRED'))
+    assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,0)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
-    const cancellation=new BudgetCancellationRepository(db,()=>instant).cancel(at,secondId,{})
-    assert.deepEqual(orders.getCommercialProvisional(at,secondId)?.cancellation,cancellation)
-    assert.throws(()=>production.issueCommercialProvisionalOrder(at,secondId,{confirmed:true}),code('BUDGET_CANCELLED'))
   }finally{db.close()}
 })
 

@@ -6,10 +6,8 @@ import {deliveryDateLabel} from '../shared/delivery-date.ts'
 export function operationalParagraphs(order:WorkOrder):string[] {
   const scope=order.scope
   const paragraphs=[
-    'FUNIX | ORDEM DE SERVIÇO '+(order.purpose==='commercial-provisional'?'PROVISÓRIA ':'')+order.number+(!order.scope.sourceBudgetIds&&(order.scope.deliveryDate!==undefined||order.revision)?' R'+String(order.revision??1).padStart(2,'0'):''),
-    order.purpose==='commercial-provisional'
-      ?'Via comercial provisória. A liberação da Oficina segue o fluxo operacional.'
-      :'Via operacional para execução. Não é proposta comercial.',
+    'FUNIX | ORDEM DE SERVIÇO '+order.number+(!order.scope.sourceBudgetIds&&(order.scope.deliveryDate!==undefined||order.revision)?' R'+String(order.revision??1).padStart(2,'0'):''),
+    'Via operacional para execução. Não é proposta comercial.',
     '',
     'Orçamento de origem: '+(order.budgetNumber||'sem número comercial')+
       ' | Versão '+order.budgetLabel+' | ID '+order.budgetVersionId,
@@ -44,5 +42,5 @@ export function operationalParagraphs(order:WorkOrder):string[] {
 }
 
 export function workOrderPdf(order:WorkOrder):Buffer {
-  return documentPdf(operationalParagraphs(order),order.number,{wrapAtWords:true,cancelled:order.purpose==='commercial-provisional'&&!!order.cancellation})
+  return documentPdf(operationalParagraphs(order),order.number,{wrapAtWords:true})
 }

@@ -162,24 +162,6 @@ export class ProductionRepository {
     }))
   }
 
-  setInOperation(at: string, input: unknown): ProductionOverview {
-    const {inOperation}=inputObject(input,['inOperation'])
-    if(typeof inOperation!=='boolean')
-      throw new ServiceError(422,'INVALID_OPERATION_STATUS','Informe se a Experiência está em operação.')
-    return transaction(this.db,()=>{
-      const experience = this.row(at)
-      if (!experience) throw new ServiceError(404, 'EXPERIENCE_NOT_FOUND', 'Agende o Atendimento para registrar a operação.')
-      const status = Number(inOperation)
-      if (experience.in_operation === status) return this.overview(at)
-      assertNoArchivedEntityReference(this.db,at)
-      if (this.db.prepare('SELECT 1 FROM erp_workshop_events WHERE experience_id=? LIMIT 1').get(experience.id))
-        throw new ServiceError(409, 'WORKSHOP_MANAGED', 'Use o Pátio para registrar a movimentação física da Experiência.')
-      this.db.prepare(`UPDATE production_experiences SET in_operation=?,updated_at=?
-        WHERE atendimento_id=? AND in_operation<>?`).run(status,new Date(this.now()).toISOString(),at,status)
-      return this.overview(at)
-    })
-  }
-
   schedule(at: string, input: unknown, inTransaction = false): ProductionOverview {
     const data=inputObject(input,['budgetIds','parties','scheduledEntry','deliveryDate','expectedAtendimentoRevision','expectedExperienceRevision'])
     const entry=data.scheduledEntry
@@ -261,21 +243,6 @@ export class ProductionRepository {
       this.append(at,versionId,'negotiating','consented','commercial',new Date(this.now()).toISOString())
       return this.overview(at)
     },participate)
-  }
-
-  issueCommercialProvisionalOrder(at:string,versionId:string,input:unknown) {
-    if(inputObject(input,['confirmed']).confirmed!==true)
-      throw new ServiceError(422,'OS_AUTHORIZATION_REQUIRED','Confirme a emissão provisória para o orçamento aprovado.')
-    return transaction(this.db,()=>{
-      const state=this.current(at,versionId)
-      if(state==='cancelled')throw new ServiceError(409,'BUDGET_CANCELLED','O orçamento está cancelado.')
-      const existing=this.orders.getCommercialProvisional(at,versionId)
-      if(existing)return existing
-      assertNoArchivedEntityReference(this.db,at)
-      if(state!=='consented')
-        throw new ServiceError(409,'OS_PROVISIONAL_NOT_AVAILABLE','A OS provisória exige um orçamento consentido e disponível para autorização.')
-      return this.orders.createCommercialProvisional(at,this.budgets.get(at,versionId),new Date(this.now()).toISOString())
-    })
   }
 
   authorize(at: string, versionId: string, input: unknown, inspection=false, participate=false) {

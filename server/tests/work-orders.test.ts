@@ -216,80 +216,31 @@ test('HTTP OS endpoints require login and Origin and return the persisted operat
 
 
 
-test('HTTP uses the official renderer for commercial provisional PDFs without creating or changing the definitive OS',async()=>{
+test('HTTP rejects removed entry and document shortcuts, including after consent and scheduling',async()=>{
  const db=openDatabase(':memory:'),origin='http://localhost:5173'
- const rendered:string[]=[]
- let failRender=false,stamps=0
- const officialPdf=Buffer.from('%PDF-1.7\nOfficial synthetic OS\n%%EOF')
- const cancelledMarker=Buffer.from('CANCELADO-MOCK')
- const server=createApp({atendimentos:new AtendimentoRepository(db),password:'synthetic-password-123',origin,
-  budgetRenderer:syntheticRenderer,
-  osPdfRenderer:async order=>{
-   if(failRender)throw new ServiceError(503,'OS_PDF_RENDER_UNAVAILABLE','Renderer synthetic failure')
-   const header=renderOrderV1(order).headerTemplate
-   rendered.push(order.number)
-   assert(header.includes(order.number))
-   assert.equal(header.includes('PROVISÓRIA · VIA COMERCIAL'),order.purpose==='commercial-provisional')
-   return officialPdf
-  },
-  cancelledPdfRenderer:async source=>{
-   stamps++
-   assert.deepEqual(source,officialPdf)
-   return Buffer.concat([source,cancelledMarker])
-  }
- })
+ const server=createApp({atendimentos:new AtendimentoRepository(db),password:'synthetic-password-123',origin,budgetRenderer:syntheticRenderer})
  try{
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
   const address=server.address()
   assert(address&&typeof address==='object')
   const api='http://127.0.0.1:'+address.port
-  const {fixture,budgets,version}=await emitted(db)
-  const at=fixture.at.id, path='/api/atendimentos/'+at+'/orcamentos/'+version.id
+  const {fixture,version}=await emitted(db)
+  const at=fixture.at.id,path='/api/atendimentos/'+at+'/orcamentos/'+version.id
   const production=new ProductionRepository(db)
-  const orders=new WorkOrderRepository(db)
-  const budgetBefore=budgets.pdf(at,version.id)
   const login=await fetch(api+'/api/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({password:'synthetic-password-123'})})
   assert.equal(login.status,200)
   const cookie=login.headers.get('set-cookie')!.split(';')[0]!
-  const get=(suffix:string)=>fetch(api+path+suffix,{headers:{cookie}})
-  assert.equal((await fetch(api+path+'/os-provisoria/pdf')).status,401)
-  assert.equal((await get('/os-provisoria/pdf')).status,404)
+  const post=(url:string,body:unknown)=>fetch(api+url,{method:'POST',headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify(body)})
   production.confirmCommercialConsent(at,version.id,{confirmed:true})
-  const provisional=production.issueCommercialProvisionalOrder(at,version.id,{confirmed:true})
-  const before=production.get(at)
-  const pdf=await get('/os-provisoria/pdf')
-  assert.equal(pdf.status,200)
-  assert.equal(pdf.headers.get('content-type'),'application/pdf')
-  assert.equal(pdf.headers.get('content-disposition'),'inline; filename="FUNIX-'+provisional.number+'.pdf"')
-  assert.deepEqual(Buffer.from(await pdf.arrayBuffer()),officialPdf)
-  assert.deepEqual(rendered,[provisional.number])
-  assert.equal((await get('/os')).status,404)
-  assert.deepEqual(production.get(at),before)
-  assert.equal(db.prepare('SELECT count(*) n FROM work_order_pdf_cache').get()!.n,0)
-  failRender=true
-  const failed=await get('/os-provisoria/pdf')
-  assert.equal(failed.status,503)
-  assert.equal((await failed.json()).error.code,'OS_PDF_RENDER_UNAVAILABLE')
-  failRender=false
+  assert.equal((await post(path+'/os-provisoria',{confirmed:true})).status,404)
+  assert.equal((await fetch(api+path+'/os-provisoria/pdf',{headers:{cookie}})).status,404)
+  assert.equal((await post(path+'/os',{confirmed:true})).status,409)
   identifyForProduction(db,at)
   production.schedule(at,scheduleInput(db,at,[version.id]))
-  const definitive=production.authorize(at,version.id,{confirmed:true})
-  const definitivePdf=await get('/os/pdf')
-  assert.equal(definitivePdf.status,200)
-  assert.deepEqual(Buffer.from(await definitivePdf.arrayBuffer()),officialPdf)
-  assert.deepEqual(Buffer.from(await (await get('/os/pdf')).arrayBuffer()),officialPdf)
-  assert.deepEqual(rendered,[provisional.number,definitive.number])
-  assert.deepEqual(orders.getCommercialProvisional(at,version.id),provisional)
-  assert.equal(db.prepare('SELECT count(*) n FROM work_order_pdf_cache').get()!.n,1)
-  assert.equal(stamps,0)
-  new BudgetCancellationRepository(db).cancel(at,version.id,{})
-  const cancelled=await get('/os-provisoria/pdf')
-  assert.equal(cancelled.status,200)
-  assert.deepEqual(Buffer.from(await cancelled.arrayBuffer()),Buffer.concat([officialPdf,cancelledMarker]))
-  assert.deepEqual(rendered,[provisional.number,definitive.number,provisional.number])
-  assert.equal(stamps,1)
-  assert.deepEqual(new BudgetRepository(db).pdf(at,version.id),budgetBefore)
-  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  assert.equal((await post('/api/atendimentos/'+at+'/experiencia/operacao',{inOperation:true})).status,404)
+  assert.equal((await post(path+'/autorizacao-tecnica',{confirmed:true,operator:'Supervisor QA'})).status,409)
+  assert.equal(production.get(at).experience?.inOperation,false)
+  assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,0)
  }finally{
   await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()))
   db.close()
