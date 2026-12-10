@@ -5,6 +5,7 @@ import type {WorkOrder} from '../../shared/work-order'
 import {taskStatuses,type Task} from '../../shared/erp-tasks'
 import {api,type RequestFailure} from '../api'
 import AcquisitionComponents from './AcquisitionComponents'
+import {ExperienceFinancePanel} from '../ExperienceFinancePanel'
 import ExperienceCopilot from './ExperienceCopilot'
 import {WorkspaceIcon} from './Navigation'
 import {TaskCenter} from './TaskCenter'
@@ -30,6 +31,7 @@ export const experienceTabs = [
 const salesTabs = [
   {id:'dados',label:'Dados',icon:'conta'},
   {id:'orcamentos',label:'Orçamentos',icon:'document'},
+  {id:'financeiro',label:'Financeiro',icon:'financeiro'},
   {id:'componentes',label:'Componentes',icon:'estoque'},
   {id:'pendencias',label:'Solicitações',icon:'tarefas'},
   {id:'chat',label:'WhatsApp',icon:'conversas'},
@@ -491,6 +493,7 @@ export default function WorkshopExperience({id,tab,onTab,onBack,onBusy,onAuthReq
         {tab==='dados'&&<ExperienceData details={details} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} sales={sales} editIdentity={sales&&openAtendimento?()=>{if(!busy)openAtendimento(vehicle.atendimentoId,'resumo')}:undefined} commercialActions={sales?<SalesExperienceControls vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>:undefined}/>}
         {sales&&tab==='chat'&&renderChat&&renderChat(vehicle.atendimentoId)}
         {sales&&tab==='orcamentos'&&openAtendimento&&<ExperienceBudgets vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}
+        {sales&&tab==='financeiro'&&<ExperienceFinancePanel key={id} at={vehicle.atendimentoId} experienceId={id} onBusy={lock} onAuthRequired={onAuthRequired}/>}
         {!sales&&tab==='vistorias'&&<><EntryInspectionRecord key={id} vehicle={vehicle} supervisor={identity?.supervisor??''} refreshVersion={version} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/><VehiclePaint key={id} id={id} supervisor={identity?.supervisor??''} refreshVersion={version} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/><ExperienceOrders inspection vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/>{openAtendimento&&<ExperienceBudgets workshop vehicle={vehicle} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired} openAtendimento={openAtendimento}/>}</>}
         {!sales&&tab==='oss'&&<><ExperienceOrders vehicle={vehicle} supervisor={identity?.supervisor??''} reload={refresh} onBusy={lock} onAuthRequired={onAuthRequired}/><section className="experience-section"><button className="experience-secondary" type="button" disabled={busy} onClick={()=>onTab('vistorias')}>Conferir escopo em Vistorias</button></section></>}
         {tab==='componentes'&&<section className="experience-section"><AcquisitionComponents experienceId={id} mode={sales?'sales':'workshop'} focusKey={componentFocus} onBusy={lock} onRequest={sales?(vehicle.commercialClosedAt?undefined:()=>void requestComponent()):()=>onTab('pendencias')}/></section>}
