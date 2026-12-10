@@ -265,7 +265,7 @@ test('Previsão por energia mantém plano registrado, replaneja trabalho restant
     assert.deepEqual(initial.plan.phases.map(item=>[item.phase,item.due]),[['preparation','2026-12-02'],['paint','2026-12-04']])
     assert.equal(initial.plan.totalPoints,'30')
     assert.deepEqual(initial.planning.original.plan.phases,initial.plan.phases)
-    const waiting=send('awaiting-start',entry.revision,wednesday)
+    const waiting=send('awaiting-start',initial.vehicle.revision,wednesday)
     assert.deepEqual(detail(wednesday).plan.phases.map(item=>item.due),['2026-12-03','2026-12-04'])
     const paint=send('observe',waiting.revision,wednesday,{phase:'paint'})
     assert.equal(detail(wednesday).plan.totalPoints,'15')

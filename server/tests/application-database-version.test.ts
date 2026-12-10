@@ -59,11 +59,11 @@ test('application startup refuses a database newer than the supported schema', (
   try {
     const future=openDatabase(filename,52)
     try {
-      future.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(54,?)').run('2026-01-01')
+      future.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(55,?)').run('2026-01-01')
     } finally { future.close() }
     assert.throws(()=>openDatabase(filename,'application'),/Banco de versão mais recente/)
     const check=new DatabaseSync(filename,{readOnly:true})
-    try { assert.equal(check.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,54) }
+    try { assert.equal(check.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,55) }
     finally { check.close() }
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })

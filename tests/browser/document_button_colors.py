@@ -30,7 +30,12 @@ import {commercialFixture} from './server/tests/fixtures/commercial.ts'
 import {BudgetRepository} from './server/tests/fixtures/budget-renderer.ts'
 import {issueProductionOrder} from './server/tests/fixtures/production.ts'
 const db=openDatabase(process.argv[1]), f=commercialFixture(db), b=new BudgetRepository(db), versions=[]
+let item=f.item
 for(let n=0;n<4;n++){
+ // Each issued document has an independent line; the authorized pair is not a duplicate scope.
+ if(n>0){
+  item=f.commercial.updateDiagnosis(f.at.id,f.item.id,{revision:item.revision,services:[{serviceId:f.service.id,dimensionId:f.dimension.id,quantity:'3'}]})
+ }
  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}, p=b.preview(f.at.id,input)
  versions.push(await b.emit(f.at.id,{...input,previewToken:p.token,idempotencyKey:randomUUID()}))
 }

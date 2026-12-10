@@ -40,7 +40,7 @@ test('QA conjunto: V52 para V53 preserva vistoria, pintura, OR substituto e OS; 
   const replacementInput={scenarioId:replacement.id,negotiation:{mode:'none'}} as const
   const next=await budgets.emit(record.id,{...replacementInput,previewToken:budgets.preview(record.id,replacementInput).token,idempotencyKey:randomUUID()})
   assert.throws(()=>prod.confirmCommercialConsent(record.id,next.id,{confirmed:true}),{code:'REPLACEMENT_ORIGINAL_ACTIVE'})
-  prod.authorize(record.id,budget.id,{confirmed:true,operator:'Supervisor QA'},true)
+  prod.authorize(record.id,budget.id,{confirmed:true,operator:'Supervisor QA'})
   call(initial,'/entry-inspection',{experienceId:exp.id,revision:1,action:'complete',operator:'Supervisor QA',notes:'Escopo conferido'})
   const tables=['erp_entry_inspection_events','erp_vehicle_paint_events','scenario_budget_replacements','budget_versions','production_budget_transitions','work_orders','production_experiences']
   const snapshot=(active:ReturnType<typeof openDatabase>)=>tables.map(table=>active.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())

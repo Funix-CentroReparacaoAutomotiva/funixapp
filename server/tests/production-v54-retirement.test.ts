@@ -8,15 +8,26 @@ import {backupDatabase,openDatabase} from '../database.ts'
 import {rehearseProductionV54} from '../rehearse-production-v54.ts'
 import {migrate} from '../migrations.ts'
 import {ProductionRepository} from '../production.ts'
+import {AtendimentoRepository} from '../atendimentos.ts'
+import {CustomerRepository} from '../customers.ts'
+import type {DatabaseSync} from 'node:sqlite'
 import {WorkOrderRepository} from '../work-orders.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {enterForProduction,identifyForProduction,scheduleInput} from './fixtures/production.ts'
 
+function fixtureV54(db:DatabaseSync){
+ const registry=new CustomerRepository(db),records=new AtendimentoRepository(db)
+ const customer=registry.save({kind:'entity',text:'Cliente sintético V54'})
+ const vehicle=registry.save({kind:'vehicle',text:'Veículo sintético V54',brand:'Montadora QA',model:'Modelo QA',plate:'QAV5A54',modelYear:'2026'})
+ const record=records.create({references:{person:[{id:customer.id,text:customer.text}],contact:[],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[]}},false,true)
+ return commercialFixture(db,true,record.id)
+}
+
 test('V54 removes only provisional OS schema with audited count, preserves official OS and budgets, and reopens idempotently',async()=>{
  const db=openDatabase(':memory:',53)
  try{
-  const f=commercialFixture(db),at=f.at.id
+  const f=fixtureV54(db),at=f.at.id
   identifyForProduction(db,at)
   const budgets=new BudgetRepository(db),production=new ProductionRepository(db)
   const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
@@ -51,7 +62,7 @@ test('V54 removes only provisional OS schema with audited count, preserves offic
 test('V54 clean schema rejects raw technical transition without presence, even if scheduled',async()=>{
  const db=openDatabase(':memory:',54)
  try{
-  const f=commercialFixture(db),at=f.at.id
+  const f=fixtureV54(db),at=f.at.id
   identifyForProduction(db,at)
   const budgets=new BudgetRepository(db),production=new ProductionRepository(db)
   const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
@@ -71,7 +82,7 @@ test('V54 clean schema rejects raw technical transition without presence, even i
 test('V54 rehearses a V53 snapshot twice, verifies the complete preserved schema and data, and leaves the source unchanged',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'funix-v54-source-')),db=openDatabase(':memory:',53)
  try{
-  const f=commercialFixture(db),at=f.at.id
+  const f=fixtureV54(db),at=f.at.id
   identifyForProduction(db,at)
   const budgets=new BudgetRepository(db),production=new ProductionRepository(db)
   const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}

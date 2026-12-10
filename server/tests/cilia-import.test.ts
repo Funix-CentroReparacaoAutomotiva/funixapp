@@ -187,7 +187,7 @@ test('Integrated V53: existing Cilia receipt and issued OR survive Oficina exten
   assert.ok(state.vehicleId)
   const paint=call('/vehicle-paint',{experienceId:exp.id,vehicleId:state.vehicleId,vehicleRevision:state.vehicleRevision,expectedCurrentId:null,expectedEventId:null,status:'identified',source:'manual',code:'QA-01',name:'Cor sintética',finish:'Sólida',operator:'Supervisor QA',notes:''}) as VehiclePaint
   assert.equal(paint.current?.identification?.code,'QA-01')
-  const order=prod.authorize(at,issued.id,{confirmed:true,operator:'Supervisor QA'},true)
+  const order=prod.authorize(at,issued.id,{confirmed:true,operator:'Supervisor QA'})
   assert.deepEqual(order.scope.sourceBudgetIds,[issued.id])
   const inspection=call('/entry-inspection',{experienceId:exp.id,revision:1,action:'complete',operator:'Supervisor QA',notes:''}) as EntryInspection
   assert.equal(inspection.status,'completed')
