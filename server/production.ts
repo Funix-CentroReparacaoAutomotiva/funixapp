@@ -74,7 +74,11 @@ export class ProductionRepository {
       throw new ServiceError(409,'REPLACEMENT_ORIGINAL_ACTIVE','Cancele explicitamente o orçamento substituído antes de registrar o consentimento do novo documento.')
     // Old releases could cancel an authorized budget without financial reconciliation.
     // Do not activate its replacement while these effects are still outstanding.
-    for(const source of new Set([link.originalBudgetId,link.rootBudgetId]))
+    const cancelledSources=this.db.prepare(`SELECT b.id FROM budget_versions b
+      JOIN budget_cancellations c ON c.budget_version_id=b.id AND c.atendimento_id=b.atendimento_id
+      WHERE b.atendimento_id=? AND (b.id=? OR json_extract(b.snapshot,'$.replacement.rootBudgetId')=?)`)
+      .all(at,link.rootBudgetId,link.rootBudgetId)
+    for(const source of new Set([link.originalBudgetId,link.rootBudgetId,...cancelledSources.map(row=>String(row.id))]))
       assertBudgetFinanciallyClear(this.db,at,source)
     const active=this.db.prepare(`SELECT b.id FROM budget_versions b
       WHERE b.atendimento_id=? AND b.id<>?
