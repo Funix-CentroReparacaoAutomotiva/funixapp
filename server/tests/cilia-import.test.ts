@@ -16,6 +16,7 @@ import {consultCiliaPreview} from '../cilia-preview.ts'
 import {ciliaReviewContext,compareCiliaScope} from '../cilia-comparison.ts'
 import {CiliaImportRepository,readCiliaApplyRequest,createCiliaImportSchema} from '../cilia-import.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
+import {hasCiliaImportSchema} from '../cilia-schema.ts'
 import {xml,pdf,pdfLines,pdfReconciledLaborLines,upload} from './fixtures/cilia-preview.ts'
 import {calculate} from '../pricing-engine.ts'
 import {ComponentRepository} from '../components.ts'
@@ -23,8 +24,11 @@ import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import type {CiliaFormat} from '../../shared/cilia-preview.ts'
 import type {CiliaExclusion} from '../../shared/cilia-import.ts'
 const hasPoppler=existsSync('/usr/bin/pdfinfo')&&existsSync('/usr/bin/pdftotext')
-function setup(db:ReturnType<typeof openDatabase>){
- createCiliaImportSchema(db)
+function setup(db:ReturnType<typeof openDatabase>,schemaAlreadyMigrated=false){
+ if(schemaAlreadyMigrated){
+  assert.equal(db.prepare('SELECT max(version) v FROM schema_migrations').get()?.v,53)
+  assert.equal(hasCiliaImportSchema(db),true)
+ }else createCiliaImportSchema(db)
  const at=new AtendimentoRepository(db).create({references:{person:[{id:null,text:'QA Cilia'}],contact:[],vehicle:[{id:null,text:'Veículo QA',plate:'ZZZ0Z00'}],payer:[]},purpose:'commercial'},false,true)
  const f=commercialFixture(db,true,at.id)
  return {...f,at,imports:new CiliaImportRepository(db)}
@@ -141,7 +145,7 @@ test('Integrated V53: existing Cilia receipt and issued OR survive Oficina exten
   return [name,rows]
  }))
  try{
-  const f=setup(db),at=f.at.id,records=new AtendimentoRepository(db)
+  const f=setup(db,true),at=f.at.id,records=new AtendimentoRepository(db)
   const initial=records.get(at,true)
   records.update(at,{revision:initial.revision,references:{...initial.references!,vehicle:[{id:null,text:'Montadora QA Modelo QA',brand:'Montadora QA',model:'Modelo QA',plate:'ZZZ0Z00',modelYear:'2026'}]}},true,true)
   identifyForProduction(db,at)
