@@ -5,15 +5,16 @@ import {ServiceError} from './errors.ts'
 // A normal receivable title is either open or has financial settlements.
 // A direct receipt is closed by design; only its unreversed settlements count.
 // Reversed direct receipts retain their history but no longer block a cancellation.
+// Authorization history survives the cancellation trigger, including legacy cancellations.
 // Call within the same BEGIN IMMEDIATE transaction as the business transition.
 export function assertBudgetFinanciallyClear(db:DatabaseSync,at:string,versionId:string) {
   const active=db.prepare(`
     SELECT 1 FROM production_experiences e
     JOIN financial_titles f ON f.experience_id=e.id AND f.kind='receivable'
     WHERE e.atendimento_id=?
-      AND (SELECT t.state FROM production_budget_transitions t
+      AND EXISTS (SELECT 1 FROM production_budget_transitions t
         WHERE t.atendimento_id=e.atendimento_id AND t.budget_version_id=?
-        ORDER BY t.id DESC LIMIT 1) IN ('authorized','executed')
+          AND t.state IN ('authorized','executed'))
       AND (
         NOT EXISTS (SELECT 1 FROM financial_settlements s WHERE s.title_id=f.id AND s.id=f.id)
         OR EXISTS (SELECT 1 FROM financial_settlements s WHERE s.title_id=f.id AND s.reversed_at IS NULL)
