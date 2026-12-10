@@ -10,6 +10,7 @@ import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {parseDeliveryDate, writeDeliveryDate} from './delivery-date.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject, transaction} from './scenarios.ts'
+import {assertReplacementFinanciallySafe} from './budget-financial-guard.ts'
 import {authorizedOrderSources,currentOrder} from './erp/current-order.ts'
 import {capturePlansForAtendimento} from './erp/delivery-plan.ts'
 import {requestCommercialReview,requirePhysicalEntry} from './erp/technical-request.ts'
@@ -78,6 +79,7 @@ export class ProductionRepository {
       AND (SELECT t.state FROM production_budget_transitions t WHERE t.atendimento_id=b.atendimento_id AND t.budget_version_id=b.id ORDER BY t.id DESC LIMIT 1) IN ('consented','authorized','executed')
       LIMIT 1`).get(at,version,link.rootBudgetId)
     if(active)throw new ServiceError(409,'REPLACEMENT_SCOPE_ACTIVE','Já existe outro orçamento consentido ou autorizado nesta cadeia de substituição.')
+    assertReplacementFinanciallySafe(this.db,at)
   }
 
   private append(at: string, version: string, from: BudgetLifecycleState, to: BudgetLifecycleState,
