@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import test from 'node:test'
+import {openDatabase} from '../database.ts'
+import {migrate} from '../migrations.ts'
+import {ProductionRepository} from '../production.ts'
+import {WorkOrderRepository} from '../work-orders.ts'
+import {commercialFixture} from './fixtures/commercial.ts'
+import {BudgetRepository} from './fixtures/budget-renderer.ts'
+import {enterForProduction,identifyForProduction,scheduleInput} from './fixtures/production.ts'
+
+test('V54 removes only provisional OS schema with audited count, preserves official OS and budgets, and reopens idempotently',async()=>{
+ const db=openDatabase(':memory:',53)
+ try{
+  const f=commercialFixture(db),at=f.at.id
+  identifyForProduction(db,at)
+  const budgets=new BudgetRepository(db),production=new ProductionRepository(db)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+  const version=await budgets.emit(at,{...input,previewToken:budgets.preview(at,input).token,idempotencyKey:randomUUID()})
+  production.schedule(at,scheduleInput(db,at,[version.id]))
+  enterForProduction(db,at)
+  const order=production.authorize(at,version.id,{confirmed:true,operator:'Supervisor QA'})
+  const old=db.prepare('SELECT * FROM work_orders WHERE id=?').get(order.id)!
+  db.prepare(`INSERT INTO commercial_work_orders(id,atendimento_id,budget_version_id,budget_number,budget_label,created_at,authorized_at,scope_json)
+    VALUES(?,?,?,?,?,?,?,?)`).run(randomUUID(),at,version.id,String(old.budget_number),String(old.budget_label),String(old.created_at),String(old.authorized_at),String(old.scope_json))
+  const original=budgets.pdf(at,version.id)
+  const preserve=()=>({orders:db.prepare('SELECT * FROM work_orders').all(),budgets:db.prepare('SELECT * FROM budget_versions').all(),
+    experiences:db.prepare('SELECT * FROM production_experiences').all(),events:db.prepare('SELECT * FROM erp_workshop_events').all(),
+    transitions:db.prepare('SELECT * FROM production_budget_transitions').all()})
+  const before=preserve()
+  assert.throws(()=>migrate(db,54),/quantidade de OS provisórias divergente/)
+  assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,53)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM commercial_work_orders').get()!.n,1)
+  assert.deepEqual(preserve(),before)
+  migrate(db,54,undefined,undefined,undefined,undefined,{expectedProvisionalCount:1})
+  migrate(db,54)
+  assert.equal(db.prepare('SELECT MAX(version) v FROM schema_migrations').get()!.v,54)
+  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name LIKE 'commercial_work_order%'").get()!.n,0)
+  assert.deepEqual(preserve(),before)
+  assert.deepEqual(new WorkOrderRepository(db).get(at,version.id),order)
+  assert.deepEqual(budgets.pdf(at,version.id),original)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  assert.equal(db.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok')
+ }finally{db.close()}
+})
+
+test('V54 clean schema rejects raw technical transition without presence, even if scheduled',async()=>{
+ const db=openDatabase(':memory:',54)
+ try{
+  const f=commercialFixture(db),at=f.at.id
+  identifyForProduction(db,at)
+  const budgets=new BudgetRepository(db),production=new ProductionRepository(db)
+  const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+  const version=await budgets.emit(at,{...input,previewToken:budgets.preview(at,input).token,idempotencyKey:randomUUID()})
+  production.schedule(at,scheduleInput(db,at,[version.id]))
+  const raw=db.prepare("INSERT INTO production_budget_transitions(atendimento_id,budget_version_id,previous_state,state,origin,occurred_at,operator_id) VALUES(?,?,'consented','authorized','technical',?,?)")
+  assert.throws(()=>raw.run(at,version.id,new Date().toISOString(),'Supervisor QA'),/requires supervisor and physical entry/)
+  enterForProduction(db,at)
+  assert.throws(()=>raw.run(at,version.id,new Date().toISOString(),null),/requires supervisor and physical entry/)
+  const order=production.authorize(at,version.id,{confirmed:true,operator:'Supervisor QA'})
+  assert.ok(order.experienceId)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+ }finally{db.close()}
+})

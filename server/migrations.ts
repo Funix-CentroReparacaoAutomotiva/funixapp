@@ -16,7 +16,7 @@ import {createEntityRegistry,createEntityRoleCatalog} from './entity-registry.ts
 import {migrateAcquisition,migrateAcquisitionWorkflow,migrateComponentPayers} from './erp/acquisition.ts'
 import { migrateOperationalErp } from './erp/index.ts'
 import {createContactLifecycleSchema,createCustomerIdentitySchema,createShortNumberReviewSchema,registerCustomerPhoneFunction} from './customer-identity-schema.ts'
-import {addCommercialWorkOrders,addExperienceOperation,createProductionSchema} from './production-schema.ts'
+import {addCommercialWorkOrders,addExperienceOperation,createProductionSchema,retireCommercialWorkOrders,assertCanonicalProductionV54Lineage} from './production-schema.ts'
 import {createFinanceSchema} from './finance-schema.ts'
 import {createContactChannelSchema} from './contact-channel-schema.ts'
 import { createCustomerSchema } from './customer-schema.ts'
@@ -428,12 +428,13 @@ const migrations: { version: number; apply: (db: DatabaseSync) => unknown }[] = 
   {version:51,apply:applyPrimaryEntityV51},
   {version:52,apply:applyContactOwnerV52},
   {version:53,apply:applyCiliaV53},
+  {version:54,apply:retireCommercialWorkOrders},
 ]
 
 // V48 is registered, but deliberately not the startup default until its
 // compatibility suite is approved. Only explicit development callers opt in.
-export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts,production?:V49ProductionPreservation) {
-  if(targetVersion!==47&&targetVersion!==48&&targetVersion!==49&&targetVersion!==50&&targetVersion!==51&&targetVersion!==52&&targetVersion!==53)throw Error('Versão de migração não suportada.')
+export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53|54=47, auditedDiscard?:ReadonlyMap<string,string>,auditedDecisions?:AuditedAtendimentoDecisions,auditedTexts?:AuditedContactTexts,production?:V49ProductionPreservation,retirement?:{expectedProvisionalCount:number}) {
+  if(targetVersion!==47&&targetVersion!==48&&targetVersion!==49&&targetVersion!==50&&targetVersion!==51&&targetVersion!==52&&targetVersion!==53&&targetVersion!==54)throw Error('Versão de migração não suportada.')
   registerCustomerPhoneFunction(db)
   // Serialize discovery and upgrades too: concurrent startups must not both apply V2.
   db.exec('BEGIN IMMEDIATE')
@@ -446,6 +447,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53=47,
       applied = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => Number(row.version))
       if (applied.some(version => version > targetVersion)) throw new Error('Banco de versão mais recente; restaure o aplicativo compatível.')
       if (!applied.length || applied.some((version, index) => version !== index + 1)) throw new Error('Histórico de migrações inconsistente; banco preservado.')
+      if(applied.includes(54))assertCanonicalProductionV54Lineage(db)
       if(applied.includes(53))assertCiliaV53Lineage(db)
       if(applied.includes(52))assertContactOwnerV52Lineage(db)
       if(applied.includes(49))assertContactPhoneV49Lineage(db)
@@ -458,7 +460,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53=47,
     let finalReport:unknown
     for (const migration of migrations.slice(applied.length,targetVersion)) {
       if(migration.version===41)createShortNumberReviewSchema(db)
-      finalReport=migration.version===49?applyContactPhoneV49(db,auditedDiscard,auditedDecisions,auditedTexts,production):migration.apply(db)
+      finalReport=migration.version===49?applyContactPhoneV49(db,auditedDiscard,auditedDecisions,auditedTexts,production):migration.version===54?retireCommercialWorkOrders(db,retirement?.expectedProvisionalCount??0):migration.apply(db)
       db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?,?)').run(migration.version, new Date().toISOString())
     }
     createShortNumberReviewSchema(db)
