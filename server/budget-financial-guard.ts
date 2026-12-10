@@ -8,6 +8,12 @@ import {ServiceError} from './errors.ts'
 // Authorization history survives the cancellation trigger, including legacy cancellations.
 // Call within the same BEGIN IMMEDIATE transaction as the business transition.
 export function assertBudgetFinanciallyClear(db:DatabaseSync,at:string,versionId:string) {
+  // Finance linked to Experience was introduced in V26. Historical migration
+  // fixtures may operate on V23–V25; no financial commitment can exist there.
+  // Never catch missing-table errors on V26+: incomplete current schema must fail closed.
+  const version=db.prepare('SELECT max(version) AS version FROM schema_migrations').get()?.version
+  if(typeof version==='number' && version>=1 && version<26 &&
+    !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name IN ('financial_titles','financial_settlements') LIMIT 1").get())return
   const active=db.prepare(`
     SELECT 1 FROM production_experiences e
     JOIN financial_titles f ON f.experience_id=e.id AND f.kind='receivable'
