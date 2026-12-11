@@ -18,7 +18,7 @@ const dir=process.argv[1], db=openDatabase(join(dir,'atendimentos.sqlite'),52), 
 const old=f.scenarios.list(f.at.id)
 migrate(db,53)
 writeFileSync(join(dir,'labor-qa.pdf'),pdf(pdfLaborOnlyLines()))
-writeFileSync(join(dir,'toro-sintetica.pdf'),privateLayoutPdf())
+writeFileSync(join(dir,'toro-sintetica.pdf'),privateLayoutPdf({dash:true}))
 console.log(JSON.stringify({at:f.at.id,old:old[0].id,dimension:f.batchDimension,toroTitles:privateLayoutTitles}))
 db.close()
 """
@@ -83,6 +83,8 @@ async def device(browser, width):
         assert toro.ok, await toro.text()
         extracted = (await toro.json())["pdfSource"]
         assert extracted["reconciliation"]["total"] == "658.50", extracted["issues"]
+        assert extracted["reconciliation"]["hours"] is None
+        assert extracted["reconciliation"]["undisclosedCharge"] == "verified-zero"
         assert extracted["revisions"][0]["previous"]["struck"] is True
         assert extracted["identity"]["vehicle"]["value"] == "Fiat Toro 2020/2021"
         assert "model" not in extracted["identity"]
@@ -96,7 +98,9 @@ async def device(browser, width):
         summary = source.locator(".cv-source-facts")
         await expect(summary.get_by_text("Veículo", exact=True)).to_be_visible()
         await expect(summary.get_by_text("Fiat Toro 2020/2021", exact=True)).to_be_visible()
-        for text in ("R$ 658,50 reconciliado", "R$ 58,50", "R$ 600,00", "6,80 h", "Não autorizado"):
+        await expect(summary.get_by_text("6,80 h · 2 operação(ões) sem tempo divulgado", exact=True)).to_be_visible()
+        await expect(summary.get_by_text("Diferença confirmada", exact=True)).to_be_visible()
+        for text in ("R$ 658,50 reconciliado", "R$ 58,50", "R$ 600,00", "Não autorizado"):
             await expect(summary.get_by_text(text, exact=True)).to_be_visible()
         await expect(source.get_by_text("Fornecimento: Associação", exact=False)).to_have_count(2)
         await source.get_by_text("Evidências dos valores revisados", exact=True).click()

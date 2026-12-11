@@ -63,11 +63,11 @@ function parseBlock(e:Evidence,h:Header):CiliaPdfRow|CiliaPdfUnresolved{
  if(!e.scope||!e.area)issues.push('SCOPE_REVIEW')
  let rest=operationsRaw
  while(rest){
-  const m=/^(R&I|T|R|P)\s+(-|\d+(?:,\d+)?)(?:\s+|$)/.exec(rest)
+  const m=/^(R&I|T|R|P)(?:\s*(-)|\s+(\d+(?:,\d+)?))(?:\s+|$)/.exec(rest)
   if(!m)return fail('UNSUPPORTED_OPERATION_SYNTAX')
   const kind=(m[1]==='R&I'?'RI':m[1]) as Operation['kind']
   if(operations.some(o=>o.kind===kind))return fail('DUPLICATE_OPERATION')
-  const hours=decimal(m[2]!)
+  const hours=m[2]?null:decimal(m[3]!)
   operations.push({kind,hours,rate:null,amount:null})
   if(hours===null)issues.push('OPERATION_TIME_UNKNOWN')
   rest=rest.slice(m[0].length)

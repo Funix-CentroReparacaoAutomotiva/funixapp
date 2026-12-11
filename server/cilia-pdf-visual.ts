@@ -124,9 +124,12 @@ export function resolveCiliaVisualRevisions(layout:string,pages:ReturnType<typeo
 
    const adjacent=amounts.filter(a=>!orange(a.color)&&neighbors(current,a))
    if(!adjacent.length){unresolved('REVISION_VISUAL_UNPAIRED',[current]);continue}
-   const candidate=adjacent[0]!
-   if(adjacent.length!==1||!struck(candidate,marks)||struck(current,marks)||
-     amounts.some(a=>a!==current&&orange(a.color)&&neighbors(a,candidate))){
+   const struckNeighbors=adjacent.filter(amount=>struck(amount,marks))
+   const verticalNeighbors=struckNeighbors.filter(amount=>vertical(current,amount))
+   const eligible=verticalNeighbors.length?verticalNeighbors:struckNeighbors
+   const candidate=eligible[0]
+   if(eligible.length!==1||!candidate||struck(current,marks)||
+     amounts.some(a=>a!==current&&orange(a.color)&&(vertical(current,candidate)?vertical(a,candidate):neighbors(a,candidate)))){
     unresolved('REVISION_VISUAL_AMBIGUOUS',[current,...adjacent]);continue
    }
    candidates.push({current,previous:candidate})

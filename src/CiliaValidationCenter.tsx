@@ -77,7 +77,7 @@ function SourceDocument({source}:{source:NonNullable<CiliaValidation['pdfSource'
  const totalsVisible=[
   {label:source.revision.kind==='standard'?'Total informado':'Total vigente informado',value:totals.current},
   {label:'Valor anterior',value:totals.previous},
-  {label:source.revision.kind==='complement'?'Complemento':'Diferença da revisão',value:totals.difference??reconciliation.difference},
+  {label:source.revision.kind==='complement'?'Complemento':'Diferença da revisão',value:reconciliation.difference??totals.difference},
   {label:'Líquido geral informado',value:totals.net},
  ]
  const messages=source.issues.map(issue=>sourceIssues[issue]??(
@@ -91,7 +91,10 @@ function SourceDocument({source}:{source:NonNullable<CiliaValidation['pdfSource'
   <dl className="cv-source-facts">
    {totalsVisible.filter((entry,index)=>index===0||entry.value!==null).map(({label,value})=><div key={label}><dt>{label}</dt><dd>{display(value)}</dd></div>)}
    <div><dt>Conferência do total</dt><dd>{reconciliation.total!==null?display(reconciliation.total)+' reconciliado':reconciliation.state==='review'?'Requer revisão':'Indisponível'}</dd></div>
-   {reconciliation.hours!==null&&<div><dt>Horas extraídas</dt><dd>{formatHours(reconciliation.hours)}</dd></div>}
+   {reconciliation.hoursState==='partial'?<div><dt>Horas divulgadas</dt><dd>{reconciliation.knownHours===null?'Indisponíveis':formatHours(reconciliation.knownHours)} · {reconciliation.undisclosedOperations} operação(ões) sem tempo divulgado</dd></div>:
+    reconciliation.hours!==null&&<div><dt>Horas extraídas</dt><dd>{formatHours(reconciliation.hours)}</dd></div>}
+   {reconciliation.undisclosedCharge==='verified-zero'&&<div><dt>Operações sem tempo divulgado</dt><dd>Subtotais sem cobrança adicional</dd></div>}
+   {source.revision.kind!=='standard'&&<div><dt>Histórico da revisão</dt><dd>{source.revision.history==='verified'?'Diferença confirmada':source.revision.history==='review'?'Requer revisão':'Anterior e diferença indisponíveis'}</dd></div>}
    <div><dt>Autorização no PDF</dt><dd>{authorization.evidence?.value??authorizationLabels[authorization.state]}</dd></div>
    {labels.flatMap(field=>identity[field]?[<div key={field}><dt>{identityLabels[field]}</dt><dd>{identity[field].value}</dd></div>]:[])}
   </dl>

@@ -146,3 +146,93 @@ test('metadados distribuídos, serviços com código e revisão vertical alinhad
  assert.equal(partsConflict.reconciliation.state,'review')
  assert.equal(partsConflict.items.filter(row=>row.fixed!==null).length,0)
 })
+
+test('traços conciliam apenas o agregado quando o subtotal independente fecha',async()=>{
+ const result=await read({dash:true}),source=result.pdfSource!
+ assert.equal(source.reconciliation.total,'658.50',JSON.stringify(source.issues))
+ assert.equal(source.reconciliation.hours,null)
+ assert.equal(source.reconciliation.knownHours,'6.80')
+ assert.equal(source.reconciliation.hoursState,'partial')
+ assert.equal(source.reconciliation.undisclosedOperations,2)
+ assert.equal(source.reconciliation.undisclosedCharge,'verified-zero')
+ assert.deepEqual(source.items.flatMap(row=>row.operations.filter(op=>op.hours===null).map(op=>[op.kind,op.hours,op.amount])),
+  [['T',null,null],['RI',null,null]])
+ assert.notEqual(result.pdfLabor?.state,'verified')
+ assert.equal(result.canWrite,false)
+
+ for(const options of [{omitHourly:true},{fixed:'352,49'},{coverage:'SEM COBERTURA (DNC)'},{discount:'49%'}] as const){
+  const review=(await read({dash:true,...options})).pdfSource!
+  assert.equal(review.reconciliation.undisclosedCharge,'review')
+  assert.equal(review.reconciliation.total,null)
+ }
+})
+
+test('Serviços com traço ou com subtotal distante preserva a declaração impressa',async()=>{
+ const dash=(await read({servicesLayout:'dash'})).pdfSource!
+ assert.equal(dash.totals.fixed,null)
+ assert.equal(dash.totalEvidence.fixed?.[0]?.value,'-')
+ assert.equal(dash.reconciliation.fixed,'0.00')
+ assert.equal(dash.reconciliation.total,'306.00')
+ const uncertain=(await read({servicesLayout:'dash',omitHourly:true})).pdfSource!
+ assert.equal(uncertain.reconciliation.total,null)
+ const distant=(await read({servicesLayout:'inline'})).pdfSource!
+ assert.equal(distant.totals.fixed,'352.50')
+ assert.equal(distant.reconciliation.total,'658.50')
+})
+
+test('revisão marcada com valor vigente conciliado e sem delta histórico',async()=>{
+ const result=await read({noHistory:true}),source=result.pdfSource!
+ assert.equal(source.revision.kind,'revision')
+ assert.equal(source.revision.history,'unavailable')
+ assert.equal(source.reconciliation.total,'658.50')
+ assert.equal(source.totals.previous,null)
+ assert.equal(source.totals.difference,null)
+ assert.equal(source.reconciliation.difference,null)
+ assert.equal(source.revisions.length,0)
+ assert.ok(source.items.some(row=>row.revisionMarker==='EDITADA'))
+ assert.equal(result.canWrite,false)
+})
+
+test('conclusão continua na terceira página e respeita os limites da seção',async()=>{
+ const authorized=(await read({carryConclusion:true,conclusions:['Tipo de Conclusão: Autorizado | Motivo: Autorizado']})).pdfSource!
+ assert.equal(authorized.authorization.state,'authorized')
+ assert.equal(authorized.authorization.evidence?.page,3)
+ assert.equal(authorized.identity.status?.page,3)
+ assert.ok(authorized.identity.status!.line>10)
+ const conflicting=(await read({carryConclusion:true,conclusions:['Tipo de Conclusão: Autorizado','Tipo de Conclusão: Não autorizado']})).pdfSource!
+ assert.equal(conflicting.authorization.state,'unknown')
+ const outside=(await read({carryConclusion:true,conclusions:['OBSERVAÇÕES','Tipo de Conclusão: Autorizado']})).pdfSource!
+ assert.equal(outside.authorization.state,'unknown')
+ const afterBoundary=(await read({carryConclusion:true,conclusions:['Tipo de Conclusão: Autorizado','OBSERVAÇÕES','Tipo de Conclusão: Não autorizado']})).pdfSource!
+ assert.equal(afterBoundary.authorization.state,'authorized')
+})
+
+test('rodapé misto da associação preserva a dedução e o risco das colunas laterais',async()=>{
+ const source=(await read({mixedPartner:true,carryConclusion:true,servicesLayout:'inline'})).pdfSource!
+ assert.equal(source.reconciliation.total,'718.50',JSON.stringify(source.issues))
+ assert.equal(source.totals.net,'658.50')
+ assert.equal(source.totals.deduction,'60.00')
+ assert.equal(source.totals.partnerIncluded,'60.00')
+ assert.equal(source.totalEvidence.deduction?.[0]?.page,2)
+ assert.deepEqual(source.revisions.filter(revision=>revision.page===2).map(revision=>[
+  revision.previous.struck,revision.current.value,
+ ]),[[true,'718.50'],[true,'658.50']])
+ const unstruck=(await read({mixedPartner:true,strike:false})).pdfSource!
+ assert.equal(unstruck.reconciliation.total,null)
+})
+
+test('uma coluna monetária vizinha sem risco não concorre com a revisão vertical',async()=>{
+ const {resolveCiliaVisualRevisions}=await import('../cilia-pdf-visual.ts')
+ const layout='     R$ 90,00\n     R$ 63,00   R$ 26,00'
+ const amounts=new Map([[1,[
+  {raw:'R$ 90,00',x:120,y:44,width:38,height:9,color:'#000000'},
+  {raw:'R$ 63,00',x:120,y:54,width:38,height:9,color:'#ed600c'},
+  {raw:'R$ 26,00',x:166,y:54,width:38,height:9,color:'#000000'},
+ ]]])
+ const svg=new Map([[1,'<path fill="rgb(0%, 0%, 0%)" d="M 120 48 L 158 48 L 158 49 L 120 49 Z"/>']])
+ const result=resolveCiliaVisualRevisions(layout,amounts,svg)
+ assert.deepEqual(result.issues,[])
+ assert.equal(result.revisions[0]?.previous.value,'90.00')
+ assert.match(result.layout,/R\$ 63,00\s+R\$ 26,00/)
+ assert.equal(resolveCiliaVisualRevisions(layout,amounts,new Map([[1,'']])).revisions.length,0)
+})

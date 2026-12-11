@@ -16,12 +16,12 @@ export type CiliaPdfSource={
  version:1
  identity:Partial<Record<CiliaPdfIdentityField,CiliaPdfEvidence>>
  authorization:{state:'authorized'|'not-authorized'|'pending'|'unknown';evidence:CiliaPdfEvidence|null}
- revision:{kind:'complement'|'revision'|'standard';state:'read'|'reconciled'|'review'}
+ revision:{kind:'complement'|'revision'|'standard';state:'read'|'reconciled'|'review';history:'unavailable'|'verified'|'review'}
  revisions:CiliaPdfRevisionEvidence[]
  revisionReview?:CiliaPdfRevisionReview[]
  totals:Record<CiliaPdfTotalField,string|null>
  totalEvidence:Partial<Record<CiliaPdfTotalField,CiliaPdfEvidence[]>>
- reconciliation:{state:'reconciled'|'review'|'unavailable';total:string|null;difference:string|null;hours:string|null;hourly:string|null;fixed:string|null;workshopParts:string|null}
+ reconciliation:{state:'reconciled'|'review'|'unavailable';total:string|null;difference:string|null;hours:string|null;knownHours:string|null;hoursState:'complete'|'partial'|'unavailable';undisclosedOperations:number;undisclosedCharge:'verified-zero'|'review'|'not-applicable';hourly:string|null;fixed:string|null;workshopParts:string|null}
  rates:CiliaPdfHourlyRates
  items:{
   id:string;title:string;code:string|null;quantity:string;scope:string|null;area:string|null;page:number;line:number
