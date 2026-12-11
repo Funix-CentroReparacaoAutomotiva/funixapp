@@ -84,7 +84,7 @@ async def device(browser, width):
         extracted = (await toro.json())["pdfSource"]
         assert extracted["reconciliation"]["total"] == "658.50", extracted["issues"]
         assert extracted["revisions"][0]["previous"]["struck"] is True
-        assert extracted["identity"]["vehicle"]["value"] == "Fiat Toro"
+        assert extracted["identity"]["vehicle"]["value"] == "Fiat Toro 2020/2021"
         assert "model" not in extracted["identity"]
         assert extracted["authorization"]["evidence"]["page"] == 2
         assert len(extracted["revisions"]) == 3
@@ -95,7 +95,7 @@ async def device(browser, width):
             await expect(budget_items.nth(index).get_by_text(title, exact=True)).to_be_visible()
         summary = source.locator(".cv-source-facts")
         await expect(summary.get_by_text("Veículo", exact=True)).to_be_visible()
-        await expect(summary.get_by_text("Fiat Toro", exact=True)).to_be_visible()
+        await expect(summary.get_by_text("Fiat Toro 2020/2021", exact=True)).to_be_visible()
         for text in ("R$ 658,50 reconciliado", "R$ 58,50", "R$ 600,00", "6,80 h", "Não autorizado"):
             await expect(summary.get_by_text(text, exact=True)).to_be_visible()
         await expect(source.get_by_text("Fornecimento: Associação", exact=False)).to_have_count(2)

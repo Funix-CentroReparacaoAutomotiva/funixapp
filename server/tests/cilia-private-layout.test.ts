@@ -22,7 +22,7 @@ test('complemento sintético com geometria da homologação privada',async()=>{
  assert.equal(source.authorization.state,'not-authorized')
  assert.equal(source.authorization.evidence?.page,2)
  assert.equal(source.identity.status?.value,'Em orçamentação')
- assert.equal(source.identity.vehicle?.value,'Fiat Toro')
+ assert.equal(source.identity.vehicle?.value,'Fiat Toro 2020/2021')
  assert.equal(source.identity.revision?.value,'2')
  assert.equal(source.identity.model,undefined)
  assert.equal(source.revisions.length,3)
@@ -81,4 +81,42 @@ test('valores horizontais concatenados e iguais em duas células preservam a col
  assert.ok(incomplete.issues.includes('REVISION_LAYOUT_AMBIGUOUS'))
  assert.equal(incomplete.revisions.length,0)
  assert.equal(incomplete.review[0]?.reason,'REVISION_LAYOUT_AMBIGUOUS')
+})
+
+test('subtotal percentual exige a célula da linha seguinte e preserva a evidência',async()=>{
+ const source=(await read()).pdfSource!
+ assert.equal(source.totals.fixed,'352.50')
+ assert.deepEqual(source.totalEvidence.fixed?.map(cell=>[cell.page,cell.value]),[[1,'R$ 352,50']])
+ const offColumn=(await read({fixedColumn:450})).pdfSource!
+ assert.equal(offColumn.totals.fixed,null)
+ assert.equal(offColumn.reconciliation.total,null)
+ assert.ok(offColumn.issues.includes('PDF_SOURCE_TOTAL_REVIEW:fixed'))
+ assert.equal(offColumn.items.filter(row=>row.fixed!==null).length,0)
+})
+
+test('conclusões incompatíveis ou ambíguas deixam a autorização desconhecida',async()=>{
+ for(const conclusions of [
+  ['Tipo de Conclusão: Não autorizado','Tipo de Conclusão: Autorizado'],
+  ['Tipo de Conclusão: Autorizado | Motivo: Não autorizado'],
+  ['Tipo de Conclusão: Autorizado / Não autorizado'],
+  ['Tipo de Conclusão: Autorizado | Tipo de Conclusão: Não autorizado'],
+ ]){
+  const source=(await read({conclusions})).pdfSource!
+  assert.equal(source.authorization.state,'unknown')
+  assert.equal(source.authorization.evidence,null)
+  assert.ok(source.issues.includes('PDF_IDENTITY_CONFLICT:authorization'))
+  assert.equal(source.identity.status?.value,'Em orçamentação')
+ }
+ const withoutDecision=(await read({conclusions:['Motivo: Não autorizado']})).pdfSource!
+ assert.equal(withoutDecision.authorization.state,'unknown')
+ assert.equal(withoutDecision.authorization.evidence,null)
+})
+
+test('sem título válido os metadados do orçamento não inventam veículo ou modelo',async()=>{
+ for(const vehicleTitle of ['', 'Relatório Operacional 2021','Fiat Toro']){
+  const source=(await read({vehicleTitle})).pdfSource!
+  assert.equal(source.identity.vehicle,undefined)
+  assert.equal(source.identity.model,undefined)
+  assert.equal(source.identity.number?.value,'QA-ORC')
+ }
 })

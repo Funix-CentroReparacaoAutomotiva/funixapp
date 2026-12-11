@@ -61,6 +61,14 @@ function labeledCells(line:string){
 
 }
 const columns=(raw:string)=>[...raw.matchAll(/\S+(?: \S+)*/g)].map(m=>({value:m[0],column:m.index!}))
+const authorizationStates:Record<string,CiliaPdfSource['authorization']['state']>={
+  AUTORIZADO:'authorized','NAO AUTORIZADO':'not-authorized',
+  'AGUARDANDO AUTORIZACAO':'pending','PENDENTE DE AUTORIZACAO':'pending',
+ }
+const authorizationState=(raw:string)=>{
+ const key=norm(raw)
+ return Object.hasOwn(authorizationStates,key)?authorizationStates[key]:undefined
+}
 function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,issues:string[]){
  const detected=new Map<CiliaPdfIdentityField|'authorization',CiliaPdfEvidence[]>()
  const record=(field:CiliaPdfIdentityField|'authorization',raw:string,line:Line)=>{
@@ -82,18 +90,31 @@ function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,is
   const values=columns(next.raw)
   if(values.length!==labels.length||values.some((v,j)=>Math.abs(v.column-labels[j]!.column)>3||fieldFor(norm(v.value))))continue
   fields.forEach((field,j)=>record(field!,values[j]!.value,next))
-  // In this masthead profile the single intervening title is the vehicle
-  // title; it says nothing about a separately declared model.
+  // The free vehicle title sits directly above the aligned budget metadata.
+  // Without a masthead, require a leading title with a printed model year.
   const title=nonempty[i-1],masthead=nonempty[i-2]
-  if(title&&masthead&&fields.includes('number')&&fields.includes('partner')&&
-     /^(?:CILIA\s*[-–]\s*)?ORCAMENTO(?: COMPLEMENTAR)?$/.test(norm(masthead.raw))&&
+  const budgetMasthead=masthead&&/^(?:CILIA\s*[-–]\s*)?ORCAMENTO(?: COMPLEMENTAR)?$/.test(norm(masthead.raw))
+  const leadingVehicle=title&&i<=6&&fields.length>=3&&
+   /^(?!ASSOCIACAO\b|SEGURADORA\b|CLIENTE\b|EVENTO\b|ORCAMENTO\b|RELATORIO\b)\p{L}[\p{L}\d .+/-]*\s(?:19|20)\d{2}(?:\s*[/–-]\s*(?:(?:19|20)\d{2}|\d{2}))?$/u.test(norm(title.raw))
+  if(title&&fields.includes('number')&&fields.includes('partner')&&(budgetMasthead||leadingVehicle)&&
      /^\p{L}[\p{L}\d .+/-]{2,75}$/u.test(title.raw.trim())&&!fieldFor(norm(title.raw)))
    record('vehicle',title.raw.trim(),title)
  }
  for(const line of conclusion){
   const raw=line.raw.trim()
-  if(/^(?:NAO AUTORIZADO|AUTORIZADO|AGUARDANDO AUTORIZACAO|PENDENTE DE AUTORIZACAO)$/.test(norm(raw)))record('authorization',raw,line)
-  for(const cell of labeledCells(line.raw))if(fieldFor(cell.label)==='authorization')record('authorization',cell.raw,line)
+  if(authorizationState(raw))record('authorization',raw,line)
+  const cells=labeledCells(raw.split(/\s*\|\s*|\s+(?=(?:Motivo|Tipo de Conclusão)\s*:)/iu).join('  '))
+  const decisions=cells.filter(cell=>cell.label==='TIPO DE CONCLUSAO')
+  const reasons=cells.filter(cell=>cell.label==='MOTIVO')
+  if(decisions.length){
+   for(const decision of decisions)record('authorization',decision.raw,line)
+   if(decisions.some(decision=>!authorizationState(decision.raw)))
+    issues.push('PDF_IDENTITY_CONFLICT:authorization')
+   const explicitReversals=reasons.filter(reason=>/^(?:NAO AUTORIZADO|AUTORIZADO)$/.test(norm(reason.raw)))
+   if(explicitReversals.some(reason=>decisions.some(decision=>norm(reason.raw)!==norm(decision.raw))))
+    issues.push('PDF_IDENTITY_CONFLICT:authorization')
+  }
+  for(const cell of cells)if(fieldFor(cell.label)==='authorization')record('authorization',cell.raw,line)
  }
  if(vehicle.state==='read'&&vehicle.plate){
   const hits=detected.get('plate')??[]
@@ -110,12 +131,8 @@ function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,is
  }
  // Some layouts express authorization in the single status field. Only
  // recognize exact states; an operational status cannot confer approval.
- const statuses:Record<string,CiliaPdfSource['authorization']['state']>={
-  AUTORIZADO:'authorized','NAO AUTORIZADO':'not-authorized',
-  'AGUARDANDO AUTORIZACAO':'pending','PENDENTE DE AUTORIZACAO':'pending','EM ORCAMENTACAO':'pending',
- }
  const classify=(v:CiliaPdfEvidence|null|undefined)=>{
-  const states=norm(v?.value??'').split(/\s*\/\s*/).filter(key=>Object.hasOwn(statuses,key)).map(key=>statuses[key]!)
+  const states=norm(v?.value??'').split(/\s*\/\s*/).flatMap(key=>authorizationState(key)??[])
   if(states.includes('authorized')&&states.includes('not-authorized')){issues.push('PDF_IDENTITY_CONFLICT:authorization');return 'unknown'}
   return states.includes('not-authorized')?'not-authorized':states.includes('authorized')?'authorized':states[0]??'unknown'
  }
@@ -160,6 +177,19 @@ function readTotals(summary:Line[],legacy:CiliaPdfFinancial,revisions:CiliaPdfSo
    }else issues.push('PDF_SOURCE_FOOTER_REVIEW')
    continue
   }
+  // Some summaries print the Services label and its percentage above
+  // the amount. Only the immediate amount row and aligned cell can attest it.
+  const stackedServices=columns(line.raw).filter(cell=>/^SERVICOS \(\d{1,3}(?:[,.]\d{1,2})?\s*%\):?$/.test(norm(cell.value)))
+  if(stackedServices.length){
+   const amountLine=summary.slice(i+1,i+5).find(next=>next.raw.trim())
+   for(const label of stackedServices){
+    const candidates=amountLine?.page===line.page?columns(amountLine.raw).filter(cell=>
+     ciliaPdfMoney(cell.value)!==null&&(Math.abs(cell.column-label.column)<=3||
+      Math.abs(cell.column+cell.value.length-label.column-label.value.length)<=3)):[]
+    if(stackedServices.length===1&&candidates.length===1)record('fixed',candidates[0]!.value,amountLine!)
+    else record('fixed','',line)
+   }
+  }
   for(const {label,raw} of labeledCells(line.raw)){
    const field=Object.hasOwn(totalLabels,label)?totalLabels[label]:undefined
    if(field)record(field,raw,line)
@@ -202,7 +232,10 @@ export function readCiliaPdfSource(
  const issues=[...extracted.issues]
  const conclusionHead=lines.filter(l=>norm(l.raw)==='CONCLUSAO')
  const conclusionStart=conclusionHead.length===1?lines.indexOf(conclusionHead[0]!):-1
- const conclusion=conclusionStart<0?[]:lines.slice(conclusionStart+1,conclusionStart+13).filter(l=>l.page===conclusionHead[0]!.page)
+ const conclusionBlock=conclusionStart<0?[]:lines.slice(conclusionStart+1,conclusionStart+31)
+  .filter(l=>l.page===conclusionHead[0]!.page&&l.raw.trim())
+ const nextSection=conclusionBlock.findIndex(l=>/^(?:RESUMO GERAL|ITENS DO TIPO\b)/.test(norm(l.raw)))
+ const conclusion=conclusionBlock.slice(0,nextSection<0?10:Math.min(10,nextSection))
  if(conclusionHead.length>1)issues.push('PDF_IDENTITY_CONFLICT:authorization')
  const {identity,authorization}=readIdentity(headerLines,conclusion,vehicle,issues)
  const heads=lines.filter(line=>norm(line.raw)==='RESUMO GERAL')

@@ -4,8 +4,8 @@ type Command={commands:string}
 const draw=(value:string,x:number,y:number,bold=false,orange=false,courier=false)=>
  `${orange?'0.93 0.38 0.05':'0 0 0'} rg BT /${bold?'F2':courier?'F1':'F3'} 10 Tf 1 0 0 1 ${x} ${y} Tm (${value.replace(/[\\()]/g,'\\$&')}) Tj ET`
 export const privateLayoutTitles=['Lanterna de ensaio','Para-choque de ensaio','Engate de ensaio','Instalação de ensaio','Ponteira de ensaio','Diagnóstico de ensaio','Presilha de ensaio','Remoção de suportes de ensaio']
-export function privateLayoutPdf({previous='58,50',difference='600,00',strike=true,coverage='IMPACTO',fixed='352,50',deduction,net='658,50',authorization='Não autorizado',discount='0%'}:{
- previous?:string;difference?:string;strike?:boolean;coverage?:string;fixed?:string;deduction?:string;net?:string;authorization?:string;discount?:string
+export function privateLayoutPdf({previous='58,50',difference='600,00',strike=true,coverage='IMPACTO',fixed='352,50',deduction,net='658,50',conclusions=['Tipo de Conclusão: Não autorizado | Motivo: Não autorizado | Nota: Ensaio','Tipo de Conclusão: Não autorizado    Motivo: Não autorizado'],discount='0%',vehicleTitle='Fiat Toro 2020/2021',fixedColumn=345}:{
+ previous?:string;difference?:string;strike?:boolean;coverage?:string;fixed?:string;deduction?:string;net?:string;conclusions?:string[];discount?:string;vehicleTitle?:string;fixedColumn?:number
 }={}){
  const page:Command[]=[],second:Command[]=[]
  const put=(target:Command[],y:number,values:[number,string][],bold=false)=>target.push({commands:values.map(([x,v])=>draw(v,x,y,bold)).join('\n')})
@@ -20,8 +20,7 @@ export function privateLayoutPdf({previous='58,50',difference='600,00',strike=tr
  const paired=(target:Command[],x:number,y:number,old:string,current:string,vertical:boolean)=>target.push({commands:[
   draw(old,x,y,true),mark(x,y,old.length*5.3),draw(current,vertical?x+(old.length-current.length)*5.55:x+old.length*5.3,y-(vertical?10:0),true,true),
  ].join('\n')})
- local(894,'CILIA - ORÇAMENTO COMPLEMENTAR')
- put(page,873,[[20,'Fiat Toro']],true)
+ if(vehicleTitle)put(page,873,[[20,vehicleTitle]],true)
  put(page,847,[[20,'Associação'],[210,'Evento'],[360,'Orçamento'],[505,'Revisão'],[635,'Status']])
  put(page,829,[[20,'Associação QA'],[210,'QA-EVT'],[360,'QA-ORC'],[505,'2'],[635,'Em orçamentação']])
  for(const [i,line] of pdfVehicleLines().entries())local(803-i*14,line)
@@ -41,9 +40,11 @@ export function privateLayoutPdf({previous='58,50',difference='600,00',strike=tr
  local(295,'Troca / R&I     Pintura     Reparação')
  local(264,'RESUMO GERAL')
  local(239,'Mão de obra horária: R$ 306,00')
- local(220,'Serviços: R$ '+fixed)
- local(201,'Peças pela Oficina: R$ 0,00')
- local(182,'Total de horas: 6,80')
+ local(230,'Peças pela Oficina: R$ 0,00')
+ put(page,220,[[345,'R$ 0,00']])
+ put(page,207,[[345,'Serviços (53,55%)']])
+ put(page,189,[[fixedColumn,'R$ '+fixed]])
+ local(176,'Total de horas: 6,80')
  local(163,'Complemento: '+(difference.startsWith('-')?'- R$ '+difference.slice(1):'R$ '+difference))
  local(135,'Total atualizado:')
  paired(page,260,135,'R$ '+previous,'R$ 658,50',false)
@@ -52,6 +53,6 @@ export function privateLayoutPdf({previous='58,50',difference='600,00',strike=tr
  paired(second,635,868,'R$ '+previous,'R$ '+net,true)
  put(second,833,[[190,'Total Geral'],...(deduction?[[385,'Participação'] as [number,string]]:[]),[613,'Líquido Geral']],true)
  put(second,783,[[20,'CONCLUSÃO']],true)
- put(second,756,[[20,authorization]],true)
+ conclusions.forEach((line,i)=>put(second,756-i*18,[[20,line]],true))
  return pdfPages([page,second],950,1290)
 }
