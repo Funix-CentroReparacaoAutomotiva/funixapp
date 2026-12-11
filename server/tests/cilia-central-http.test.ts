@@ -10,7 +10,9 @@ import {ciliaBatchFixture} from './fixtures/cilia-batch.ts'
 import {pdf,pdfReconciledLaborLines,pdfLaborOnlyLines,upload} from './fixtures/cilia-preview.ts'
 import {createCiliaImportSchema} from '../cilia-import.ts'
 import {CiliaDictionaryRepository,createCiliaDictionarySchema} from '../cilia-dictionary.ts'
-import {consultCiliaPreview} from '../cilia-preview.ts'
+import {consultCiliaPreview,readCiliaDocument} from '../cilia-preview.ts'
+import {createCiliaCentral} from '../cilia-central.ts'
+import {readCiliaReviewRequest} from '../cilia-validation.ts'
 import {ciliaReviewContext} from '../cilia-comparison.ts'
 import type {CiliaScopeReview} from '../../shared/cilia-comparison.ts'
 import type {CiliaValidation} from '../../shared/cilia-validation.ts'
@@ -235,3 +237,40 @@ test(`Central refuses unpriced workshop parts and accepts explicit acquisition c
 })
 
 }
+
+test('Central accepts native PDF bytes and reauthorizes before returning a review',async()=>{
+ const h=harness(true)
+ try{
+  const bytes=pdf(pdfReconciledLaborLines())
+  const document={format:'pdf',bytes,steering:'left'} as const
+  const normalized=await readCiliaDocument(document)
+  assert.equal(normalized.format,'pdf')
+  if(normalized.format==='pdf')assert.ok(normalized.source.rows.length)
+  const execute=createCiliaCentral({atendimentos:new AtendimentoRepository(h.db),commercial:h.f.commercial,pricing:h.f.pricing,
+   capabilities:()=>({enabled:true,dictionaryAvailable:false,dictionaryCanRemember:false,scenarioAvailable:false})})
+  const request=readCiliaReviewRequest(document,{attendanceId:h.f.at.id})
+  const cookie=await h.login(),before=h.fingerprint()
+  let authorizations=0
+  const outcome=await execute('review',request,(operation,attendanceId)=>{
+   assert.equal(operation,'review')
+   assert.equal(attendanceId,h.f.at.id)
+   authorizations+=1
+   return true
+  })
+  assert.equal(authorizations,2)
+  assert.equal(outcome.operation,'review')
+  if(outcome.operation!=='review')throw new Error('Expected review')
+  assert.equal(outcome.document.contractVersion,1)
+  assert.equal(outcome.document.evidenceSha256,createHash('sha256').update(bytes).digest('hex'))
+  const http=await h.request(path,'POST',{...upload('pdf',bytes),attendanceId:h.f.at.id},cookie)
+  assert.equal(http.status,200)
+  assert.deepEqual(await http.json(),JSON.parse(JSON.stringify(outcome.result)))
+  let allowed=true
+  await assert.rejects(execute('review',request,()=>{
+   if(!allowed)throw new Error('access revoked')
+   allowed=false
+   return true
+  }),/access revoked/)
+  assert.equal(h.fingerprint(),before)
+ }finally{h.db.close()}
+})

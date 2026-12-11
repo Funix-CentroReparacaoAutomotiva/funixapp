@@ -1,3 +1,4 @@
+import {isCiliaUncovered} from '../shared/cilia-pdf-source.ts'
 import {createHash} from 'node:crypto'
 import type {CatalogItem,DiagnosisItem,Scenario} from '../shared/commercial.ts'
 import {catalogItemUsable} from '../shared/commercial.ts'
@@ -32,17 +33,19 @@ export function readCiliaComparisonRequest(raw:unknown){
  const r=object(raw,['format','fileBase64','steering','review'])
  const upload={format:r.format,fileBase64:r.fileBase64,steering:r.steering}
  readCiliaPreviewUpload(upload)
- const v=object(r.review,['evidenceSha256','attendanceRevision','context','vehicleReviewed','assignments','groups','components'])
+ return {upload,review:readCiliaScopeReview(r.review)}
+}
+export function readCiliaScopeReview(raw:unknown):CiliaScopeReview{
+ const v=object(raw,['evidenceSha256','attendanceRevision','context','vehicleReviewed','assignments','groups','components'])
  if(v.vehicleReviewed!==true)return invalid('Confirme que o arquivo corresponde ao veículo em revisão.')
  const c=object(v.context,['catalogDigest','configurationRevision','settingsRevision'])
- const review:CiliaScopeReview={evidenceSha256:hash(v.evidenceSha256),attendanceRevision:revision(v.attendanceRevision),vehicleReviewed:true,
+ return {evidenceSha256:hash(v.evidenceSha256),attendanceRevision:revision(v.attendanceRevision),vehicleReviewed:true,
   context:{catalogDigest:hash(c.catalogDigest),configurationRevision:revision(c.configurationRevision),settingsRevision:revision(c.settingsRevision)},
   assignments:list(v.assignments,1000).map(value=>{const a=object(value,['rowId','pieceId','reason']);return {rowId:id(a.rowId),pieceId:id(a.pieceId),reason:reason(a.reason)}}),
   groups:list(v.groups,500).map(value=>{const g=object(value,['operationIds','serviceId','dimensionId','quantity','reason'])
    const operationIds=list(g.operationIds,1000).map(id);if(!operationIds.length)return invalid()
    return {operationIds,serviceId:id(g.serviceId),dimensionId:id(g.dimensionId),quantity:decimal(g.quantity),reason:reason(g.reason)}}),
   components:list(v.components,1000).map(value=>{const p=object(value,['rowId','quantity','manualCost','reason']);return {rowId:id(p.rowId),quantity:decimal(p.quantity),manualCost:decimal(p.manualCost,false),reason:reason(p.reason)}})}
- return {upload,review}
 }
 export function ciliaReviewContext(catalog:readonly CatalogItem[],configurationRevision:number,settingsRevision:number):CiliaReviewContext{
  const evidence=catalog.map(c=>[c.id,c.kind,c.code,c.name,c.serviceId,c.active,c.revision]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))
@@ -90,6 +93,7 @@ export function compareCiliaScope(preview:CiliaPreview,review:CiliaScopeReview,c
  for(const a of review.assignments){
   const row=rows.get(a.rowId),piece=natives.get(a.pieceId)
   if(!row||assignments.has(a.rowId)||!piece||piece.kind!=='peca')return invalid()
+  if(preview.format==='pdf'&&isCiliaUncovered(row.scope))return invalid('Itens sem cobertura ficam fora da proposta coberta.')
   if((!covered(row.scope)||row.piece.state!=='candidate'||!row.piece.candidates.some(c=>c.pieceId===a.pieceId))&&!a.reason)return invalid('Justifique a peça ou cobertura que exige revisão.')
   assignments.set(a.rowId,a.pieceId)
  }

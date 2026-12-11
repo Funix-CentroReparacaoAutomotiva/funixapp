@@ -1,7 +1,7 @@
 import type {CatalogItem} from '../shared/commercial.ts'
 import type {PricingConfiguration,PricingSettings,Negotiation} from '../shared/pricing.ts'
-import type {CiliaPreview,CiliaPreviewRow} from '../shared/cilia-preview.ts'
-import type {CiliaComparison,CiliaScopeReview} from '../shared/cilia-comparison.ts'
+import type {CiliaPreview,CiliaPreviewRow,CiliaSteering} from '../shared/cilia-preview.ts'
+import type {CiliaComparison,CiliaReviewContext,CiliaScopeReview} from '../shared/cilia-comparison.ts'
 import {
  CILIA_WHOLE_VEHICLE,ciliaOriginNote,type CiliaValidation,type CiliaValidationAmount,type CiliaValidationCorrections,
  type CiliaValidationDimensions,type CiliaValidationComponent,type CiliaValidationOperation,type CiliaValidationPiece,type CiliaValidationRow,type CiliaValidationService,type CiliaValidationNegotiation,
@@ -9,7 +9,8 @@ import {
 import {initialCiliaHourlyPieces,summarizeCiliaHourlyReference,CILIA_HOURLY_NATIVE_SERVICES} from '../shared/cilia-hourly.ts'
 import {ciliaInitialOperations,ciliaOperationClass} from '../shared/cilia-review-batch.ts'
 import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,sameCiliaContext} from './cilia-comparison.ts'
-import {readCiliaPreviewUpload} from './cilia-preview.ts'
+import {readCiliaPreviewUpload,type CiliaDocument} from './cilia-preview.ts'
+import {isCiliaUncovered,requiresCiliaPdfCommercialReview} from '../shared/cilia-pdf-source.ts'
 import {Q,sum} from './exact.ts'
 import {ServiceError} from './errors.ts'
 
@@ -21,11 +22,28 @@ const record=(value:unknown):Record<string,unknown>=>{
 const identifier=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9_.:-]{1,180}$/.test(value)
 const digest=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)
 const quantity=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9]\d{0,8})(?:\.\d{1,6})?$/.test(value)&&/[^0.]/.test(value)
-export function readCiliaValidationRequest(raw:unknown){
+export type CiliaCentralRequest={
+ document:CiliaDocument
+ attendanceId?:string
+ attendanceRevision?:number
+ createConfirmed?:true
+ corrections:CiliaValidationCorrections
+ dimensions:CiliaValidationDimensions
+ rememberIds?:string[]
+ dictionaryRevision?:number
+ reviewSteering?:CiliaSteering
+ expected:{evidenceSha256:string;context:CiliaReviewContext}|null
+}
+export function readCiliaValidationRequest(raw:unknown):CiliaCentralRequest{
  const r=record(raw)
  const upload={format:r.format,fileBase64:r.fileBase64,steering:r.steering??'unknown'}
  if(r.format!=='pdf')return invalid()
- readCiliaPreviewUpload(upload)
+ return readCiliaReviewRequest(readCiliaPreviewUpload(upload),r)
+}
+
+export function readCiliaReviewRequest(document:CiliaDocument,raw:unknown):CiliaCentralRequest{
+ const r=record(raw)
+ if(document.format!=='pdf')return invalid()
  const entries=(value:unknown,max:number)=>{
   const pairs=Object.entries(record(value??{}))
   if(pairs.length>max||pairs.some(([key])=>!identifier(key)))return invalid()
@@ -64,7 +82,7 @@ export function readCiliaValidationRequest(raw:unknown){
  if(dictionaryRevision!==undefined&&(typeof dictionaryRevision!=='number'||!Number.isSafeInteger(dictionaryRevision)||dictionaryRevision<0))return invalid()
  const reviewSteering=r.reviewSteering
  if(reviewSteering!==undefined&&reviewSteering!=='unknown'&&reviewSteering!=='left'&&reviewSteering!=='right')return invalid()
- return {upload,attendanceId,attendanceRevision,createConfirmed,corrections:edits,dimensions,rememberIds:rememberIds as string[]|undefined,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:context.settingsRevision as number}}:null}
+ return {document,attendanceId,attendanceRevision:typeof attendanceRevision==='number'?attendanceRevision:undefined,createConfirmed,corrections:edits,dimensions,rememberIds:rememberIds as string[]|undefined,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:context.settingsRevision as number}}:null}
 }
 const exact=(v:string)=>{
  const [whole,fraction='']=v.split('.')
@@ -113,7 +131,7 @@ function estimateDimension(piece:CiliaValidationPiece,service:CiliaValidationSer
 export function projectCiliaValidation(
  preview:CiliaPreview,catalog:CatalogItem[],configuration:PricingConfiguration,dictionary:Parameters<typeof initialCiliaHourlyPieces>[0]['dictionary'],
  corrections:CiliaValidationCorrections,dimensions:CiliaValidationDimensions,
- expected:ReturnType<typeof readCiliaValidationRequest>['expected']=null,
+ expected:CiliaCentralRequest['expected']=null,
  attendanceState?:{revision:number;settings:PricingSettings},
  onPlan?:(review:CiliaScopeReview,comparison:CiliaComparison|null)=>void,
 ):CiliaValidation{
@@ -135,6 +153,7 @@ export function projectCiliaValidation(
  const assignments=new Map<string,string>()
  let duplicateCount=0
  for(const row of preview.rows){
+  if(preview.format==='pdf'&&isCiliaUncovered(row.scope))continue
   const selected=nativePieces.get(own(corrections.pieces,row.id)??(suggestedPieces[row.id]||row.piece.candidates.find(p=>nativePieces.has(p.pieceId))?.pieceId||''))
   const piece=selected??nativePieces.get(CILIA_WHOLE_VEHICLE)
   const residual=!selected
@@ -209,7 +228,7 @@ export function projectCiliaValidation(
   piece.source=sourceSubtotal(piece.services.flatMap(s=>s.rows))
  }
  if(Object.keys(dimensions).some(key=>!validKeys.has(key))||review.groups.length>500)return invalid()
- const componentRows:CiliaValidationComponent[]=preview.rows.filter(r=>r.replacement).map(row=>({
+ const componentRows:CiliaValidationComponent[]=preview.rows.filter(r=>r.replacement&&(preview.format!=='pdf'||!isCiliaUncovered(r.scope))).map(row=>({
   rowId:row.id,name:row.name,pieceId:assignments.get(row.id)??null,supplyKind:row.supplyKind,sourceQuantity:row.quantity,sourceNet:row.netPrice,nativeTotal:null
  }))
  for(const [rowId,cost] of Object.entries(corrections.components??{})){
@@ -235,7 +254,8 @@ export function projectCiliaValidation(
  const extraPending=!!(unresolved.length||issues.length||duplicateCount)
  const needsResidualAcceptance=extraPending||[...pieces.values()].some(p=>p.residual||p.services.some(s=>!s.serviceId))
  const original=comparison?.calculation.originalServiceSubtotal??null
- const target=preview.pdfFinancial?.values.labor??null
+ const extendedScope=requiresCiliaPdfCommercialReview(preview.pdfSource)
+ const target=extendedScope?null:preview.pdfFinancial?.values.labor??null
  const percent=original!==null&&target!==null&&exact(original).n>0n?new Q(exact(target).div(exact(original)).mul(new Q(10000n)).add(new Q(1n,2n)).floor(),100n).toString():null
  const pending=needsResidualAcceptance||!comparison||!!comparison.pending.operationIds.length||!!comparison.pending.unclassifiedRowIds.length||[...pieces.values()].some(p=>p.services.some(s=>s.native.amount===null))
  let scenarioTotal=comparison?.calculation.total??null
@@ -256,7 +276,7 @@ export function projectCiliaValidation(
  onPlan?.(review,comparison)
  return {context,evidenceSha256:preview.evidenceSha256,catalog:reviewCatalog,pieces:[...pieces.values()],negotiation,components:componentRows,componentSubtotal:comparison?.calculation.componentSubtotal??null,scenarioTotal,
   source:sourceSubtotal(allSourceRows,extraPending),native:subtotal([...pieces.values()].flatMap(p=>p.services.map(s=>s.native.amount)),extraPending||[...pieces.values()].some(p=>p.native.partial)),
-  financial:preview.pdfFinancial,labor:preview.pdfLabor,comparison:needsResidualAcceptance?undefined:comparison?.commercial,unresolved,issues,duplicateCount,
+  pdfSource:preview.pdfSource,financial:preview.pdfFinancial,labor:preview.pdfLabor,comparison:needsResidualAcceptance?undefined:comparison?.commercial,unresolved,issues,duplicateCount,
   needsResidualAcceptance,tableName:table?.name??null,pricingErrors:comparison?.calculation.errors??[],pricingAssumptions}
 }
 
@@ -292,6 +312,9 @@ export function ciliaValidationLearningReview(preview:CiliaPreview,result:CiliaV
 // The later component editor will supply explicit costs to the native engine.
 export function ciliaScenarioBlockers(preview:CiliaPreview,result:CiliaValidation,comparison:CiliaComparison|null):string[]{
  const reasons:string[]=[]
+ if(preview.pdfSource?.authorization.repairDenied)reasons.push('O PDF declara reparo não autorizado.')
+ if(preview.pdfSource?.contributions.uncovered.rowIds.length)reasons.push('Os itens sem cobertura ficam fora da proposta até decisão explícita.')
+ if(requiresCiliaPdfCommercialReview(preview.pdfSource))reasons.push('Este escopo exige validação comercial específica antes de criar cenário.')
  if(preview.plateComparison!=='match')reasons.push('Confira a placa do veículo no Atendimento e no PDF.')
  if(!comparison||result.pricingErrors.length||comparison.calculation.total===null||!comparison.calculation.lines.some(l=>l.included))reasons.push('Complete a composição e os parâmetros comerciais.')
  if(result.needsResidualAcceptance||result.native.partial||comparison?.pending.operationIds.length||comparison?.pending.unclassifiedRowIds.length||comparison?.pending.unresolvedBlocks)reasons.push('Resolva os serviços e vínculos pendentes.')

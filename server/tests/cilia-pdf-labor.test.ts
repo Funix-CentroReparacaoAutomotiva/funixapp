@@ -10,7 +10,7 @@ const at={id:'qa',plate:'ZZZ0Z00',revision:1}
 const read=(lines=pdfReconciledLaborLines())=>consultCiliaPreview(upload('pdf',pdf(lines)),[],at)
 test('reads only unique aligned first-page vehicle plate; ambiguity, drift, arbitrary text and late page fail closed',()=>{
  const lines=pdfVehicleLines()
- assert.deepEqual(readCiliaPdfVehicle(lines.join('\n')),{state:'read',plate:'ZZZ0Z00',page:1})
+ assert.deepEqual(readCiliaPdfVehicle(lines.join('\n')),{state:'read',plate:'ZZZ0Z00',page:1,line:4,color:'BRANCA',chassis:'CHASSI QA'})
  const old=pdfVehicleLines('ABC-1234')
  assert.equal(readCiliaPdfVehicle(old.join('\n')).plate,'ABC1234')
  assert.equal(readCiliaPdfVehicle('QA ZZZ-0Z00').state,'unavailable')

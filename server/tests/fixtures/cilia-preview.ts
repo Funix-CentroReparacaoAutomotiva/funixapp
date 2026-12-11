@@ -15,7 +15,7 @@ export const xml=()=>Buffer.from(tag('orcamento',[
  tag('itens_orcamento',tag('item',fields({tipo_item:'Peça',tipo:'Impacto',codigo:'QA-1',nome:'CAPÔ',troca:'true',remocao_instalacao:'true',pintura:'false',reparacao:'false',inclusao_manual:'true',preco:'200',preco_liquido:'200',percentual_desconto:'0',quantidade:'1',tipo_remocao_instalacao:'Funilaria',hora_remocao_instalacao:'2',hora_reparacao:'',hora_pintura:'',fornecimento:'Associação'}))),
  tag('resumo_geral',section('totais_em_impacto',true)+section('totais_sem_cobertura',false)+section('totais_sob_analise',false)),tag('total_do_orcamento',fields({valor_bruto_pecas:'0',valor_desconto:'0',valor_desconto_pecas_manuais:'0',valor_liquido_mao_de_obra:'80',valor_total_geral:'280',valor_pecas_pela_oficina:'0',valor_franquia:'0',valor_deducao:'0',valor_total_liquido_geral:'80'}))
 ].join('')))
-const fieldsAt=(cells:readonly [number,string][])=>cells.reduce((line,[pos,v])=>line.padEnd(pos)+v,'')
+export const fieldsAt=(cells:readonly [number,string][])=>cells.reduce((line,[pos,v])=>line.padEnd(pos)+v,'')
 export const pdfLines=()=>[
  'ITENS DO TIPO IMPACTO - AREA DE IMPACTO 1','',
  fieldsAt([[0,'OPERACOES'],[30,'QTD.'],[40,'CODIGO'],[64,'TITULO'],[110,'FORNECIMENTO'],[130,'PRECO'],[150,'DESCONTO'],[170,'PRECO LIQUIDO']]),'',
@@ -23,9 +23,26 @@ export const pdfLines=()=>[
  'Troca / R&I     Pintura     Reparacao'
 ]
 export function pdf(lines=pdfLines(),pages=1):Buffer{
- // WinAnsi/Latin-1 strings with fixed width Courier. Xrefs are byte offsets.
- const content=lines.map((line,i)=>'BT /F1 10 Tf 1 0 0 1 20 '+(700-i*18)+' Tm ('+line.replace(/[\\()]/g,'\\$&')+') Tj ET').join('\n')
- const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids ['+Array.from({length:pages},(_,i)=>(5+i)+' 0 R').join(' ')+'] /Count '+pages+' >>','<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>','<< /Length '+Buffer.byteLength(content,'latin1')+' >>\nstream\n'+content+'\nendstream',...Array.from({length:pages},()=> '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1300 750] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>')]
+ return pdfPages(Array.from({length:pages},()=>lines))
+}
+type PdfLine=string|{commands:string}|{text:string;revisions:readonly {column:number;previous:string;current:string;strike?:boolean;orange?:boolean;offset?:number}[]}
+export function pdfPages(pages:readonly (readonly PdfLine[])[],height=750,width=1300):Buffer{
+ const draw=(text:string,x:number,y:number)=>'BT /F1 10 Tf 1 0 0 1 '+x+' '+y+' Tm ('+text.replace(/[\\()]/g,'\\$&')+') Tj ET'
+ const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids ['+pages.map((_,i)=>(5+i*2)+' 0 R').join(' ')+'] /Count '+pages.length+' >>','<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>']
+ for(const [pageIndex,lines] of pages.entries()){
+  const content=lines.map((line,i)=>{
+   const y=height-50-i*18
+   if(typeof line==='string')return draw(line,20,y)
+   if('commands' in line)return line.commands
+   return [draw(line.text,20,y),...line.revisions.map(({column,previous,current,strike=true,orange=true,offset})=>{
+    const x=20+column*6,next=x+(offset??(previous.length+2)*6)
+    return '0 0 0 rg '+draw(previous,x,y)+(strike?' 0 0 0 RG 0.65 w '+x+' '+(y+3)+' m '+(x+previous.length*6)+' '+(y+3)+' l S':'')+
+     (orange?' 0.93 0.38 0.05 rg ':' 0 0 0 rg ')+draw(current,next,y)+' 0 0 0 rg'
+   })].join('\n')
+  }).join('\n')
+  objects.push('<< /Length '+Buffer.byteLength(content,'latin1')+' >>\nstream\n'+content+'\nendstream',
+   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+width+' '+height+'] /Resources << /Font << /F1 3 0 R /F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >> /F3 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >> >> /Contents '+(4+pageIndex*2)+' 0 R >>')
+ }
  let out='%PDF-1.4\n',offsets=[0]
  for(const [i,o] of objects.entries()){offsets.push(Buffer.byteLength(out,'latin1'));out+=(i+1)+' 0 obj\n'+o+'\nendobj\n'}
  const xref=Buffer.byteLength(out,'latin1')

@@ -4,10 +4,11 @@ import type {DatabaseSync} from 'node:sqlite'
 import type {CiliaPreview} from '../shared/cilia-preview.ts'
 import {ciliaPendingExclusions} from '../shared/cilia-import.ts'
 import type {CiliaApplyResult,CiliaExclusion,CiliaImportAudit,CiliaImportReceipt} from '../shared/cilia-import.ts'
+import {requiresCiliaPdfCommercialReview} from '../shared/cilia-pdf-source.ts'
 import {Q} from './exact.ts'
 import type {Negotiation,PricedLine} from '../shared/pricing.ts'
 import {readCiliaComparisonRequest,compareCiliaScope} from './cilia-comparison.ts'
-import {readCiliaPreviewUpload} from './cilia-preview.ts'
+import {ciliaEvidenceSha256,readCiliaPreviewUpload,type CiliaDocument} from './cilia-preview.ts'
 import {CommercialRepository} from './commercial.ts'
 import {ComponentRepository} from './components.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
@@ -76,13 +77,17 @@ export class CiliaImportRepository{
   return row?this.receipt(row):undefined
  }
  apply(preview:CiliaPreview,request:ApplyRequest,centralIntent?:string):CiliaApplyResult{
-  const at=preview.attendance.id,{format,bytes,steering}=readCiliaPreviewUpload(request.upload)
-  const evidence=createHash('sha256').update(bytes).digest('hex')
+  return this.applyDocument(preview,readCiliaPreviewUpload(request.upload),request,centralIntent)
+ }
+ applyDocument(preview:CiliaPreview,document:CiliaDocument,request:Omit<ApplyRequest,'upload'>,centralIntent?:string):CiliaApplyResult{
+  const at=preview.attendance.id,{format,bytes,steering}=document
+  const evidence=ciliaEvidenceSha256(bytes)
   if(format!==preview.format||evidence!==preview.evidenceSha256||evidence!==request.review.evidenceSha256)return invalid('Arquivo não corresponde à revisão.')
   const requestSha=digest(['cilia-import-v1',at,format,evidence,steering,request.review,request.exclusions,request.externalServicesReviewed,...(request.independentGroupAnchors.length?[['independent-v1',request.independentGroupAnchors]]:[]),...(request.commercialPartnerId?[['commercial-partner-v1',request.commercialPartnerId]]:[]),...(request.negotiateLabor?[['negotiate-labor-v1',true]]:[])]),identity=xmlIdentity(preview)
   return transaction(this.db,()=>{
    const old=this.db.prepare('SELECT * FROM cilia_import_receipts WHERE evidence_sha=? OR (identity_sha IS NOT NULL AND identity_sha=?)').get(evidence,identity) as unknown as ReceiptRow|undefined
    if(old){if(old.atendimento_id!==at||old.evidence_sha!==evidence||old.request_sha!==requestSha)return conflict();const receipt=this.receipt(old);if(!receipt.available)return conflict('O cenário já importado foi removido; não será recriado automaticamente.');return {receipt,created:false}}
+   if(requiresCiliaPdfCommercialReview(preview.pdfSource))return invalid('Este escopo exige validação comercial específica antes de criar cenário.')
    const commercial=new CommercialRepository(this.db,true),components=new ComponentRepository(this.db,true),scenarios=new ScenarioRepository(this.db,true),pricing=new PricingConfigurationRepository(this.db)
    const current=new AtendimentoRepository(this.db).get(at,true)
    if(current.closedAt) return invalid('Atendimento encerrado. Reabra o registro antes de criar um cenário.')
