@@ -49,7 +49,7 @@ test('V25 e V26 migram com Experiência preservada, operação desligada e baixa
       assert.deepEqual(record.references.payer,[])
       const budget=versions[0]!
       const scheduled=production.schedule(at,{
-        budgetIds:[budget.id],scheduledEntry:'2026-11-20',deliveryDate:null,
+        budgetIds:[budget.id],scheduledEntry:'2026-11-20', entryPurpose:'repair',deliveryDate:null,
         expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null,
       }).experience!
       assert.equal(scheduled.scheduledEntry,'2026-11-20')
@@ -69,7 +69,7 @@ test('V25 e V26 migram com Experiência preservada, operação desligada e baixa
       assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v,version)
       migrate(db)
       assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v,47)
-      assert.deepEqual(production.get(at).experience,scheduled)
+      assert.deepEqual(production.get(at).experience,{...scheduled,entryPurpose:null})
       assert.deepEqual(production.listInOperation(),[])
       assert.deepEqual(finance.overview(),financialBefore)
       assert.deepEqual(new WorkOrderRepository(db).get(at,budget.id),order)
@@ -100,7 +100,7 @@ test('Cliente com contato agrupado agenda sem pagador separado e gera OS', async
     const budget = await emit(new BudgetRepository(db), at, fixture.scenario.id)
     const production = new ProductionRepository(db, () => instant)
     const {experience} = production.schedule(at, {
-      budgetIds: [budget.id], scheduledEntry: '2026-11-20', deliveryDate: null,
+      budgetIds: [budget.id], scheduledEntry: '2026-11-20', entryPurpose:'repair', deliveryDate: null,
       expectedAtendimentoRevision: record.revision, expectedExperienceRevision: null,
     })
     assert.equal(experience?.customer.id, customer.id)
@@ -121,7 +121,7 @@ test('Experiência recebe entrada, gera título só do restante e sai da lista d
     const record = new AtendimentoRepository(db).get(at,true)
     const budget = versions[0]!
     production.schedule(at,{
-      budgetIds:[budget.id],scheduledEntry:'2026-11-20',deliveryDate:null,
+      budgetIds:[budget.id],scheduledEntry:'2026-11-20', entryPurpose:'repair',deliveryDate:null,
       expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null,
     })
     assert.equal(finance.experience(at).totalCents,0)
@@ -166,7 +166,7 @@ test('Pagamento, desconto e ISS retido liquidam juntos e preservam o valor efeti
     const production = new ProductionRepository(db)
     const finance = new FinanceRepository(db)
     production.schedule(at,{
-      budgetIds:[budget.id],scheduledEntry:'2026-11-20',deliveryDate:null,
+      budgetIds:[budget.id],scheduledEntry:'2026-11-20', entryPurpose:'repair',deliveryDate:null,
       expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null,
     })
     enterForProduction(db,at,()=>instant)
@@ -256,7 +256,7 @@ test('Guarda de integridade, revisão concorrente e rollback em falhas durante a
     const production=new ProductionRepository(db)
     identifyForProduction(db,at)
     const body=scheduleInput(db,at,[first,second])
-    assert.throws(()=>production.schedule(at,{...body,budgetIds:[]}),code('ENTRY_PURPOSE_REQUIRED'))
+    assert.throws(()=>production.schedule(at,{...body,entryPurpose:undefined}),code('ENTRY_PURPOSE_REQUIRED'))
     assert.throws(()=>production.schedule(at,{...body,budgetIds:[first,first]}),code('INVALID_SCHEDULE_BUDGETS'))
     assert.throws(()=>production.schedule(at,{...body,parties:{...body.parties,payer:{id:null,text:'Não relacionado'}}}),code('SCHEDULE_PARTIES_CONFLICT'))
     assert.throws(()=>production.schedule(other.id,body),code('NOT_FOUND'))
@@ -501,8 +501,10 @@ test('Consentimento comercial não autoriza execução nem cria uma Experiência
     assert.equal(budgets.list(at).find(item=>item.id===id)?.workOrderNumber,undefined)
     assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'}),code('BUDGET_CONSENT_REQUIRED'))
     const record=new AtendimentoRepository(db).get(at,true)
-    production.schedule(at,{budgetIds:[id],scheduledEntry:'2026-11-20',deliveryDate:null,
-      expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null})
+    const schedule={budgetIds:[id],scheduledEntry:'2026-11-20',deliveryDate:null,
+      expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null}
+    assert.throws(()=>production.schedule(at,schedule),code('ENTRY_PURPOSE_REQUIRED'))
+    production.schedule(at,{...schedule,entryPurpose:'repair'})
     assert.throws(()=>production.authorize(at,id,{confirmed:true}),code('SUPERVISOR_REQUIRED'))
     assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'}),code('INSPECTION_ENTRY_REQUIRED'))
     assert.throws(()=>production.reject(at,id,'technical',{reason:'Sem entrada física',operator:'Supervisor QA'}),code('INSPECTION_ENTRY_REQUIRED'))
@@ -527,7 +529,7 @@ test('replacement documents preserve source and block consent until cancellation
   assert.notEqual(first.documentNumber,original.documentNumber)
   assert.throws(()=>production.confirmCommercialConsent(at,first.id,{confirmed:true}),code('REPLACEMENT_ORIGINAL_ACTIVE'))
   const record=new AtendimentoRepository(db).get(at,true)
-  assert.throws(()=>production.schedule(at,{budgetIds:[first.id],scheduledEntry:'2026-11-20',deliveryDate:null,expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null}),code('REPLACEMENT_ORIGINAL_ACTIVE'))
+  assert.throws(()=>production.schedule(at,{budgetIds:[first.id],scheduledEntry:'2026-11-20', entryPurpose:'repair',deliveryDate:null,expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null}),code('REPLACEMENT_ORIGINAL_ACTIVE'))
   assert.equal(production.get(at).experience,null)
   assert.equal(production.get(at).budgets.find(b=>b.id===original.id)?.state,'consented')
   assert.equal(production.get(at).budgets.find(b=>b.id===first.id)?.state,'negotiating')
@@ -561,13 +563,14 @@ test('Experiência sem orçamento recebe e permite avaliação; orçamento poste
       identifyForProduction(db,at)
       const production=new ProductionRepository(db,now)
       const schedule={...scheduleInput(db,at,[]),entryPurpose,scheduledEntry:entryPurpose==='evaluation'?'2026-11-18':null}
+      assert.throws(()=>production.schedule(at,{...schedule,entryPurpose:undefined}),code('ENTRY_PURPOSE_REQUIRED'))
       const exp=production.schedule(at,schedule).experience!
       assert.equal(production.schedule(at,schedule).experience?.id,exp.id)
       assert.equal(exp.scheduledEntry,schedule.scheduledEntry??'')
       assert.equal(exp.entryPurpose,entryPurpose)
       const read=()=>listWorkshopVehicles(db,instant).find(v=>v.experienceId===exp.id)!
       assert.equal(read().present,false)
-      assert.equal(read().commercialPending,true)
+      assert.deepEqual(production.get(at).budgets,[])
       const workshop=(path:string,body:unknown)=>handleWorkshop({db,method:'POST',path,body,query:new URLSearchParams(),now})
       const movement={experienceId:exp.id,requestId:randomUUID(),revision:0,action:'entry',operator:'Recepção QA',note:'Presença conferida agora'}
       workshop('/movement',movement)
@@ -598,7 +601,7 @@ test('Experiência sem orçamento recebe e permite avaliação; orçamento poste
         assert.ok(funnel.cards.some(card=>card.record.id===at))
         assert.throws(()=>production.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'}),code('BUDGET_CONSENT_REQUIRED'))
         production.confirmCommercialConsent(at,budget.id,{confirmed:true})
-        assert.equal(read().commercialPending,false)
+        assert.equal(production.get(at).budgets[0]?.state,'consented')
         assert.throws(()=>workshop('/movement',{...movement,revision:read().revision,requestId:randomUUID(),action:'phase',phase:'disassembly'}),code('WORKSHOP_VALIDATION'))
         assert.equal(production.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'}).experienceId,exp.id)
         workshop('/movement',{...movement,revision:read().revision,requestId:randomUUID(),action:'phase',phase:'disassembly'})

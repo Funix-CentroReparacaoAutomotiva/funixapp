@@ -204,7 +204,7 @@ for(const environment of ['HML','PROD'] as const) test('contrato da API em HTTP 
       action('orcamento.emitir',await prepareEmission(scenario,target('4500')),'budget'),
       action('orcamento.registrar_consentimento',{atendimentoId:at,expectedAtendimentoRevision:offer.snapshot.atendimento.revision,expectedTotal:'4500',
         commercialConfirmed:true,approvalSource:'Aceite sintético'},'consent',{budgetVersionId:'budget'}),
-      action('experiencia.criar',{atendimentoId:at,expectedAtendimentoRevision:offer.snapshot.atendimento.revision,scheduledEntry:'2026-12-03',deliveryDate:null,
+      action('experiencia.criar',{atendimentoId:at,expectedAtendimentoRevision:offer.snapshot.atendimento.revision,scheduledEntry:'2026-12-03', entryPurpose:'repair',deliveryDate:null,
         parties:{customer:merged.references.person.find((ref:{id:string})=>ref.id===entityId),vehicle:merged.references.vehicle[0],payer:merged.references.payer[0]}},
         'experience',{budgetIds:'budget'})
     ])

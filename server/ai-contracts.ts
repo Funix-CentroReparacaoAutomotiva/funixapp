@@ -383,7 +383,7 @@ const requiredArguments:Record<string,string[]> = {
   'patio.atendimento.criar':['plate'],
   'orcamento.emitir':['atendimentoId','scenarioId','previewToken','expectedAtendimentoRevision'],
   'orcamento.registrar_consentimento':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource'],
-  'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','scheduledEntry'],
+  'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','scheduledEntry','entryPurpose'],
   'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence'],
   'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed'],
   'os.autorizar_tecnicamente':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','technicalConfirmed'],
@@ -417,7 +417,7 @@ const entryPurpose:Parameter={type:'string',enum:['evaluation','repair'],descrip
 const specific:Record<string, {arguments:Record<string,Parameter>;requiredArguments?:string[];notes?:string}> = {
   'experiencia.criar': {
     arguments:{entryPurpose,scheduledEntry:{description:'Data confirmada no formato AAAA-MM-DD ou AAAA-MM-DDTHH:mm. Envie null quando não houver agendamento.'},budgetIds:{type:'array'}},
-    notes:'Use entryPurpose para criar sem orçamento. A presença física é confirmada em operação própria. Informe somente versões consentidas em budgetIds.',
+    notes:'Informe entryPurpose ao criar a Experiência. A presença física é confirmada em operação própria. Informe somente versões consentidas em budgetIds.',
   },
   'experiencia.registrar_entrada': {arguments:{entryPurpose}},
   'experiencia.registrar_saida':{arguments:{departureMode:{type:'string',enum:['executed','without-work']} }},
@@ -530,7 +530,7 @@ export function describeAiOperation(name:string,delegated=false) {
     'cadastro.editar':'Corrige somente nome de Entidade não provisória ou apelido de Contato vigente; um campo por ação, revisão e motivo obrigatórios. Não altera telefone, titularidade, documento ou papéis.',
     'cadastro.salvar':'Delegação limitada a novo cadastro individual; sem edição de identidade existente ou inclusão em massa de contatos. Busque cadastros existentes e confira alertas de nomes coincidentes antes de vincular registros.',
     'cadastro.atendimento.completar':'Vincula cadastros existentes sem remover ou substituir vínculos; não altera ficha com Experiência ou OS.',
-    'experiencia.criar':'Cria Experiência com ou sem agendamento e orçamento. Informe entryPurpose (evaluation ou repair) sem orçamento, e scheduledEntry null quando não houver agendamento. Orçamentos opcionais exigem consentimento já registrado.',
+    'experiencia.criar':'Cria Experiência com ou sem agendamento e orçamento. Informe entryPurpose (evaluation ou repair), e scheduledEntry null quando não houver agendamento. Orçamentos opcionais exigem consentimento já registrado.',
     'peca.substituir':'Somente rascunho, revisões explícitas e peça sem uso simultâneo em alternativas.',
     'componente.editar':'Somente rascunho; não altera atributos de componente compartilhado com outro cenário.',
     'recomendacoes.aplicar':'Somente regras selecionadas explicitamente no diagnóstico confirmado; não substitui inspeção.',

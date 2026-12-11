@@ -104,7 +104,7 @@ test('422: regularização delegada do duplicado em V51 libera Experiência do A
   db.prepare('UPDATE atendimentos SET plate=? WHERE id=?').run('QAZ1B24',duplicate.id)
   const plan={id:duplicate.id,revision:duplicate.revision,canonicalId:canonical.id,canonicalRevision:canonical.revision,plate}
   const schedule={atendimentoId:canonical.id,expectedAtendimentoRevision:canonical.revision,budgetIds:[issued.id],
-   scheduledEntry:'2026-12-09T10:00',deliveryDate:null}
+   scheduledEntry:'2026-12-09T10:00', entryPurpose:'repair',deliveryDate:null}
   app.listen(0,'127.0.0.1')
   await once(app,'listening')
   const address=app.address()

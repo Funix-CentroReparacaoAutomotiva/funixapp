@@ -509,6 +509,8 @@ db.close()
         await handoff.get_by_label("Responsável do Comercial").fill("Recepção QA")
         await handoff.get_by_role("button", name="Confirmar entrada").click()
         await expect(handoff).to_contain_text("Entrada registrada em")
+        await expect(handoff).to_contain_text("Finalidade da entrada · Avaliação")
+        await expect(handoff).not_to_contain_text("Aguardando orçamento com aceite comercial")
         assert (await get(url))["experience"]["inOperation"] is True
         assert count_orders() == 1
         mark("avaliação sem orçamento nem data agendada entra no pátio após confirmação explícita")

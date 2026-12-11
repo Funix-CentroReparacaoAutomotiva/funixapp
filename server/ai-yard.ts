@@ -56,10 +56,9 @@ export function reconcileAiYard(db: DatabaseSync, production: ProductionReposito
           originalDepartureAt:exit?.originalDepartureAt??null,departureRecordedAt:exit?.recordedAt??v?.departedAt??null,
           movementRevision:v?.revision??null,present:v?.present??false,enteredAt:v?.enteredAt??null,departedAt:v?.departedAt??null,
           phase:v?.phase??null,blocked:v?.blocked??false,deliveryDate:overview.deliveryDate,
-          entryPurpose:v?.entryPurpose??null,commercialPending:v?.commercialPending??null,
+          entryPurpose:v?.entryPurpose??null,
           repairBlockers:v?[
             ...(!v.present?['presence-required']:[]),
-            ...(v.commercialPending?['commercial-consent-required']:[]),
             ...(!order?.order?[order?.requiresConsolidation?'work-order-consolidation-required':'technical-authorization-and-work-order-required']:[]),
             ...(v.blocked?['operational-hold']:[]),
           ]:[],

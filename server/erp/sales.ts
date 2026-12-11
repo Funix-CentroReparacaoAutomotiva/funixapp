@@ -154,7 +154,15 @@ function datesInOrder(a:string|null,b:string|null) {
 function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listRecords(db,query.get('q')??'')) {
   const stages=config(db), contexts=getContexts(db), clocks=activityClock(db)
   const vehicles=listWorkshopVehicles(db,now)
-  const operationalOnly=new Set(vehicles.filter(v=>!v.commercialPending||v.departedAt||v.commercialClosedAt).map(v=>v.atendimentoId))
+  const withAcceptedBudget=new Set(db.prepare(`
+    SELECT DISTINCT t.atendimento_id FROM production_budget_transitions t
+    JOIN production_experiences e ON e.atendimento_id=t.atendimento_id
+    WHERE t.state IN ('consented','authorized','executed')
+      AND t.id=(SELECT max(latest.id) FROM production_budget_transitions latest
+        WHERE latest.atendimento_id=t.atendimento_id AND latest.budget_version_id=t.budget_version_id)
+      AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=t.budget_version_id)
+  `).all().map(row=>String(row.atendimento_id)))
+  const operationalOnly=new Set(vehicles.filter(v=>withAcceptedBudget.has(v.atendimentoId)||v.departedAt||v.commercialClosedAt).map(v=>v.atendimentoId))
   const openExperiences=new Set(vehicles.filter(v=>!v.commercialClosedAt).map(v=>v.experienceId))
   const pending=new Map<string,{experienceId:string;budgetIds:string[];totals:string[];issuedAt:string}>()
   // A complement is an immutable emitted document, never the original opportunity or a draft.

@@ -184,13 +184,11 @@ export class ProductionRepository {
       const existing=row?experienceFrom(row,previousDate):null
       if(!existing&&(record.closedAt||record.stage==='rejeitados'))
         throw new ServiceError(409,'ATENDIMENTO_CLOSED','Confira se o Atendimento ainda está aberto.')
-      if(!existing&&!ids.length&&!purpose)
-        throw new ServiceError(422,'ENTRY_PURPOSE_REQUIRED','Informe a finalidade da entrada para criar a Experiência sem orçamento.')
+      if(!existing&&!purpose)
+        throw new ServiceError(422,'ENTRY_PURPOSE_REQUIRED','Informe a finalidade da entrada para criar a Experiência.')
       const purposeChanged=purpose!==undefined&&purpose!==existing?.entryPurpose
       if(existing&&purposeChanged&&this.db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='entry'").get(existing.id))
         throw new ServiceError(409,'ENTRY_PURPOSE_LOCKED','A finalidade já foi registrada na entrada do veículo.')
-      if(!scheduledEntry&&!purpose&&!existing?.entryPurpose)
-        throw new ServiceError(422,'ENTRY_PURPOSE_REQUIRED','Informe a finalidade da entrada sem agendamento.')
       const pending: string[]=[]
       for(const id of ids as string[]){
         const state=this.current(at,id)

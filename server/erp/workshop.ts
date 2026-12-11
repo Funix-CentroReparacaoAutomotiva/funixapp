@@ -1,4 +1,5 @@
 import {handleVehiclePaint} from './vehicle-paint.ts'
+import {ServiceError} from '../errors.ts'
 import {normalizedPlate} from '../atendimentos.ts'
 import {parseEntryPurpose,writeEntryPurpose} from './entry-purpose.ts'
 import {handleEntryInspection} from './entry-inspection.ts'
@@ -108,6 +109,8 @@ function movement({ db, body, now, participate }: ErpRequest) {
           throw workshopError('Confirme que o Atendimento está aberto.',409)
         if(yard.some(vehicle=>vehicle.experienceId!==experienceId&&vehicle.present&&normalizedPlate(vehicle.plate)===normalizedPlate(current.plate)))
           throw workshopError('Já existe um veículo presente com esta placa em outra Experiência.',409)
+        if(!purpose&&!current.entryPurpose)
+          throw new ServiceError(422,'ENTRY_PURPOSE_REQUIRED','Informe a finalidade antes de confirmar a entrada.')
         if(purpose&&current.entryPurpose&&purpose!==current.entryPurpose)
           throw workshopError('Confira a finalidade já informada na Experiência antes de confirmar a entrada.',409)
         if(purpose&&!current.entryPurpose){

@@ -309,7 +309,6 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
     <h2>Recepção e entrega</h2>
     {vehicle.enteredAt?<p>Entrada registrada em {dateLabel(vehicle.enteredAt)}.</p>:<p>Aguardando entrada do veículo</p>}
     {vehicle.entryPurpose&&<p>Finalidade da entrada · {entryPurposeLabels[vehicle.entryPurpose]}</p>}
-    {vehicle.present&&vehicle.commercialPending&&<p className="erp-sales-alert">Aguardando orçamento com aceite comercial para liberar reparos.</p>}
     {ready&&<p>Pronto para entrega</p>}
     {vehicle.departedAt&&<p>{vehicle.returnedWithoutWork?'Devolvido sem execução':'Entregue ao cliente'} em {dateLabel(vehicle.departedAt)}.</p>}
     {vehicle.deliveryRequiresReview&&<p className="erp-sales-alert">Confira a OS vigente antes de registrar a entrega.</p>}
@@ -330,7 +329,7 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
           min={draft.expectedDate&&draft.expectedDate<today?draft.expectedDate:today} required={action==='forecast'} disabled={busy}/>
       </label>}
       {action==='entry'&&!vehicle.entryPurpose&&<label>Finalidade da entrada
-        <select name="entryPurpose" required={vehicle.commercialPending} disabled={busy}>
+        <select name="entryPurpose" required disabled={busy}>
           <option value="">Selecionar…</option>
           <option value="evaluation">Avaliação — ainda precisamos definir o serviço</option>
           <option value="repair">Reparação — o serviço pretendido já está definido</option>

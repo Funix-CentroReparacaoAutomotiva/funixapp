@@ -44,7 +44,6 @@ function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:W
                 <span>{vehicle.model || 'Veículo'}</span><strong>{vehicle.plate || 'Placa pendente'}</strong>
                 {vehicle.awaitingStart?<span>Aguardando início</span>:vehicle.observedAt?<span>Última etapa informada</span>:vehicle.phaseProjected?<span>Fase prevista</span>:vehicle.present&&vehicle.phase!=='finished'?<span>Sem etapa informada</span>:null}
                 {vehicle.phase==='scheduled'&&!vehicle.scheduledEntry&&<span>Sem agendamento</span>}
-                {vehicle.present&&vehicle.commercialPending&&<span>Aceite comercial pendente</span>}
                 {vehicle.blocked && <span className="workshop-alert">Bloqueado</span>}
                 {vehicle.requiresClassification && vehicle.plate && <span className="workshop-alert">Vínculo pendente</span>}
                 {!vehicle.departedAt && vehicle.deliveryDate && vehicle.deliveryDate < data.today &&

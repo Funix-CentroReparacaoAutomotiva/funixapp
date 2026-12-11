@@ -18,10 +18,6 @@ type YardVehicle = WorkshopVehicle & { revision: number; enteredAt: string|null;
 export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehicle[] {
   return db.prepare(`
     SELECT e.id, e.atendimento_id, e.scheduled_entry, e.in_operation, a.delivery_date,p.purpose,
-      NOT EXISTS(SELECT 1 FROM budget_versions b WHERE b.atendimento_id=e.atendimento_id
-        AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=b.id)
-        AND (SELECT t.state FROM production_budget_transitions t WHERE t.budget_version_id=b.id ORDER BY t.id DESC LIMIT 1)
-          IN ('consented','authorized','executed')) AS commercial_pending,
       COALESCE(NULLIF(json_extract(e.vehicle_json,'$.text'),''),NULLIF(a.vehicle,''),a.model) AS model,
       COALESCE(NULLIF(json_extract(e.vehicle_json,'$.plate'),''),a.plate) AS plate,
       json_extract(e.customer_json,'$.text') AS customer,
@@ -39,7 +35,7 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
   `).all().map(row => ({
     experienceId: String(row.id), atendimentoId: String(row.atendimento_id),
     scheduledEntry: String(row.scheduled_entry), deliveryDate: row.delivery_date as string|null,
-    entryPurpose:parseEntryPurpose(row.purpose??undefined)??null, commercialPending:row.commercial_pending===1,
+    entryPurpose:parseEntryPurpose(row.purpose??undefined)??null,
     model: String(row.model ?? ''), plate: String(row.plate ?? ''), customer: String(row.customer ?? ''),
     payer: String(row.payer ?? ''), phase: (row.phase ?? 'scheduled') as WorkshopPhase,
     present: row.entered_at !== null && row.departed_at === null, blocked: row.blocked === 1,

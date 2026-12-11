@@ -28,7 +28,7 @@ async function setup(db:Db) {
   }
   const original=await emit(f.scenario.id)
   const current=records.get(at,true)
-  production.schedule(at,{budgetIds:[original.id],scheduledEntry:'2026-11-20T10:30',deliveryDate:null,expectedAtendimentoRevision:current.revision,expectedExperienceRevision:null})
+  production.schedule(at,{budgetIds:[original.id],scheduledEntry:'2026-11-20T10:30', entryPurpose:'repair',deliveryDate:null,expectedAtendimentoRevision:current.revision,expectedExperienceRevision:null})
   enterForProduction(db,at,instant)
   production.authorize(at,original.id,{confirmed:true,operator:'Supervisor QA'})
   assert.equal(finance.experience(at).totalCents,30015)
@@ -126,7 +126,7 @@ for(const base of ['100.01','50.00','150.00'] as const){
       db.prepare('INSERT INTO budget_cancellations(budget_version_id,atendimento_id,cancelled_at,reason) VALUES (?,?,?,?)').run(original.id,at,new Date(instant()).toISOString(),'Histórico sintético anterior')
       const legacy=snapshot(db),state=production.get(at)
       assert.throws(()=>production.confirmCommercialConsent(at,replacement.id,{confirmed:true}),blocked)
-      assert.throws(()=>production.schedule(at,{budgetIds:[replacement.id],scheduledEntry:'2026-11-21T10:30',deliveryDate:null,expectedAtendimentoRevision:state.atendimentoRevision,expectedExperienceRevision:state.experience!.revision}),blocked)
+      assert.throws(()=>production.schedule(at,{budgetIds:[replacement.id],scheduledEntry:'2026-11-21T10:30', entryPurpose:'repair',deliveryDate:null,expectedAtendimentoRevision:state.atendimentoRevision,expectedExperienceRevision:state.experience!.revision}),blocked)
       assert.deepEqual(snapshot(db),legacy)
       // Reproduce a prior consent, then ensure technical authorization cannot bypass the guard.
       db.prepare('INSERT INTO production_budget_transitions(atendimento_id,budget_version_id,previous_state,state,origin,occurred_at,reason,operator_id) VALUES (?,?,?,?,?,?,?,?)').run(at,replacement.id,'negotiating','consented','commercial',new Date(instant()).toISOString(),null,null)
