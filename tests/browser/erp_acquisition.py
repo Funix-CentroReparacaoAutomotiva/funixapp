@@ -302,7 +302,7 @@ db.close()
             await page.goto(ORIGIN+"/atendimentos/"+item["atendimentoId"]+"?aba=confirmacao&tela=experiencia")
             await expect(page.locator(".acquisition-list>li").filter(has_text="Farol sintético QA")).to_contain_text("Recebido")
             await page.goto(ORIGIN+"/oficina/patio")
-            await page.get_by_role("button",name="Agendado",exact=False).first.click()
+            await page.get_by_role("button",name="Aguardando entrada",exact=False).first.click()
             await expect(page.locator(".workshop-phase-list")).to_be_visible()
             await page.locator(".workshop-phase-list").get_by_role("button",name="QAP9Z87",exact=False).click()
             experience_url=ORIGIN+"/oficina/experiencias/"+item["experienceId"]
