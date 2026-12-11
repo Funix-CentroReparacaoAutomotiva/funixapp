@@ -35,7 +35,7 @@ import {randomUUID} from 'node:crypto'
 import {openDatabase} from './server/database.ts'
 import {AtendimentoRepository} from './server/atendimentos.ts'
 import {commercialFixture} from './server/tests/fixtures/commercial.ts'
-import {identifyForProduction,scheduleInput} from './server/tests/fixtures/production.ts'
+import {enterForProduction,identifyForProduction,scheduleInput} from './server/tests/fixtures/production.ts'
 import {BudgetRepository} from './server/tests/fixtures/budget-renderer.ts'
 import {ProductionRepository} from './server/production.ts'
 import {handleWorkshop} from './server/erp/workshop.ts'
@@ -45,7 +45,7 @@ const insert = db.prepare(`INSERT INTO production_experiences
   (id, atendimento_id, customer_json, vehicle_json, payer_json, scheduled_entry, created_at, updated_at)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 const timestamp = new Date().toISOString()
-for (let i = 0; i < 15; i++) {
+for (let i = 1; i < 15; i++) {
   const name = 'Cliente sintético ' + i
   const model = 'Modelo QA ' + i
   const at = repo.create({name, vehicle: model, model, plate:'QAQ1A' + String(i).padStart(2,'0')})
@@ -59,7 +59,8 @@ const input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'}}
 const version=await budgets.emit(fixture.at.id,{...input,previewToken:budgets.preview(fixture.at.id,input).token,idempotencyKey:randomUUID()})
 const production=new ProductionRepository(db)
 production.schedule(fixture.at.id,scheduleInput(db,fixture.at.id,[version.id]))
-production.authorize(fixture.at.id,version.id,{confirmed:true})
+enterForProduction(db,fixture.at.id)
+production.authorize(fixture.at.id,version.id,{confirmed:true,operator:'Supervisor QA'})
 const call=(path,body,query='')=>handleWorkshop({db,path,method:body?'POST':'GET',query:new URLSearchParams(query),body,now:()=>Date.now()})
 const source=call('/planning').sources[0]
 const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
@@ -68,6 +69,15 @@ const wednesday=new Date(Date.parse(monday)+2*86400000).toISOString().slice(0,10
 call('/planning/setup',{action:'mapping',stageId:source.stageId,phase:'preparation'})
 call('/planning/setup',{action:'resource',id:'resource',name:'Preparação QA',dailyEnergy:'4',exclusive:false})
 call('/planning/segment',{sourceId:source.id,resourceId:'resource',start:monday,end:wednesday,priority:100,revision:0})
+// Independent canonical fixture for the browser's entry-to-departure test.
+const at=repo.create({name:'Cliente sintético 0',vehicle:'Modelo QA 0',model:'Modelo QA 0',plate:'QAQ1A00',purpose:'commercial'})
+identifyForProduction(db,at.id)
+fixture.pricing.saveSettings(at.id,{revision:fixture.pricing.settings(at.id).revision,tableId:'table',colorId:'color',riskId:'risk',mrId:'mr'})
+const item=fixture.commercial.add(at.id,{pieceCodes:['capo']})[0]
+fixture.commercial.updateDiagnosis(at.id,item.id,{revision:item.revision,services:[{serviceId:fixture.service.id,dimensionId:fixture.dimension.id,quantity:'1'}]})
+const yardInput={scenarioId:fixture.scenarios.list(at.id)[0].id,negotiation:{mode:'none'}}
+const yardBudget=await budgets.emit(at.id,{...yardInput,previewToken:budgets.preview(at.id,yardInput).token,idempotencyKey:randomUUID()})
+production.schedule(at.id,scheduleInput(db,at.id,[yardBudget.id]))
 db.close()
 """], "seed-erp")
         assert await asyncio.to_thread(seed.wait, 12) == 0
@@ -104,6 +114,16 @@ db.close()
                                                       headers={"Origin": ORIGIN}, data=payload)
                 assert response.ok, await response.text()
                 vehicle = await response.json()
+                if action == "entry":
+                    at_id = vehicle["atendimentoId"]
+                    state = await (await context.request.get(ORIGIN + "/api/atendimentos/" + at_id + "/experiencia")).json()
+                    budget = next(b for b in state["budgets"] if b["state"] == "consented")
+                    authorized = await context.request.post(
+                        ORIGIN + "/api/atendimentos/" + at_id + "/orcamentos/" + budget["id"] + "/autorizacao-tecnica",
+                        headers={"Origin": ORIGIN}, data={"confirmed": True, "operator": "Supervisor QA"})
+                    assert authorized.ok, await authorized.text()
+                    current_yard = await (await context.request.get(yard_url)).json()
+                    vehicle = next(v for v in current_yard["vehicles"] if v["experienceId"] == vehicle["experienceId"])
             assert vehicle["phase"] == "departed" and not vehicle["present"] and not vehicle["commercialClosedAt"]
 
             for width, height in [(1366, 768), (1920, 1080), (390, 844)]:
