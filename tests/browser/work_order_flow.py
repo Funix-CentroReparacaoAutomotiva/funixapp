@@ -41,6 +41,7 @@ import {openDatabase} from './server/database.ts'
 import {commercialFixture} from './server/tests/fixtures/commercial.ts'
 import {BudgetRepository} from './server/tests/fixtures/budget-renderer.ts'
 import {identifyForProduction} from './server/tests/fixtures/production.ts'
+import {ProductionRepository} from './server/production.ts'
 const db=openDatabase(process.argv[1])
 const f=commercialFixture(db)
 const original=f.atendimentos.update(f.at.id,{revision:f.at.revision,vehicle:'Veículo sintético',plate:'QAO1S01'})
@@ -62,6 +63,11 @@ if(!preview.canEmit)throw new Error('Synthetic budget not emittable: '+JSON.stri
 const emitted=await b.emit(f.at.id,{...request,previewToken:preview.token,idempotencyKey:'synthetic-os-browser-v1'})
 const rejected=await b.emit(f.at.id,{...request,previewToken:b.preview(f.at.id,request).token,idempotencyKey:'synthetic-os-browser-rejection'})
 identifyForProduction(db,f.at.id)
+// Exercise previously consented budgets on mobile; retain combined consent + scheduling on other viewports.
+if(process.argv[3]==='mobile390') {
+ const production=new ProductionRepository(db)
+ for(const id of [emitted.id,rejected.id])production.confirmCommercialConsent(f.at.id,id,{confirmed:true})
+}
 const excluded=emitted.snapshot.calculation.lines.filter(l=>!l.included)
 if(!excluded.length)throw new Error('The fixture must contain excluded work')
 writeFileSync(process.argv[2],JSON.stringify({
@@ -75,7 +81,7 @@ db.close()
 """
         subprocess.run(
             ["node", "--input-type=module", "-e", script,
-             str(h.folder / "atendimentos.sqlite"), str(h.folder / "ids.json")],
+             str(h.folder / "atendimentos.sqlite"), str(h.folder / "ids.json"), label],
             cwd=ROOT, check=True, timeout=60
         )
         ids = json.loads((h.folder / "ids.json").read_text())
@@ -150,7 +156,11 @@ db.close()
         # Validate the committed state AND the resulting route, not a transient notice.
         await page.wait_for_url(re.compile(r"/vendas/experiencias/[^/?]+\?aba=dados$"))
         overview_path = "/api/atendimentos/" + ids["at"] + "/experiencia"
-        experience = (await get(overview_path))["experience"]
+        overview = await get(overview_path)
+        for budget in overview["budgets"]:
+            assert budget["state"] == "consented", budget
+            assert sum(event["to"] == "consented" for event in budget["history"]) == 1, budget
+        experience = overview["experience"]
         experience_id = experience["id"]
         expected_entry = "2026-11-20" if label == "mobile390" else "2026-11-20T10:30"
         assert experience["scheduledEntry"] == expected_entry
