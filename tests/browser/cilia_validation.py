@@ -89,9 +89,12 @@ async def device(browser, width):
         await expect(budget_items).to_have_count(8)
         for index, title in enumerate(seed["toroTitles"]):
             await expect(budget_items.nth(index).get_by_text(title, exact=True)).to_be_visible()
+        summary = source.locator(".cv-source-facts")
         for text in ("R$ 658,50 reconciliado", "R$ 58,50", "R$ 600,00", "6,80 h", "Não autorizado"):
-            await expect(source.get_by_text(text, exact=True)).to_be_visible()
+            await expect(summary.get_by_text(text, exact=True)).to_be_visible()
         await expect(source.get_by_text("Fornecimento: Associação", exact=False)).to_have_count(2)
+        await source.get_by_text("Evidências dos valores revisados", exact=True).click()
+        await expect(source.locator("del").get_by_text("R$ 58,50", exact=True)).to_be_visible()
         await expect(doc.get_by_text("Subtotal FUNIX · itens precificados", exact=True)).to_be_visible()
         await expect(doc.locator(".cv-final")).to_have_count(0)
         linked_toro = await link(doc, page)
