@@ -116,6 +116,10 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     new BudgetCancellationRepository(db,now).cancel(f.at.id,extra.id,{reason:'Cancelamento de teste'})
     assert.equal(currentOrder(db,exp.id).order,null)
     assert.equal(detail().plan.reason,'consolidation')
+    const revision=detail().vehicle.revision
+    const before=db.prepare('SELECT COUNT(*) n FROM erp_workshop_events').get()!.n
+    for(const action of ['observe','phase'])assert.throws(()=>call('/movement',{experienceId:exp.id,revision,requestId:randomUUID(),action,phase:'paint',operator:'Supervisor QA',note:'Tentativa após cancelamento'}),{status:409,code:'WORKSHOP_VALIDATION'})
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM erp_workshop_events').get()!.n,before)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })

@@ -174,12 +174,15 @@ test('422: regularização delegada do duplicado em V51 libera Experiência do A
   const revision=observed.items[0].candidates[0].movementRevision
   await call(phase,{experienceId,revision,phase:'finished'},400)
   await call(phase,{experienceId,revision:0,phase:'paint'},409)
-  const phaseKey=randomUUID(),phaseArgs={experienceId,revision,phase:'paint',note:'Fase observada no pátio sintético'}
+  const beforeEvents=db.prepare('SELECT count(*) n FROM erp_workshop_events').get()?.n
+  await call(phase,{experienceId,revision,phase:'paint'},409)
+  assert.equal(db.prepare('SELECT count(*) n FROM erp_workshop_events').get()?.n,beforeEvents)
+  const phaseKey=randomUUID(),phaseArgs={experienceId,revision,phase:'entry-inspection',note:'Inspeção de entrada observada no pátio sintético'}
   await call(phase,phaseArgs,200,phaseKey)
   assert.equal((await call(phase,phaseArgs,200,phaseKey)).replayed,true)
   const final=(await reconcile()).data.items[0]
   assert.equal(final.status,'presente')
-  assert.equal(final.candidates[0].phase,'paint')
+  assert.equal(final.candidates[0].phase,'entry-inspection')
 
   assert.deepEqual(budgets.get(canonical.id,issued.id),issued)
   assert.deepEqual(budgets.pdf(canonical.id,issued.id),pdf)

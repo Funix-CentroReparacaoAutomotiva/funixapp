@@ -196,7 +196,11 @@ test('pátio pela API usa conciliação sem escrita e lote confirmado emite orç
         path:'/movement',query:new URLSearchParams(),body:{experienceId,action,revision,phase,
           note:'Preparação de cenário sintético',operator:'Operador QA',requestId:randomUUID()}})
       const entered=move('entry',0) as {revision:number}
-      if(extraPlate!==extraPlates[2])move('phase',entered.revision,'finished')
+      if(extraPlate!==extraPlates[2]){
+        production.authorize(record.id,document.id,{confirmed:true,operator:'Supervisor QA'})
+        const revision=Number(db.prepare('SELECT MAX(sequence) n FROM erp_workshop_events WHERE experience_id=?').get(experienceId)!.n??entered.revision)
+        move('phase',revision,'finished')
+      }
     }
 
     const inventory=[extraPlates[2],...Array.from({length:16},(_,i)=>'QAY1A'+String(i).padStart(2,'0'))]

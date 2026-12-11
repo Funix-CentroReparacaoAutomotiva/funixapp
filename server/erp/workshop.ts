@@ -7,6 +7,7 @@ import {validDeliveryDate} from '../../shared/delivery-date.ts'
 import {writeDeliveryDate} from '../delivery-date.ts'
 import {assertNoArchivedEntityReference} from '../registry-lifecycle.ts'
 import {requestCommercialReview} from './technical-request.ts'
+import {currentOrder} from './current-order.ts'
 import {deliveryPlan,captureDeliveryPlan,capturePlanningClosure,planningHistory} from './delivery-plan.ts'
 import { readVisualManagement } from './visual-management.ts'
 import { inputObject, transaction } from '../scenarios.ts'
@@ -84,6 +85,13 @@ function movement({ db, body, now, participate }: ErpRequest) {
     // Never persist the projected phase as an actual phase on unrelated events.
     const actual=db.prepare('SELECT phase FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(experienceId)
     if(current.phaseProjected&&actual)nextPhase=actual.phase as typeof nextPhase
+    const requireOperationalOrder = () => {
+      const active=currentOrder(db,experienceId)
+      if(!active.order)
+        throw workshopError(active.requiresConsolidation
+          ? 'Consolide a OS vigente antes de avançar a operação.'
+          : 'Autorize tecnicamente o orçamento e emita a OS oficial antes de avançar a operação.',409)
+    }
     if (action==='observe'||action==='awaiting-start'||(action==='phase'&&phase!=='finished'))
       captureDeliveryPlan(db,experienceId,timestamp,operator,'antes da atualização de fase')
     switch (action) {
@@ -105,6 +113,7 @@ function movement({ db, body, now, participate }: ErpRequest) {
       case 'awaiting-start': {
         if (!current.present || nextPhase==='finished' || (action==='observe' && (!isWorkshopPhase(phase) || ['scheduled','finished','departed'].includes(phase))))
           throw workshopError('Informe uma etapa de acompanhamento válida para um veículo presente e não finalizado.')
+        if(action==='observe'&&phase!=='entry-inspection')requireOperationalOrder()
         nextPhase=action==='awaiting-start'?'entry-inspection':phase as typeof nextPhase
         break
       }
@@ -114,6 +123,7 @@ function movement({ db, body, now, participate }: ErpRequest) {
         const step = phaseIds.indexOf(phase) - phaseIds.indexOf(nextPhase)
         if (step === 0 || (step !== 1 && note.length < 5))
           throw workshopError('Selecione outra fase. Para saltar ou voltar etapas, registre a justificativa.')
+        if(phase!=='entry-inspection')requireOperationalOrder()
         nextPhase = phase
         break
       }

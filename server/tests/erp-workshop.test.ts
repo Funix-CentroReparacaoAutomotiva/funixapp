@@ -43,12 +43,22 @@ function schedule(db:Db, plate:string, inOperation=false) {
   return id
 }
 
-test('Pátio separa agendamento, presença, impedimento, saída e fechamento financeiro/comercial', () => {
+async function scheduledOrderFixture(db:Db) {
+  const fixture=commercialFixture(db),production=new ProductionRepository(db,()=>instant)
+  identifyForProduction(db,fixture.at.id)
+  const budgets=new BudgetRepository(db),input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'} as const}
+  const issued=await budgets.emit(fixture.at.id,{...input,previewToken:budgets.preview(fixture.at.id,input).token,idempotencyKey:randomUUID()})
+  const experience=production.schedule(fixture.at.id,scheduleInput(db,fixture.at.id,[issued.id])).experience!
+  return {experienceId:experience.id,authorize:()=>production.authorize(fixture.at.id,issued.id,{confirmed:true,operator:'Supervisor QA'})}
+}
+
+test('Pátio separa agendamento, presença, impedimento, saída e fechamento financeiro/comercial', async () => {
   const db = openDatabase(':memory:')
   try {
-    const call = context(db), experienceId = schedule(db,'QA00001',true)
+    const call = context(db), legacyId = schedule(db,'QA00001',true)
+    const {experienceId,authorize}=await scheduledOrderFixture(db)
     const unplated = schedule(db,'')
-    const original = call<Yard>('/yard').vehicles.find(item => item.experienceId===experienceId)!
+    const original = call<Yard>('/yard').vehicles.find(item => item.experienceId===legacyId)!
     assert.equal(original.present,false)
     assert.equal(original.requiresClassification,true)
     assert.equal(original.phase,'scheduled')
@@ -71,7 +81,10 @@ test('Pátio separa agendamento, presença, impedimento, saída e fechamento fin
     const quality = send('quality',blocked.revision,{note:'Qualidade registrada'})
     const unblocked = send('unblock',quality.revision,{note:'Peça recebida'})
     assert.throws(() => send('phase',unblocked.revision,{phase:'finished'}),code(422))
-    const finished = send('phase',unblocked.revision,{phase:'finished',note:'Demais etapas não se aplicam ao serviço'})
+    assert.throws(()=>send('phase',unblocked.revision,{phase:'finished',note:'Demais etapas não se aplicam ao serviço'}),code(409))
+    authorize()
+    const authorizedRevision=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision
+    const finished = send('phase',authorizedRevision,{phase:'finished',note:'Demais etapas não se aplicam ao serviço'})
     assert.equal(finished.present,true)
     const departed = send('departure',finished.revision)
     assert.equal(departed.present,false)
@@ -179,10 +192,10 @@ test('Correspondências e cores são compartilhadas entre Pátio, Planejamento e
   } finally {db.close()}
 })
 
-test('Entrada comercial grava previsão opcional junto ao evento e entrega exige conclusão registrada',()=>{
+test('Entrada comercial grava previsão opcional junto ao evento e entrega exige conclusão registrada',async()=>{
   const db=openDatabase(':memory:')
   try{
-    const call=context(db),experienceId=schedule(db,'QA00123')
+    const call=context(db),{experienceId,authorize}=await scheduledOrderFixture(db)
     const vehicle=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!
     const repo=new AtendimentoRepository(db)
     const action={action:'entry',experienceId,revision:vehicle.revision,requestId:randomUUID(),
@@ -200,7 +213,9 @@ test('Entrada comercial grava previsão opcional junto ao evento e entrega exige
     assert.equal(db.prepare('SELECT count(*) AS n FROM atendimento_delivery_date_history WHERE atendimento_id=?').get(vehicle.atendimentoId)?.n,1)
     const departure={action:'departure',experienceId,revision:entered.revision,requestId:randomUUID(),operator:'Comercial sintético'}
     assert.throws(()=>call('/movement',departure),code(422))
-    const finished=call<typeof vehicle>('/movement',{action:'phase',phase:'finished',experienceId,revision:entered.revision,
+    authorize()
+    const authorizedRevision=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision
+    const finished=call<typeof vehicle>('/movement',{action:'phase',phase:'finished',experienceId,revision:authorizedRevision,
       requestId:randomUUID(),operator:'Supervisão sintética',note:'Serviço concluído após a conferência técnica.'})
     assert.equal(finished.present,true)
     assert.equal(finished.departedAt,null)
@@ -211,21 +226,30 @@ test('Entrada comercial grava previsão opcional junto ao evento e entrega exige
   }finally{db.close()}
 })
 
-test('Acompanhamento facultativo permite observar, voltar e reconfirmar fase sem inventar conclusão',()=>{
+test('Acompanhamento facultativo permite observar, voltar e reconfirmar fase sem inventar conclusão',async()=>{
   const db=openDatabase(':memory:')
   try {
-    const call=context(db),experienceId=schedule(db,'QA00999')
+    const call=context(db),{experienceId,authorize}=await scheduledOrderFixture(db)
     const send=(action:string,revision:number,fields:Record<string,unknown>={},now=instant)=>
       call<Yard['vehicles'][number]>('/movement',{experienceId,action,revision,operator:'Equipe QA',requestId:randomUUID(),...fields},now)
     const entry=send('entry',0)
     const waiting=send('awaiting-start',entry.revision)
     assert.equal(waiting.awaitingStart,true)
     assert.ok(waiting.observedAt)
+    const before=countEvents()
+    function countEvents(){return db.prepare('SELECT COUNT(*) n FROM erp_workshop_events').get()!.n}
+    assert.throws(()=>send('observe',waiting.revision,{phase:'preparation'}),code(409))
+    assert.throws(()=>send('phase',waiting.revision,{phase:'disassembly'}),code(409))
+    assert.throws(()=>send('phase',waiting.revision,{phase:'finished',note:'Conclusão indevida'}),code(409))
+    assert.equal(countEvents(),before)
+    assert.equal(call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision,waiting.revision)
+    authorize()
+    const authorizedRevision=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision
     const requestId=randomUUID()
-    const prep=send('observe',waiting.revision,{phase:'preparation',requestId})
+    const prep=send('observe',authorizedRevision,{phase:'preparation',requestId})
     assert.equal(prep.phase,'preparation')
     assert.equal(prep.awaitingStart,false)
-    assert.deepEqual(send('observe',waiting.revision,{phase:'preparation',requestId}),prep)
+    assert.deepEqual(send('observe',authorizedRevision,{phase:'preparation',requestId}),prep)
     const repeated=send('observe',prep.revision,{phase:'preparation'},instant+86400000)
     assert.notEqual(repeated.observedAt,prep.observedAt)
     const back=send('observe',repeated.revision,{phase:'disassembly'},instant+86400000)

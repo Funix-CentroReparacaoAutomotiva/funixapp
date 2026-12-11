@@ -140,6 +140,10 @@ test('Consentimento qualifica aprovação e projeta veículo agendado sem presum
         ...(action==='phase'?{phase:'finished',note:'Fases intermediárias dispensadas neste teste'}:{}),
       }}) as TrackingCard['vehicle']
       revision=result.revision
+      if(action==='entry'){
+        production.authorize(at,version.id,{confirmed:true,operator:'Supervisor QA'})
+        revision=Number(db.prepare('SELECT MAX(sequence) n FROM erp_workshop_events WHERE experience_id=?').get(experience.id)!.n)
+      }
     }
     const afterDeparture=(request('/tracking') as {cards:TrackingCard[]}).cards[0]
     assert.equal(afterDeparture?.commercialPhase,'Fechamento')
