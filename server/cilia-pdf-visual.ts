@@ -157,7 +157,9 @@ export function resolveCiliaVisualRevisions(layout:string,pages:ReturnType<typeo
      for(const prior of older){
       const aligned=[] as {i:number;latest:RegExpMatchArray}[]
       for(let i=oldLine+1;i<=oldLine+3&&i<original.length;i++){
-       for(const latest of cells(original[i]!,now))if((Math.abs(prior.index!+prior[0].length-latest.index!-latest[0].length)<=3||Math.abs(prior.index!-latest.index!)<=3)&&
+       for(const latest of cells(original[i]!,now))if((Math.abs(prior.index!+prior[0].length-latest.index!-latest[0].length)<=3||Math.abs(prior.index!-latest.index!)<=3||
+        i>oldLine+1&&Math.abs(prior.index!-latest.index!)<=8&&
+        original.slice(oldLine+1,i).some(line=>/(?:TOTAL GERAL|LIQUIDO|L[IÍ]QUIDO|PE[ÇC]AS PELA)/i.test(line)&&!line.includes('R$')))&&
         !original.slice(oldLine+1,i).some(line=>[...line.matchAll(new RegExp(MONEY_SOURCE,'g'))].some(m=>
          m.index!<prior.index!+prior[0].length&&m.index!+m[0].length>prior.index!)))aligned.push({i,latest})
       }

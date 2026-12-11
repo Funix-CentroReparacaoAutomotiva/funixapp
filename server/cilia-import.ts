@@ -87,7 +87,7 @@ export class CiliaImportRepository{
   return transaction(this.db,()=>{
    const old=this.db.prepare('SELECT * FROM cilia_import_receipts WHERE evidence_sha=? OR (identity_sha IS NOT NULL AND identity_sha=?)').get(evidence,identity) as unknown as ReceiptRow|undefined
    if(old){if(old.atendimento_id!==at||old.evidence_sha!==evidence||old.request_sha!==requestSha)return conflict();const receipt=this.receipt(old);if(!receipt.available)return conflict('O cenário já importado foi removido; não será recriado automaticamente.');return {receipt,created:false}}
-   if(requiresCiliaPdfCommercialReview(preview.pdfSource))return invalid('Revisões e serviços de valor fixo exigem validação comercial específica antes de criar cenário.')
+   if(requiresCiliaPdfCommercialReview(preview.pdfSource))return invalid('Este escopo exige validação comercial específica antes de criar cenário.')
    const commercial=new CommercialRepository(this.db,true),components=new ComponentRepository(this.db,true),scenarios=new ScenarioRepository(this.db,true),pricing=new PricingConfigurationRepository(this.db)
    const current=new AtendimentoRepository(this.db).get(at,true)
    if(current.closedAt) return invalid('Atendimento encerrado. Reabra o registro antes de criar um cenário.')

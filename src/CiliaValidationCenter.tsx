@@ -95,6 +95,8 @@ function SourceDocument({source}:{source:NonNullable<CiliaValidation['pdfSource'
     reconciliation.hours!==null&&<div><dt>Horas extraídas</dt><dd>{formatHours(reconciliation.hours)}</dd></div>}
    {reconciliation.undisclosedCharge==='verified-zero'&&<div><dt>Operações sem tempo divulgado</dt><dd>Subtotais sem cobrança adicional</dd></div>}
    {source.revision.kind!=='standard'&&<div><dt>Histórico da revisão</dt><dd>{source.revision.history==='verified'?'Diferença confirmada':source.revision.history==='review'?'Requer revisão':'Anterior e diferença indisponíveis'}</dd></div>}
+   {!!source.contributions?.uncovered.rowIds.length&&<div><dt>Sem cobertura (DNC)</dt><dd>{display(source.contributions.uncovered.total)}</dd></div>}
+   {!!source.authorization.conclusions?.length&&!source.authorization.evidence&&<div><dt>Conclusão no PDF</dt><dd>{[...new Set(source.authorization.conclusions.map(entry=>entry.value))].join(' · ')}</dd></div>}
    <div><dt>Autorização no PDF</dt><dd>{authorization.evidence?.value??authorizationLabels[authorization.state]}</dd></div>
    {labels.flatMap(field=>identity[field]?[<div key={field}><dt>{identityLabels[field]}</dt><dd>{identity[field].value}</dd></div>]:[])}
   </dl>

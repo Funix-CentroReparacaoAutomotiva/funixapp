@@ -10,7 +10,7 @@ import {initialCiliaHourlyPieces,summarizeCiliaHourlyReference,CILIA_HOURLY_NATI
 import {ciliaInitialOperations,ciliaOperationClass} from '../shared/cilia-review-batch.ts'
 import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,sameCiliaContext} from './cilia-comparison.ts'
 import {readCiliaPreviewUpload,type CiliaDocument} from './cilia-preview.ts'
-import {requiresCiliaPdfCommercialReview} from '../shared/cilia-pdf-source.ts'
+import {isCiliaUncovered,requiresCiliaPdfCommercialReview} from '../shared/cilia-pdf-source.ts'
 import {Q,sum} from './exact.ts'
 import {ServiceError} from './errors.ts'
 
@@ -153,6 +153,7 @@ export function projectCiliaValidation(
  const assignments=new Map<string,string>()
  let duplicateCount=0
  for(const row of preview.rows){
+  if(preview.format==='pdf'&&isCiliaUncovered(row.scope))continue
   const selected=nativePieces.get(own(corrections.pieces,row.id)??(suggestedPieces[row.id]||row.piece.candidates.find(p=>nativePieces.has(p.pieceId))?.pieceId||''))
   const piece=selected??nativePieces.get(CILIA_WHOLE_VEHICLE)
   const residual=!selected
@@ -227,7 +228,7 @@ export function projectCiliaValidation(
   piece.source=sourceSubtotal(piece.services.flatMap(s=>s.rows))
  }
  if(Object.keys(dimensions).some(key=>!validKeys.has(key))||review.groups.length>500)return invalid()
- const componentRows:CiliaValidationComponent[]=preview.rows.filter(r=>r.replacement).map(row=>({
+ const componentRows:CiliaValidationComponent[]=preview.rows.filter(r=>r.replacement&&(preview.format!=='pdf'||!isCiliaUncovered(r.scope))).map(row=>({
   rowId:row.id,name:row.name,pieceId:assignments.get(row.id)??null,supplyKind:row.supplyKind,sourceQuantity:row.quantity,sourceNet:row.netPrice,nativeTotal:null
  }))
  for(const [rowId,cost] of Object.entries(corrections.components??{})){
@@ -311,7 +312,9 @@ export function ciliaValidationLearningReview(preview:CiliaPreview,result:CiliaV
 // The later component editor will supply explicit costs to the native engine.
 export function ciliaScenarioBlockers(preview:CiliaPreview,result:CiliaValidation,comparison:CiliaComparison|null):string[]{
  const reasons:string[]=[]
- if(requiresCiliaPdfCommercialReview(preview.pdfSource))reasons.push('Revisões e serviços de valor fixo exigem validação comercial específica antes de criar cenário.')
+ if(preview.pdfSource?.authorization.repairDenied)reasons.push('O PDF declara reparo não autorizado.')
+ if(preview.pdfSource?.contributions.uncovered.rowIds.length)reasons.push('Os itens sem cobertura ficam fora da proposta até decisão explícita.')
+ if(requiresCiliaPdfCommercialReview(preview.pdfSource))reasons.push('Este escopo exige validação comercial específica antes de criar cenário.')
  if(preview.plateComparison!=='match')reasons.push('Confira a placa do veículo no Atendimento e no PDF.')
  if(!comparison||result.pricingErrors.length||comparison.calculation.total===null||!comparison.calculation.lines.some(l=>l.included))reasons.push('Complete a composição e os parâmetros comerciais.')
  if(result.needsResidualAcceptance||result.native.partial||comparison?.pending.operationIds.length||comparison?.pending.unclassifiedRowIds.length||comparison?.pending.unresolvedBlocks)reasons.push('Resolva os serviços e vínculos pendentes.')

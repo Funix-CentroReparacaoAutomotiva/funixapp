@@ -2,19 +2,12 @@ import type {CiliaPdfEvidence,CiliaPdfIdentityField,CiliaPdfSource,CiliaPdfTotal
 import {ciliaHourlyCategory,type CiliaPdfHourlyRates} from '../shared/cilia-hourly.ts'
 import type {CiliaPdfFinancial,CiliaPdfVehicle} from '../shared/cilia-preview.ts'
 import {Q,sum} from './exact.ts'
+import {addMoney,attributeFixed,cents,decimal,financialScope,isPartContribution,laborContribution,money,norm,partnerDiscount,roundCents,sameMoney,validNetPrice} from './cilia-pdf-contributions.ts'
 import {ciliaPdfMoney} from './cilia-pdf-visual.ts'
 import type {extractCiliaPdfLayout} from './cilia-pdf-extract.ts'
 import type {readCiliaPdfLayout} from './cilia-pdf-text.ts'
 
-const norm=(v:string)=>v.normalize('NFKD').replace(/\p{M}/gu,'').toUpperCase().trim()
-const money=(v:string)=>/^-?\d{1,12}\.\d{2}$/.test(v)?BigInt(v.replace('.','')):null
-const cents=(v:bigint)=>{
- const sign=v<0n?'-':'',n=v<0n?-v:v
- return sign+(n/100n)+'.'+(n%100n).toString().padStart(2,'0')
-}
-const decimal=(v:string|null)=>v!==null&&/^\d{1,12}(?:\.\d{1,6})?$/.test(v)?Q.from(v):null
 const hours=(v:Q)=>{const [whole,fraction='']=v.toString().split('.');return whole+'.'+fraction.padEnd(2,'0')}
-const addMoney=(vs:(string|null)[])=>vs.some(v=>v===null||money(v)===null)?null:cents(vs.reduce((n,v)=>n+money(v!)!,0n))
 type Line={page:number;line:number;raw:string}
 const evidence=(line:Line,value:string):CiliaPdfEvidence=>({page:line.page,line:line.line,value})
 
@@ -32,6 +25,9 @@ const totalLabels:Record<string,CiliaPdfTotalField>={
  'COMPLEMENTO':'difference','VALOR DO COMPLEMENTO':'difference','DIFERENCA DA REVISAO':'difference','DIFERENCA':'difference',
  'TOTAL GERAL':'general','LIQUIDO GERAL':'net','TOTAL LIQUIDO':'net','TOTAL DE HORAS':'hours','HORAS':'hours',
  'LIQUIDO DE MAO DE OBRA':'labor','MAO DE OBRA HORARIA':'hourly','OPERACOES HORARIAS':'hourly','SERVICOS DE VALOR FIXO':'fixed','SERVICOS FIXOS':'fixed','SERVICOS':'fixed',
+ 'BRUTO DE PECAS (ASSOCIACAO)':'partnerGross','BRUTO DE PECAS (SEGURADORA)':'partnerGross',
+ 'LIQUIDO DE PECAS (ASSOCIACAO)':'partnerNet','LIQUIDO DE PECAS (SEGURADORA)':'partnerNet',
+ 'DESCONTOS (ASSOCIACAO)':'partnerDiscount','DESCONTOS (SEGURADORA)':'partnerDiscount',
  'PECAS PELA OFICINA':'workshopParts','PECAS PELA ASSOCIACAO':'partnerIncluded','PECAS PELA SEGURADORA':'partnerIncluded',
  'SEM COBERTURA (DNC)':'uncovered',
 }
@@ -62,7 +58,7 @@ function labeledCells(line:string){
 }
 const columns=(raw:string)=>[...raw.matchAll(/\S+(?: \S+)*/g)].map(m=>({value:m[0],column:m.index!}))
 const authorizationStates:Record<string,CiliaPdfSource['authorization']['state']>={
-  AUTORIZADO:'authorized','NAO AUTORIZADO':'not-authorized',
+  AUTORIZADO:'authorized','NAO AUTORIZADO':'not-authorized','REPARO NAO AUTORIZADO':'not-authorized',
   'AGUARDANDO AUTORIZACAO':'pending','PENDENTE DE AUTORIZACAO':'pending',
  }
 const authorizationState=(raw:string)=>{
@@ -70,6 +66,7 @@ const authorizationState=(raw:string)=>{
  return Object.hasOwn(authorizationStates,key)?authorizationStates[key]:undefined
 }
 function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,issues:string[]){
+ const literalConclusions:CiliaPdfEvidence[]=[]
  const detected=new Map<CiliaPdfIdentityField|'authorization',CiliaPdfEvidence[]>()
  const record=(field:CiliaPdfIdentityField|'authorization',raw:string,line:Line)=>{
   if(!raw||raw.length>160||/\p{Cc}/u.test(raw))return
@@ -115,13 +112,17 @@ function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,is
   const cells=labeledCells(raw.split(/\s*\|\s*|\s+(?=(?:Motivo|Tipo de Conclusão)\s*:)/iu).join('  '))
   const decisions=cells.filter(cell=>cell.label==='TIPO DE CONCLUSAO')
   const reasons=cells.filter(cell=>cell.label==='MOTIVO')
-  if(decisions.length){
-   for(const decision of decisions)record('authorization',decision.raw,line)
-   if(decisions.some(decision=>!authorizationState(decision.raw)))
+  for(const decision of decisions){
+   if(decision.raw)literalConclusions.push(evidence(line,decision.raw))
+   const state=authorizationState(decision.raw)
+   if(state)record('authorization',decision.raw,line)
+   else if(!decision.raw||norm(decision.raw).split(/\s*\/\s*/).some(part=>authorizationState(part)))
     issues.push('PDF_IDENTITY_CONFLICT:authorization')
-   const explicitReversals=reasons.filter(reason=>/^(?:NAO AUTORIZADO|AUTORIZADO)$/.test(norm(reason.raw)))
-   if(explicitReversals.some(reason=>decisions.some(decision=>norm(reason.raw)!==norm(decision.raw))))
-    issues.push('PDF_IDENTITY_CONFLICT:authorization')
+   else issues.push('PDF_IDENTITY_UNSUPPORTED:conclusion')
+   if(state&&reasons.some(reason=>{
+    const reasonState=authorizationState(reason.raw)
+    return (reasonState==='authorized'||reasonState==='not-authorized')&&reasonState!==state
+   }))issues.push('PDF_IDENTITY_CONFLICT:authorization')
   }
   for(const cell of cells){
    if(fieldFor(cell.label)==='authorization')record('authorization',cell.raw,line)
@@ -137,7 +138,7 @@ function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,is
  const identity:CiliaPdfSource['identity']={}
  let authorizationEvidence:CiliaPdfEvidence|null=null
  for(const [field,hits] of detected){
-  if(new Set(hits.map(h=>norm(h.value))).size!==1){issues.push('PDF_IDENTITY_CONFLICT:'+field);continue}
+  if(new Set(hits.map(h=>field==='authorization'?authorizationState(h.value)??norm(h.value):norm(h.value))).size!==1){issues.push('PDF_IDENTITY_CONFLICT:'+field);continue}
   if(field==='authorization')authorizationEvidence=hits[0]!
   else identity[field]=hits[0]!
  }
@@ -151,9 +152,12 @@ function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,is
  const explicit=classify(authorizationEvidence),fallback=classify(identity.status)
  const conflict=explicit==='authorized'&&fallback==='not-authorized'||explicit==='not-authorized'&&fallback==='authorized'
  if(conflict)issues.push('PDF_IDENTITY_CONFLICT:authorization')
+ const repairDenied=literalConclusions.some(entry=>norm(entry.value)==='REPARO NAO AUTORIZADO')||
+  norm(authorizationEvidence?.value??'')==='REPARO NAO AUTORIZADO'
  const authConflict=issues.includes('PDF_IDENTITY_CONFLICT:authorization')
- return {identity,authorization:{state:authConflict?'unknown' as const:authorizationEvidence?explicit:fallback,
-  evidence:authConflict?null:authorizationEvidence??(fallback==='unknown'?null:identity.status!) }}
+ return {identity,authorization:{state:authConflict?'unknown' as const:authorizationEvidence?explicit:literalConclusions.length?'unknown' as const:fallback,
+  evidence:authConflict?null:authorizationEvidence??(literalConclusions.length||fallback==='unknown'?null:identity.status!),
+  ...(literalConclusions.length?{conclusions:literalConclusions}:{}),...(repairDenied?{repairDenied:true as const}:{}) }}
 }
 
 const deductionLabels:Record<string,'participation'|'partnerIncluded'|'uncovered'>={
@@ -180,13 +184,13 @@ function footerAmountRow(raw:string){
 }
 
 function readTotals(summary:Line[],legacy:CiliaPdfFinancial,revisions:CiliaPdfSource['revisions'],issues:string[]){
- const totals:CiliaPdfSource['totals']={current:null,previous:null,difference:null,net:null,general:null,hours:null,labor:null,hourly:null,fixed:null,workshopParts:null,partnerIncluded:null,uncovered:null,deduction:null}
+ const totals:CiliaPdfSource['totals']={current:null,previous:null,difference:null,net:null,general:null,hours:null,labor:null,hourly:null,fixed:null,workshopParts:null,partnerGross:null,partnerNet:null,partnerDiscount:null,partnerIncluded:null,uncovered:null,deduction:null}
  const totalEvidence:CiliaPdfSource['totalEvidence']={}
  const found=new Map<CiliaPdfTotalField,Set<string|null>>()
  const record=(field:CiliaPdfTotalField,raw:string,line:Line)=>{
   const hits=totalEvidence[field]??[],values=found.get(field)??new Set()
   hits.push(evidence(line,raw));totalEvidence[field]=hits
-  values.add(field==='hours'?/^\d{1,9}(?:,\d{1,6})?$/.test(raw)?raw.replace(',','.'):null:ciliaPdfMoney(raw))
+  values.add(field==='partnerDiscount'?ciliaPdfMoney(raw)?.replace(/^-/,'')??null:field==='hours'?/^\d{1,9}(?:,\d{1,6})?$/.test(raw)?raw.replace(',','.'):null:ciliaPdfMoney(raw))
   found.set(field,values)
  }
  const recordFixed=(raw:string,line:Line)=>{
@@ -199,7 +203,16 @@ function readTotals(summary:Line[],legacy:CiliaPdfFinancial,revisions:CiliaPdfSo
   const labelCells=columns(line.raw),labels=labelCells.map(cell=>norm(cell.value))
   if(labels[0]==='TOTAL GERAL'&&labels.at(-1)==='LIQUIDO GERAL'&&(labels.length===2||labels.length===3)){
    footerCount++
-   const previous=summary.slice(Math.max(0,i-5),i).findLast(p=>p.raw.trim())
+   const preceding=summary.slice(Math.max(0,i-7),i).filter(p=>p.page===line.page&&p.raw.trim())
+   let previous=preceding.at(-1)
+   const intermediate=previous?columns(previous.raw):[]
+   const middleLabel=intermediate[0]
+   if(labels.length===2&&intermediate.length===1&&middleLabel&&deductionField(middleLabel.value)&&
+      middleLabel.column>labelCells[0]!.column&&middleLabel.column<labelCells[1]!.column){
+    labels.splice(1,0,norm(middleLabel.value))
+    labelCells.splice(1,0,middleLabel)
+    previous=preceding.at(-2)
+   }
    let row=previous?.page===line.page?footerAmountRow(previous.raw):null
    let deductionLine=previous
    if(!row&&previous?.page===line.page&&labels.length===2){
@@ -210,6 +223,21 @@ function readTotals(summary:Line[],legacy:CiliaPdfFinancial,revisions:CiliaPdfSo
      Math.abs(center[0]!.column-cells[1]!.column)<=24&&center[0]!.column>first.column&&center[0]!.column<last.column&&
      [first,last].every(c=>revisions.some(r=>r.page===line.page&&r.line===previous.line&&r.previousLine===before!.line&&r.column===c.column&&r.previous.struck&&r.current.value===ciliaPdfMoney(c.value))))
      {row={amounts:[first,center[0]!,last],inlineDeduction:kind};deductionLine=before}
+   }
+   if(row?.amounts.length===2&&previous&&labels.length===3&&deductionField(labels[1]!)){
+    const first=row.amounts[0]!,last=row.amounts[1]!
+    const before=summary.slice(Math.max(0,i-8),summary.indexOf(previous)).findLast(p=>p.raw.trim())
+    const columnsBefore=before?.page===line.page?columns(before.raw):[]
+    if(columnsBefore.length===1){
+     const center=columnsBefore[0]!
+     if(ciliaPdfMoney(center.value)!==null&&center.column>first.column&&center.column<last.column&&
+        Math.abs(center.column-labelCells[1]!.column)<=24&&
+        [first,last].every(c=>revisions.some(r=>r.page===line.page&&r.line===previous.line&&r.previousLine===before!.line&&
+         r.column===c.column&&r.previous.struck&&r.current.value===ciliaPdfMoney(c.value)))){
+      row={amounts:[first,center,last],inlineDeduction:null}
+      deductionLine=before
+     }
+    }
    }
    const center=labels.length===3?(row?.inlineDeduction?undefined:deductionField(labels[1]!)):row?.inlineDeduction
    const first=row?.amounts[0],last=row?.amounts.at(-1)
@@ -231,11 +259,12 @@ function readTotals(summary:Line[],legacy:CiliaPdfFinancial,revisions:CiliaPdfSo
   const next=summary.slice(i+1,i+6).find(candidate=>candidate.raw.trim())
   if(next?.page===line.page&&/^TOTAL GERAL\s{2,}LIQUIDO GERAL$/.test(norm(next.raw))&&(footerAmountRow(line.raw)?.inlineDeduction||labelCells.length===3&&deductionField(labelCells[1]!.value)&&ciliaPdfMoney(labelCells[0]!.value)!==null&&ciliaPdfMoney(labelCells[2]!.value)!==null))continue
   // A visually verified pair may straddle a label on a separate layout line.
-  for(const label of labelCells){
-   const field=norm(label.value)==='LIQUIDO DE MAO DE OBRA'?'labor':norm(label.value)==='TOTAL GERAL'?'general':null
+  for(const [j,label] of labelCells.entries()){
+   const field=norm(label.value)==='LIQUIDO DE MAO DE OBRA'?'labor':norm(label.value)==='TOTAL GERAL'?'general':/^(?:PECAS PELA (?:ASSOCIACAO|SEGURADORA)|LIQUIDO DE PECAS \((?:ASSOCIACAO|SEGURADORA)\))$/.test(norm(label.value))?totalLabels[norm(label.value)]!:null
    if(!field)continue
-   const pairs=revisions.filter(r=>r.page===line.page&&r.previousLine!==undefined&&r.previous.struck&&r.line>line.line&&r.line-line.line<=3&&r.previousLine>=line.line-1&&r.column!==undefined&&r.column>label.column&&r.column-label.column<=60)
+   const pairs=revisions.filter(r=>r.page===line.page&&r.previousLine!==undefined&&r.previous.struck&&r.line>line.line&&r.line-line.line<=3&&r.previousLine>=line.line-1&&r.column!==undefined&&r.column>=label.column-3&&r.column<(labelCells[j+1]?.column??Infinity)&&r.column-label.column<=60)
    if(pairs.length===1){const r=pairs[0]!;record(field,r.current.raw,{...line,line:r.line});if(field==='general')record('previous',r.previous.raw,{...line,line:r.previousLine!})}
+   if(pairs.length>1)record(field,'',line)
   }
   // A printed Services subtotal may be adjacent or on the next aligned row.
   const plainServicesDash=/^SERVICOS\s+-$/i.test(norm(line.raw))
@@ -278,6 +307,7 @@ function readTotals(summary:Line[],legacy:CiliaPdfFinancial,revisions:CiliaPdfSo
  }
  if(footerCount>1)issues.push('PDF_SOURCE_MULTIPLE_FOOTERS')
  const legacyValues={general:legacy.values.generalTotal,net:legacy.values.netTotal,labor:legacy.values.labor,workshopParts:legacy.values.workshopParts,
+  partnerGross:legacy.values.partnerGross,partnerNet:legacy.values.partnerParts,partnerDiscount:legacy.values.partnerDiscount,
   partnerIncluded:legacy.values.partnerIncluded,uncovered:legacy.values.uncoveredIncluded,deduction:legacy.values.adjustment}
  for(const [field,value] of Object.entries(legacyValues) as [keyof typeof legacyValues,string|null][]){
   if(value!==null&&!found.has(field))found.set(field,new Set([value]))
@@ -336,34 +366,23 @@ export function readCiliaPdfSource(
  const start=heads.length===1?lines.indexOf(heads[0]!):-1
  const summary=start<0?[]:lines.slice(start+1,start+121).filter(line=>line.page<=heads[0]!.page+1)
  const {totals,totalEvidence,footerDeduction,footerCount,hasCurrent}=readTotals(summary,legacy,extracted.revisions,issues)
+ const emptyDocument=parsed.rows.length===0&&totals.current===null&&totals.general===null&&totals.net===null
  const complement=headerLines.some(line=>/\b(?:ORCAMENTO COMPLEMENTAR|COMPLEMENTO)\b/.test(norm(line.raw)))||totalEvidence.difference!==undefined
  const markedRevision=parsed.rows.some(row=>row.revisionMarker!==null)
  const revised=complement||hasCurrent||totalEvidence.previous!==undefined||extracted.revisions.length>0||markedRevision
  const items:CiliaPdfSource['items']=[],parts:CiliaPdfSource['parts']=[]
- // Financial attribution requires a complete set of eligible rows whose
- // net values close against the independent printed Services subtotal.
- const covered=(row:{scope:string|null;area:string|null})=>norm(row.scope??'')==='IMPACTO'&&!!row.area
- // A code is not a technical classification. For coded unknown rows,
- // require the printed workshop-parts total to be zero in addition to
- // the independent fixed subtotal and the existing coverage/price checks.
- const possibleFixed=parsed.rows.filter(row=>row.typeKind==='unknown'&&(row.code===null||totals.workshopParts==='0.00')&&!row.rawFlags.troca&&!row.operations.length&&row.netPrice!==null)
- const explicitFixed=parsed.rows.filter(row=>row.typeKind==='service')
- const financialFixed=[...explicitFixed,...possibleFixed]
- const fixedSum=addMoney(financialFixed.map(row=>row.netPrice))
- const verifiedFixed=new Set(possibleFixed.length&&totals.fixed!==null&&fixedSum!==null&&money(fixedSum)===money(totals.fixed)&&
-  financialFixed.every(row=>covered(row)&&row.supplyKind==='workshop'&&validNetPrice(row.grossPrice,row.netPrice,row.discount,row.quantity))?
-  possibleFixed.map(row=>row.id):[])
+ const verifiedFixed=attributeFixed(parsed.rows,totals)
  for(const row of parsed.rows){
   // A replacement document may list a supplied part and its labor on
   // the same row. Keep the two financial contributions independent.
-  const part=row.typeKind==='part'||row.typeKind!=='service'&&row.rawFlags.troca
+  const part=isPartContribution(row)
   const service=row.typeKind==='service'
   if(part)parts.push({rowId:row.id,title:row.name,code:row.code,quantity:row.quantity,supplier:row.supply,responsibility:row.supplyKind,gross:row.grossPrice,net:row.netPrice})
   const operations=row.operations.map(op=>{
    const category=ciliaHourlyCategory(op.kind),rate=category?rates.rates[category]:null
    const time=decimal(op.hours),tariff=decimal(rate)
    const calculated=time&&time.n>0n&&tariff&&tariff.n>0n&&decimal(row.quantity)?.cmp(Q.from('1'))===0?time.mul(tariff):null
-   const amount=calculated===null?null:cents(calculated.mul(Q.from('100')).add(Q.from('0.5')).floor())
+   const amount=calculated===null?null:cents(roundCents(calculated.mul(Q.from('100'))))
    return {kind:op.kind,hours:op.hours,rate,amount}
   })
   const fixed=(service||verifiedFixed.has(row.id))&&row.netPrice!==null&&money(row.netPrice)!==null?row.netPrice:null
@@ -372,7 +391,7 @@ export function readCiliaPdfSource(
   const itemIssues=[...row.issues]
   if(service&&fixed===null)itemIssues.push('FIXED_PRICE_NOT_DISCLOSED')
   items.push({id:row.id,title:row.name,code:row.code,quantity:row.quantity,scope:row.scope,area:row.area,page:row.page,line:row.line,
-   supplier:row.supply,type:part?'part':service?'service':'unknown',revisionMarker:row.revisionMarker,amount,fixed,hours:time,price:{gross:row.grossPrice,net:row.netPrice,discount:row.discount},operations,issues:itemIssues})
+   supplier:row.supply,type:part?'part':service?'service':'unknown',revisionMarker:row.revisionMarker,amount,fixed,hours:time,...(row.continuation?{continuation:row.continuation}:{}),price:{gross:row.grossPrice,net:row.netPrice,discount:row.discount},operations,issues:itemIssues})
  }
  const allOperations=items.flatMap(row=>row.operations)
  const timed=allOperations.filter(o=>decimal(o.hours)!==null)
@@ -380,49 +399,73 @@ export function readCiliaPdfSource(
  const hoursSum=timed.length?sum(timed.map(o=>decimal(o.hours)!)):null
  const knownHours=hoursSum===null?null:hours(hoursSum)
  const computedHours=timed.length===allOperations.length?knownHours:null
- const knownHourly=addMoney(allOperations.filter(o=>o.hours!==null).map(o=>o.amount))
- const fixed=addMoney(items.filter(row=>row.type==='service'||row.fixed!==null).map(row=>row.fixed))
- const same=(a:string|null,b:string|null)=>a!==null&&b!==null&&money(a)!==null&&money(a)===money(b)
- const laborEvidence=same(knownHourly,totals.hourly)||totals.hourly===null&&
-  (same(addMoney([knownHourly,fixed]),totals.labor)||same(fixed,totals.fixed)&&same(knownHourly,totals.labor))
- const dashEvidence=missing.length>0&&timed.length>0&&rates.state==='read'&&totals.workshopParts!==null&&
-  laborEvidence&&
-  items.filter(row=>row.operations.some(o=>o.hours===null)).every(row=>covered(row)&&(decimal(row.quantity)?.cmp(Q.from('1'))===0||parts.some(p=>p.rowId===row.id&&p.responsibility==='partner')&&/^\d+$/.test(row.quantity)&&(decimal(row.quantity)?.n??0n)>0n&&row.operations.every(o=>o.hours===null))&&
+ const same=sameMoney
+ const scopeOf=(item:typeof items[number])=>financialScope(item)
+ const impact=items.filter(row=>scopeOf(row)==='covered')
+ const dnc=items.filter(row=>scopeOf(row)==='uncovered')
+ const dncIds=new Set(dnc.map(row=>row.id))
+ const itemsById=new Map(items.map(row=>[row.id,row]))
+ const partScope=(part:typeof parts[number])=>financialScope(itemsById.get(part.rowId)!)
+ const workshopParts=addMoney(parts.filter(p=>partScope(p)==='covered'&&p.responsibility==='workshop').map(p=>p.net))
+ const fixedFor=(rows:typeof items)=>addMoney(rows.filter(row=>row.type==='service'||row.fixed!==null).map(row=>row.fixed))
+ const fixed=fixedFor(impact)
+ const labor=laborContribution(impact,amount=>{
+  if(totals.hourly!==null)return same(amount,totals.hourly)?'hourly':null
+  if(totals.labor!==null&&(same(addMoney([amount,fixed]),totals.labor)||same(fixed,totals.fixed)&&same(amount,totals.labor)))return 'labor'
+  return null
+ })
+ const coveredMissing=impact.flatMap(row=>row.operations).filter(o=>o.hours===null)
+ const dashEvidence=coveredMissing.length>0&&impact.some(row=>row.operations.some(o=>o.hours!==null))&&rates.state==='read'&&
+  totals.workshopParts!==null&&labor.evidence!==null&&
+  impact.filter(row=>row.operations.some(o=>o.hours===null)).every(row=>
+   (decimal(row.quantity)?.cmp(Q.from('1'))===0||parts.some(p=>p.rowId===row.id&&p.responsibility==='partner')&&
+    /^\d+$/.test(row.quantity)&&(decimal(row.quantity)?.n??0n)>0n&&row.operations.every(o=>o.hours===null))&&
    row.operations.every(o=>o.hours!==null||o.rate!==null&&(decimal(o.rate)?.n??0n)>0n))
- const hourly=missing.length&&!dashEvidence?null:knownHourly
- const workshopParts=addMoney(parts.filter(p=>p.responsibility==='workshop').map(p=>p.net))
- const partnerRows=parsed.rows.filter(row=>parts.some(p=>p.rowId===row.id&&p.responsibility==='partner'))
+ const hourly=coveredMissing.length&&!dashEvidence?null:labor.amount
+ const dncFixed=fixedFor(dnc)
+ const dncParts=addMoney(parts.filter(p=>dncIds.has(p.rowId)).map(p=>p.net))
+ const dncLabor=laborContribution(dnc,amount=>same(addMoney([amount,dncFixed,dncParts]),totals.uncovered)?'uncovered':null)
+ const dncTotal=addMoney([dncLabor.amount,dncFixed,dncParts])
+ const dncProven=dnc.length>0&&dncLabor.evidence!==null&&dnc.every(row=>row.operations.every(op=>op.hours!==null))&&
+  dnc.every(row=>row.operations.length>0||row.fixed!==null||row.type==='part')&&
+  parsed.rows.filter(row=>dncIds.has(row.id)).every(row=>row.supplyKind!=='unknown'&&
+   (row.operations.length>0&&!isPartContribution(row)||validNetPrice(row.grossPrice,row.netPrice,row.discount,row.quantity,row.supplyKind==='partner')))
+ const partnerRows=parsed.rows.filter(row=>financialScope(row)==='covered'&&isPartContribution(row)&&row.supplyKind==='partner')
  const partnerItems=addMoney(partnerRows.map(row=>row.netPrice))
  const partnerCharge=totals.partnerIncluded??(footerDeduction==='partnerIncluded'&&
-  (same(totals.deduction,partnerItems)||same(totals.deduction,legacy.values.partnerParts))?totals.deduction:null)
- const sourceTotal=addMoney([hourly,fixed,workshopParts,partnerCharge??'0.00',totals.uncovered??'0.00'])
+  (same(totals.deduction,partnerItems)||same(totals.deduction,totals.partnerNet))?totals.deduction:null)
+ const aggregateDiscount=footerDeduction==='partnerIncluded'?partnerDiscount(partnerRows,totals,totals.deduction):null
+ const coveredTotal=addMoney([hourly,fixed,workshopParts,partnerCharge??'0.00'])
+ const sourceTotal=addMoney([coveredTotal,dnc.length?(dncProven?dncTotal:null):'0.00'])
  if(parsed.unresolved.length||parsed.issues.some(i=>!/^TABLE_CONTINUATION_REVIEW_PAGE_\d+$/.test(i))||
-  parsed.rows.some(r=>r.issues.includes('CONTINUATION_LAYOUT_REVIEW')))issues.push('PDF_SOURCE_TABLE_REVIEW')
- if(items.some(r=>!covered(r)))issues.push('PDF_SOURCE_COVERAGE_REVIEW')
- if(items.some(r=>r.amount===null&&!(dashEvidence&&r.operations.length&&r.operations.every(o=>o.hours===null||o.amount!==null))&&!(r.type==='part'&&parts.some(p=>p.rowId===r.id&&p.responsibility==='partner'))))issues.push('PDF_SOURCE_ITEM_AMOUNT_REVIEW')
+  parsed.rows.some(r=>r.issues.includes('CONTINUATION_LAYOUT_REVIEW')&&!r.continuation))issues.push('PDF_SOURCE_TABLE_REVIEW')
+ if(items.some(r=>scopeOf(r)==='unknown')||dnc.length&&!dncProven||!dnc.length&&totals.uncovered!==null&&money(totals.uncovered)!==0n)issues.push('PDF_SOURCE_COVERAGE_REVIEW')
+ if(items.some(r=>r.amount===null&&!(scopeOf(r)==='covered'&&dashEvidence&&r.operations.length&&r.operations.every(o=>o.hours===null||o.amount!==null))&&!(r.type==='part'&&parts.some(p=>p.rowId===r.id&&p.responsibility==='partner'))))issues.push('PDF_SOURCE_ITEM_AMOUNT_REVIEW')
  if(parts.some(p=>p.responsibility==='unknown'||p.responsibility==='workshop'&&decimal(p.quantity)?.cmp(Q.from('1'))!==0))issues.push('PDF_SOURCE_PARTS_REVIEW')
  if(parsed.rows.some(r=>decimal(r.quantity)===null||decimal(r.quantity)!.n<=0n))issues.push('PDF_SOURCE_QUANTITY_REVIEW')
  if(parsed.rows.some(r=>(r.typeKind==='service'||r.supplyKind==='workshop'&&parts.some(p=>p.rowId===r.id))&&
   !validNetPrice(r.grossPrice,r.netPrice,r.discount, r.quantity)))issues.push('PDF_SOURCE_ITEM_DISCOUNT_REVIEW')
  if(partnerCharge!==null&&money(partnerCharge)!==0n&&
-    (!same(partnerCharge,partnerItems)&&!same(partnerCharge,legacy.values.partnerParts)||
-     partnerRows.some(row=>row.netPrice!==null&&!validNetPrice(row.grossPrice,row.netPrice,row.discount,row.quantity,true))))
+    (!same(partnerCharge,partnerItems)&&(partnerItems!==null||!same(partnerCharge,totals.partnerNet))||
+     totals.partnerNet!==null&&!same(partnerCharge,totals.partnerNet)||
+     !aggregateDiscount&&partnerRows.some(row=>row.netPrice!==null&&!validNetPrice(row.grossPrice,row.netPrice,row.discount,row.quantity,true))))
   issues.push('PDF_SOURCE_PARTNER_TOTAL_REVIEW')
- if(totals.uncovered!==null&&money(totals.uncovered)!==0n)issues.push('PDF_SOURCE_COVERAGE_REVIEW')
  if(totals.workshopParts!==null&&!same(workshopParts,totals.workshopParts))issues.push('PDF_SOURCE_WORKSHOP_PARTS_MISMATCH')
  if(totals.labor!==null&&!same(addMoney([hourly,fixed]),totals.labor)&&!(totals.fixed!==null&&same(hourly,totals.labor)))issues.push('PDF_SOURCE_LABOR_MISMATCH')
  if(legacy.state==='review'&&legacy.issues.some(i=>i.startsWith('PDF_SUMMARY_MISMATCH:')&&
   !(i==='PDF_SUMMARY_MISMATCH:general'&&totals.fixed!==null&&same(hourly,totals.labor)&&same(sourceTotal,totals.current))))issues.push('PDF_SOURCE_LEGACY_SUMMARY_CONFLICT')
  if(totals.hourly!==null&&!same(hourly,totals.hourly))issues.push('PDF_SOURCE_HOURLY_MISMATCH')
- if(missing.length&&!dashEvidence)issues.push('PDF_SOURCE_UNDISCLOSED_CHARGE_REVIEW')
+ if(coveredMissing.length&&!dashEvidence)issues.push('PDF_SOURCE_UNDISCLOSED_CHARGE_REVIEW')
  if(totalEvidence.fixed?.some(cell=>cell.value==='-')&&
     (!same(fixed,'0.00')||!same(hourly,totals.hourly)&&!same(hourly,totals.labor)))
   issues.push('PDF_SOURCE_FIXED_MISMATCH')
- if(totals.fixed!==null&&!same(fixed,totals.fixed))issues.push('PDF_SOURCE_FIXED_MISMATCH')
+ if(totals.fixed!==null&&!same(fixed,totals.fixed)&&!(dncProven&&same(addMoney([fixed,dncFixed]),totals.fixed)))
+  issues.push('PDF_SOURCE_FIXED_MISMATCH')
  if(totals.hours!==null&&(!hoursSum||decimal(totals.hours)===null||(!missing.length?decimal(totals.hours)!.cmp(hoursSum)!==0:decimal(totals.hours)!.cmp(hoursSum)<0)))issues.push('PDF_SOURCE_HOURS_MISMATCH')
  const general=totals.general===null?null:money(totals.general),deduction=totals.deduction===null?0n:money(totals.deduction)
  if(deduction===null||deduction<0n||footerDeduction==='uncovered'&&!same(totals.deduction,totals.uncovered)||
   footerDeduction==='partnerIncluded'&&!same(totals.deduction,partnerCharge))issues.push('PDF_SOURCE_DEDUCTION_REVIEW')
+ if(dncProven&&money(dncTotal!)!==0n&&footerDeduction!=='uncovered')issues.push('PDF_SOURCE_DEDUCTION_REVIEW')
  if(general!==null&&(totals.net===null||deduction===null||money(totals.net)!==general-deduction))issues.push('PDF_SOURCE_NET_MISMATCH')
  if(totals.current!==null&&!same(totals.current,sourceTotal))issues.push('PDF_SOURCE_ITEM_SUM_MISMATCH')
  const old=totals.previous===null?null:money(totals.previous),current=totals.current===null?null:money(totals.current)
@@ -435,9 +478,9 @@ export function readCiliaPdfSource(
  if(!hasSummary)issues.push('PDF_SOURCE_SUMMARY_INCOMPLETE')
  // A solitary highlight is not historical evidence. It is compatible
  // with a marked revision when the independently read current total closes.
- const blocksCurrent=(issue:string)=>!issue.startsWith('PDF_IDENTITY_CONFLICT:')&&
+ const blocksCurrent=(issue:string)=>!issue.startsWith('PDF_IDENTITY_CONFLICT:')&&issue!=='PDF_IDENTITY_UNSUPPORTED:conclusion'&&
   !(issue==='REVISION_VISUAL_UNPAIRED'&&markedRevision&&lacksHistory)
- const status=heads.length===0?'unavailable':totals.current===null||issues.some(blocksCurrent)?'review':'reconciled'
+ const status=emptyDocument||heads.length===0?'unavailable':totals.current===null||issues.some(blocksCurrent)?'review':'reconciled'
  return {version:1,identity,authorization,revision:{history,kind:complement?'complement':revised?'revision':'standard',state:status==='reconciled'?'reconciled':revised?'review':'read'},
   revisions:extracted.revisions,...(extracted.review.length?{revisionReview:extracted.review}:{}),totals,totalEvidence,reconciliation:{state:status,total:status==='reconciled'?sourceTotal:null,
    difference:history==='verified'&&current!==null&&old!==null?cents(current-old):null,hours:computedHours,knownHours,
@@ -445,16 +488,11 @@ export function readCiliaPdfSource(
    undisclosedCharge:missing.length?status==='reconciled'&&dashEvidence?'verified-zero':'review':'not-applicable',
    hourly:missing.length&&status!=='reconciled'?null:hourly,
    fixed:totalEvidence.fixed?.some(cell=>cell.value==='-')&&status!=='reconciled'?null:fixed,workshopParts},
-  rates,items,parts,issues:[...new Set(issues)]}
-}
-function validNetPrice(gross:string|null,net:string|null,discount:{value:string|null;unit:string},quantity:string,partner=false){
- const qty=decimal(quantity)
- if(net===null||gross===null||money(net)===null||money(gross)===null||!qty||qty.n<=0n||(!partner&&qty.cmp(Q.from('1'))!==0)||partner&&!/^\d+$/.test(quantity))return false
- const grossTotal=new Q(money(gross)!).mul(qty)
- if(discount.value===null)return grossTotal.cmp(new Q(money(net)!))===0
- if(discount.unit!=='percent')return false
- const percent=decimal(discount.value)
- if(!percent||percent.cmp(Q.from('100'))>0)return false
- const expected=grossTotal.mul(Q.from('100').sub(percent)).div(Q.from('100')).add(Q.from('0.5')).floor()
- return money(net)===expected
+  contributions:{
+   covered:{rowIds:impact.map(row=>row.id),hourly,fixed,workshopParts,partnerParts:partnerCharge,total:coveredTotal},
+   uncovered:{rowIds:[...dncIds],hourly:dncProven?dncLabor.amount:null,fixed:dncProven?dncFixed:null,parts:dncProven?dncParts:null,total:dnc.length?dncProven?dncTotal:null:'0.00'},
+   labor:{policy:labor.policy,evidence:labor.evidence,byOperation:labor.byOperation,byCategory:labor.byCategory},partnerDiscount:aggregateDiscount,
+  },
+  rates,items:items.map(row=>dncIds.has(row.id)&&!dncProven&&row.type==='unknown'&&row.fixed!==null?
+   {...row,fixed:null,amount:null}:row),parts,issues:[...new Set(issues)]}
 }

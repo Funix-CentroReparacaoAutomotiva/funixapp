@@ -1,3 +1,4 @@
+import {isCiliaUncovered} from '../shared/cilia-pdf-source.ts'
 import {createHash} from 'node:crypto'
 import type {CatalogItem,DiagnosisItem,Scenario} from '../shared/commercial.ts'
 import {catalogItemUsable} from '../shared/commercial.ts'
@@ -92,6 +93,7 @@ export function compareCiliaScope(preview:CiliaPreview,review:CiliaScopeReview,c
  for(const a of review.assignments){
   const row=rows.get(a.rowId),piece=natives.get(a.pieceId)
   if(!row||assignments.has(a.rowId)||!piece||piece.kind!=='peca')return invalid()
+  if(preview.format==='pdf'&&isCiliaUncovered(row.scope))return invalid('Itens sem cobertura ficam fora da proposta coberta.')
   if((!covered(row.scope)||row.piece.state!=='candidate'||!row.piece.candidates.some(c=>c.pieceId===a.pieceId))&&!a.reason)return invalid('Justifique a peça ou cobertura que exige revisão.')
   assignments.set(a.rowId,a.pieceId)
  }

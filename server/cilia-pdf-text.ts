@@ -18,14 +18,14 @@ const money=(s:string):string|null=>/^R\$\s+(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}$/.
 type Operation={kind:'T'|'RI'|'R'|'P';hours:string|null;rate:null;amount:null}
 type Evidence={page:number;line:number;scope:string|null;area:string|null;rawLines:string[];sectionType?:'part'|'service'}
 type Token={value:string;pos:number}
-type Header={quantity:number;code:number;type:number|null;title:number;supply:number}
+type Header={quantity:number;code:number;type:number|null;title:number;supply:number;gross:number;discount:number;net:number;page?:number;line?:number}
 export type CiliaPdfRow=Evidence&{
  id:string;name:string;quantity:string;code:string|null;sourceType:string|null;
  typeKind:'unknown'|'part'|'service';removalKind:null;supply:string;supplyKind:'partner'|'workshop'|'unknown';
  rawFlags:{troca:boolean};operations:Operation[];operationsRaw:string;
  grossPrice:string|null;netPrice:string|null;
  discount:{raw:string;value:string|null;unit:'percent'|'unspecified'};
- revisionMarker:string|null;issues:string[];
+ revisionMarker:string|null;issues:string[];continuation?:{headerPage:number;headerLine:number;anchors:number};
 }
 export type CiliaPdfUnresolved=Evidence&{issues:string[]}
 const isPdfRow=(row:CiliaPdfRow|CiliaPdfUnresolved):row is CiliaPdfRow=>'id' in row
@@ -34,7 +34,7 @@ function header(line:string):Header|null{
  const q=line.search(/QTD\./i),c=line.search(/C[ÓO]DIGO/i),t=line.search(/T[ÍI]TULO/i),f=line.search(/FORNECIMENTO/i)
  const kind=line.search(/\bTIPO\b/i),p=line.search(/PRE[ÇC]O/i),d=line.search(/DESCONTO/i),n=line.search(/PRE[ÇC]O L[ÍI]QUIDO/i)
  if(!/OPERA[ÇC][ÕO]ES/i.test(line)||!(q>0&&q<c&&c<t&&t<f&&f<p&&p<d&&d<n))return null
- return {quantity:q,code:c,type:kind>c&&kind<t?kind:null,title:t,supply:f}
+ return {quantity:q,code:c,type:kind>c&&kind<t?kind:null,title:t,supply:f,gross:p,discount:d,net:n}
 }
 function tokens(line:string):Token[]{
  return [...line.matchAll(/\S+(?: \S+)*/g)].map(m=>({value:m[0],pos:m.index!}))
@@ -137,9 +137,14 @@ function recoverContinuation(e:Evidence,h:Header):CiliaPdfRow|null{
  if(Math.abs(shift)>8||Math.abs(a.pos-h.quantity)<=4)return null
  const project=(p:number)=>Math.round(p*scale+shift)
  if(Math.abs(title.pos-project(h.title))>4)return null
- const row=parseBlock(e,{quantity:a.pos,code:project(h.code),type:null,title:project(h.title),supply:s.pos})
+ const row=parseBlock(e,{quantity:a.pos,code:project(h.code),type:null,title:project(h.title),supply:s.pos,gross:project(h.gross),discount:project(h.discount),net:project(h.net)})
  if(!isPdfRow(row)||row.code!==null||row.sourceType!==null||!row.operations.length)return null
  row.issues.push('CONTINUATION_LAYOUT_REVIEW')
+ // Quantity and supplier estimate the transform; the independent title
+ // and three monetary columns must agree with the preceding header.
+ if(h.page!==undefined&&h.line!==undefined&&h.page===e.page-1&&
+    [g,d,n].every((cell,i)=>Math.abs(cell.pos-project([h.gross,h.discount,h.net][i]!))<=3))
+  row.continuation={headerPage:h.page,headerLine:h.line,anchors:6}
  return row
 }
 
@@ -173,7 +178,7 @@ export function readCiliaPdfLayout(text:string):PdfResult{
     flush();h=null;carried=false;sectionType=group==='SERVICOS'?'service':'part';continue
    }
    const next=header(line)
-   if(next){flush();h=next;carried=false;result.tables++;continue}
+   if(next){flush();h={...next,page:pi+1,line:i+1};carried=false;result.tables++;continue}
    if(/^\s*Troca\s*\/\s*R&I\b/i.test(line)&&/\bPintura\b/i.test(line)&&/\bRepara[çc][ãa]o\b/i.test(line)){flush();h=null;continue}
    if(/OPERA[ÇC][ÕO]ES/i.test(line)&&/QTD\./i.test(line)){flush();h=null;result.issues.push('UNSUPPORTED_TABLE_HEADER_PAGE_'+(pi+1));continue}
    if(!h)continue
