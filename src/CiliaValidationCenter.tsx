@@ -53,7 +53,7 @@ function Investments({source,native}:{source:CiliaValidationAmount;native:CiliaV
   <span>FUNIX · {display(native.amount)}{native.amount!==null&&coverage(native)}</span>
  </span>
 }
-const identityLabels={vehicle:'Veículo',plate:'Placa',chassis:'Chassi',color:'Cor',partner:'Associação ou seguradora',event:'Evento',number:'Orçamento',revision:'Revisão',status:'Situação'}
+const identityLabels={vehicle:'Veículo',model:'Modelo',plate:'Placa',chassis:'Chassi',color:'Cor',partner:'Associação ou seguradora',event:'Evento',number:'Orçamento',revision:'Revisão',status:'Situação'}
 const authorizationLabels={authorized:'Autorizado', 'not-authorized':'Não autorizado',pending:'Em análise ou orçamentação',unknown:'Não identificada'}
 const sourceIssues:Record<string,string>={
  REVISION_VISUAL_AMBIGUOUS:'As marcas visuais admitem mais de uma interpretação.',

@@ -36,6 +36,37 @@ test('Issue #481: Fiat Toro sintética, PDF nativo de duas páginas',async()=>{
  assert.equal(result.canWrite,false)
 })
 
+test('vehicle and model are independent identity evidence, including on the same line',async()=>{
+ for(const vehicleMetadata of [
+  ['Veículo: Fiat Toro','Modelo: Toro Volcano 2.0 Diesel'],
+  ['Veículo: Fiat Toro    Modelo: Toro Volcano 2.0 Diesel'],
+ ]){
+  const source=(await read({vehicleMetadata})).pdfSource!
+  assert.equal(source.identity.vehicle?.value,'Fiat Toro')
+  assert.equal(source.identity.model?.value,'Toro Volcano 2.0 Diesel')
+  assert.equal(source.identity.vehicle?.page,1)
+  assert.equal(source.identity.model?.page,1)
+  assert.ok(source.identity.model!.line>=source.identity.vehicle!.line)
+  assert.ok(!source.issues.some(issue=>issue.startsWith('PDF_IDENTITY_CONFLICT:')))
+  assert.equal(source.reconciliation.total,'658.50',JSON.stringify(source.issues))
+  assert.equal(source.authorization.state,'not-authorized')
+ }
+})
+
+test('a model alone does not invent a vehicle label; conflicting models stay unresolved',async()=>{
+ const only=(await read({vehicleMetadata:['Modelo: Toro Volcano 2.0 Diesel']})).pdfSource!
+ assert.equal(only.identity.vehicle,undefined)
+ assert.equal(only.identity.model?.value,'Toro Volcano 2.0 Diesel')
+ assert.equal(only.reconciliation.total,'658.50',JSON.stringify(only.issues))
+ const conflict=(await read({vehicleMetadata:['Veículo: Fiat Toro','Modelo: Toro Volcano','Modelo: Toro Freedom']})).pdfSource!
+ assert.equal(conflict.identity.vehicle?.value,'Fiat Toro')
+ assert.equal(conflict.identity.model,undefined)
+ assert.ok(conflict.issues.includes('PDF_IDENTITY_CONFLICT:model'))
+ assert.ok(!conflict.issues.includes('PDF_IDENTITY_CONFLICT:vehicle'))
+ assert.equal(conflict.reconciliation.total,'658.50',JSON.stringify(conflict.issues))
+ assert.equal(conflict.authorization.state,'not-authorized')
+})
+
 test('real horizontal overlap and a second revised cell retain both original and effective values',async()=>{
  const source=(await read({offset:20,fixedRevision:true})).pdfSource!
  assert.equal(source.reconciliation.total,'658.50',JSON.stringify(source.issues))

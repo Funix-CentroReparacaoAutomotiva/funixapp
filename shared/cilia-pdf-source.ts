@@ -6,7 +6,7 @@ export type CiliaPdfRevisionEvidence={
  page:number;line:number;rawLines:string[]
  previous:CiliaPdfVisualAmount;current:CiliaPdfVisualAmount
 }
-export type CiliaPdfIdentityField='vehicle'|'plate'|'chassis'|'color'|'partner'|'event'|'number'|'revision'|'status'
+export type CiliaPdfIdentityField='vehicle'|'model'|'plate'|'chassis'|'color'|'partner'|'event'|'number'|'revision'|'status'
 export type CiliaPdfTotalField='current'|'previous'|'difference'|'net'|'general'|'hours'|'labor'|'hourly'|'fixed'|'workshopParts'|'partnerIncluded'|'uncovered'|'deduction'
 export type CiliaPdfSource={
  version:1

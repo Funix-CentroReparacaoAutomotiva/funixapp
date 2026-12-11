@@ -7,7 +7,7 @@ export const toroTitles=[
 export function ciliaComplementPdf(options:{
  previous?:string;current?:string;difference?:string;strike?:boolean;orange?:boolean;net?:string;
  conflictingRevision?:boolean;fixed?:string;offset?:number;inlineMetadata?:boolean;wrongHours?:boolean;fixedRevision?:boolean;participation?:string;fixedDiscount?:string;
- separateRevisionValues?:boolean;omitDifference?:boolean;combinedStatus?:boolean;staleFooter?:boolean;thirdRevision?:boolean;servicesSection?:boolean
+ separateRevisionValues?:boolean;omitDifference?:boolean;combinedStatus?:boolean;staleFooter?:boolean;thirdRevision?:boolean;servicesSection?:boolean;vehicleMetadata?:readonly string[]
 }={}){
  const {previous='58,50',current='658,50',difference='600,00',strike,orange,net=current,offset}=options
  const col=fieldsAt
@@ -20,7 +20,7 @@ export function ciliaComplementPdf(options:{
  const service=options.servicesSection?'':'Serviço'
  const third=options.thirdRevision?[{column:37,previous:'R$ 410,00',current:'R$ 700,00',offset:21}]:[]
  return pdfPages([[
-  'CILIA - ORÇAMENTO COMPLEMENTAR','Veículo: Fiat Toro','Associação: Associação QA','Evento: QA-EVT-481',
+  'CILIA - ORÇAMENTO COMPLEMENTAR',...(options.vehicleMetadata??['Veículo: Fiat Toro']),'Associação: Associação QA','Evento: QA-EVT-481',
   'Orçamento: QA-ORC-481',...(options.inlineMetadata?['Nº da versão: 2    Status da autorização: Não autorizado']:['Revisão: 2',...(options.combinedStatus?[]:['Autorização: Não autorizado'])]),
   ...(options.combinedStatus?['Status: Não autorizado / Em orçamentação']:['Status do orçamento: Em orçamentação']),...pdfVehicleLines(),
   rate('Pintura (Comum)'),col([[65,'R$ 45,00/h'],[96,'R$ 45,00/h'],[130,'R$ 45,00/h']]),

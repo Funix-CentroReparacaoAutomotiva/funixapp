@@ -18,7 +18,7 @@ const dir=process.argv[1], db=openDatabase(join(dir,'atendimentos.sqlite'),52), 
 const old=f.scenarios.list(f.at.id)
 migrate(db,53)
 writeFileSync(join(dir,'labor-qa.pdf'),pdf(pdfLaborOnlyLines()))
-writeFileSync(join(dir,'toro-sintetica.pdf'),ciliaComplementPdf({offset:20}))
+writeFileSync(join(dir,'toro-sintetica.pdf'),ciliaComplementPdf({offset:20,vehicleMetadata:['Veículo: Fiat Toro','Modelo: Toro Volcano 2.0 Diesel']}))
 console.log(JSON.stringify({at:f.at.id,old:old[0].id,dimension:f.batchDimension,toroTitles}))
 db.close()
 """
@@ -84,12 +84,18 @@ async def device(browser, width):
         extracted = (await toro.json())["pdfSource"]
         assert extracted["reconciliation"]["total"] == "658.50", extracted["issues"]
         assert extracted["revisions"][0]["previous"]["struck"] is True
+        assert extracted["identity"]["vehicle"]["value"] == "Fiat Toro"
+        assert extracted["identity"]["model"]["value"] == "Toro Volcano 2.0 Diesel"
         source = doc.get_by_role("region", name="Orçamento de origem Cilia")
         budget_items = source.get_by_role("list", name="Itens extraídos do Cilia").get_by_role("listitem")
         await expect(budget_items).to_have_count(8)
         for index, title in enumerate(seed["toroTitles"]):
             await expect(budget_items.nth(index).get_by_text(title, exact=True)).to_be_visible()
         summary = source.locator(".cv-source-facts")
+        await expect(summary.get_by_text("Veículo", exact=True)).to_be_visible()
+        await expect(summary.get_by_text("Fiat Toro", exact=True)).to_be_visible()
+        await expect(summary.get_by_text("Modelo", exact=True)).to_be_visible()
+        await expect(summary.get_by_text("Toro Volcano 2.0 Diesel", exact=True)).to_be_visible()
         for text in ("R$ 658,50 reconciliado", "R$ 58,50", "R$ 600,00", "6,80 h", "Não autorizado"):
             await expect(summary.get_by_text(text, exact=True)).to_be_visible()
         await expect(source.get_by_text("Fornecimento: Associação", exact=False)).to_have_count(2)

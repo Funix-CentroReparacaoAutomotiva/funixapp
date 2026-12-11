@@ -19,7 +19,7 @@ type Line={page:number;line:number;raw:string}
 const evidence=(line:Line,value:string):CiliaPdfEvidence=>({page:line.page,line:line.line,value})
 
 const identityLabels:Record<string,CiliaPdfIdentityField|'authorization'>={
- 'VEICULO':'vehicle','MODELO':'vehicle','PLACA':'plate','CHASSI':'chassis','COR':'color',
+ 'VEICULO':'vehicle','MODELO':'model','PLACA':'plate','CHASSI':'chassis','COR':'color',
  'ASSOCIACAO':'partner','SEGURADORA':'partner','EVENTO':'event','SINISTRO':'event','NUMERO DO EVENTO':'event','NUMERO DO SINISTRO':'event',
  'ORCAMENTO':'number','NUMERO DO ORCAMENTO':'number','NO DO ORCAMENTO':'number',
  'REVISAO':'revision','VERSAO':'revision','NO DA VERSAO':'revision','NUMERO DA REVISAO':'revision',
