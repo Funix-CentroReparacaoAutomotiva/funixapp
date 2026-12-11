@@ -227,6 +227,15 @@ test('pátio pela API usa conciliação sem escrita e lote confirmado emite orç
     assert.equal(departed.items[0].status,'saida-registrada')
     assert.equal(departed.items[0].candidates[0].originalDepartureAt,exitAction.arguments.originalDepartureAt)
     assert.equal(departed.items[0].candidates[0].budgets[0].state,'authorized')
+    const unworked=reconciled.items.find((item:{plate:string})=>item.plate===extraPlates[2]).candidates[0]
+    const pendingBudget=unworked.budgets.find((b:{state:string})=>b.state==='consented')
+    production.reject(unworked.id,pendingBudget.id,'technical',{operator:'Supervisor QA',reason:'Escopo rejeitado sem execução'})
+    const reread=(await call(aiToolsPath,'oficina.conciliar_patio',{plates:[extraPlates[2]]})).items[0].candidates[0]
+    const returnPlan=await call(aiBatchPath,'lote.preparar',{id:randomUUID(),actions:[{...exitAction,arguments:{experienceId:reread.experienceId,revision:reread.movementRevision,plate:extraPlates[2],departureEvidence:'Devolução sintética sem execução confirmada',departureMode:'without-work'}}]})
+    assert.equal((await approve(returnPlan)).status,200)
+    for(let i=0;i<80;i++){end=await call(aiBatchPath,'lote.consultar',{id:returnPlan.id});if(end.state==='complete')break;await new Promise(resolve=>setTimeout(resolve,30))}
+    assert.equal(end.counts.applied,1)
+    assert.ok(db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='return-without-work'").get(reread.experienceId))
 
   }finally{app.close();await once(app,'close');db.close();rmSync(dir,{recursive:true,force:true})}
 })

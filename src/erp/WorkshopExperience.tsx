@@ -45,7 +45,7 @@ type SavedPlan={recordedAt:string;operator:string;origin:string;deliveryDate:str
 type PlanningHistory={original:SavedPlan|null;revisions:SavedPlan[];closure:{recordedAt:string;status:string;observedPhases:WorkshopPhase[]}|null}
 const planningStatus:Record<string,string>={unplanned:'Encerrado sem planejamento registrado','unplanned-with-observations':'Sem planejamento registrado · com acompanhamento','planned-untracked':'Encerrado sem acompanhamento',partial:'Acompanhamento parcial',complete:'Acompanhamento completo (fases registradas)'}
 type VehicleDetails={planning?:PlanningHistory;vehicle:YardVehicle;identity:ExperienceIdentity;phases:PhasePresentation[];events:Movement[];plan:DeliveryPlan;holidays?:{day:string;name:string}[]}
-const actions={entry:'Registrar entrada',phase:'Alterar fase',observe:'Etapa informada','awaiting-start':'Aguardando início',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','commercial-close':'Encerrar comercialmente'}
+const actions={entry:'Registrar entrada',phase:'Alterar fase',observe:'Etapa informada','awaiting-start':'Aguardando início',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','return-without-work':'Devolução sem execução','commercial-close':'Encerrar comercialmente'}
 type Action=keyof typeof actions
 const stamp=(iso:string)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(iso))
 const pendingTask=(task:Task)=>task.status!=='done'&&task.status!=='approved'
@@ -220,9 +220,9 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
         {date!==null&&<div className="experience-actions"><button className="primary-btn" disabled={pending||!date}>Salvar previsão</button><button type="button" className="experience-secondary" onClick={()=>setDate(null)}>Cancelar</button></div>}
       </form>}
       {vehicle.requiresClassification&&<p className="experience-warning" role="status">Cadastro ou vínculo de OS pendente.</p>}
-      {!sales&&(vehicle.phase==='scheduled'||vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected)&&
+      {!sales&&(vehicle.phase==='scheduled'||vehicle.returnWithoutWorkEligible||vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected&&!vehicle.deliveryRequiresReview)&&
         <a className="experience-secondary" href={'/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)+'?comercial=1&aba=resumo'}>
-          {vehicle.phase==='scheduled'?'Registrar entrada em Vendas':'Registrar entrega em Vendas'}
+          {vehicle.phase==='scheduled'?'Registrar entrada em Vendas':vehicle.returnWithoutWorkEligible?'Registrar devolução em Vendas':'Registrar entrega em Vendas'}
         </a>}
       {!sales&&vehicle.present&&!vehicle.blocked&&(vehicle.phase!=='finished'||vehicle.phaseProjected)&&!['authorization','consolidation'].includes(plan.reason??'')&&!action&&
         <button className="experience-secondary" type="button" onClick={()=>setAction(true)}>Marcar serviço concluído</button>}

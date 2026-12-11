@@ -68,7 +68,11 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
       result.facts.push('Evidência para conferência: '+text(args.departureEvidence),
         'Data original: '+(text(args.originalDepartureAt)||'desconhecida'),
         'Efeito: registrar a saída do pátio e preservar o fechamento comercial e financeiro.')
-      if(!vehicle.present||vehicle.phase!=='finished'||vehicle.blocked||vehicle.requiresClassification||
+      const mode=args.departureMode??'executed'
+      if(mode!=='executed'&&mode!=='without-work')return {...result,warning:'Tipo de saída inválido.'}
+      result.facts.push(mode==='without-work'?'Devolução sem execução — sem OS ou conclusão fictícia.':'Entrega após serviço concluído com OS vigente.')
+      const eligible=mode==='without-work'?vehicle.returnWithoutWorkEligible:vehicle.phase==='finished'&&!vehicle.deliveryRequiresReview
+      if(!vehicle.present||!eligible||vehicle.blocked||vehicle.requiresClassification||
          vehicle.revision!==args.revision||normalizedPlate(vehicle.plate)!==normalizedPlate(text(args.plate)))
         return {...result,warning:'Presença, identificação, conclusão técnica, impedimentos ou revisão exigem conferência.'}
       const original=args.originalDepartureAt

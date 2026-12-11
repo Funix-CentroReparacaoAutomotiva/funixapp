@@ -8,6 +8,7 @@ import {writeDeliveryDate} from '../delivery-date.ts'
 import {assertNoArchivedEntityReference} from '../registry-lifecycle.ts'
 import {requestCommercialReview} from './technical-request.ts'
 import {currentOrder} from './current-order.ts'
+import {canReturnWithoutWork} from './workshop-departure.ts'
 import {deliveryPlan,captureDeliveryPlan,capturePlanningClosure,planningHistory} from './delivery-plan.ts'
 import { readVisualManagement } from './visual-management.ts'
 import { inputObject, transaction } from '../scenarios.ts'
@@ -139,8 +140,16 @@ function movement({ db, body, now, participate }: ErpRequest) {
       case 'departure':
         if (!current.present || nextPhase !== 'finished' || blocked)
           throw workshopError('A entrega exige veículo presente, serviço concluído pela Oficina e ausência de impedimentos.')
+        requireOperationalOrder()
         nextPhase = 'departed'
         departedAt = timestamp
+        break
+      case 'return-without-work':
+        if(!current.present||current.requiresClassification||blocked||nextPhase!=='entry-inspection'||note.length<5||
+           !canReturnWithoutWork(db,experienceId,current.atendimentoId))
+          throw workshopError('A devolução sem execução exige vistoria de entrada, decisões comerciais/técnicas resolvidas, ausência de OS ou produção, justificativa e veículo sem impedimentos.',409)
+        nextPhase='departed'
+        departedAt=timestamp
         break
       case 'commercial-close':
         if (!departedAt || commercialClosedAt) throw workshopError('Confirme a saída física antes de encerrar comercialmente.')
@@ -153,7 +162,7 @@ function movement({ db, body, now, participate }: ErpRequest) {
       (id,experience_id,happened_at,action,note,operator,phase,blocked,entered_at,departed_at,commercial_closed_at,request_json)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(requestId, experienceId, timestamp, String(action), note || null, operator,
       nextPhase, Number(blocked), enteredAt, departedAt, commercialClosedAt, payload)
-    if (action === 'entry' || action === 'departure')
+    if (action === 'entry' || action === 'departure' || action==='return-without-work')
       db.prepare('UPDATE production_experiences SET in_operation=?,updated_at=? WHERE id=?')
         .run(Number(action === 'entry'),timestamp,experienceId)
     if (['entry','observe','awaiting-start','phase'].includes(String(action)))

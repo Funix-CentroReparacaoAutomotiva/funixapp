@@ -330,3 +330,30 @@ test('Gestão à Vista: projeção mínima de leitura, conserva veículos presen
     assert.throws(()=>call('/visual-management',{}),code(404))
   }finally{db.close()}
 })
+
+test('Devolução sem execução exige decisão resolvida, preserva presença e não inventa OS ou conclusão',async()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const call=context(db),f=commercialFixture(db),prod=new ProductionRepository(db,()=>instant)
+    identifyForProduction(db,f.at.id)
+    const budgets=new BudgetRepository(db),input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+    const budget=await budgets.emit(f.at.id,{...input,previewToken:budgets.preview(f.at.id,input).token,idempotencyKey:randomUUID()})
+    const xp=prod.schedule(f.at.id,scheduleInput(db,f.at.id,[budget.id])).experience!
+    const move=(action:string,revision:number,note?:string)=>call<Yard['vehicles'][number]>('/movement',{experienceId:xp.id,action,revision,note,operator:'QA',requestId:randomUUID()})
+    const entry=move('entry',0)
+    assert.throws(()=>move('return-without-work',entry.revision,'Sem execução confirmada'),code(409))
+    prod.reject(f.at.id,budget.id,'technical',{operator:'Supervisor QA',reason:'Escopo reprovado na vistoria'})
+    const reviewed=call<Yard>('/yard').vehicles.find(v=>v.experienceId===xp.id)!
+    assert.equal(reviewed.returnWithoutWorkEligible,true)
+    assert.throws(()=>move('departure',reviewed.revision),code(422))
+    assert.throws(()=>move('return-without-work',reviewed.revision),code(409))
+    const returned=move('return-without-work',reviewed.revision,'Devolvido sem serviço executado')
+    assert.equal(returned.present,false)
+    assert.equal(returned.returnedWithoutWork,true)
+    assert.equal(returned.commercialClosedAt,null)
+    assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,0)
+    assert.equal(db.prepare("SELECT count(*) n FROM erp_workshop_events WHERE phase='finished'").get()!.n,0)
+    assert.equal(prod.get(f.at.id).budgets[0]!.state,'rejected')
+    assert.ok(move('commercial-close',returned.revision).commercialClosedAt)
+  }finally{db.close()}
+})

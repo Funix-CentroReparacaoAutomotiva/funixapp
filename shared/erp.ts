@@ -34,6 +34,9 @@ export type WorkshopVehicle = {
   phaseProjected?:boolean
   observedAt?:string
   awaitingStart?:boolean
+  returnWithoutWorkEligible?:boolean
+  returnedWithoutWork?:boolean
+  deliveryRequiresReview?:boolean
   present: boolean
   blocked: boolean
   departedAt: string | null
