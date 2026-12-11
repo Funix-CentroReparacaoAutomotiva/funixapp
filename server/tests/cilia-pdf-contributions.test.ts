@@ -158,6 +158,12 @@ test('literal de vistoria fica sem autorização de reparo e negativa explícita
  const denied=preview.pdfSource!
  assert.equal(denied.authorization.state,'not-authorized')
  assert.equal(denied.authorization.repairDenied,true)
+ const conflict=(await casePdf({conclusions:[
+  'Tipo de Conclusão: Autorizado',
+  'Autorização: Reparo Não Autorizado',
+ ]})).pdfSource!
+ assert.equal(conflict.authorization.state,'unknown')
+ assert.equal(conflict.authorization.repairDenied,true)
  const standard={...denied,revision:{...denied.revision,kind:'standard' as const}}
  assert.equal(requiresCiliaPdfCommercialReview(standard),true)
  const db=openDatabase(':memory:')

@@ -153,7 +153,7 @@ function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,is
  const conflict=explicit==='authorized'&&fallback==='not-authorized'||explicit==='not-authorized'&&fallback==='authorized'
  if(conflict)issues.push('PDF_IDENTITY_CONFLICT:authorization')
  const repairDenied=literalConclusions.some(entry=>norm(entry.value)==='REPARO NAO AUTORIZADO')||
-  norm(authorizationEvidence?.value??'')==='REPARO NAO AUTORIZADO'
+  (detected.get('authorization')??[]).some(entry=>norm(entry.value)==='REPARO NAO AUTORIZADO')
  const authConflict=issues.includes('PDF_IDENTITY_CONFLICT:authorization')
  return {identity,authorization:{state:authConflict?'unknown' as const:authorizationEvidence?explicit:literalConclusions.length?'unknown' as const:fallback,
   evidence:authConflict?null:authorizationEvidence??(literalConclusions.length||fallback==='unknown'?null:identity.status!),
