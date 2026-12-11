@@ -10,6 +10,7 @@ import {initialCiliaHourlyPieces,summarizeCiliaHourlyReference,CILIA_HOURLY_NATI
 import {ciliaInitialOperations,ciliaOperationClass} from '../shared/cilia-review-batch.ts'
 import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,sameCiliaContext} from './cilia-comparison.ts'
 import {readCiliaPreviewUpload,type CiliaDocument} from './cilia-preview.ts'
+import {requiresCiliaPdfCommercialReview} from '../shared/cilia-pdf-source.ts'
 import {Q,sum} from './exact.ts'
 import {ServiceError} from './errors.ts'
 
@@ -252,7 +253,8 @@ export function projectCiliaValidation(
  const extraPending=!!(unresolved.length||issues.length||duplicateCount)
  const needsResidualAcceptance=extraPending||[...pieces.values()].some(p=>p.residual||p.services.some(s=>!s.serviceId))
  const original=comparison?.calculation.originalServiceSubtotal??null
- const target=preview.pdfFinancial?.values.labor??null
+ const extendedScope=requiresCiliaPdfCommercialReview(preview.pdfSource)
+ const target=extendedScope?null:preview.pdfFinancial?.values.labor??null
  const percent=original!==null&&target!==null&&exact(original).n>0n?new Q(exact(target).div(exact(original)).mul(new Q(10000n)).add(new Q(1n,2n)).floor(),100n).toString():null
  const pending=needsResidualAcceptance||!comparison||!!comparison.pending.operationIds.length||!!comparison.pending.unclassifiedRowIds.length||[...pieces.values()].some(p=>p.services.some(s=>s.native.amount===null))
  let scenarioTotal=comparison?.calculation.total??null
@@ -273,7 +275,7 @@ export function projectCiliaValidation(
  onPlan?.(review,comparison)
  return {context,evidenceSha256:preview.evidenceSha256,catalog:reviewCatalog,pieces:[...pieces.values()],negotiation,components:componentRows,componentSubtotal:comparison?.calculation.componentSubtotal??null,scenarioTotal,
   source:sourceSubtotal(allSourceRows,extraPending),native:subtotal([...pieces.values()].flatMap(p=>p.services.map(s=>s.native.amount)),extraPending||[...pieces.values()].some(p=>p.native.partial)),
-  financial:preview.pdfFinancial,labor:preview.pdfLabor,comparison:needsResidualAcceptance?undefined:comparison?.commercial,unresolved,issues,duplicateCount,
+  pdfSource:preview.pdfSource,financial:preview.pdfFinancial,labor:preview.pdfLabor,comparison:needsResidualAcceptance?undefined:comparison?.commercial,unresolved,issues,duplicateCount,
   needsResidualAcceptance,tableName:table?.name??null,pricingErrors:comparison?.calculation.errors??[],pricingAssumptions}
 }
 
@@ -309,6 +311,7 @@ export function ciliaValidationLearningReview(preview:CiliaPreview,result:CiliaV
 // The later component editor will supply explicit costs to the native engine.
 export function ciliaScenarioBlockers(preview:CiliaPreview,result:CiliaValidation,comparison:CiliaComparison|null):string[]{
  const reasons:string[]=[]
+ if(requiresCiliaPdfCommercialReview(preview.pdfSource))reasons.push('Revisões e serviços de valor fixo exigem validação comercial específica antes de criar cenário.')
  if(preview.plateComparison!=='match')reasons.push('Confira a placa do veículo no Atendimento e no PDF.')
  if(!comparison||result.pricingErrors.length||comparison.calculation.total===null||!comparison.calculation.lines.some(l=>l.included))reasons.push('Complete a composição e os parâmetros comerciais.')
  if(result.needsResidualAcceptance||result.native.partial||comparison?.pending.operationIds.length||comparison?.pending.unclassifiedRowIds.length||comparison?.pending.unresolvedBlocks)reasons.push('Resolva os serviços e vínculos pendentes.')

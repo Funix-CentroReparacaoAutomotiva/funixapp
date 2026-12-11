@@ -14,6 +14,7 @@ import {readCiliaPdfFinancial} from './cilia-pdf-financial.ts'
 import {readCiliaPdfVehicle} from './cilia-pdf-vehicle.ts'
 import {reconcileCiliaPdfLabor} from './cilia-pdf-labor.ts'
 import {extractCiliaPdfLayout} from './cilia-pdf-extract.ts'
+import {readCiliaPdfSource} from './cilia-pdf-source.ts'
 
 const invalid=():never=>{throw new ServiceError(422,'CILIA_UPLOAD_INVALID','Selecione um XML ou PDF Cilia válido de até 512 KiB.')}
 export type CiliaDocument={format:CiliaFormat;bytes:Uint8Array;steering:CiliaSteering}
@@ -69,10 +70,13 @@ export async function readCiliaDocument(document:CiliaDocument){
  const bytes=Buffer.from(document.bytes)
  const evidenceSha256=ciliaEvidenceSha256(bytes)
  if(format==='xml')return {format,steering,evidenceSha256,source:readCiliaBudgetXml(bytes)}
- const layout=await extractCiliaPdfLayout(bytes)
- const source=readCiliaPdfLayout(layout)
+ const extracted=await extractCiliaPdfLayout(bytes)
+ const source=readCiliaPdfLayout(extracted.layout)
  if(source.rows.length+source.unresolved.length>1000)throw new ServiceError(422,'CILIA_PDF_ITEM_LIMIT','O PDF excede o limite de 1.000 itens/blocos nesta prévia.')
- return {format,steering,evidenceSha256,source,pdfFinancial:readCiliaPdfFinancial(layout),pdfHourlyRates:readCiliaPdfHourlyRates(layout),pdfVehicle:readCiliaPdfVehicle(layout)}
+ const pdfFinancial=readCiliaPdfFinancial(extracted.original),pdfHourlyRates=readCiliaPdfHourlyRates(extracted.layout),pdfVehicle=readCiliaPdfVehicle(extracted.layout)
+ const sourceSummary=extracted.layout===extracted.original?pdfFinancial:readCiliaPdfFinancial(extracted.layout)
+ const pdfSource=readCiliaPdfSource(extracted,source,pdfHourlyRates,sourceSummary,pdfVehicle)
+ return {format,steering,evidenceSha256,source,pdfSource,pdfFinancial,pdfHourlyRates,pdfVehicle}
 }
 export type CiliaNormalizedDocument=Awaited<ReturnType<typeof readCiliaDocument>>
 
@@ -92,7 +96,7 @@ export function translateCiliaDocument(document:CiliaNormalizedDocument,catalog:
   return {...common,identity:{number,revision,plate,issuerName,status},plateComparison:comparePlate(attendance.plate,plate),
    financialIntegrity:s.financialIntegrity?'verified':'review',reportedTotals:{global:s.totals.valor_total_geral,workshopNet:s.totals.valor_total_liquido_geral,labor:s.totals.valor_liquido_mao_de_obra,workshopParts:s.totals.valor_pecas_pela_oficina,deductible:s.totals.valor_franquia,deduction:s.totals.valor_deducao},rows:suggestCiliaGrouping(rows,ruleCatalog,steering),unresolved:[],issues:s.issues}
  }
- const {pdfFinancial,pdfHourlyRates,pdfVehicle}=document
+ const {pdfSource,pdfFinancial,pdfHourlyRates,pdfVehicle}=document
  const rows=s.rows.map(i=>({id:i.id,name:i.name,code:i.code,quantity:i.quantity,scope:i.scope,area:i.area,sourceType:i.sourceType,typeKind:i.typeKind,removalKind:i.removalKind,replacement:i.rawFlags.troca,supply:i.supply,supplyKind:i.supplyKind,
   grossPrice:i.grossPrice,netPrice:i.netPrice,discount:i.discount,revisionMarker:i.revisionMarker,page:i.page,line:i.line,issues:i.issues,...decorate(suggestCiliaPdfRow(i,ruleCatalog,steering))}))
  // Attach the explicitly stated document rate, not the unproven net
@@ -101,6 +105,6 @@ export function translateCiliaDocument(document:CiliaNormalizedDocument,catalog:
   const category=ciliaHourlyCategory(op.kind)
   if(category)op.rate=pdfHourlyRates.rates[category]
  }
- const result:CiliaPreview={...common,identity:null,plateComparison:comparePlate(attendance.plate,pdfVehicle.plate),financialIntegrity:'not-verified',pdfFinancial,pdfHourlyRates,pdfVehicle,reportedTotals:null,rows:suggestCiliaGrouping(rows,ruleCatalog,steering),unresolved:s.unresolved,issues:s.issues}
+ const result:CiliaPreview={...common,identity:null,plateComparison:comparePlate(attendance.plate,pdfSource.identity.plate?.value??null),financialIntegrity:'not-verified',pdfSource,pdfFinancial,pdfHourlyRates,pdfVehicle,reportedTotals:null,rows:suggestCiliaGrouping(rows,ruleCatalog,steering),unresolved:s.unresolved,issues:s.issues}
  return {...result,pdfLabor:reconcileCiliaPdfLabor(result)}
 }

@@ -28,3 +28,13 @@ A revisão retorna itens e pendências, blocos sem interpretação com página e
 3. A localização ou criação do Atendimento é uma etapa anterior, pelo fluxo oficial com a autorização correspondente. O ID e a revisão resultantes vinculam o preparo do cenário à confirmação seguinte. O fluxo operacional posterior continua a partir do recibo e dos contratos oficiais do ERP.
 
 A abrangência desta etapa é o serviço interno, seus contratos e os pontos de extensão. A evolução do parser para revisões, complementos e itens fixos segue os critérios documentais da Issue #481.
+
+## Leitura documental de complementos e revisões
+
+A prévia PDF entrega `pdfSource` tanto pelo serviço interno quanto pela Central HTTP. O envelope v1 contém identidade, autorização declarada na origem, itens, operações, peças, responsabilidades de fornecimento, tarifas, totais informados, evidências e reconciliação. Os campos de identificação e de resumo apontam para página e linha. Cada par visual resolvido preserva posição, cor, valor, estado do risco e texto original. Um preço ausente aparece como nulo. A operação de troca e o fornecimento da peça são evidências financeiras distintas, mesmo quando compartilham a linha.
+
+O parser usa Poppler com limites de entrada, páginas, concorrência, saída e tempo. A leitura de possíveis revisões combina texto em layout, posição das palavras, cor e traços vetoriais. Um par visual exige associação única na célula, valor anterior riscado e vigente em laranja sem risco correspondente. Campos rotulados de valor anterior e vigente são uma segunda forma de identificação. A conferência cruza resumo e rodapé com quantidades, horas, tarifas, valores fixos, fornecimento e deduções em centavos. Um total menor na revisão é válido quando as evidências concordam. Conflitos deixam o valor em revisão e a evidência disponível.
+
+Em `pdfSource.totals` ficam os valores informados. `pdfSource.reconciliation` inclui o resultado da conferência e a diferença calculada quando o par pode ser conciliado. `pdfSource.authorization` descreve o estado impresso no PDF. O DE/PARA, o subtotal FUNIX e as permissões de gravação continuam nos contratos próprios. O fluxo de criação preserva os controles comerciais existentes. Revisões e serviços fixos ficam disponíveis para conferência, com a criação de cenário condicionada a uma validação comercial específica.
+
+Layouts sem texto selecionável, marcas que o Poppler não consegue correlacionar, linhas com valores ou responsabilidades ambíguas e cobertura que exige conciliação separada continuam sujeitos à revisão. A homologação com a amostra privada prevista na Issue #481 segue separada dos ensaios sintéticos.

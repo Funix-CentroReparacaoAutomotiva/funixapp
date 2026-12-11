@@ -53,6 +53,68 @@ function Investments({source,native}:{source:CiliaValidationAmount;native:CiliaV
   <span>FUNIX · {display(native.amount)}{native.amount!==null&&coverage(native)}</span>
  </span>
 }
+const identityLabels={vehicle:'Veículo',plate:'Placa',chassis:'Chassi',color:'Cor',partner:'Associação ou seguradora',event:'Evento',number:'Orçamento',revision:'Revisão',status:'Situação'}
+const authorizationLabels={authorized:'Autorizado', 'not-authorized':'Não autorizado',pending:'Em análise ou orçamentação',unknown:'Não identificada'}
+const sourceIssues:Record<string,string>={
+ REVISION_VISUAL_AMBIGUOUS:'As marcas visuais admitem mais de uma interpretação.',
+ REVISION_LAYOUT_AMBIGUOUS:'Os valores sobrepostos não puderam ser associados a uma célula com segurança.',
+ REVISION_VISUAL_UNAVAILABLE:'Não foi possível conferir as marcas visuais da revisão.',
+ PDF_SOURCE_REVISION_REVIEW:'Confira os valores vigentes e anteriores e a diferença da revisão.',
+ PDF_SOURCE_TOTAL_CONFLICT:'O valor vigente diverge do total geral impresso.',
+ PDF_SOURCE_NET_MISMATCH:'O líquido geral não fecha com o total e as deduções.',
+ PDF_SOURCE_ITEM_SUM_MISMATCH:'A soma dos itens diverge do total informado.',
+ PDF_SOURCE_ITEM_AMOUNT_REVIEW:'Há itens sem valor confirmado.',
+ PDF_SOURCE_TABLE_REVIEW:'Há linhas ou blocos que precisam de conferência.',
+ PDF_SOURCE_COVERAGE_REVIEW:'Confira separadamente os valores e itens fora de cobertura.',
+ PDF_SOURCE_SUMMARY_INCOMPLETE:'Falta um resumo geral ou rodapé independente para conferir o total.',
+}
+const formatHours=(value:string)=>value.replace('.',',')+' h'
+
+function SourceDocument({source}:{source:NonNullable<CiliaValidation['pdfSource']>}){
+ const {totals,reconciliation,identity,authorization,items,parts}=source
+ const labels=Object.keys(identityLabels) as (keyof typeof identityLabels)[]
+ const totalsVisible=[
+  {label:source.revision.kind==='standard'?'Total informado':'Total vigente informado',value:totals.current},
+  {label:'Valor anterior',value:totals.previous},
+  {label:source.revision.kind==='complement'?'Complemento':'Diferença da revisão',value:totals.difference??reconciliation.difference},
+  {label:'Líquido geral informado',value:totals.net},
+ ]
+ const messages=source.issues.map(issue=>sourceIssues[issue]??(
+  issue.startsWith('PDF_SOURCE_TOTAL_REVIEW:')?'Há valores ausentes ou ambíguos no resumo.':
+  issue.startsWith('PDF_IDENTITY_CONFLICT:')?'Há dados de identificação ou autorização conflitantes.':
+  'Confira os valores e as condições indicados no PDF.'
+ ))
+ const partByRow=new Map(parts.map(part=>[part.rowId,part]))
+ return <section className="cv-source" aria-label="Orçamento de origem Cilia">
+  <h2>Orçamento de origem Cilia</h2>
+  <dl className="cv-source-facts">
+   {totalsVisible.filter((entry,index)=>index===0||entry.value!==null).map(({label,value})=><div key={label}><dt>{label}</dt><dd>{display(value)}</dd></div>)}
+   <div><dt>Conferência do total</dt><dd>{reconciliation.total!==null?display(reconciliation.total)+' reconciliado':reconciliation.state==='review'?'Requer revisão':'Indisponível'}</dd></div>
+   {reconciliation.hours!==null&&<div><dt>Horas extraídas</dt><dd>{formatHours(reconciliation.hours)}</dd></div>}
+   <div><dt>Autorização no PDF</dt><dd>{authorization.evidence?.value??authorizationLabels[authorization.state]}</dd></div>
+   {labels.flatMap(field=>identity[field]?[<div key={field}><dt>{identityLabels[field]}</dt><dd>{identity[field].value}</dd></div>]:[])}
+  </dl>
+  {items.length>0&&<ul className="cv-source-items" aria-label="Itens extraídos do Cilia">
+   {items.map(item=>{
+    const part=partByRow.get(item.id)
+    return <li key={item.id}>
+     <div><strong>{item.title}</strong><small>{[item.code,item.fixed!==null?'Serviço de valor fixo':item.hours!==null?formatHours(item.hours):null].filter(Boolean).join(' · ')}</small>
+      {part&&<small>Peça · {part.quantity} un. · Fornecimento: {part.supplier} · {part.net===null?'Preço da peça não informado':display(part.net)}</small>}
+     </div>
+     {item.operations.length>0||item.fixed!==null||!part?<span>{display(item.amount)}</span>:null}
+    </li>
+   })}
+  </ul>}
+  {source.revisions.length>0&&<details className="cv-financial"><summary>Evidências dos valores revisados</summary>
+   <ul>{source.revisions.map(revision=><li key={revision.page+':'+revision.line+':'+revision.previous.x}>
+    Página {revision.page}, linha {revision.line} · Anterior <del>{display(revision.previous.value)}</del> · Vigente {display(revision.current.value)}
+   </li>)}</ul>
+  </details>}
+  {!!messages.length&&<details className="cv-financial"><summary>Pendências da leitura do Cilia</summary>
+   <ul>{[...new Set(messages)].map(message=><li key={message}>{message}</li>)}</ul>
+  </details>}
+ </section>
+}
 const statusLabel=(document:Document)=>document.result?.scenario?.receipt?'Cenário criado':document.review?.decision?.state==='approved'?'DE/PARA aprovado':
  document.review?.decision?.state==='rejected'?'Rejeitado':{queued:'Na fila',reading:'Lendo PDF',ready:'A revisar',error:'Falha na leitura'}[document.state]
 
@@ -303,16 +365,18 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
  }
  if(receipt)return <div className="cv-actions"><p role="status"><strong>{receipt.available?'Cenário criado: '+receipt.scenarioName:'Cenário original removido'}</strong></p>{receipt.negotiation&&<p>Mão de obra negociada: {display(receipt.negotiation.final)}</p>}{receipt.available&&view.attendance&&<a href={'/atendimentos/'+encodeURIComponent(view.attendance.id)+'?comercial=1&aba=resumo&cenario='+encodeURIComponent(receipt.scenarioId)}>Abrir Atendimento</a>}<button type="button" onClick={onAdvance}>Avançar</button></div>
  return <>
-  <div className="cv-overview cv-summary">
+  {view.pdfSource&&<SourceDocument source={view.pdfSource}/>}
+  {view.negotiation.state==='estimated'?<div className="cv-overview cv-summary">
    <div><small>Cilia · mão de obra</small><strong>{display(view.negotiation.target)}</strong></div>
    <div><small>FUNIX · tabela</small><strong>{display(view.negotiation.original)}</strong></div>
    <div><small>Cilia / FUNIX</small><strong>{view.negotiation.percent===null?'—':Number(view.negotiation.percent).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%'}</strong></div>
    <div><small>{view.negotiation.mode==='discount'?'Desconto':view.negotiation.mode==='increase'?'Aumento':'Ajuste'}</small><strong>{display(view.negotiation.adjustment)}</strong></div>
    <div className="cv-final"><small>FUNIX · final ajustado</small><strong>{display(view.negotiation.final)}</strong></div>
-   {view.negotiation.state!=='estimated'&&<small className="cv-finance-warning">Comparação provisória: confira itens pendentes e o resumo Cilia.</small>}
    {view.negotiation.residual!==null&&Number(view.negotiation.residual)!==0&&<small className="cv-finance-warning">Diferença restante: {display(view.negotiation.residual)}</small>}
    {view.negotiation.message&&<small className="cv-finance-warning">{view.negotiation.message}</small>}
-  </div>
+  </div>:<div className="cv-overview cv-summary"><div><small>Subtotal FUNIX · itens precificados</small><strong>{display(view.native.amount)}</strong></div>
+   {view.native.partial&&<small className="cv-finance-warning">Composição parcial. Confira os vínculos pendentes.</small>}
+  </div>}
   <details className="cv-financial">
    <summary>Detalhes do PDF e pendências {view.issues.length+view.unresolved.length+view.duplicateCount||''}</summary>
    <p>A negociação ajusta somente a mão de obra. Componentes usam custo unitário informado e MR do Atendimento; fornecimento de terceiros não é faturado pela FUNIX.</p>
@@ -333,7 +397,7 @@ function DocumentReview({doc,result,busy,onProject,onCreate,onSave,onAdvance,onR
    </details>)}
   </div>
   {!!view.components?.length&&<ComponentCosts key={doc.id+':'+(view.attendance?.id??'general')+':'+JSON.stringify(corrections.components??{})} rows={view.components} catalog={view.catalog.pieces} busy={busy||stale} onDirty={setComponentDirty} onSave={saveComponents} onPiece={(rowId,id)=>updateDraft('pieces',rowId,id)}/>}
-  {view.componentSubtotal!=null&&view.components?.some(c=>c.selection)&&<div className="cv-overview"><div><small>Revenda de componentes</small><strong>{display(view.componentSubtotal)}</strong></div><div><small>Total cenário FUNIX</small><strong>{display(view.scenarioTotal??null)}</strong></div><div><small>Líquido geral Cilia (referência)</small><strong>{display(view.financial?.values.netTotal??null)}</strong></div></div>}
+  {view.componentSubtotal!=null&&view.components?.some(c=>c.selection)&&<div className="cv-overview"><div><small>Revenda de componentes</small><strong>{display(view.componentSubtotal)}</strong></div>{view.negotiation.state==='estimated'&&<div><small>Total cenário FUNIX</small><strong>{display(view.scenarioTotal??null)}</strong></div>}</div>}
   {!result.pieces.length&&!view.components?.length&&<p>Nenhum vínculo identificado neste PDF.</p>}
   {error&&<p className="form-error" role="alert">{error}</p>}
   {stale&&<button type="button" className="fh-filter" disabled={busy} onClick={onRefresh}>Reler PDF</button>}

@@ -1,5 +1,6 @@
 // Read-only public contract for the operator's import preview. An observed
 // source value is never a native price, quantity of work, or approval.
+import type {CiliaPdfSource} from './cilia-pdf-source.ts'
 import type {CiliaPdfHourlyRates} from './cilia-hourly.ts'
 export const CILIA_UPLOAD_MAX_BYTES=512*1024
 export type CiliaFormat='xml'|'pdf'
@@ -32,7 +33,7 @@ export type CiliaPdfFinancial={
  values:{labor:string|null;workshopParts:string|null;partnerParts:string|null;workshopGross:string|null;workshopDiscount:string|null;partnerGross:string|null;partnerDiscount:string|null;generalTotal:string|null;netTotal:string|null;partnerIncluded:string|null;uncoveredIncluded:string|null;adjustment:string|null}
  adjustmentKind:'participation'|'uncovered'|'partner-parts'|null;issues:string[]
 }
-export type CiliaPdfVehicle={state:'read'|'review'|'unavailable';plate:string|null;page:number|null}
+export type CiliaPdfVehicle={state:'read'|'review'|'unavailable';plate:string|null;page:number|null;line?:number;chassis?:string;color?:string}
 export type CiliaPdfLaborReconciliation={
  state:'verified'|'partial-match'|'review'|'unavailable';operationCount:number;pricedCount:number;
  reportedLabor:string|null;knownLabor:string|null;difference:string|null;issues:string[]
@@ -41,6 +42,7 @@ export type CiliaPreview={
  format:CiliaFormat;evidenceSha256:string;attendance:{id:string;plate:string;revision:number};plateComparison:'match'|'mismatch'|'unknown'
  identity:{number:string;revision:string;plate:string|null;issuerName:string;status:string}|null
  financialIntegrity:'verified'|'review'|'not-verified'
+ pdfSource?:CiliaPdfSource
  pdfFinancial?:CiliaPdfFinancial
  pdfHourlyRates?:CiliaPdfHourlyRates
  pdfVehicle?:CiliaPdfVehicle

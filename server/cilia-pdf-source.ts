@@ -1,0 +1,258 @@
+import type {CiliaPdfEvidence,CiliaPdfIdentityField,CiliaPdfSource,CiliaPdfTotalField} from '../shared/cilia-pdf-source.ts'
+import {ciliaHourlyCategory,type CiliaPdfHourlyRates} from '../shared/cilia-hourly.ts'
+import type {CiliaPdfFinancial,CiliaPdfVehicle} from '../shared/cilia-preview.ts'
+import {Q,sum} from './exact.ts'
+import {ciliaPdfMoney} from './cilia-pdf-visual.ts'
+import type {extractCiliaPdfLayout} from './cilia-pdf-extract.ts'
+import type {readCiliaPdfLayout} from './cilia-pdf-text.ts'
+
+const norm=(v:string)=>v.normalize('NFKD').replace(/\p{M}/gu,'').toUpperCase().trim()
+const money=(v:string)=>/^-?\d{1,12}\.\d{2}$/.test(v)?BigInt(v.replace('.','')):null
+const cents=(v:bigint)=>{
+ const sign=v<0n?'-':'',n=v<0n?-v:v
+ return sign+(n/100n)+'.'+(n%100n).toString().padStart(2,'0')
+}
+const decimal=(v:string|null)=>v!==null&&/^\d{1,12}(?:\.\d{1,6})?$/.test(v)?Q.from(v):null
+const hours=(v:Q)=>{const [whole,fraction='']=v.toString().split('.');return whole+'.'+fraction.padEnd(2,'0')}
+const addMoney=(vs:(string|null)[])=>vs.some(v=>v===null||money(v)===null)?null:cents(vs.reduce((n,v)=>n+money(v!)!,0n))
+type Line={page:number;line:number;raw:string}
+const evidence=(line:Line,value:string):CiliaPdfEvidence=>({page:line.page,line:line.line,value})
+
+const identityLabels:Record<string,CiliaPdfIdentityField|'authorization'>={
+ 'VEICULO':'vehicle','MODELO':'vehicle','PLACA':'plate','CHASSI':'chassis','COR':'color',
+ 'ASSOCIACAO':'partner','SEGURADORA':'partner','EVENTO':'event','SINISTRO':'event','NUMERO DO EVENTO':'event','NUMERO DO SINISTRO':'event',
+ 'ORCAMENTO':'number','NUMERO DO ORCAMENTO':'number','NO DO ORCAMENTO':'number',
+ 'REVISAO':'revision','VERSAO':'revision','NO DA VERSAO':'revision','NUMERO DA REVISAO':'revision',
+ 'STATUS DO ORCAMENTO':'status','SITUACAO DO ORCAMENTO':'status','STATUS':'status',
+ 'AUTORIZACAO':'authorization','STATUS DA AUTORIZACAO':'authorization','SITUACAO DA AUTORIZACAO':'authorization',
+}
+const totalLabels:Record<string,CiliaPdfTotalField>={
+ 'TOTAL ATUALIZADO':'current','TOTAL VIGENTE':'current','VALOR ATUAL':'current','TOTAL DO ORCAMENTO ATUALIZADO':'current','VALOR ATUALIZADO':'current',
+ 'VALOR ANTERIOR':'previous','TOTAL ANTERIOR':'previous','ORCAMENTO ANTERIOR':'previous',
+ 'COMPLEMENTO':'difference','VALOR DO COMPLEMENTO':'difference','DIFERENCA DA REVISAO':'difference','DIFERENCA':'difference',
+ 'TOTAL GERAL':'general','LIQUIDO GERAL':'net','TOTAL LIQUIDO':'net','TOTAL DE HORAS':'hours','HORAS':'hours',
+ 'LIQUIDO DE MAO DE OBRA':'labor','MAO DE OBRA HORARIA':'hourly','OPERACOES HORARIAS':'hourly','SERVICOS DE VALOR FIXO':'fixed','SERVICOS FIXOS':'fixed','SERVICOS':'fixed',
+ 'PECAS PELA OFICINA':'workshopParts','PECAS PELA ASSOCIACAO':'partnerIncluded','PECAS PELA SEGURADORA':'partnerIncluded',
+ 'SEM COBERTURA (DNC)':'uncovered',
+}
+function labeledCells(line:string){
+ const cells=line.trim().split(/\s{2,}/)
+ const monetaryTail=(raw:string,index:number)=>{
+  const tail:string[]=[]
+  for(const cell of cells.slice(index)){
+   if(!/^[+-]?\s*R\$/.test(cell))break
+   tail.push(cell)
+  }
+  return [raw,...tail].filter(Boolean).join(' ')
+ }
+ return cells.flatMap((cell,i)=>{
+  const m=/^([^:]+):\s*(.*)$/.exec(cell)
+  if(m){
+   const label=norm(m[1]!)
+   if(Object.hasOwn(totalLabels,label)&&label!=='HORAS'&&label!=='TOTAL DE HORAS')
+    return [{label,raw:monetaryTail(m[2]!,i+1)}]
+   return [{label,raw:m[2]||(!cells[i+1]?.includes(':')?cells[i+1]??'':'')}]
+  }
+  if(Object.hasOwn(totalLabels,norm(cell))&&cells[i+1]&&/^[-+R\d]/.test(cells[i+1]!))
+   return [{label:norm(cell),raw:monetaryTail(cells[i+1]!,i+2)}]
+  const inline=/^(.+?)\s+([+-]?\s*R\$.*)$/.exec(cell)
+  return inline&&Object.hasOwn(totalLabels,norm(inline[1]!))?[{label:norm(inline[1]!),raw:monetaryTail(inline[2]!,i+1)}]:[]
+ })
+
+}
+function readIdentity(header:Line[],vehicle:CiliaPdfVehicle,issues:string[]){
+ const detected=new Map<CiliaPdfIdentityField|'authorization',CiliaPdfEvidence[]>()
+ for(const line of header)for(const {label,raw} of labeledCells(line.raw)){
+  const field=Object.hasOwn(identityLabels,label)?identityLabels[label]:undefined
+  if(!field||!raw||raw.length>160||/\p{Cc}/u.test(raw))continue
+  const value=field==='plate'?norm(raw).replace(/[ -]/g,''):raw
+  if(field==='plate'&&!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(value))continue
+  const hits=detected.get(field)??[]
+  hits.push(evidence(line,value));detected.set(field,hits)
+ }
+ if(vehicle.state==='read'&&vehicle.plate){
+  const hits=detected.get('plate')??[]
+  hits.push({page:vehicle.page!,line:vehicle.line??1,value:vehicle.plate});detected.set('plate',hits)
+  if(vehicle.chassis&&!detected.has('chassis'))detected.set('chassis',[{page:vehicle.page!,line:vehicle.line??1,value:vehicle.chassis}])
+  if(vehicle.color&&!detected.has('color'))detected.set('color',[{page:vehicle.page!,line:vehicle.line??1,value:vehicle.color}])
+ }
+ const identity:CiliaPdfSource['identity']={}
+ let authorizationEvidence:CiliaPdfEvidence|null=null
+ for(const [field,hits] of detected){
+  if(new Set(hits.map(h=>norm(h.value))).size!==1){issues.push('PDF_IDENTITY_CONFLICT:'+field);continue}
+  if(field==='authorization')authorizationEvidence=hits[0]!
+  else identity[field]=hits[0]!
+ }
+ // Some layouts express authorization in the single status field. Only
+ // recognize exact states; an operational status cannot confer approval.
+ const statuses:Record<string,CiliaPdfSource['authorization']['state']>={
+  AUTORIZADO:'authorized','NAO AUTORIZADO':'not-authorized',
+  'AGUARDANDO AUTORIZACAO':'pending','PENDENTE DE AUTORIZACAO':'pending','EM ORCAMENTACAO':'pending',
+ }
+ const classify=(v:CiliaPdfEvidence|null|undefined)=>{
+  const states=norm(v?.value??'').split(/\s*\/\s*/).filter(key=>Object.hasOwn(statuses,key)).map(key=>statuses[key]!)
+  if(states.includes('authorized')&&states.includes('not-authorized')){issues.push('PDF_IDENTITY_CONFLICT:authorization');return 'unknown'}
+  return states.includes('not-authorized')?'not-authorized':states.includes('authorized')?'authorized':states[0]??'unknown'
+ }
+ const explicit=classify(authorizationEvidence),fallback=classify(identity.status)
+ const conflict=explicit==='authorized'&&fallback==='not-authorized'||explicit==='not-authorized'&&fallback==='authorized'
+ if(conflict)issues.push('PDF_IDENTITY_CONFLICT:authorization')
+ const authConflict=issues.includes('PDF_IDENTITY_CONFLICT:authorization')
+ return {identity,authorization:{state:authConflict?'unknown' as const:authorizationEvidence?explicit:fallback,
+  evidence:authConflict?null:authorizationEvidence??(fallback==='unknown'?null:identity.status!) }}
+}
+
+function readTotals(summary:Line[],legacy:CiliaPdfFinancial,revisions:CiliaPdfSource['revisions'],issues:string[]){
+ const totals:CiliaPdfSource['totals']={current:null,previous:null,difference:null,net:null,general:null,hours:null,labor:null,hourly:null,fixed:null,workshopParts:null,partnerIncluded:null,uncovered:null,deduction:null}
+ const totalEvidence:CiliaPdfSource['totalEvidence']={}
+ const found=new Map<CiliaPdfTotalField,Set<string|null>>()
+ const record=(field:CiliaPdfTotalField,raw:string,line:Line)=>{
+  const hits=totalEvidence[field]??[],values=found.get(field)??new Set()
+  hits.push(evidence(line,raw));totalEvidence[field]=hits
+  values.add(field==='hours'?/^\d{1,9}(?:,\d{1,6})?$/.test(raw)?raw.replace(',','.'):null:ciliaPdfMoney(raw))
+  found.set(field,values)
+ }
+ let footerDeduction:'participation'|'partnerIncluded'|'uncovered'|null=null
+ let footerCount=0
+ for(const [i,line] of summary.entries()){
+  const labelCells=[...line.raw.matchAll(/\S+(?: \S+)*/g)]
+  const labels=labelCells.map(m=>norm(m[0]))
+  if(labels[0]==='TOTAL GERAL'&&labels.at(-1)==='LIQUIDO GERAL'&&(labels.length===2||labels.length===3)){
+   footerCount++
+   const previous=summary.slice(Math.max(0,i-5),i).findLast(p=>p.raw.trim())
+   const amounts=previous?[...previous.raw.matchAll(/\S+(?: \S+)*/g)]:[]
+   if(previous&&previous.page===line.page&&amounts.length===labels.length&&amounts.every((m,j)=>Math.abs(m.index!-labelCells[j]!.index!)<=24)){
+    record('general',amounts[0]![0],previous);record('net',amounts.at(-1)![0],previous)
+    if(labels.length===3){
+     footerDeduction=labels[1]==='PARTICIPACAO'?'participation':labels[1]==='SEM COBERTURA (DNC)'?'uncovered':
+      /^PECAS PELA (?:ASSOCIACAO|SEGURADORA)$/.test(labels[1]!)?'partnerIncluded':null
+     if(footerDeduction)record('deduction',amounts[1]![0],previous)
+     else issues.push('PDF_SOURCE_FOOTER_REVIEW')
+    }
+   }else issues.push('PDF_SOURCE_FOOTER_REVIEW')
+   continue
+  }
+  for(const {label,raw} of labeledCells(line.raw)){
+   const field=Object.hasOwn(totalLabels,label)?totalLabels[label]:undefined
+   if(field)record(field,raw,line)
+   if(field==='current'||field==='general'){
+    const pairs=revisions.filter(revision=>revision.page===line.page&&revision.line===line.line&&revision.current.value===ciliaPdfMoney(raw))
+    if(pairs.length===1)record('previous',pairs[0]!.previous.raw,line)
+    if(pairs.length>1)issues.push('PDF_SOURCE_REVISION_CONFLICT')
+   }
+  }
+ }
+ if(footerCount>1)issues.push('PDF_SOURCE_MULTIPLE_FOOTERS')
+ const legacyValues={general:legacy.values.generalTotal,net:legacy.values.netTotal,labor:legacy.values.labor,workshopParts:legacy.values.workshopParts,
+  partnerIncluded:legacy.values.partnerIncluded,uncovered:legacy.values.uncoveredIncluded,deduction:legacy.values.adjustment}
+ for(const [field,value] of Object.entries(legacyValues) as [keyof typeof legacyValues,string|null][]){
+  if(value!==null&&!found.has(field))found.set(field,new Set([value]))
+ }
+ if(!footerDeduction&&legacy.adjustmentKind)footerDeduction=legacy.adjustmentKind==='partner-parts'?'partnerIncluded':legacy.adjustmentKind
+ for(const [field,values] of found){
+  if(values.size!==1||values.has(null)){issues.push('PDF_SOURCE_TOTAL_REVIEW:'+field);continue}
+  totals[field]=[...values][0]!
+ }
+ const hasCurrent=found.has('current')
+ if(!hasCurrent)totals.current=totals.general
+ if(hasCurrent&&totals.current!==null&&totals.general!==null&&money(totals.current)!==money(totals.general))
+  issues.push('PDF_SOURCE_TOTAL_CONFLICT')
+ return {totals,totalEvidence,footerDeduction,footerCount,hasCurrent}
+}
+
+export function readCiliaPdfSource(
+ extracted:Awaited<ReturnType<typeof extractCiliaPdfLayout>>,
+ parsed:ReturnType<typeof readCiliaPdfLayout>,
+ rates:CiliaPdfHourlyRates,
+ legacy:CiliaPdfFinancial,
+ vehicle:CiliaPdfVehicle,
+):CiliaPdfSource{
+ const lines=extracted.layout.split('\f').flatMap((page,i)=>page.split('\n').map((raw,j)=>({raw,page:i+1,line:j+1})))
+ const header=lines.filter(l=>l.page===1&&l.line<=100)
+ const table=header.findIndex(l=>/^\s*ITENS DO TIPO\b/i.test(l.raw)||/OPERA[ÇC][ÕO]ES.*QTD\./i.test(l.raw)||norm(l.raw)==='RESUMO GERAL')
+ const headerLines=table<0?header:header.slice(0,table)
+ const issues=[...extracted.issues]
+ const {identity,authorization}=readIdentity(headerLines,vehicle,issues)
+ const heads=lines.filter(line=>norm(line.raw)==='RESUMO GERAL')
+ if(heads.length>1)issues.push('PDF_SOURCE_MULTIPLE_SUMMARIES')
+ const start=heads.length===1?lines.indexOf(heads[0]!):-1
+ const summary=start<0?[]:lines.slice(start+1,start+121).filter(line=>line.page<=heads[0]!.page+1)
+ const {totals,totalEvidence,footerDeduction,footerCount,hasCurrent}=readTotals(summary,legacy,extracted.revisions,issues)
+ const complement=headerLines.some(line=>/\b(?:ORCAMENTO COMPLEMENTAR|COMPLEMENTO)\b/.test(norm(line.raw)))||totalEvidence.difference!==undefined
+ const revised=complement||hasCurrent||totalEvidence.previous!==undefined||extracted.revisions.length>0||parsed.rows.some(row=>row.revisionMarker)
+ const items:CiliaPdfSource['items']=[],parts:CiliaPdfSource['parts']=[]
+ for(const row of parsed.rows){
+  // A replacement document may list a supplied part and its labor on
+  // the same row. Keep the two financial contributions independent.
+  const part=row.typeKind==='part'||row.typeKind!=='service'&&row.rawFlags.troca
+  const service=row.typeKind==='service'
+  if(part)parts.push({rowId:row.id,title:row.name,code:row.code,quantity:row.quantity,supplier:row.supply,responsibility:row.supplyKind,gross:row.grossPrice,net:row.netPrice})
+  const operations=row.operations.map(op=>{
+   const category=ciliaHourlyCategory(op.kind),rate=category?rates.rates[category]:null
+   const time=decimal(op.hours),tariff=decimal(rate)
+   const calculated=time&&time.n>0n&&tariff&&tariff.n>0n&&decimal(row.quantity)?.cmp(Q.from('1'))===0?time.mul(tariff):null
+   const amount=calculated===null?null:cents(calculated.mul(Q.from('100')).add(Q.from('0.5')).floor())
+   return {kind:op.kind,hours:op.hours,rate,amount}
+  })
+  const fixed=service&&row.netPrice!==null&&money(row.netPrice)!==null?row.netPrice:null
+  const amount=operations.length?addMoney(operations.map(o=>o.amount)):service?fixed:part?row.netPrice:null
+  const time=operations.length&&operations.every(o=>decimal(o.hours)!==null)?hours(sum(operations.map(o=>decimal(o.hours)!))):null
+  const itemIssues=[...row.issues]
+  if(service&&fixed===null)itemIssues.push('FIXED_PRICE_NOT_DISCLOSED')
+  items.push({id:row.id,title:row.name,code:row.code,quantity:row.quantity,scope:row.scope,area:row.area,page:row.page,line:row.line,
+   supplier:row.supply,type:part?'part':service?'service':'unknown',revisionMarker:row.revisionMarker,amount,fixed,hours:time,price:{gross:row.grossPrice,net:row.netPrice,discount:row.discount},operations,issues:itemIssues})
+ }
+ const allOperations=items.flatMap(row=>row.operations)
+ const hoursSum=allOperations.length&&allOperations.every(o=>decimal(o.hours)!==null)?sum(allOperations.map(o=>decimal(o.hours)!)):null
+ const computedHours=hoursSum===null?null:hours(hoursSum)
+ const hourly=allOperations.length?addMoney(allOperations.map(o=>o.amount)):'0.00'
+ const fixed=addMoney(items.filter(row=>row.type==='service').map(row=>row.fixed))
+ const workshopParts=addMoney(parts.filter(p=>p.responsibility==='workshop').map(p=>p.net))
+ const sourceTotal=addMoney([hourly,fixed,workshopParts,totals.partnerIncluded??'0.00',totals.uncovered??'0.00'])
+ const same=(a:string|null,b:string|null)=>a!==null&&b!==null&&money(a)===money(b)
+ if(parsed.unresolved.length||parsed.issues.some(i=>!/^TABLE_CONTINUATION_REVIEW_PAGE_\d+$/.test(i))||
+  parsed.rows.some(r=>r.issues.includes('CONTINUATION_LAYOUT_REVIEW')))issues.push('PDF_SOURCE_TABLE_REVIEW')
+ if(items.some(r=>norm(r.scope??'')!=='IMPACTO'||!r.area))issues.push('PDF_SOURCE_COVERAGE_REVIEW')
+ if(items.some(r=>r.amount===null&&!(r.type==='part'&&parts.some(p=>p.rowId===r.id&&p.responsibility==='partner'))))issues.push('PDF_SOURCE_ITEM_AMOUNT_REVIEW')
+ if(parts.some(p=>p.responsibility==='unknown'||p.responsibility==='workshop'&&decimal(p.quantity)?.cmp(Q.from('1'))!==0))issues.push('PDF_SOURCE_PARTS_REVIEW')
+ if(parsed.rows.some(r=>decimal(r.quantity)===null||decimal(r.quantity)!.n<=0n))issues.push('PDF_SOURCE_QUANTITY_REVIEW')
+ if(parsed.rows.some(r=>(r.typeKind==='service'||r.supplyKind==='workshop'&&parts.some(p=>p.rowId===r.id))&&
+  !validNetPrice(r.grossPrice,r.netPrice,r.discount, r.quantity)))issues.push('PDF_SOURCE_ITEM_DISCOUNT_REVIEW')
+ if(totals.partnerIncluded!==null&&money(totals.partnerIncluded)!==0n&&!same(totals.partnerIncluded,
+  addMoney(parts.filter(p=>p.responsibility==='partner').map(p=>p.net))))issues.push('PDF_SOURCE_PARTNER_TOTAL_REVIEW')
+ if(totals.uncovered!==null&&money(totals.uncovered)!==0n)issues.push('PDF_SOURCE_COVERAGE_REVIEW')
+ if(totals.workshopParts!==null&&!same(workshopParts,totals.workshopParts))issues.push('PDF_SOURCE_WORKSHOP_PARTS_MISMATCH')
+ if(totals.labor!==null&&!same(addMoney([hourly,fixed]),totals.labor))issues.push('PDF_SOURCE_LABOR_MISMATCH')
+ if(legacy.state==='review'&&legacy.issues.some(i=>i.startsWith('PDF_SUMMARY_MISMATCH:')))issues.push('PDF_SOURCE_LEGACY_SUMMARY_CONFLICT')
+ if(totals.hourly!==null&&!same(hourly,totals.hourly))issues.push('PDF_SOURCE_HOURLY_MISMATCH')
+ if(totals.fixed!==null&&!same(fixed,totals.fixed))issues.push('PDF_SOURCE_FIXED_MISMATCH')
+ if(totals.hours!==null&&(!hoursSum||decimal(totals.hours)?.cmp(hoursSum)!==0))issues.push('PDF_SOURCE_HOURS_MISMATCH')
+ const general=totals.general===null?null:money(totals.general),deduction=totals.deduction===null?0n:money(totals.deduction)
+ if(deduction===null||deduction<0n||footerDeduction==='uncovered'&&!same(totals.deduction,totals.uncovered)||
+  footerDeduction==='partnerIncluded'&&!same(totals.deduction,totals.partnerIncluded))issues.push('PDF_SOURCE_DEDUCTION_REVIEW')
+ if(general!==null&&(totals.net===null||deduction===null||money(totals.net)!==general-deduction))issues.push('PDF_SOURCE_NET_MISMATCH')
+ if(totals.current!==null&&!same(totals.current,sourceTotal))issues.push('PDF_SOURCE_ITEM_SUM_MISMATCH')
+ const old=totals.previous===null?null:money(totals.previous),current=totals.current===null?null:money(totals.current)
+ if(revised){
+  if(old===null||current===null||old<0n||current<0n||totals.difference!==null&&money(totals.difference)!==current-old||
+   !hasCurrent&&totalEvidence.previous===undefined)issues.push('PDF_SOURCE_REVISION_REVIEW')
+  if(parsed.rows.some(row=>row.revisionMarker==='EDITADA'&&!extracted.revisions.some(r=>r.page===row.page&&r.line>=row.line&&r.line<row.line+row.rawLines.length)))
+   issues.push('PDF_SOURCE_REVISED_ROW_REVIEW')
+ }
+ const hasSummary=heads.length===1&&(footerCount===1||legacy.state==='summary-verified')&&general!==null&&totals.net!==null
+ if(!hasSummary)issues.push('PDF_SOURCE_SUMMARY_INCOMPLETE')
+ const status=heads.length===0?'unavailable':totals.current===null||issues.some(i=>!i.startsWith('PDF_IDENTITY_CONFLICT:'))?'review':'reconciled'
+ return {version:1,identity,authorization,revision:{kind:complement?'complement':revised?'revision':'standard',state:status==='reconciled'?'reconciled':revised?'review':'read'},
+  revisions:extracted.revisions,totals,totalEvidence,reconciliation:{state:status,total:status==='reconciled'?sourceTotal:null,
+   difference:status==='reconciled'&&current!==null&&old!==null?cents(current-old):null,hours:computedHours,hourly,fixed,workshopParts},
+  rates,items,parts,issues:[...new Set(issues)]}
+}
+function validNetPrice(gross:string|null,net:string|null,discount:{value:string|null;unit:string},quantity:string){
+ if(net===null||gross===null||money(net)===null||money(gross)===null||decimal(quantity)?.cmp(Q.from('1'))!==0)return false
+ if(discount.value===null)return money(net)===money(gross)
+ if(discount.unit!=='percent')return false
+ const percent=decimal(discount.value)
+ if(!percent||percent.cmp(Q.from('100'))>0)return false
+ const expected=new Q(money(gross)!).mul(Q.from('100').sub(percent)).div(Q.from('100')).add(Q.from('0.5')).floor()
+ return money(net)===expected
+}

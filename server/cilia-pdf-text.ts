@@ -16,12 +16,12 @@ const supplyNorm=(s:string)=>norm(s)==='O\uE053CINA'?'OFICINA':norm(s)
 const decimal=(s:string):string|null=>/^\d+(?:,\d+)?$/.test(s)?s.replace(',','.'):null
 const money=(s:string):string|null=>/^R\$\s+(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}$/.test(s)?s.replace(/^R\$\s+/,'').replace(/\./g,'').replace(',','.'):null
 type Operation={kind:'T'|'RI'|'R'|'P';hours:string|null;rate:null;amount:null}
-type Evidence={page:number;line:number;scope:string|null;area:string|null;rawLines:string[]}
+type Evidence={page:number;line:number;scope:string|null;area:string|null;rawLines:string[];sectionType?:'part'|'service'}
 type Token={value:string;pos:number}
 type Header={quantity:number;code:number;type:number|null;title:number;supply:number}
 export type CiliaPdfRow=Evidence&{
  id:string;name:string;quantity:string;code:string|null;sourceType:string|null;
- typeKind:'unknown';removalKind:null;supply:string;supplyKind:'partner'|'workshop'|'unknown';
+ typeKind:'unknown'|'part'|'service';removalKind:null;supply:string;supplyKind:'partner'|'workshop'|'unknown';
  rawFlags:{troca:boolean};operations:Operation[];operationsRaw:string;
  grossPrice:string|null;netPrice:string|null;
  discount:{raw:string;value:string|null;unit:'percent'|'unspecified'};
@@ -72,7 +72,6 @@ function parseBlock(e:Evidence,h:Header):CiliaPdfRow|CiliaPdfUnresolved{
   if(hours===null)issues.push('OPERATION_TIME_UNKNOWN')
   rest=rest.slice(m[0].length)
  }
- if(!operations.length)issues.push('MANUAL_OR_UNSPECIFIED_OPERATION_REVIEW')
  const codeParts:string[]=[],typeParts:string[]=[],titleParts:string[]=[],markers:string[]=[]
  const drift=a.t.pos-h.quantity
  for(const [i,ts] of lines.entries()){
@@ -104,13 +103,18 @@ function parseBlock(e:Evidence,h:Header):CiliaPdfRow|CiliaPdfUnresolved{
  if(!codeParts.length||codeParts[0]==='-')issues.push('PART_CODE_NOT_DISCLOSED')
  const grossPrice=money(g.value),netPrice=money(n.value)
  if(grossPrice===null||netPrice===null)issues.push('PRICE_NOT_DISCLOSED')
+ const explicitType=norm(typeParts[0]??'')
+ const typeKind=explicitType==='PECA'||!explicitType&&e.sectionType==='part'?'part':
+  !operations.length&&(/^SERVICOS?(?: DE VALOR FIXO)?$/.test(explicitType)||!explicitType&&e.sectionType==='service')?'service':'unknown'
+ if(typeKind!=='unknown')issues.splice(issues.indexOf('ITEM_TYPE_REVIEW'),1)
+ if(!operations.length&&typeKind!=='service')issues.push('MANUAL_OR_UNSPECIFIED_OPERATION_REVIEW')
  const discountValue=decimal(d.value.replace(/\s*%$/,''))
  const discountUnit=d.value.endsWith('%')?'percent' as const:'unspecified' as const
  if(discountValue!==null&&discountUnit==='unspecified')issues.push('DISCOUNT_UNIT_UNCONFIRMED')
- const supplyKind=supplyNorm(s.value)==='OFICINA'?'workshop' as const:supplyNorm(s.value)==='ASSOCIACAO'?'partner' as const:'unknown' as const
+ const supplyKind=supplyNorm(s.value)==='OFICINA'?'workshop' as const:['ASSOCIACAO','SEGURADORA'].includes(supplyNorm(s.value))?'partner' as const:'unknown' as const
  if(supplyKind==='unknown')issues.push('SUPPLY_REVIEW')
  return {...e,id:'pdf-'+e.page+'-'+e.line,name:titleParts.join(' '),quantity:decimal(a.t.value)!,
-  code:codeParts[0]==='-'?null:codeParts[0]??null,sourceType:typeParts[0]??null,typeKind:'unknown',removalKind:null,
+  code:codeParts[0]==='-'?null:codeParts[0]??null,sourceType:typeParts[0]??null,typeKind,removalKind:null,
   supply:s.value,supplyKind,rawFlags:{troca:operations.some(o=>o.kind==='T')},operations,operationsRaw,
   grossPrice,netPrice,discount:{raw:d.value,value:discountValue,unit:discountUnit},revisionMarker:markers[0]??null,issues:[...new Set(issues)]}
 }
@@ -147,14 +151,14 @@ export function readCiliaPdfLayout(text:string):PdfResult{
  if(text.length>MAX_TEXT||text.includes('\0')){result.issues.push('UNSUPPORTED_INPUT');return result}
  const pages=text.replace(/\r\n/g,'\n').split('\f')
  if(pages.reduce((count,page)=>count+page.split('\n').length,0)>MAX_LINES){result.issues.push('INPUT_LINE_LIMIT');return result}
- let h:Header|null=null,scope:string|null=null,area:string|null=null
+ let h:Header|null=null,scope:string|null=null,area:string|null=null,sectionType:Evidence['sectionType']
  for(const [pi,page] of pages.entries()){
   if(!page.trim())continue
   if(h)result.issues.push('TABLE_CONTINUATION_REVIEW_PAGE_'+(pi+1))
   let block:string[]=[],start=0,carried=!!h
   const flush=()=>{
    if(!block.length||!h)return
-   const evidence={page:pi+1,line:start,scope,area,rawLines:block}
+   const evidence={page:pi+1,line:start,scope,area,rawLines:block,...(sectionType?{sectionType}:{})}
    const original=parseBlock(evidence,h)
    const row=carried&&!isPdfRow(original)&&original.issues.includes('MISSING_QUANTITY_ANCHOR')?recoverContinuation(evidence,h)??original:original
    if(isPdfRow(row))result.rows.push(row);else result.unresolved.push(row)
@@ -163,7 +167,11 @@ export function readCiliaPdfLayout(text:string):PdfResult{
   const lines=page.split('\n')
   for(const [i,line] of lines.entries()){
    const section=/^\s*ITENS DO TIPO\s+(.+?)\s+-\s+[ÁA]REA DE IMPACTO\s+(\d+)\s*$/i.exec(line)
-   if(section){flush();if(h)result.issues.push('TABLE_END_UNCONFIRMED_PAGE_'+(pi+1));h=null;carried=false;scope=section[1]!.trim();area=section[2]!;continue}
+   if(section){flush();if(h)result.issues.push('TABLE_END_UNCONFIRMED_PAGE_'+(pi+1));h=null;carried=false;scope=section[1]!.trim();area=section[2]!;sectionType=undefined;continue}
+   const group=norm(line)
+   if((group==='SERVICOS'||group==='PECAS')&&scope&&lines.slice(i+1,i+4).some(candidate=>header(candidate))){
+    flush();h=null;carried=false;sectionType=group==='SERVICOS'?'service':'part';continue
+   }
    const next=header(line)
    if(next){flush();h=next;carried=false;result.tables++;continue}
    if(/^\s*Troca\s*\/\s*R&I\b/i.test(line)&&/\bPintura\b/i.test(line)&&/\bRepara[çc][ãa]o\b/i.test(line)){flush();h=null;continue}

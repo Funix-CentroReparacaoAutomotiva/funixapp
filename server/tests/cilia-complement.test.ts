@@ -1,0 +1,93 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {previewCiliaDocument} from '../cilia-preview.ts'
+import {ciliaComplementPdf,toroTitles} from './fixtures/cilia-complement.ts'
+
+const read=(options?:Parameters<typeof ciliaComplementPdf>[0])=>previewCiliaDocument(
+ {format:'pdf',bytes:ciliaComplementPdf(options),steering:'unknown'},[],{id:'qa',revision:0,plate:'ZZZ0Z00'},
+)
+
+test('Issue #481: Fiat Toro sintética, PDF nativo de duas páginas',async()=>{
+ const result=await read(),source=result.pdfSource
+ assert.ok(source)
+ assert.equal(source.reconciliation.state,'reconciled')
+ assert.equal(source.reconciliation.total,'658.50')
+ assert.equal(source.totals.net,'658.50')
+ assert.equal(source.totals.previous,'58.50')
+ assert.equal(source.totals.difference,'600.00')
+ assert.equal(source.reconciliation.hours,'6.80')
+ assert.deepEqual(source.items.map(row=>row.title),toroTitles)
+ assert.deepEqual(source.items.map(row=>row.amount),['13.50','45.00','90.00','22.50','135.00','22.50','80.00','250.00'])
+ assert.equal(source.items.filter(row=>row.fixed!==null).length,3)
+ assert.deepEqual(source.parts.map(part=>[part.code,part.supplier,part.quantity,part.net]),[
+  ['QA-TORO-1','Associação','1',null],['QA-TORO-2','Associação','1',null],
+ ])
+ assert.equal(source.identity.vehicle?.value,'Fiat Toro')
+ assert.equal(source.identity.plate?.value,'ZZZ0Z00')
+ assert.equal(source.identity.partner?.value,'Associação QA')
+ assert.equal(source.identity.event?.value,'QA-EVT-481')
+ assert.equal(source.identity.number?.value,'QA-ORC-481')
+ assert.equal(source.identity.revision?.value,'2')
+ assert.equal(source.identity.status?.value,'Em orçamentação')
+ assert.equal(source.authorization.state,'not-authorized')
+ assert.equal(source.authorization.evidence?.value,'Não autorizado')
+ assert.equal(source.revisions[0]?.previous.struck,true)
+ assert.notEqual(source.revisions[0]?.current.color,source.revisions[0]?.previous.color)
+ assert.equal(result.canWrite,false)
+})
+
+test('real horizontal overlap and a second revised cell retain both original and effective values',async()=>{
+ const source=(await read({offset:20,fixedRevision:true})).pdfSource!
+ assert.equal(source.reconciliation.total,'658.50',JSON.stringify(source.issues))
+ assert.equal(source.items.at(-1)?.fixed,'250.00')
+ assert.deepEqual(source.revisions.map(revision=>[revision.previous.value,revision.current.value]),[
+  ['100.00','250.00'],['58.50','658.50'],
+ ])
+})
+
+test('revision may reduce the total, independent of numeric order',async()=>{
+ const source=(await read({previous:'720,00',difference:'-61,50',offset:20,inlineMetadata:true})).pdfSource!
+ assert.equal(source.reconciliation.total,'658.50',JSON.stringify(source.issues))
+ assert.equal(source.totals.previous,'720.00')
+ assert.equal(source.totals.difference,'-61.50')
+ assert.equal(source.identity.revision?.value,'2')
+ assert.equal(source.authorization.state,'not-authorized')
+})
+
+test('explicit previous/current fields and a Services section work without revision coloring',async()=>{
+ const source=(await read({separateRevisionValues:true,omitDifference:true,servicesSection:true,combinedStatus:true})).pdfSource!
+ assert.equal(source.reconciliation.total,'658.50',JSON.stringify(source.issues))
+ assert.equal(source.revisions.length,0)
+ assert.equal(source.totals.difference,null)
+ assert.equal(source.reconciliation.difference,'600.00')
+ assert.equal(source.items.filter(row=>row.type==='service').length,3)
+ assert.equal(source.authorization.state,'not-authorized')
+})
+
+test('reconciliation distinguishes the updated total from participation and net',async()=>{
+ const source=(await read({participation:'700,00',net:'-41,50',fixedDiscount:'50%'})).pdfSource!
+ assert.equal(source.reconciliation.total,'658.50',JSON.stringify(source.issues))
+ assert.equal(source.totals.deduction,'700.00')
+ assert.equal(source.totals.net,'-41.50')
+})
+
+test('visual ambiguity, stale or inconsistent footer, hours and fixed prices remain reviewable',async()=>{
+ for(const [options,expected] of [
+  [{strike:false},'REVISION_VISUAL_AMBIGUOUS'],
+  [{orange:false},'PDF_SOURCE_TOTAL_REVIEW:current'],
+  [{thirdRevision:true},'REVISION_VISUAL_AMBIGUOUS'],
+  [{conflictingRevision:true},'PDF_SOURCE_TOTAL_REVIEW:current'],
+  [{staleFooter:true},'PDF_SOURCE_TOTAL_CONFLICT'],
+  [{difference:'599,99'},'PDF_SOURCE_REVISION_REVIEW'],
+  [{net:'658,49'},'PDF_SOURCE_NET_MISMATCH'],
+  [{participation:'10,00',net:'658,50'},'PDF_SOURCE_NET_MISMATCH'],
+  [{wrongHours:true},'PDF_SOURCE_HOURS_MISMATCH'],
+  [{fixed:'249,99'},'PDF_SOURCE_FIXED_MISMATCH'],
+  [{fixedDiscount:'49%'},'PDF_SOURCE_ITEM_DISCOUNT_REVIEW'],
+ ] as const){
+  const source=(await read(options)).pdfSource!
+  assert.equal(source.reconciliation.state,'review',JSON.stringify({options,source:source.issues}))
+  assert.equal(source.reconciliation.total,null)
+  assert.ok(source.issues.includes(expected),JSON.stringify({options,expected,issues:source.issues}))
+ }
+})

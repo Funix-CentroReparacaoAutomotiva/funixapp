@@ -22,13 +22,13 @@ export function readCiliaPdfVehicle(text:string):CiliaPdfVehicle{
  const window=first.slice(i+1,Math.min(i+9,table<0?first.length:table))
  const alignedPlate=(ts:ReturnType<typeof cells>)=>ts.length===5&&ts.every((t,j)=>t.pos===header[j]!.pos)&&/^[A-Z]{3}(?:-| )?\d[A-Z0-9]\d{2}$/.test(ts[0]!.text)
  if(window.map(cells).filter(alignedPlate).length!==1)return review
- for(const line of window){
+ for(const [offset,line] of window.entries()){
   const ts=cells(line)
   if(!ts.length||ts.length===1&&ts[0]!.pos>header[4]!.pos+header[4]!.text.length)continue
   if(ts.length!==5||ts.some((t,j)=>t.pos!==header[j]!.pos))return review
   const raw=ts[0]!.text
   if(!/^[A-Z]{3}(?:-| )?\d[A-Z0-9]\d{2}$/.test(raw))return review
-  return {state:'read',plate:raw.replace(/[- ]/g,''),page:1}
+  return {state:'read',plate:raw.replace(/[- ]/g,''),page:1,line:i+offset+2,color:ts[1]!.text,chassis:ts[2]!.text}
  }
  return review
 }
