@@ -1,4 +1,4 @@
-import type {CiliaPdfRevisionEvidence,CiliaPdfVisualAmount} from '../shared/cilia-pdf-source.ts'
+import type {CiliaPdfRevisionEvidence,CiliaPdfRevisionReview,CiliaPdfVisualAmount} from '../shared/cilia-pdf-source.ts'
 
 const MONEY_SOURCE=String.raw`[+-]?\s*R\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,12}),\d{2}`
 export const ciliaPdfMoneyPattern=new RegExp('^'+MONEY_SOURCE+'$')
@@ -17,14 +17,14 @@ export function readCiliaColoredAmounts(xml:string){
  const fonts=new Map<string,string>()
  const pages=new Map<number,TextAmount[]>()
  let page=0
- for(const tag of xml.matchAll(/<page\b([^>]*)>|<fontspec\b([^>]*)\/>|<text\b([^>]*)>([^<]*)<\/text>/g)){
+ for(const tag of xml.matchAll(/<page\b([^>]*)>|<fontspec\b([^>]*)\/>|<text\b([^>]*)>([\s\S]*?)<\/text>/g)){
   if(tag[1]!==undefined){page=Number(attrs(tag[1]).number);continue}
   if(tag[2]!==undefined){
    const font=attrs(tag[2])
    if(font.id&&/^#[0-9a-f]{6}$/i.test(font.color??''))fonts.set(font.id,font.color!.toLowerCase())
    continue
   }
-  const a=attrs(tag[3]!),raw=tag[4]!.trim(),color=fonts.get(a.font??'')
+  const a=attrs(tag[3]!),raw=tag[4]!.replace(/<\/?(?:b|i)>/g,'').replace(/&(?:nbsp|#160|#x[aA]0);/g,' ').trim(),color=fonts.get(a.font??'')
   if(!page||!color)continue
   const [x,y,width,height]=[a.left,a.top,a.width,a.height].map(Number)
   if(![x,y,width,height].every(Number.isFinite)||width!<=0||height!<=0)continue
@@ -35,9 +35,9 @@ export function readCiliaColoredAmounts(xml:string){
  }
  return pages
 }
-// Poppler can merge a black monetary cell into the article text run.
- // Bbox output retains word positions. Match those cells back to their
- // color run instead of estimating character widths from proportional fonts.
+// Poppler can merge a black monetary cell into the item text run.
+// Bbox output retains word positions. Match those cells back to their
+// color run instead of estimating character widths from proportional fonts.
 export function readCiliaPositionedAmounts(xml:ReturnType<typeof readCiliaColoredAmounts>,bbox:string){
  const pages=new Map<number,TextAmount[]>()
  for(const [i,page] of [...bbox.matchAll(/<page\b[^>]*>([\s\S]*?)<\/page>/g)].entries()){
@@ -69,16 +69,29 @@ export function readCiliaPositionedAmounts(xml:ReturnType<typeof readCiliaColore
 export const ciliaPdfHasRevisionColor=(pages:ReturnType<typeof readCiliaColoredAmounts>)=>
  [...pages.values()].some(runs=>runs.some(run=>orange(run.color)&&ciliaPdfMoneyPattern.test(run.raw)))
 
-const neighbors=(a:TextAmount,b:TextAmount)=>a!==b&&Math.abs(a.y-b.y)<=Math.min(a.height,b.height)*0.6&&
- Math.max(a.x,b.x)-Math.min(a.x+a.width,b.x+b.width)<=Math.min(a.height,b.height)*2
-export function ciliaVisualCandidatePages(pages:ReturnType<typeof readCiliaColoredAmounts>){
- return [...pages].filter(([,amounts])=>amounts.some(a=>orange(a.color)&&amounts.some(b=>!orange(b.color)&&neighbors(a,b)))).map(([page])=>page)
+const vertical=(current:TextAmount,old:TextAmount)=>{
+ const height=Math.min(current.height,old.height),dy=current.y-old.y
+ return dy>height*0.65&&dy<=height*1.65&&Math.abs(current.x+current.width-old.x-old.width)<=height*0.65
 }
+const neighbors=(current:TextAmount,old:TextAmount)=>current!==old&&(vertical(current,old)||
+ Math.abs(current.y-old.y)<=Math.min(current.height,old.height)*0.6&&
+ Math.max(current.x,old.x)-Math.min(current.x+current.width,old.x+old.width)<=Math.min(current.height,old.height)*2)
 function readHorizontalStrokes(svg:string):Stroke[]{
  const out:Stroke[]=[]
  for(const path of svg.matchAll(/<path\b([^>]*)\/>/g)){
   const a=attrs(path[1]!),width=Number(a['stroke-width'])
-  if(a.fill!=='none'||!a.stroke||!Number.isFinite(width)||width<=0)continue
+  if(/^rgb\(0%,\s*0%,\s*0%\)$/.test(a.fill??'')&&Number(a['fill-opacity']??1)>0.9&&!a.transform){
+   // Cairo emits a filled PDF rectangle as four orthogonal corners.
+   const rect=/^M ([\d.]+) ([\d.]+) L ([\d.]+) ([\d.]+) L ([\d.]+) ([\d.]+) L ([\d.]+) ([\d.]+) Z(?: M [\d.]+ [\d.]+)?\s*$/.exec(a.d??'')
+   if(rect){
+    const xs=new Set([rect[1],rect[3],rect[5],rect[7]].map(Number)),ys=new Set([rect[2],rect[4],rect[6],rect[8]].map(Number))
+    if(xs.size===2&&ys.size===2&&Number(rect[2])===Number(rect[4])&&Number(rect[3])===Number(rect[5])&&Number(rect[6])===Number(rect[8])&&Number(rect[7])===Number(rect[1])){
+     const top=Math.min(...ys),bottom=Math.max(...ys)
+     out.push({left:Math.min(...xs),right:Math.max(...xs),y:(top+bottom)/2,width:bottom-top})
+    }
+   }
+  }
+  if(a.fill!=='none'||!a.stroke||Number(a['stroke-opacity']??1)<=0.9||!Number.isFinite(width)||width<=0)continue
   const d=/^M\s+(-?[\d.]+)\s+(-?[\d.]+)\s+L\s+(-?[\d.]+)\s+(-?[\d.]+)\s*$/.exec(a.d??'')
   const m=/^matrix\(1, 0, 0, (-?1), (-?[\d.]+), (-?[\d.]+)\)$/.exec(a.transform??'')
   if(!d||a.transform&&!m)continue
@@ -90,36 +103,71 @@ function readHorizontalStrokes(svg:string):Stroke[]{
  return out
 }
 const struck=(a:TextAmount,lines:Stroke[])=>lines.some(s=>
- s.width<=a.height/3&&s.y>=a.y+a.height*0.25&&s.y<=a.y+a.height*0.72&&
- Math.min(a.x+a.width,s.right)-Math.max(a.x,s.left)>=a.width*0.8)
+ s.width>0&&s.width<=a.height/3&&s.y>=a.y+a.height*0.25&&s.y<=a.y+a.height*0.72&&
+ Math.min(a.x+a.width,s.right)-Math.max(a.x,s.left)>=a.width*0.8&&s.right-s.left<=a.width*1.5)
 const escape=(v:string)=>v.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
 
 export function resolveCiliaVisualRevisions(layout:string,pages:ReturnType<typeof readCiliaColoredAmounts>,svgByPage:Map<number,string>){
- const revisions:CiliaPdfRevisionEvidence[]=[],issues:string[]=[]
+ const revisions:CiliaPdfRevisionEvidence[]=[],issues:string[]=[],review:CiliaPdfRevisionReview[]=[]
  const normalized=layout.split('\f').map((page,index)=>{
   const svg=svgByPage.get(index+1)
   if(!svg)return page
   const marks=readHorizontalStrokes(svg),amounts=pages.get(index+1)??[]
-  const lines=page.split('\n')
+  const lines=page.split('\n'),original=[...lines]
+  const evidence=(a:TextAmount,isStruck:boolean):CiliaPdfVisualAmount=>({raw:a.raw,value:ciliaPdfMoney(a.raw)!,color:a.color,x:a.x,y:a.y,struck:isStruck})
+  const unresolved=(reason:CiliaPdfRevisionReview['reason'],amounts:TextAmount[])=>{
+   issues.push(reason)
+   review.push({page:index+1,reason,amounts:amounts.map(amount=>evidence(amount,struck(amount,marks)))})
+  }
+  const candidates:{current:TextAmount;previous:TextAmount}[]=[]
   for(const current of amounts.filter(a=>orange(a.color))){
+
    const adjacent=amounts.filter(a=>!orange(a.color)&&neighbors(current,a))
-   if(!adjacent.length)continue
+   if(!adjacent.length){unresolved('REVISION_VISUAL_UNPAIRED',[current]);continue}
    const candidate=adjacent[0]!
    if(adjacent.length!==1||!struck(candidate,marks)||struck(current,marks)||
      amounts.some(a=>a!==current&&orange(a.color)&&neighbors(a,candidate))){
-    issues.push('REVISION_VISUAL_AMBIGUOUS');continue
+    unresolved('REVISION_VISUAL_AMBIGUOUS',[current,...adjacent]);continue
    }
+   candidates.push({current,previous:candidate})
+  }
+  type Edit={line:number;start:number;length:number;text:string}
+  const edits:Edit[]=[]
+  const seen=new Set<string>()
+  for(const {current,previous:candidate} of candidates){
+   const stacked=vertical(current,candidate)
+   const key=JSON.stringify([stacked,candidate.raw,current.raw])
+   if(seen.has(key))continue
+   seen.add(key)
+   const same=candidates.filter(p=>vertical(p.current,p.previous)===stacked&&p.previous.raw===candidate.raw&&p.current.raw===current.raw)
+    .sort((a,b)=>Math.abs(a.current.y-b.current.y)<2?a.current.x-b.current.x:a.current.y-b.current.y)
    const overlap=Math.min(candidate.x+candidate.width,current.x+current.width)>Math.max(candidate.x,current.x)
-   const old=escape(candidate.raw),now=escape(current.raw)
-   const pair=new RegExp('(?<!\\S)(?:'+old+'[ \\t]+'+now+'|'+now+'[ \\t]+'+old+')(?![\\d.,/])','g')
-   const hits=lines.flatMap((line,i)=>[...line.matchAll(pair)].map(m=>({i,start:m.index!,length:m[0].length,continuations:0})))
+   const pattern=(raw:string)=>escape(raw).replace(/ +/g,'[ \t]*')
+   const old=pattern(candidate.raw),now=pattern(current.raw)
+   const pair=new RegExp('(?<!\\S)(?:'+old+'[ \t]*'+now+'|'+now+'[ \t]*'+old+')(?![\\d.,/])','g')
+   const hits:{i:number;start:number;length:number;continuations:number;oldLine?:number;oldStart?:number;oldLength?:number}[]=
+    stacked?[]:original.flatMap((line,i)=>[...line.matchAll(pair)].map(m=>({i,start:m.index!,length:m[0].length,continuations:0})))
+   if(stacked){
+    const cells=(line:string,number:string)=>[...line.matchAll(new RegExp('(?<!\\S)'+number+'(?![\\d.,/])','g'))]
+    for(const [oldLine,value] of original.entries()){
+     const i=original.findIndex((v,j)=>j>oldLine&&j<=oldLine+3&&v.trim()!=='')
+     if(i<0)continue
+     const older=cells(value,old),newer=cells(original[i]!,now)
+     for(const prior of older){
+      const aligned=newer.filter(latest=>Math.abs(prior.index!+prior[0].length-latest.index!-latest[0].length)<=3)
+      if(aligned.length!==1)continue
+      const latest=aligned[0]!
+      hits.push({i,start:latest.index!,length:latest[0].length,continuations:0,oldLine,oldStart:prior.index!,oldLength:prior[0].length})
+     }
+    }
+   }
    // Poppler may place a horizontally overlapping amount on a second
    // layout line. Accept an isolated continuation only where the runs overlap.
-   if(!hits.length&&overlap){
-    for(const [i,line] of lines.entries()){
+   if(!stacked&&!hits.length&&overlap){
+    for(const [i,line] of original.entries()){
      for(const [a,b] of [[old,now],[now,old]]){
       const match=new RegExp('(?<!\\S)'+a+'\\s*$').exec(line)
-      if(match&&line.slice(0,match.index).trim()&&new RegExp('^\\s*'+b+'\\s*$').test(lines[i+1]??''))
+      if(match&&line.slice(0,match.index).trim()&&new RegExp('^\\s*'+b+'\\s*$').test(original[i+1]??''))
        hits.push({i,start:match.index,length:match[0].length,continuations:1})
      }
     }
@@ -127,33 +175,45 @@ export function resolveCiliaVisualRevisions(layout:string,pages:ReturnType<typeo
    // Newer Poppler releases can keep both currency symbols on the label
    // line and emit the numeric parts on their own lines. The contiguous
    // fragment must contain exactly the symbols and numbers from this pair.
-   if(!hits.length&&overlap){
+   if(!stacked&&!hits.length&&overlap){
     const parts=[candidate.raw,current.raw].map(raw=>/^([+-]?\s*R\$)\s*(\d[\d.]*,\d{2})$/.exec(raw))
     if(parts.every(m=>m!==null)){
      const symbols=parts.map(m=>m![1]!.replace(/\s/g,'')).sort().join('|')
      const values=parts.map(m=>m![2]!).sort().join('|')
-     for(const [i,line] of lines.entries()){
+     for(const [i,line] of original.entries()){
       const match=/(?<!\S)((?:[+-]\s*)?R\$)\s+((?:[+-]\s*)?R\$)\s*$/.exec(line)
       if(!match||!line.slice(0,match.index).trim())continue
       const actualSymbols=match.slice(1).map(symbol=>symbol.replace(/\s/g,'')).sort().join('|')
-      const numericLines=lines.slice(i+1,i+3).map(value=>value.trim())
+      const numericLines=original.slice(i+1,i+3).map(value=>value.trim())
       if(actualSymbols===symbols&&numericLines.sort().join('|')===values)
        hits.push({i,start:match.index,length:match[0].length,continuations:2})
      }
     }
    }
-   if(hits.length!==1){issues.push('REVISION_LAYOUT_AMBIGUOUS');continue}
-   const {i,start,length,continuations}=hits[0]!,rawLines=lines.slice(i,i+1+continuations)
-   if(revisions.some(r=>r.page===index+1&&r.line===i+1&&r.previous.x===candidate.x&&r.previous.y===candidate.y)){
-    issues.push('REVISION_LAYOUT_AMBIGUOUS');continue
+   // Identical amounts are linked by their order within the page and
+   // column, with a complete one-to-one layout mapping and no span reuse.
+   if(hits.length!==same.length||same.some((p,j)=>j>0&&
+      (Math.abs(p.current.y-same[j-1]!.current.y)<2)!==(hits[j]!.i===hits[j-1]!.i))){
+    unresolved('REVISION_LAYOUT_AMBIGUOUS',[candidate,current]);continue
    }
-   const line=lines[i]!
-   lines[i]=line.slice(0,start)+current.raw.padEnd(length)+line.slice(start+length)
-   for(let n=1;n<=continuations;n++)lines[i+n]=''
-   const evidence=(a:TextAmount,isStruck:boolean):CiliaPdfVisualAmount=>({raw:a.raw,value:ciliaPdfMoney(a.raw)!,color:a.color,x:a.x,y:a.y,struck:isStruck})
-   revisions.push({page:index+1,line:i+1,rawLines,previous:evidence(candidate,true),current:evidence(current,false)})
+   for(const [j,hit] of hits.entries()){
+    const {i,start,length,continuations,oldLine,oldStart,oldLength}=hit,pair=same[j]!
+    const next=[{line:i,start,length,text:pair.current.raw}]
+    if(oldLine!==undefined)next.push({line:oldLine,start:oldStart!,length:oldLength!,text:''})
+    for(let n=1;n<=continuations;n++)next.push({line:i+n,start:0,length:original[i+n]!.length,text:''})
+    if(next.some(e=>edits.some(prior=>prior.line===e.line&&prior.start<e.start+e.length&&e.start<prior.start+prior.length))){
+     unresolved('REVISION_LAYOUT_AMBIGUOUS',[candidate,current]);continue
+    }
+    edits.push(...next)
+    revisions.push({page:index+1,line:i+1,column:start,rawLines:original.slice(oldLine??i,i+1+continuations),
+     ...(oldLine!==undefined?{previousLine:oldLine+1}:{}),previous:evidence(pair.previous,true),current:evidence(pair.current,false)})
+   }
+  }
+  for(const e of edits.sort((a,b)=>b.line-a.line||b.start-a.start)){
+   const line=lines[e.line]!
+   lines[e.line]=line.slice(0,e.start)+e.text.padEnd(e.length)+line.slice(e.start+e.length)
   }
   return lines.join('\n')
  }).join('\f')
- return {layout:normalized,revisions,issues:[...new Set(issues)]}
+ return {layout:normalized,revisions,review,issues:[...new Set(issues)]}
 }

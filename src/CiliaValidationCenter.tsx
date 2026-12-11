@@ -56,6 +56,7 @@ function Investments({source,native}:{source:CiliaValidationAmount;native:CiliaV
 const identityLabels={vehicle:'Veículo',model:'Modelo',plate:'Placa',chassis:'Chassi',color:'Cor',partner:'Associação ou seguradora',event:'Evento',number:'Orçamento',revision:'Revisão',status:'Situação'}
 const authorizationLabels={authorized:'Autorizado', 'not-authorized':'Não autorizado',pending:'Em análise ou orçamentação',unknown:'Não identificada'}
 const sourceIssues:Record<string,string>={
+ REVISION_VISUAL_UNPAIRED:'Um valor marcado como revisão ficou sem par visual. Confira a célula de origem.',
  REVISION_VISUAL_AMBIGUOUS:'As marcas visuais admitem mais de uma interpretação.',
  REVISION_LAYOUT_AMBIGUOUS:'Os valores sobrepostos não puderam ser associados a uma célula com segurança.',
  REVISION_VISUAL_UNAVAILABLE:'Não foi possível conferir as marcas visuais da revisão.',

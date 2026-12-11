@@ -25,7 +25,7 @@ export const pdfLines=()=>[
 export function pdf(lines=pdfLines(),pages=1):Buffer{
  return pdfPages(Array.from({length:pages},()=>lines))
 }
-type PdfLine=string|{text:string;revisions:readonly {column:number;previous:string;current:string;strike?:boolean;orange?:boolean;offset?:number}[]}
+type PdfLine=string|{commands:string}|{text:string;revisions:readonly {column:number;previous:string;current:string;strike?:boolean;orange?:boolean;offset?:number}[]}
 export function pdfPages(pages:readonly (readonly PdfLine[])[],height=750,width=1300):Buffer{
  const draw=(text:string,x:number,y:number)=>'BT /F1 10 Tf 1 0 0 1 '+x+' '+y+' Tm ('+text.replace(/[\\()]/g,'\\$&')+') Tj ET'
  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids ['+pages.map((_,i)=>(5+i*2)+' 0 R').join(' ')+'] /Count '+pages.length+' >>','<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>']
@@ -33,6 +33,7 @@ export function pdfPages(pages:readonly (readonly PdfLine[])[],height=750,width=
   const content=lines.map((line,i)=>{
    const y=height-50-i*18
    if(typeof line==='string')return draw(line,20,y)
+   if('commands' in line)return line.commands
    return [draw(line.text,20,y),...line.revisions.map(({column,previous,current,strike=true,orange=true,offset})=>{
     const x=20+column*6,next=x+(offset??(previous.length+2)*6)
     return '0 0 0 rg '+draw(previous,x,y)+(strike?' 0 0 0 RG 0.65 w '+x+' '+(y+3)+' m '+(x+previous.length*6)+' '+(y+3)+' l S':'')+
@@ -40,7 +41,7 @@ export function pdfPages(pages:readonly (readonly PdfLine[])[],height=750,width=
    })].join('\n')
   }).join('\n')
   objects.push('<< /Length '+Buffer.byteLength(content,'latin1')+' >>\nstream\n'+content+'\nendstream',
-   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+width+' '+height+'] /Resources << /Font << /F1 3 0 R >> >> /Contents '+(4+pageIndex*2)+' 0 R >>')
+   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+width+' '+height+'] /Resources << /Font << /F1 3 0 R /F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >> /F3 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >> >> /Contents '+(4+pageIndex*2)+' 0 R >>')
  }
  let out='%PDF-1.4\n',offsets=[0]
  for(const [i,o] of objects.entries()){offsets.push(Buffer.byteLength(out,'latin1'));out+=(i+1)+' 0 obj\n'+o+'\nendobj\n'}

@@ -1,6 +1,6 @@
 import {execFile} from 'node:child_process'
 import {ServiceError} from './errors.ts'
-import {ciliaPdfHasRevisionColor,ciliaVisualCandidatePages,readCiliaColoredAmounts,readCiliaPositionedAmounts,resolveCiliaVisualRevisions} from './cilia-pdf-visual.ts'
+import {ciliaPdfHasRevisionColor,readCiliaColoredAmounts,readCiliaPositionedAmounts,resolveCiliaVisualRevisions} from './cilia-pdf-visual.ts'
 
 // No user-specified paths, arguments, shell, network or temporary files.
 // Only fixed Poppler programs, in the unprivileged API process/container.
@@ -31,10 +31,8 @@ export async function extractCiliaPdfLayout(bytes:Uint8Array){
   if(!pages||Number(pages[1])<1||Number(pages[1])>MAX_PAGES||!/^Encrypted:\s+no\b/m.test(info))throw invalid()
   const text=await run('/usr/bin/pdftotext',['-layout','-enc','UTF-8','-f','1','-l',String(MAX_PAGES),'-','-'],bytes,MAX_OUTPUT)
   if(!text.trim())throw new ServiceError(422,'CILIA_PDF_NO_TEXT','O PDF não contém texto selecionável. PDF digitalizado/OCR ainda não é suportado.')
-  const original=text,unchanged={layout:text,original,revisions:[],issues:[]}
-  const revisionSignal=/\b(?:COMPLEMENT(?:O|AR)|REVIS[ÃA]O|EDITADA|NOVA|TOTAL (?:ATUALIZADO|VIGENTE)|VALOR ANTERIOR)\b/i.test(text)||
-   /,\d{2}[ \t]{1,10}[+-]?\s*R\$/.test(text)
-  if(!revisionSignal)return unchanged
+  const original=text,unchanged={layout:text,original,revisions:[],review:[],issues:[]}
+  if(!/R\$|COMPLEMENT(?:O|AR)|REVIS[ÃA]O/i.test(text))return unchanged
   try{
    const deadline=Date.now()+TIMEOUT_MS
    // With stdin, pdftohtml requires a placeholder output name even in
@@ -45,7 +43,7 @@ export async function extractCiliaPdfLayout(bytes:Uint8Array){
    const remaining=deadline-Date.now()
    if(remaining<=0)return {...unchanged,issues:['REVISION_VISUAL_LIMIT']}
    const bbox=await run('/usr/bin/pdftotext',['-bbox-layout','-enc','UTF-8','-','-'],bytes,MAX_OUTPUT,remaining)
-   const amounts=readCiliaPositionedAmounts(runs,bbox),candidatePages=ciliaVisualCandidatePages(amounts)
+   const amounts=readCiliaPositionedAmounts(runs,bbox),candidatePages=[...amounts.keys()]
    if(candidatePages.length>8)return {...unchanged,issues:['REVISION_VISUAL_LIMIT']}
    const drawings=new Map<number,string>()
    for(const page of candidatePages){
