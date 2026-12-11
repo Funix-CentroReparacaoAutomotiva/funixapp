@@ -82,7 +82,7 @@ test('Consentimento qualifica aprovação e projeta veículo agendado sem presum
     const production=new ProductionRepository(db,()=>start)
     const current=repo.get(at)
     const {experience}=production.schedule(at,{
-      budgetIds:[version.id],scheduledEntry:'2026-11-27',deliveryDate:null,
+      budgetIds:[version.id],scheduledEntry:'2026-11-27', entryPurpose:'repair',deliveryDate:null,
       expectedAtendimentoRevision:current.revision,expectedExperienceRevision:null,
     })
     assert.ok(experience)
@@ -113,7 +113,7 @@ test('Consentimento qualifica aprovação e projeta veículo agendado sem presum
     assert.deepEqual(opportunity.complementary?.budgetIds,[complement.id])
     assert.equal(opportunity.record.commercialValue?.min,complement.snapshot.calculation.total)
     assert.equal((request('/tracking') as {cards:TrackingCard[]}).cards[0]?.vehicle.experienceId,experience.id)
-    production.schedule(at,{budgetIds:[complement.id],scheduledEntry:'2026-11-27',deliveryDate:null,expectedAtendimentoRevision:repo.get(at).revision,expectedExperienceRevision:experience.revision})
+    production.schedule(at,{budgetIds:[complement.id],scheduledEntry:'2026-11-27', entryPurpose:'repair',deliveryDate:null,expectedAtendimentoRevision:repo.get(at).revision,expectedExperienceRevision:experience.revision})
     assert.ok(!(request('/funnel') as {cards:FunnelCard[]}).cards.some(c=>c.record.id===at))
     const refused=await repoBudget.emit(at,{...input,previewToken:repoBudget.preview(at,input).token,idempotencyKey:randomUUID()})
     assert.ok((request('/funnel') as {cards:FunnelCard[]}).cards.some(c=>c.record.id===at))

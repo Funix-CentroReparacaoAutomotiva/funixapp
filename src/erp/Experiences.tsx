@@ -149,7 +149,7 @@ function ExperienceDetail({item}:{item:Item}) {
   return <div className="erp-experiences-detail">
     <dl className="erp-experiences-facts">
       <div><dt>Experiência</dt><dd>{item.id}</dd></div><div><dt>Pagador</dt><dd>{item.payer || 'A confirmar'}</dd></div>
-      <div><dt>Entrada agendada</dt><dd>{item.scheduledEntry.replace('T',' às ')}</dd></div>
+      <div><dt>Entrada agendada</dt><dd>{item.scheduledEntry.replace('T',' às ')||'Sem agendamento'}</dd></div>
       <div><dt>Entrega prevista</dt><dd>{item.deliveryDate || 'A confirmar'}</dd></div>
       <div><dt>Canal de aquisição</dt><dd>{item.channel || 'Não registrado'}</dd></div>
     </dl>

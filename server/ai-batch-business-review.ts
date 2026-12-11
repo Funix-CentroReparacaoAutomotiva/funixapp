@@ -6,6 +6,7 @@ import {CommercialRepository} from './commercial.ts'
 import {ScenarioRepository} from './scenarios.ts'
 import {ServiceError} from './errors.ts'
 import {registryLifecyclePreview} from './registry-lifecycle.ts'
+import {entryPurposeLabels,isEntryPurpose} from '../shared/entry-inspection.ts'
 import {registryLifecycleBatchWrites} from '../shared/ai-commercial-contract.ts'
 
 type ReviewAction={operation:string;arguments?:Record<string,unknown>;recordFrom?:Record<string,string>}
@@ -60,6 +61,17 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
       const record=new AtendimentoRepository(db).get(at)
       result.target=[record.displayNumber,record.vehicle||[record.brand,record.model].filter(Boolean).join(' '),record.plate].filter(Boolean).join(' · ')
     }
+    if(action.operation==='experiencia.criar'){
+      result.facts.push(args.scheduledEntry===null?'Sem agendamento':'Entrada agendada: '+text(args.scheduledEntry),
+        'Efeito: criar o compromisso operacional. A presença será confirmada em outra ação.')
+    }
+    if(action.operation==='experiencia.registrar_entrada'){
+      result.facts.push('Placa: '+text(args.plate),
+        args.presenceConfirmed===true?'Presença física informada pelo operador.':'Confirmação física pendente.',
+        'Data original: '+(text(args.originalArrivalAt)||'desconhecida'))
+    }
+    if((action.operation==='experiencia.criar'||action.operation==='experiencia.registrar_entrada')&&isEntryPurpose(args.entryPurpose))
+      result.facts.push('Finalidade da entrada: '+entryPurposeLabels[args.entryPurpose])
     if(action.operation==='experiencia.registrar_saida'&&!result.warning){
       const vehicle=listWorkshopVehicles(db,now).find(v=>v.experienceId===args.experienceId)
       if(!vehicle)return {...result,warning:'Experiência não encontrada. Confira a movimentação no ERP.'}

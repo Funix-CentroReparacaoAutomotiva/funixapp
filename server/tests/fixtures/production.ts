@@ -97,7 +97,7 @@ export function identifyForProduction(db: DatabaseSync, at: string) {
 export function scheduleInput(db: DatabaseSync, at: string, budgetIds: string[]) {
   const state=new ProductionRepository(db).get(at), {experience,references}=state
   return {
-    budgetIds,
+    budgetIds, entryPurpose:experience?.entryPurpose??'repair',
     parties: experience?{customer:experience.customer,vehicle:experience.vehicle,payer:experience.payer}:
       {customer:references.person[0]!,vehicle:references.vehicle[0]!,payer:references.payer[0]!},
     scheduledEntry:experience?.scheduledEntry??'2026-11-20T10:30',

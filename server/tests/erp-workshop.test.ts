@@ -182,7 +182,7 @@ test('Correspondências e cores são compartilhadas entre Pátio, Planejamento e
     ]}),code(422))
     call('/phase-mapping',{revision:settings.revision,correspondences})
     assert.throws(() => call('/phase-mapping',{revision:settings.revision,correspondences}),code(409))
-    call('/movement',{experienceId,requestId:randomUUID(),revision:0,action:'entry',operator:'QA'})
+    call('/movement',{experienceId,requestId:randomUUID(),revision:0,action:'entry',entryPurpose:'repair',operator:'QA'})
     for (const route of ['/yard','/planning']) {
       const phase = call<{phases:Phase[]}>(route).phases.find(item => item.id === 'entry-inspection')!
       assert.equal(phase.commercial,'Acabamento')
@@ -202,8 +202,11 @@ test('Entrada comercial grava previsão opcional junto ao evento e entrega exige
     const call=context(db),{experienceId,authorize}=await scheduledOrderFixture(db)
     const vehicle=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!
     const repo=new AtendimentoRepository(db)
-    const action={action:'entry',experienceId,revision:vehicle.revision,requestId:randomUUID(),
+    // Simulate an existing, consented Experience created before the purpose field.
+    db.prepare('DELETE FROM erp_entry_purpose WHERE experience_id=?').run(experienceId)
+    const action={action:'entry',entryPurpose:'repair',experienceId,revision:vehicle.revision,requestId:randomUUID(),
       operator:'Comercial sintético',deliveryDate:'2026-12-02',expectedDeliveryDate:null}
+    assert.throws(()=>call('/movement',{...action,entryPurpose:undefined}),{code:'ENTRY_PURPOSE_REQUIRED'})
     assert.throws(()=>call('/movement',{...action,deliveryDate:'2026-11-26'}),code(422))
     assert.throws(()=>call('/movement',{...action,expectedDeliveryDate:'2026-12-03'}),code(409))
     assert.equal(call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)?.enteredAt,null)
@@ -211,6 +214,7 @@ test('Entrada comercial grava previsão opcional junto ao evento e entrega exige
 
     const entered=call<typeof vehicle>('/movement',action)
     assert.equal(entered.deliveryDate,'2026-12-02')
+    assert.equal(entered.entryPurpose,'repair')
     assert.equal(repo.get(vehicle.atendimentoId).deliveryDate,'2026-12-02')
     assert.deepEqual(call('/movement',action),entered)
     assert.throws(()=>call('/movement',{...action,deliveryDate:'2026-12-03'}),code(409))
@@ -316,7 +320,7 @@ test('Gestão à Vista: projeção mínima de leitura, conserva veículos presen
   const db=openDatabase(':memory:')
   try{
     const call=context(db),experienceId=schedule(db,'QA00009')
-    const entered=call<Yard['vehicles'][number]>('/movement',{experienceId,action:'entry',revision:0,operator:'Equipe sintética',requestId:randomUUID()})
+    const entered=call<Yard['vehicles'][number]>('/movement',{experienceId,action:'entry',entryPurpose:'repair',revision:0,operator:'Equipe sintética',requestId:randomUUID()})
     const before=db.prepare('SELECT COUNT(*) AS n FROM erp_workshop_events').get()?.n
     const result=call<import('../../shared/visual-management.ts').VisualBoard>('/visual-management')
     const row=result.vehicles.find(v=>v.id===experienceId)!

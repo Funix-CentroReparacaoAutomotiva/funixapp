@@ -23,7 +23,7 @@ function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:W
   return <section className="workshop workshop-yard">
     <header className="workshop-header"><h1>Pátio</h1>
       {data && <ul className="workshop-stats">
-        <li><strong>{vehicles.filter(item => item.phase === 'scheduled').length}</strong> agendados</li>
+        <li><strong>{vehicles.filter(item => item.phase === 'scheduled'&&item.scheduledEntry).length}</strong> agendados</li>
         <li><strong>{vehicles.filter(item => item.present).length}</strong> presentes</li>
         <li><strong>{vehicles.filter(item => !item.departedAt && (item.phase === 'finished' || item.deliveryDate === data.today)).length}</strong> a entregar</li>
         <li><strong>{vehicles.filter(item => item.blocked).length}</strong> impedimentos</li>
@@ -38,11 +38,12 @@ function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:W
           const inPhase = vehicles.filter(vehicle => vehicle.phase === item.id)
           return <li key={item.id} className={'workshop-lane erp-phase-'+item.tone}>
             <button className="workshop-lane-title" type="button" onClick={() => onPhase(phase === item.id ? null : item.id)}
-              aria-expanded={phase === item.id}><span>{item.label}</span><strong>{inPhase.length}</strong></button>
+              aria-expanded={phase === item.id}><span>{item.id==='scheduled'?'Aguardando entrada':item.label}</span><strong>{inPhase.length}</strong></button>
             <ul className="workshop-mini-cards">{inPhase.slice(0,2).map(vehicle =>
               <li key={vehicle.experienceId}><button type="button" onClick={() => open(vehicle)}>
                 <span>{vehicle.model || 'Veículo'}</span><strong>{vehicle.plate || 'Placa pendente'}</strong>
                 {vehicle.awaitingStart?<span>Aguardando início</span>:vehicle.observedAt?<span>Última etapa informada</span>:vehicle.phaseProjected?<span>Fase prevista</span>:vehicle.present&&vehicle.phase!=='finished'?<span>Sem etapa informada</span>:null}
+                {vehicle.phase==='scheduled'&&!vehicle.scheduledEntry&&<span>Sem agendamento</span>}
                 {vehicle.blocked && <span className="workshop-alert">Bloqueado</span>}
                 {vehicle.requiresClassification && vehicle.plate && <span className="workshop-alert">Vínculo pendente</span>}
                 {!vehicle.departedAt && vehicle.deliveryDate && vehicle.deliveryDate < data.today &&

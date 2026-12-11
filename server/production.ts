@@ -14,6 +14,7 @@ import {inputObject, transaction} from './scenarios.ts'
 import {authorizedOrderSources,currentOrder} from './erp/current-order.ts'
 import {capturePlansForAtendimento} from './erp/delivery-plan.ts'
 import {requestCommercialReview,requirePhysicalEntry} from './erp/technical-request.ts'
+import {parseEntryPurpose,writeEntryPurpose} from './erp/entry-purpose.ts'
 import {assertBudgetIdentity,WorkOrderRepository} from './work-orders.ts'
 
 type Row = Record<string, SQLOutputValue>
@@ -32,7 +33,7 @@ const stale = () => new ServiceError(409,'SCHEDULE_CONFLICT','O agendamento ou o
 function experienceFrom(row: Row, deliveryDate: string | null): Experience {
   return {
     id: String(row.id), revision: Number(row.revision), scheduledEntry: String(row.scheduled_entry), deliveryDate,
-    inOperation: row.in_operation===1,
+    inOperation: row.in_operation===1, entryPurpose:parseEntryPurpose(row.entry_purpose??undefined)??null,
     customer: JSON.parse(String(row.customer_json)) as CustomerReference,
     vehicle: JSON.parse(String(row.vehicle_json)) as CustomerReference,
     payer: JSON.parse(String(row.payer_json)) as CustomerReference,
@@ -63,7 +64,7 @@ export class ProductionRepository {
   }
 
   private row(at: string) {
-    return this.db.prepare('SELECT * FROM production_experiences WHERE atendimento_id=?').get(at)
+    return this.db.prepare('SELECT e.*,p.purpose AS entry_purpose FROM production_experiences e LEFT JOIN erp_entry_purpose p ON p.experience_id=e.id WHERE e.atendimento_id=?').get(at)
   }
 
   // Both direct consent and schedule() use append inside the same write transaction.
@@ -163,14 +164,16 @@ export class ProductionRepository {
   }
 
   schedule(at: string, input: unknown, inTransaction = false): ProductionOverview {
-    const data=inputObject(input,['budgetIds','parties','scheduledEntry','deliveryDate','expectedAtendimentoRevision','expectedExperienceRevision'])
-    const entry=data.scheduledEntry
-    if(typeof entry!=='string'||!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d)?$/.test(entry)||!validDeliveryDate(entry.slice(0,10)))
+    const data=inputObject(input,['budgetIds','parties','scheduledEntry','deliveryDate','expectedAtendimentoRevision','expectedExperienceRevision','entryPurpose'])
+    const entry=data.scheduledEntry===null?'':data.scheduledEntry
+    if(data.scheduledEntry!==null&&(typeof entry!=='string'||!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d)?$/.test(entry)||!validDeliveryDate(entry.slice(0,10))))
       throw new ServiceError(422,'INVALID_SCHEDULE','Informe uma data válida para a entrada e confira o horário, se preenchido.')
+    const scheduledEntry=String(entry)
+    const purpose=parseEntryPurpose(data.entryPurpose)
     const deliveryDate=parseDeliveryDate(data.deliveryDate)
-    if(deliveryDate!==null && deliveryDate<entry.slice(0,10))
+    if(deliveryDate!==null && deliveryDate<scheduledEntry.slice(0,10))
       throw new ServiceError(422,'INVALID_SCHEDULE','A entrega combinada deve ser na data da entrada ou depois.')
-    const ids=data.budgetIds
+    const ids=data.budgetIds===undefined?[]:data.budgetIds
     if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string'||id.length<1||id.length>100)||new Set(ids).size!==ids.length)
       throw new ServiceError(422,'INVALID_SCHEDULE_BUDGETS','Selecione orçamentos emitidos distintos deste Atendimento.')
     const write = () => {
@@ -179,8 +182,13 @@ export class ProductionRepository {
       const row=this.row(at)
       const previousDate=record.deliveryDate??null
       const existing=row?experienceFrom(row,previousDate):null
-      if(!existing && !ids.length)
-        throw new ServiceError(422,'SCHEDULE_BUDGET_REQUIRED','Selecione ao menos um orçamento emitido com consentimento comercial.')
+      if(!existing&&(record.closedAt||record.stage==='rejeitados'))
+        throw new ServiceError(409,'ATENDIMENTO_CLOSED','Confira se o Atendimento ainda está aberto.')
+      if(!existing&&!purpose)
+        throw new ServiceError(422,'ENTRY_PURPOSE_REQUIRED','Informe a finalidade da entrada para criar a Experiência.')
+      const purposeChanged=purpose!==undefined&&purpose!==existing?.entryPurpose
+      if(existing&&purposeChanged&&this.db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='entry'").get(existing.id))
+        throw new ServiceError(409,'ENTRY_PURPOSE_LOCKED','A finalidade já foi registrada na entrada do veículo.')
       const pending: string[]=[]
       for(const id of ids as string[]){
         const state=this.current(at,id)
@@ -190,21 +198,23 @@ export class ProductionRepository {
       }
       const selected=this.scheduleParties(data.parties,record.references!,existing)
       for(const id of ids as string[])assertBudgetIdentity(this.budgets.get(at,id),selected)
-      const sameSchedule=existing?.scheduledEntry===entry && previousDate===deliveryDate
-      const unchanged=!!sameSchedule && !pending.length
+      const sameSchedule=existing?.scheduledEntry===scheduledEntry && previousDate===deliveryDate
+      const unchanged=!!sameSchedule && !pending.length && !purposeChanged
       if(unchanged)return this.overview(at)
       if(data.expectedAtendimentoRevision!==record.revision || data.expectedExperienceRevision!==(existing?.revision??null))
         throw stale()
       const now=new Date(this.now()).toISOString()
+      const experienceId=existing?.id??randomUUID()
       if(!existing){
         this.db.prepare(`INSERT INTO production_experiences
           (id,atendimento_id,customer_json,vehicle_json,payer_json,scheduled_entry,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?)`).run(randomUUID(),at,JSON.stringify(selected.customer),JSON.stringify(selected.vehicle),
-          JSON.stringify(selected.payer),entry,now,now)
+          VALUES(?,?,?,?,?,?,?,?)`).run(experienceId,at,JSON.stringify(selected.customer),JSON.stringify(selected.vehicle),
+          JSON.stringify(selected.payer),scheduledEntry,now,now)
       }else{
         this.db.prepare('UPDATE production_experiences SET scheduled_entry=?,revision=revision+1,updated_at=? WHERE id=?')
-          .run(entry,now,existing.id)
+          .run(scheduledEntry,now,existing.id)
       }
+      if(purposeChanged)writeEntryPurpose(this.db,experienceId,purpose)
       writeDeliveryDate(this.db,at,previousDate,deliveryDate,'Entrega combinada no agendamento da Experiência',now,true)
       for(const id of pending)this.append(at,id,'negotiating','consented','commercial',now)
       return this.overview(at)
@@ -267,7 +277,7 @@ export class ProductionRepository {
       assertNoArchivedEntityReference(this.db,at)
       const row=this.row(at)
       if(state!=='consented'||!row)
-        throw new ServiceError(409,'BUDGET_CONSENT_REQUIRED','Confirme o consentimento comercial e agende a Experiência antes de autorizar.')
+        throw new ServiceError(409,'BUDGET_CONSENT_REQUIRED','Confirme o consentimento comercial e vincule o Atendimento à Experiência antes de autorizar.')
       const version=this.budgets.get(at,versionId)
       this.assertReplacementAvailable(at,versionId)
       // Identity and physical presence are invariant, including internal callers.

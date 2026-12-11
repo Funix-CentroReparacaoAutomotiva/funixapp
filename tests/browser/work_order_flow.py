@@ -68,10 +68,13 @@ if(process.argv[3]==='mobile390') {
  const production=new ProductionRepository(db)
  for(const id of [emitted.id,rejected.id])production.confirmCommercialConsent(f.at.id,id,{confirmed:true})
 }
+const walkIn=f.atendimentos.create({plate:'QAO1S02',purpose:'commercial',references:{
+ person:[{id:null,text:'Cliente avaliação QA'}],vehicle:[{id:null,text:'Veículo avaliação QA',plate:'QAO1S02'}],contact:[],payer:[]
+}},false,true)
 const excluded=emitted.snapshot.calculation.lines.filter(l=>!l.included)
 if(!excluded.length)throw new Error('The fixture must contain excluded work')
 writeFileSync(process.argv[2],JSON.stringify({
- at:f.at.id,version:emitted.id,budgetNumber:emitted.documentNumber,rejectedNumber:rejected.documentNumber,
+ walkInId:walkIn.id,at:f.at.id,version:emitted.id,budgetNumber:emitted.documentNumber,rejectedNumber:rejected.documentNumber,
  originalCustomer:original.name,originalVehicle:original.vehicle,
  sourceSnapshot:emitted.snapshot,excludedIds:excluded.map(l=>l.id),
  includedIds:emitted.snapshot.calculation.lines.filter(l=>l.included).map(l=>l.id),
@@ -136,22 +139,22 @@ db.close()
         assert count_orders() == 0
         await history.get_by_role("button", name="Agendar", exact=True).click()
         production = page.get_by_role("region", name="Experiência do Atendimento")
-        await production.get_by_role("button", name="Agendar Atendimento").click()
+        await production.get_by_role("button", name="Criar Experiência").click()
         schedule = production.get_by_role("form", name="Agendamento")
         for field in ["Cliente", "Veículo", "Pagador"]:
             await expect(schedule.get_by_role("combobox", name=field, exact=True)).to_have_count(0)
-        await schedule.get_by_label("Data da entrada", exact=True).fill("2026-11-20")
+        await schedule.get_by_label("Finalidade da entrada").select_option("repair")
+        await schedule.get_by_label("Data agendada (opcional)", exact=True).fill("2026-11-20")
         if label != "mobile390":
             await schedule.get_by_label("Horário da entrada", exact=False).fill("10:30")
         if label != "mobile390":
             await schedule.get_by_label("Entrega combinada", exact=False).fill(promised_date)
-        await expect(schedule.get_by_role("button", name="Confirmar agendamento")).to_be_disabled()
         for number in [ids["budgetNumber"], ids["rejectedNumber"]]:
             await schedule.get_by_role("checkbox", name=re.compile(number)).check()
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert await schedule.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         await shot("01-agendamento")
-        await schedule.get_by_role("button", name="Confirmar agendamento").click()
+        await schedule.get_by_role("button", name="Salvar Experiência").click()
         # Initial scheduling now opens the dedicated Sales Experience.
         # Validate the committed state AND the resulting route, not a transient notice.
         await page.wait_for_url(re.compile(r"/vendas/experiencias/[^/?]+\?aba=dados$"))
@@ -173,10 +176,10 @@ db.close()
         # The emitted-budget screen still provides the explicit rescheduling form.
         await page.goto(original_url)
         await history.get_by_role("button", name="Agendar", exact=True).click()
-        await production.get_by_role("button", name="Reagendar ou incluir orçamentos").click()
-        await schedule.get_by_label("Data da entrada", exact=True).fill("2026-11-21")
+        await production.get_by_role("button", name="Editar Experiência ou incluir orçamentos").click()
+        await schedule.get_by_label("Data agendada (opcional)", exact=True).fill("2026-11-21")
         await schedule.get_by_label("Horário da entrada", exact=False).fill("11:30")
-        await schedule.get_by_role("button", name="Confirmar agendamento").click()
+        await schedule.get_by_role("button", name="Salvar Experiência").click()
         await expect(production.get_by_text("21/11/2026 às 11:30")).to_be_visible()
         rescheduled = (await get(overview_path))["experience"]
         assert rescheduled["id"] == experience_id
@@ -490,6 +493,27 @@ db.close()
         assert hashlib.sha256(await (await ctx.request.get(ORIGIN + base + "/pdf")).body()).hexdigest() == ids["originalPdfSha"]
         assert count_orders() == 1
         mark("cancelamento com efeitos financeiros bloqueado no backend, mensagem visível e documentos e financeiro preservados após reload")
+
+        await page.goto(ORIGIN + "/atendimentos/" + ids["walkInId"] + "?aba=resumo")
+        await page.get_by_role("button", name="Experiência do Atendimento").click()
+        await production.get_by_role("button", name="Criar Experiência").click()
+        await schedule.get_by_label("Finalidade da entrada").select_option("evaluation")
+        await schedule.get_by_role("button", name="Salvar Experiência").click()
+        await page.wait_for_url(re.compile(r"/vendas/experiencias/[^/?]+\?aba=dados$"))
+        url = "/api/atendimentos/" + ids["walkInId"] + "/experiencia"
+        walk_in = await get(url)
+        assert walk_in["budgets"] == [] and walk_in["experience"]["scheduledEntry"] == ""
+        assert walk_in["experience"]["inOperation"] is False
+        handoff = page.get_by_role("region", name="Recepção e entrega")
+        await handoff.get_by_role("button", name="Registrar entrada").click()
+        await handoff.get_by_label("Responsável do Comercial").fill("Recepção QA")
+        await handoff.get_by_role("button", name="Confirmar entrada").click()
+        await expect(handoff).to_contain_text("Entrada registrada em")
+        await expect(handoff).to_contain_text("Finalidade da entrada · Avaliação")
+        await expect(handoff).not_to_contain_text("Aguardando orçamento com aceite comercial")
+        assert (await get(url))["experience"]["inOperation"] is True
+        assert count_orders() == 1
+        mark("avaliação sem orçamento nem data agendada entra no pátio após confirmação explícita")
 
     except Exception as exc:
         if page:

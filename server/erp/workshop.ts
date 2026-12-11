@@ -1,4 +1,7 @@
 import {handleVehiclePaint} from './vehicle-paint.ts'
+import {ServiceError} from '../errors.ts'
+import {normalizedPlate} from '../atendimentos.ts'
+import {parseEntryPurpose,writeEntryPurpose} from './entry-purpose.ts'
 import {handleEntryInspection} from './entry-inspection.ts'
 import {paintCandidatesForExperience} from './paint-library.ts'
 import type { DatabaseSync } from 'node:sqlite'
@@ -54,7 +57,7 @@ export function migrateWorkshop(db: DatabaseSync) {
 }
 
 function movement({ db, body, now, participate }: ErpRequest) {
-  const data = inputObject(body, ['experienceId','requestId','revision','action','phase','note','operator','deliveryDate','expectedDeliveryDate'])
+  const data = inputObject(body, ['experienceId','requestId','revision','action','phase','note','operator','deliveryDate','expectedDeliveryDate','entryPurpose'])
   const {experienceId, requestId, revision, action, phase} = data
   const note = typeof data.note === 'string' ? data.note.trim() : ''
   const operator = typeof data.operator === 'string' ? data.operator.trim() : ''
@@ -62,6 +65,8 @@ function movement({ db, body, now, participate }: ErpRequest) {
       !/^[a-z0-9-]{8,100}$/i.test(requestId) || typeof revision !== 'number' ||
       !Number.isSafeInteger(revision) || revision < 0 || note.length > 1000 ||
       !operator || operator.length > 120) throw workshopError('Informe uma movimentação válida e o responsável.')
+  const purpose=parseEntryPurpose(data.entryPurpose)
+  if(purpose&&action!=='entry')throw workshopError('Informe a finalidade ao registrar a entrada.')
   const {deliveryDate,expectedDeliveryDate}=data
   const setsDeliveryDate=deliveryDate!==undefined
   if(setsDeliveryDate&&(action!=='entry'||!validDeliveryDate(deliveryDate)||
@@ -70,10 +75,11 @@ function movement({ db, body, now, participate }: ErpRequest) {
   if(!setsDeliveryDate&&expectedDeliveryDate!==undefined)
     throw workshopError('Informe a nova previsão de entrega.')
   const payload = JSON.stringify([experienceId, revision, action, phase, note, operator,
-    ...(setsDeliveryDate?[deliveryDate,expectedDeliveryDate]:[])])
+    ...(setsDeliveryDate?[deliveryDate,expectedDeliveryDate]:[]),...(purpose?[purpose]:[])])
   return transaction(db, () => {
     const previousRequest = db.prepare('SELECT request_json FROM erp_workshop_events WHERE id=?').get(requestId)
-    const current = listWorkshopVehicles(db,now()).find(vehicle => vehicle.experienceId === experienceId)
+    const yard = listWorkshopVehicles(db,now())
+    const current = yard.find(vehicle => vehicle.experienceId === experienceId)
     if (!current) throw workshopError('Experiência não encontrada.', 404)
     if (previousRequest) {
       if (previousRequest.request_json !== payload) throw workshopError('O identificador já foi usado em outra operação.', 409)
@@ -97,7 +103,20 @@ function movement({ db, body, now, participate }: ErpRequest) {
       captureDeliveryPlan(db,experienceId,timestamp,operator,'antes da atualização de fase')
     switch (action) {
       case 'entry': {
-        if (nextPhase !== 'scheduled' || enteredAt || !current.plate) throw workshopError('Confira o agendamento e a placa antes de confirmar a entrada.')
+        if (nextPhase !== 'scheduled' || enteredAt || !current.plate) throw workshopError('Confira a situação da Experiência e a placa antes de confirmar a entrada.')
+        const atendimento=db.prepare('SELECT closed_at,stage FROM atendimentos WHERE id=?').get(current.atendimentoId)
+        if(atendimento?.closed_at||atendimento?.stage==='rejeitados')
+          throw workshopError('Confirme que o Atendimento está aberto.',409)
+        if(yard.some(vehicle=>vehicle.experienceId!==experienceId&&vehicle.present&&normalizedPlate(vehicle.plate)===normalizedPlate(current.plate)))
+          throw workshopError('Já existe um veículo presente com esta placa em outra Experiência.',409)
+        if(!purpose&&!current.entryPurpose)
+          throw new ServiceError(422,'ENTRY_PURPOSE_REQUIRED','Informe a finalidade antes de confirmar a entrada.')
+        if(purpose&&current.entryPurpose&&purpose!==current.entryPurpose)
+          throw workshopError('Confira a finalidade já informada na Experiência antes de confirmar a entrada.',409)
+        if(purpose&&!current.entryPurpose){
+          writeEntryPurpose(db,experienceId,purpose)
+          db.prepare('UPDATE production_experiences SET revision=revision+1 WHERE id=?').run(experienceId)
+        }
         if(typeof deliveryDate==='string'){
           if(expectedDeliveryDate!==current.deliveryDate)
             throw workshopError('A previsão foi alterada. Confira a nova data antes de registrar a entrada.',409)

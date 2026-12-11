@@ -45,10 +45,12 @@ export async function executeDelegatedBudgetEmission(budgets:BudgetRepository,cr
  const checkDraft=()=>{
   const record=new AtendimentoRepository(db).get(at,true)
   if(record.revision!==args.expectedAtendimentoRevision||record.closedAt||record.stage==='rejeitados')return conflict('Confira a revisão e o Atendimento aberto.')
-  if(db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at)||
+  if(db.prepare(`SELECT 1 FROM production_experiences e WHERE e.atendimento_id=?
+      AND (NOT EXISTS(SELECT 1 FROM erp_entry_purpose p WHERE p.experience_id=e.id)
+        OR EXISTS(SELECT 1 FROM erp_workshop_events w WHERE w.experience_id=e.id AND w.departed_at IS NOT NULL))`).get(at)||
      db.prepare('SELECT 1 FROM work_orders WHERE atendimento_id=?').get(at)||
      db.prepare("SELECT 1 FROM production_budget_transitions WHERE atendimento_id=? AND state IN ('consented','authorized','executed')").get(at))
-    throw new ServiceError(409,'AI_COMPOSITION_PROTECTED','Composição com consentimento ou experiência exige fluxo específico.')
+    throw new ServiceError(409,'AI_COMPOSITION_PROTECTED','Composição protegida exige fluxo comercial específico.')
  }
  checkDraft()
  // Namespace the repository key by actor; never reuse a UI or supervised key.

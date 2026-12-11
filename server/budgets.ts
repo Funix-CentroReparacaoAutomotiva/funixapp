@@ -73,7 +73,8 @@ export class BudgetRepository {
   const calculation=calculate(items,components,catalog,scenario,configuration.config,state.settings,deal)
   const referenced=new Set(items.flatMap(item=>[item.pieceId,item.diagnosisId,...item.services.flatMap(l=>[l.serviceId,l.dimensionId,l.diagnosisId])]).filter((v):v is string=>typeof v==='string'))
   const snapshot:BudgetSnapshot={schema:1,...(scenario.replacement?{replacement:scenario.replacement}:{}),...(recipient?{commercialRecipient:{entityId:recipient.entityId,contactId:recipient.contactId}}:{}),...(scenario.serviceConfirmations?{serviceConfirmations:structuredClone(scenario.serviceConfirmations)}:{}),commercialCuration:{...CURATION_STAMP},...(requestedTotal!==undefined?{requestedTotal}:{}),atendimento,composition:{items,components,catalog:catalog.filter(item=>referenced.has(item.id))},scenarioId:scenario.id,scenarioName:scenarioLabel(scenario),compositionRevision:state.revision,scenarioRevision:scenario.revision,configuration,settings:state.settings,calculation,conditions:configuration.config.conditions}
-  const experience=this.db.prepare('SELECT id FROM production_experiences WHERE atendimento_id=?').get(at)
+  const experience=this.db.prepare(`SELECT e.id FROM production_experiences e WHERE e.atendimento_id=?
+    AND EXISTS(SELECT 1 FROM production_budget_transitions t WHERE t.atendimento_id=e.atendimento_id AND t.state='consented')`).get(at)
   if(experience)snapshot.complementaryExperienceId=String(experience.id)
   snapshot.pdfPresentation={version:"technical-stage-v1",errors:technicalGroups(snapshot).errors}
   snapshot.executionDeadline=executionDeadline(scenario.deadline,calculation.days,hasIncludedPainting(items,scenario,calculation))

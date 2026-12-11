@@ -191,7 +191,7 @@ test('Integrated V53: existing Cilia receipt and issued OR survive Oficina exten
   assert.deepEqual(order.scope.sourceBudgetIds,[issued.id])
   const inspection=call('/entry-inspection',{experienceId:exp.id,revision:1,action:'complete',operator:'Supervisor QA',notes:''}) as EntryInspection
   assert.equal(inspection.status,'completed')
-  assert.deepEqual(inspection.history[1]?.budgetDecisions,[{budgetId:issued.id,state:'authorized'}])
+  assert.deepEqual(inspection.history[1]?.budgetDecisions,[])
   assert.deepEqual(budgets.get(at,original.id),original)
   assert.deepEqual(budgets.pdf(at,original.id),originalPdf)
   const finalPaint=call('/vehicle-paint') as VehiclePaint

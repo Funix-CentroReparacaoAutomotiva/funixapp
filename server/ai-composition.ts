@@ -36,10 +36,12 @@ function ensureDraft(db: DatabaseSync, at: string) {
     throw new ServiceError(409, 'AI_RECORD_CLOSED', 'Atendimento encerrado exige tratamento humano.')
   // Do not let a draft edit silently alter an already accepted or operational scope.
   // Complementary budgets for experiences require a separate validated workflow.
-  if (db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at) ||
+  if (db.prepare(`SELECT 1 FROM production_experiences e WHERE e.atendimento_id=?
+      AND (NOT EXISTS(SELECT 1 FROM erp_entry_purpose p WHERE p.experience_id=e.id)
+        OR EXISTS(SELECT 1 FROM erp_workshop_events w WHERE w.experience_id=e.id AND w.departed_at IS NOT NULL))`).get(at) ||
       db.prepare('SELECT 1 FROM work_orders WHERE atendimento_id=?').get(at) ||
       db.prepare("SELECT 1 FROM production_budget_transitions WHERE atendimento_id=? AND state IN ('consented','authorized','executed')").get(at))
-    throw new ServiceError(409, 'AI_COMPOSITION_PROTECTED', 'Composição com consentimento ou experiência exige fluxo específico.')
+    throw new ServiceError(409, 'AI_COMPOSITION_PROTECTED', 'Composição protegida exige fluxo comercial específico.')
 }
 function snapshot(db: DatabaseSync, at: string) {
   const scenarios = new ScenarioRepository(db).list(at)

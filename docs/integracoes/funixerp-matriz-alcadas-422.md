@@ -11,7 +11,7 @@ Reorientação solicitada pela direção em 04/12/2026: autorização da compet�
 | componente.editar | D | Rascunho; bloquear alteração de componente ativo em outro cenário. |
 | recomendacoes.aplicar | D | Diagnóstico conhecido e regras explicitamente selecionadas, sem inspeção inferida. |
 | cenario.consolidar_orcamentos | D | Somente versões inequívocas e compatíveis, sem alterar documentos. |
-| experiencia.criar | D | Consentimento da versão já registrado; agendamento não é presença nem autorização técnica. |
+| experiencia.criar | D | Finalidade obrigatória e orçamento opcional. As versões informadas exigem consentimento registrado. O agendamento registra o compromisso; a presença é confirmada em ação própria. |
 | financeiro.recebimento.pendencia | D | Tarefa interna, deduplicação; não movimentar saldo. |
 | orcamento.emitir | D | Instrução do gestor ou política econômica aprovada, prévia oficial, revisão e total final exato; novo PDF imutável e recibo atômico; não envia, não aceita e não cria OS. |
 | orcamento.registrar_consentimento | S | Evidência externa de aceite da versão e valor, autoridade real do cliente; não inferir. |
