@@ -156,6 +156,7 @@ function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
 
 function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commercialActions,editIdentity}:{details:VehicleDetails;editIdentity?:()=>void;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;sales?:boolean;commercialActions?:ReactNode}){
   const {vehicle,events,identity,plan}=details
+  const needsOrder=['authorization','consolidation'].includes(plan.reason??'')
   const [notesVersion,setNotesVersion]=useState(0)
   const [observing,setObserving]=useState(false)
   const observationKey=useRef(crypto.randomUUID())
@@ -182,9 +183,10 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
         const data=new FormData(event.currentTarget),phase=data.get('phase')
         void run(()=>workshopApi('/movement',{experienceId:vehicle.experienceId,revision:vehicle.revision,requestId:observationKey.current,action:phase==='waiting'?'awaiting-start':'observe',...(phase==='waiting'?{}:{phase}),operator:data.get('operator'),note:data.get('note')}),()=>{setObserving(false);observationKey.current=crypto.randomUUID()})
       }}>
-        <label>Etapa real<select name="phase" defaultValue={vehicle.awaitingStart?'waiting':vehicle.phaseProjected?'waiting':vehicle.phase} required disabled={pending}>
+        {needsOrder&&<p role="status" className="experience-warning">Autorize tecnicamente o escopo e confira a OS vigente antes de avançar a produção.</p>}
+        <label>Etapa real<select name="phase" defaultValue={vehicle.awaitingStart||vehicle.phaseProjected||needsOrder&&vehicle.phase!=='entry-inspection'?'waiting':vehicle.phase} required disabled={pending}>
           <option value="waiting">Aguardando início</option>
-          {details.phases.filter(item=>!['scheduled','finished','departed'].includes(item.id)).map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+          {details.phases.filter(item=>!['scheduled','finished','departed'].includes(item.id)&&(!needsOrder||item.id==='entry-inspection')).map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
         </select></label>
         <label>Responsável<input name="operator" maxLength={120} required defaultValue={identity.supervisor} disabled={pending}/></label>
         <label>Observação (opcional)<input name="note" maxLength={1000} disabled={pending}/></label>

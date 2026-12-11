@@ -68,7 +68,7 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     assert.ok(tasks.some(row=>String(row.description).includes('Reprovado na inspeção')))
     call('/planning/setup',{action:'mapping',stageId:'body',phase:'bodywork'})
     call('/delivery-date',{experienceId:exp.id,deliveryDate:'2026-11-27',expectedDate:null})
-    const detail=()=>call<{vehicle:WorkshopVehicle;plan:DeliveryPlan;identity:{supervisor:string}}>('/vehicle?experienceId='+exp.id)
+    const detail=()=>call<{vehicle:WorkshopVehicle & {revision:number};plan:DeliveryPlan;identity:{supervisor:string}}>('/vehicle?experienceId='+exp.id)
     assert.equal(detail().identity.supervisor,'Supervisor QA')
     assert.equal(detail().plan.totalPoints,'45')
     assert.deepEqual(detail().plan.phases,[{phase:'bodywork',points:'30',due:'2026-11-26'},{phase:'preparation',points:'15',due:'2026-11-27'}])

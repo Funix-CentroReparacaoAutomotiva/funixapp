@@ -8,6 +8,7 @@ import { openDatabase } from '../database.ts'
 import { handleSales } from '../erp/sales.ts'
 import { handleWorkshop, listWorkshopVehicles, migrateWorkshop } from '../erp/workshop.ts'
 import { ServiceError } from '../errors.ts'
+import { BudgetCancellationRepository } from '../budget-cancellations.ts'
 import { ProductionRepository } from '../production.ts'
 import { BudgetRepository } from './fixtures/budget-renderer.ts'
 import { commercialFixture } from './fixtures/commercial.ts'
@@ -161,6 +162,9 @@ test('Planejamento usa escopo autorizado, conserva energia, histórico e datas r
     assert.deepEqual(history.events.map(event=>event.action),['plan','actual','plan'])
     call('/planning/setup',{action:'resource',id:'resource',name:'Equipe sintética',dailyEnergy:'4',exclusive:true})
     assert.throws(() => call('/planning/segment',{...dependent,predecessor:null,revision:1,start,end}),code(409))
+    new BudgetCancellationRepository(db,()=>instant).cancel(fixture.at.id,complement.id,{reason:'Cancelamento do complemento sintético'})
+    assert.equal(call<Planning>('/planning').sources.length,0)
+    assert.throws(()=>call('/planning/segment',{action:'actual',sourceId:first!.id,revision:3,actualStart:start}),code(409))
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   } finally {db.close()}
 })

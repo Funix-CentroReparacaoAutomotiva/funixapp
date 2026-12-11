@@ -6,6 +6,7 @@ import { Q, ZERO } from '../exact.ts'
 import { inputObject, transaction } from '../scenarios.ts'
 import type { ErpRequest } from './contracts.ts'
 import {captureDeliveryPlan} from './delivery-plan.ts'
+import {currentOrder} from './current-order.ts'
 import { isWorkshopPhase, listWorkshopPhases, listWorkshopVehicles, workshopDay, workshopError } from './workshop-read.ts'
 
 const scale = 1_000_000_000_000n
@@ -51,7 +52,12 @@ function sources(db: DatabaseSync) {
     FROM work_orders w JOIN budget_versions b ON b.id=w.budget_version_id
     WHERE w.experience_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=b.id)
     ORDER BY w.serial`).all()
+  const activeExperiences=new Map<string,ReturnType<typeof currentOrder>>()
   return rows.flatMap(row => {
+    const experienceId=String(row.experience_id)
+    let active=activeExperiences.get(experienceId)
+    if(!active){active=currentOrder(db,experienceId);activeExperiences.set(experienceId,active)}
+    if(!active.order)return []
     const snapshot = JSON.parse(String(row.snapshot)) as BudgetSnapshot
     const scope = JSON.parse(String(row.revised_scope ?? row.scope_json)) as WorkOrderScope
     const authorized = new Set(scope.lines.filter(line => line.kind === 'service' && (line.sourceBudgetId ?? row.budget_version_id) === row.budget_version_id).map(line => line.sourceLineId ?? line.id))
@@ -171,6 +177,8 @@ function savePlan({db,body,now,participate}: ErpRequest) {
       if (!previous || !validDeliveryDate(actualStart) || actualStart > today ||
           (actualEnd != null && (!validDeliveryDate(actualEnd) || actualEnd < actualStart || actualEnd > today)))
         throw workshopError('Informe as datas realizadas, até hoje, na ordem correta.')
+      if(!sources(db).some(source=>source.id===sourceId))
+        throw workshopError('A OS vigente não autoriza mais esta etapa do planejamento.',409)
       if (previous.actualStart === actualStart && previous.actualEnd === (actualEnd ?? null)) return previous
       db.prepare('UPDATE erp_workshop_plan SET actual_start=?,actual_end=?,revision=revision+1 WHERE source_id=?')
         .run(actualStart,actualEnd ?? null,sourceId)
