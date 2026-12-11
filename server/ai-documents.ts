@@ -10,10 +10,10 @@ import {validDeliveryDate} from '../shared/delivery-date.ts'
 
 const maxBytes=24*1024*1024
 const maxFiles=20
-const kinds=['orcamento','os','os-revisao','os-provisoria','anexo'] as const
+const kinds=['orcamento','os','os-revisao','anexo'] as const
 type Kind=typeof kinds[number]
 const uuid='[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
-const refPattern=new RegExp('^(orcamento|os|os-revisao|os-provisoria|anexo):('+uuid+')(?::([0-2]))?$')
+const refPattern=new RegExp('^(orcamento|os|os-revisao|anexo):('+uuid+')(?::([0-2]))?$')
 type Row=Record<string,SQLOutputValue>
 type DocumentFile={bytes:Buffer;name:string;type:string;status:string}
 const invalid=(message:string):never=>{throw new ServiceError(400,'AI_DOCUMENT_INVALID',message)}
@@ -58,9 +58,6 @@ const sources = {
       EXISTS(SELECT 1 FROM work_order_revision_pdf_cache f WHERE f.revision_id=r.id AND f.template_version='${workOrderPdfTemplateVersion}'),r.revision,r.id,NULL
     FROM work_order_revisions r JOIN work_orders w ON w.id=r.work_order_id
     LEFT JOIN budget_cancellations c ON c.budget_version_id=w.budget_version_id`,
-  'os-provisoria':`SELECT 'os-provisoria:'||w.id,'os-provisoria',w.atendimento_id,w.budget_version_id,w.id,printf('FUNIX-OS-P-%06d.pdf',w.serial),
-      printf('OS-P-%06d',w.serial),'application/pdf',w.created_at,CASE WHEN c.cancelled_at IS NULL THEN 'issued' ELSE 'cancelled' END,0,1,w.id,NULL
-    FROM commercial_work_orders w LEFT JOIN budget_cancellations c ON c.budget_version_id=w.budget_version_id`,
   anexo:`SELECT 'anexo:'||e.id||':'||f.key,'anexo',e.atendimento_id,
       CASE WHEN e.source='orcamento' THEN e.origin_type END, CASE WHEN e.source='os' THEN e.origin_type END,
       json_extract(f.value,'$.name'),NULL,json_extract(f.value,'$.type'),e.occurred_at,'stored',1,NULL,e.id,f.key

@@ -2,7 +2,6 @@ import {randomUUID} from 'node:crypto'
 import type {DatabaseSync,SQLOutputValue} from 'node:sqlite'
 import type {BudgetVersion} from '../shared/pricing.ts'
 import type {Experience,ExperienceParties} from '../shared/production.ts'
-import {commercialWorkOrderNumber} from '../shared/work-order.ts'
 import type {WorkOrder,WorkOrderScope} from '../shared/work-order.ts'
 import {BudgetRepository} from './budgets.ts'
 import {ServiceError} from './errors.ts'
@@ -12,6 +11,7 @@ import {correctOpticalWorkOrderScope} from '../shared/optical-work-order.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
 import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {authorizedOrderSources,currentOrder} from './erp/current-order.ts'
+import {requirePhysicalEntry} from './erp/technical-request.ts'
 import {parseDeliveryDate,writeDeliveryDate,deliveryReason} from './delivery-date.ts'
 
 function issuedIdentity(version:BudgetVersion):Pick<WorkOrderScope,'customer'|'vehicle'> {
@@ -70,10 +70,10 @@ export function operationalScope(version:BudgetVersion):WorkOrderScope {
 }
 
 const number=(serial:number)=>'OS-'+String(serial).padStart(6,'0')
-function fromRow(row:Record<string,SQLOutputValue>,provisional=false):WorkOrder {
+function fromRow(row:Record<string,SQLOutputValue>):WorkOrder {
   return {
-    id:String(row.id),number:provisional?commercialWorkOrderNumber(Number(row.serial)):number(Number(row.serial)),
-    ...(provisional?{purpose:'commercial-provisional'}:{}),atendimentoId:String(row.atendimento_id),
+    id:String(row.id),number:number(Number(row.serial)),
+    atendimentoId:String(row.atendimento_id),
     budgetVersionId:String(row.budget_version_id),budgetNumber:String(row.budget_number),
     budgetLabel:String(row.budget_label),createdAt:String(row.created_at),
     authorization:{confirmedAt:String(row.authorized_at),source:'authenticated-session-confirmation',operatorId:null},
@@ -104,23 +104,6 @@ export class WorkOrderRepository {
     new BudgetRepository(this.db).get(at,versionId)
     throw new ServiceError(404,'OS_NOT_FOUND','Ainda não existe OS para esta versão emitida.')
   }
-  getCommercialProvisional(at:string,versionId:string):WorkOrder|null {
-    const row=this.db.prepare(`SELECT w.*,c.cancelled_at,c.reason AS cancellation_reason
-      FROM commercial_work_orders w LEFT JOIN budget_cancellations c ON c.budget_version_id=w.budget_version_id
-      WHERE w.atendimento_id=? AND w.budget_version_id=?`).get(at,versionId)
-    return row?fromRow(row,true):null
-  }
-
-  createCommercialProvisional(at:string,version:BudgetVersion,now:string):WorkOrder {
-    if(!this.db.isTransaction)throw new Error('Commercial work order creation requires a transaction.')
-    assertNoArchivedEntityReference(this.db,at)
-    const scope=operationalScope(version)
-    this.db.prepare(`INSERT INTO commercial_work_orders(id,atendimento_id,budget_version_id,budget_number,budget_label,
-      created_at,authorized_at,scope_json) VALUES(?,?,?,?,?,?,?,?)`)
-      .run(randomUUID(),at,version.id,version.documentNumber??version.label,version.label,now,now,JSON.stringify(scope))
-    return this.getCommercialProvisional(at,version.id)!
-  }
-
   listRevisions(at:string,versionId:string):WorkOrder[] {
     const original=this.get(at,versionId)
     const rows=this.db.prepare('SELECT revision FROM work_order_revisions WHERE work_order_id=? ORDER BY revision DESC').all(original.id)
@@ -152,10 +135,11 @@ export class WorkOrderRepository {
     return date
   }
   /** Caller holds the transaction and has recorded the technical decision. */
-  createAuthorized(at:string,version:BudgetVersion,experience:Experience,createdAt:string,inspection=false):WorkOrder {
+  createAuthorized(at:string,version:BudgetVersion,experience:Experience,createdAt:string):WorkOrder {
     if(!this.db.isTransaction)throw new Error('Work order creation requires a transaction.')
     assertNoArchivedEntityReference(this.db,at)
     assertBudgetIdentity(version,experience)
+    if(!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da emissão da OS.')
     const scope=operationalScope(version)
     if(!identityText(scope.customer.name))scope.customer.name=experience.customer.text
     if(!identityText(scope.vehicle.description))scope.vehicle.description=experience.vehicle.text
@@ -182,7 +166,7 @@ export class WorkOrderRepository {
       scope.lines=lines
       scope.sourceBudgetIds=[...previous.map(row=>row.budgetId),version.id]
     }
-    if(inspection&&!scope.sourceBudgetIds)scope.sourceBudgetIds=[version.id]
+    if(!scope.sourceBudgetIds)scope.sourceBudgetIds=[version.id]
     const id=randomUUID()
     this.db.prepare(`INSERT INTO work_orders(id,atendimento_id,budget_version_id,created_at,authorized_at,authorization_source,
       authorized_by,budget_number,budget_label,scope_json,experience_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)

@@ -16,7 +16,7 @@ import {ProductionRepository} from '../production.ts'
 import {WorkOrderRepository} from '../work-orders.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
-import {identifyForProduction,legacyOrder,removeV24FixtureSchema,removeV26FixtureSchema,removeV27FixtureSchema,scheduleInput} from './fixtures/production.ts'
+import {enterForProduction,identifyForProduction,legacyOrder,removeV24FixtureSchema,removeV26FixtureSchema,removeV27FixtureSchema,scheduleInput} from './fixtures/production.ts'
 
 const code=(name:string)=>(error:unknown)=>error instanceof ServiceError && error.code===name
 const instant=Date.parse('2026-11-18T11:45:00Z')
@@ -51,7 +51,8 @@ test('V25 e V26 migram com Experiência preservada, operação desligada e baixa
       }).experience!
       assert.equal(scheduled.scheduledEntry,'2026-11-20')
       assert.deepEqual(scheduled.payer,scheduled.customer)
-      const order=production.authorize(at,budget.id,{confirmed:true})
+      enterForProduction(db,at,()=>instant)
+      const order=production.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
       const finance=new FinanceRepository(db)
       if(version===26){
         const id=randomUUID()
@@ -66,10 +67,6 @@ test('V25 e V26 migram com Experiência preservada, operação desligada e baixa
       migrate(db)
       assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()!.v,47)
       assert.deepEqual(production.get(at).experience,scheduled)
-      assert.deepEqual(production.listInOperation(),[])
-      assert.equal(production.setInOperation(at,{inOperation:true}).experience?.inOperation,true)
-      assert.equal(production.listInOperation()[0]?.id,scheduled.id)
-      assert.equal(production.setInOperation(at,{inOperation:false}).experience?.inOperation,false)
       assert.deepEqual(production.listInOperation(),[])
       assert.deepEqual(finance.overview(),financialBefore)
       assert.deepEqual(new WorkOrderRepository(db).get(at,budget.id),order)
@@ -105,7 +102,8 @@ test('Cliente com contato agrupado agenda sem pagador separado e gera OS', async
     })
     assert.equal(experience?.customer.id, customer.id)
     assert.equal(experience?.payer.id, customer.id)
-    assert.equal(production.authorize(at, budget.id, {confirmed: true}).experienceId, experience?.id)
+    enterForProduction(db,at,()=>instant)
+    assert.equal(production.authorize(at, budget.id, {confirmed:true,operator:'Supervisor QA'}).experienceId, experience?.id)
   } finally {
     db.close()
   }
@@ -128,7 +126,8 @@ test('Experiência recebe entrada, gera título só do restante e sai da lista d
     assert.equal(new AtendimentoRepository(db).list().total,1)
     assert.equal(production.listInOperation().length,0)
     assert.equal(production.listInOperation(true)[0]?.atendimentoId,at)
-    production.authorize(at,budget.id,{confirmed:true})
+    enterForProduction(db,at,()=>instant)
+    production.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
     assert.equal(finance.experience(at).totalCents,30015)
     const receipt = {id:randomUUID(),action:'receive',amountCents:10000,date:'2026-11-20',paymentMethod:'credit',installments:3}
     const received = finance.experienceEntry(at,receipt)
@@ -167,7 +166,8 @@ test('Pagamento, desconto e ISS retido liquidam juntos e preservam o valor efeti
       budgetIds:[budget.id],scheduledEntry:'2026-11-20',deliveryDate:null,
       expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null,
     })
-    production.authorize(at,budget.id,{confirmed:true})
+    enterForProduction(db,at,()=>instant)
+    production.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
     const input={id:randomUUID(),action:'receive',date:'2026-11-20',amountCents:25000,
       discountCents:3015,discountReason:'service_issue',withheldIssCents:2000,paymentMethod:'pix',invoiceNumber:'000123'}
     assert.throws(()=>finance.experienceEntry(at,{...input,amountCents:25001}),code('FINANCE_EXPERIENCE_BALANCE'))
@@ -193,7 +193,7 @@ test('Agendamento múltiplo e complementos compartilham a Experiência, com rast
     const pdf=budgets.pdf(at,first), snapshot=budgets.get(at,first)
     identifyForProduction(db,at)
     const production=new ProductionRepository(db,()=>instant)
-    assert.throws(()=>production.authorize(at,first,{confirmed:true}),code('BUDGET_CONSENT_REQUIRED'))
+    assert.throws(()=>production.authorize(at,first,{confirmed:true,operator:'Supervisor QA'}),code('BUDGET_CONSENT_REQUIRED'))
     const original={...scheduleInput(db,at,[first,second]),deliveryDate:'2026-11-28'}
     const scheduled=production.schedule(at,original)
     assert.ok(scheduled.experience)
@@ -205,28 +205,27 @@ test('Agendamento múltiplo e complementos compartilham a Experiência, com rast
     assert.equal(rescheduled.experience?.id,scheduled.experience.id)
     assert.equal(rescheduled.experience?.revision,2)
     assert.throws(()=>production.schedule(at,original),code('SCHEDULE_CONFLICT'))
-    const receipt=production.authorize(at,first,{confirmed:true})
+    enterForProduction(db,at,()=>instant)
+    const receipt=production.authorize(at,first,{confirmed:true,operator:'Supervisor QA'})
     assert.equal(receipt.experienceId,scheduled.experience.id)
-    assert.deepEqual(production.authorize(at,first,{confirmed:true}),receipt)
-    const technical=production.reject(at,second,'technical',{reason:'Escopo não executável'})
+    assert.deepEqual(production.authorize(at,first,{confirmed:true,operator:'Supervisor QA'}),receipt)
+    const technical=production.reject(at,second,'technical',{reason:'Escopo não executável',operator:'Supervisor QA'})
     assert.equal(technical.budgets.find(b=>b.id===second)?.state,'rejected')
-    assert.deepEqual(production.reject(at,second,'technical',{reason:'Escopo não executável'}),technical)
-    assert.throws(()=>production.reject(at,second,'technical',{reason:'Outro motivo'}),code('BUDGET_REJECTION_CONFLICT'))
-    assert.throws(()=>production.authorize(at,second,{confirmed:true}),code('BUDGET_CONSENT_REQUIRED'))
-    assert.throws(()=>production.reject(at,first,'technical',{reason:'Motivo sintético'}),code('BUDGET_REJECTION_CONFLICT'))
+    assert.deepEqual(production.reject(at,second,'technical',{reason:'Escopo não executável',operator:'Supervisor QA'}),technical)
+    assert.throws(()=>production.reject(at,second,'technical',{reason:'Outro motivo',operator:'Supervisor QA'}),code('BUDGET_REJECTION_CONFLICT'))
+    assert.throws(()=>production.authorize(at,second,{confirmed:true,operator:'Supervisor QA'}),code('BUDGET_CONSENT_REQUIRED'))
+    assert.throws(()=>production.reject(at,first,'technical',{reason:'Motivo sintético',operator:'Supervisor QA'}),code('BUDGET_REJECTION_CONFLICT'))
     production.reject(at,unselected,'commercial',{reason:'Recusa expressa do cliente'})
     assert.throws(()=>production.schedule(at,scheduleInput(db,at,[unselected])),code('BUDGET_NOT_SCHEDULABLE'))
     const next=production.schedule(at,scheduleInput(db,at,[complement]))
     assert.equal(next.experience?.id,scheduled.experience.id)
-    const extra=production.authorize(at,complement,{confirmed:true})
-    assert.equal(extra.experienceId,scheduled.experience.id)
-    assert.notEqual(extra.number,receipt.number)
-    assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,2)
+    assert.throws(()=>production.authorize(at,complement,{confirmed:true,operator:'Supervisor QA'}),code('OS_SCOPE_OVERLAP'))
+    assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,1)
     assert.deepEqual(production.get(at).budgets.find(b=>b.id===first)?.history,[
       {from:'negotiating',to:'consented',origin:'commercial',occurredAt:new Date(instant).toISOString(),
         reason:null,actorSource:'authenticated-session-confirmation',operatorId:null},
       {from:'consented',to:'authorized',origin:'technical',occurredAt:new Date(instant).toISOString(),
-        reason:null,actorSource:'authenticated-session-confirmation',operatorId:null},
+        reason:null,actorSource:'authenticated-session-confirmation',operatorId:'Supervisor QA'},
     ])
     assert.equal(production.get(at).budgets.find(b=>b.id===unselected)?.history[0]?.origin,'commercial')
     assert.equal(production.get(at).budgets.find(b=>b.id===second)?.history.at(-1)?.origin,'technical')
@@ -239,7 +238,7 @@ test('Agendamento múltiplo e complementos compartilham a Experiência, com rast
     assert.equal(history?.length,3)
     assert.equal(history?.at(-1)?.from,'authorized')
     assert.equal(history?.at(-1)?.to,'cancelled')
-    assert.throws(()=>production.authorize(at,first,{confirmed:true}),code('BUDGET_CANCELLED'))
+    assert.throws(()=>production.authorize(at,first,{confirmed:true,operator:'Supervisor QA'}),code('BUDGET_CANCELLED'))
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
     assert.equal(db.prepare('PRAGMA integrity_check').get()!.integrity_check,'ok')
   }finally{db.close()}
@@ -270,12 +269,14 @@ test('Guarda de integridade, revisão concorrente e rollback em falhas durante a
     assert(production.get(at).budgets.every(b=>b.state==='negotiating'&&b.history.length===0))
     assert.equal(db.prepare('SELECT count(*) n FROM atendimento_delivery_date_history').get()!.n,0)
     db.exec('DROP TRIGGER synthetic_fail_consent')
-    const result=production.schedule(at,body)
+    production.schedule(at,body)
+    enterForProduction(db,at)
+    const result=production.get(at)
     db.exec("CREATE TRIGGER synthetic_fail_os BEFORE INSERT ON work_orders BEGIN SELECT RAISE(ABORT,'synthetic OS failure'); END")
-    assert.throws(()=>production.authorize(at,first,{confirmed:true}),/synthetic OS failure/)
+    assert.throws(()=>production.authorize(at,first,{confirmed:true,operator:'Supervisor QA'}),/synthetic OS failure/)
     assert.deepEqual(production.get(at),result)
     db.exec('DROP TRIGGER synthetic_fail_os')
-    production.authorize(at,first,{confirmed:true})
+    production.authorize(at,first,{confirmed:true,operator:'Supervisor QA'})
     db.prepare(`INSERT INTO production_experiences
       (id,atendimento_id,customer_json,vehicle_json,payer_json,scheduled_entry,created_at,updated_at)
       SELECT 'other-experience',?,customer_json,vehicle_json,payer_json,scheduled_entry,created_at,updated_at
@@ -330,7 +331,8 @@ test('Agendamento rejeita cliente ou placa de outra referência e reverte o lote
     assert.deepEqual(production.get(at),original)
     assert.equal(production.schedule(at,forFirst).experience?.vehicle.plate,carA.plate)
     assert.throws(()=>production.schedule(at,scheduleInput(db,at,[second.id])),code('BUDGET_IDENTITY_CONFLICT'))
-    const order=production.authorize(at,first.id,{confirmed:true})
+    enterForProduction(db,at)
+    const order=production.authorize(at,first.id,{confirmed:true,operator:'Supervisor QA'})
     assert.equal(order.scope.vehicle.plate,carA.plate)
     assert.equal(production.get(at).budgets.find(b=>b.id===second.id)?.state,'negotiating')
   }finally{db.close()}
@@ -354,7 +356,7 @@ test('Autorização bloqueia consentimento incompatível gravado pela revisão a
       (atendimento_id,budget_version_id,previous_state,state,origin,occurred_at)
       VALUES(?,?,'negotiating','consented','commercial',?)`).run(at,version.id,now)
     const before=production.get(at), pdf=budgets.pdf(at,version.id)
-    assert.throws(()=>production.authorize(at,version.id,{confirmed:true}),code('BUDGET_IDENTITY_CONFLICT'))
+    assert.throws(()=>production.authorize(at,version.id,{confirmed:true,operator:'Supervisor QA'}),code('BUDGET_IDENTITY_CONFLICT'))
     assert.deepEqual(production.get(at),before)
     assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,0)
     assert.deepEqual(budgets.get(at,version.id),version)
@@ -384,12 +386,11 @@ test('Identificação ausente pode ser completada e dados já emitidos mantêm a
     assert.throws(()=>production.schedule(at,incompatible),code('BUDGET_IDENTITY_CONFLICT'))
     const scheduled=production.schedule(at,scheduleInput(db,at,[partial.id,missingPlate.id]))
     assert.equal(scheduled.experience?.vehicle.modelYear,'2023')
-    const order=production.authorize(at,partial.id,{confirmed:true})
+    enterForProduction(db,at)
+    const order=production.authorize(at,partial.id,{confirmed:true,operator:'Supervisor QA'})
     assert.deepEqual(order.scope.customer,{name:'Cliente Sintético'})
     assert.deepEqual(order.scope.vehicle,{description:'Modelo Sintético',plate:'SYN-1A01'})
-    const complete=production.authorize(at,missingPlate.id,{confirmed:true})
-    assert.deepEqual(complete.scope.customer,{name:'cliente  sintético'})
-    assert.deepEqual(complete.scope.vehicle,{description:'Modelo Sintético',plate:'SYN1A01'})
+    assert.throws(()=>production.authorize(at,missingPlate.id,{confirmed:true,operator:'Supervisor QA'}),code('OS_SCOPE_OVERLAP'))
     for(const [index,version] of [partial,missingPlate].entries()){
       assert.deepEqual(budgets.get(at,version.id),version)
       assert.deepEqual(budgets.pdf(at,version.id),pdfs[index])
@@ -416,7 +417,7 @@ test('V23 → V24 preserva OS e cancelamento histórico no banco reaberto sem at
     assert.deepEqual(new WorkOrderRepository(db).get(at,existing!.id),order)
     assert.deepEqual(db.prepare('SELECT scope_json FROM work_orders WHERE id=?').get(order.id),originalScope)
     assert.deepEqual(new BudgetRepository(db).pdf(at,existing!.id),originalPdf)
-    assert.throws(()=>production.authorize(at,existing!.id,{confirmed:true}),code('BUDGET_CONSENT_REQUIRED'))
+    assert.throws(()=>production.authorize(at,existing!.id,{confirmed:true,operator:'Supervisor QA'}),code('BUDGET_CONSENT_REQUIRED'))
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close();rmSync(folder,{recursive:true,force:true})}
 })
@@ -466,14 +467,15 @@ test('Escritores SQLite paralelos convergem em uma Experiência e uma OS, com ex
     const scheduling=await simultaneous(file,at,[{action:'schedule',input},{action:'schedule',input}])
     assert(scheduling.every(result=>result.ok))
     assert.equal(scheduling[0]?.value?.experience?.id,scheduling[1]?.value?.experience?.id)
-    const authorization={action:'authorize',version:first,input:{confirmed:true}} as const
+    enterForProduction(db,at)
+    const authorization={action:'authorize',version:first,input:{confirmed:true,operator:'Supervisor QA'}} as const
     const orders=await simultaneous(file,at,[authorization,authorization])
     assert(orders.every(result=>result.ok))
     assert.equal(orders[0]?.value?.id,orders[1]?.value?.id)
     const competing=await simultaneous(file,at,[{...authorization,version:second},
-      {action:'reject',version:second,input:{reason:'Rejeição técnica sintética'}}])
+      {action:'reject',version:second,input:{reason:'Rejeição técnica sintética',operator:'Supervisor QA'}}])
     assert.equal(competing.filter(result=>result.ok).length,1)
-    assert(competing.some(result=>['BUDGET_REJECTION_CONFLICT','BUDGET_CONSENT_REQUIRED'].includes(result.code??'')))
+    assert(competing.some(result=>['BUDGET_REJECTION_CONFLICT','BUDGET_CONSENT_REQUIRED','OS_SCOPE_OVERLAP'].includes(result.code??'')))
     const overview=new ProductionRepository(db).get(at)
     assert.deepEqual(overview.budgets.find(b=>b.id===first)?.history.map(e=>e.to),['consented','authorized'])
     assert.equal(overview.budgets.find(b=>b.id===second)?.history.length,2)
@@ -483,45 +485,26 @@ test('Escritores SQLite paralelos convergem em uma Experiência e uma OS, com ex
   }finally{db.close();rmSync(folder,{recursive:true,force:true})}
 })
 
-test('Confirmação registra o aceite e emite OSs provisórias por OR sem alterar a operação',async()=>{
+test('Consentimento comercial não autoriza execução nem cria uma Experiência',async()=>{
   const db=openDatabase(':memory:')
   try{
-    const {at,budgets,versions:[first,second]}=await issued(db,2)
+    const {at,budgets,versions:[first]}=await issued(db,1)
     const production=new ProductionRepository(db,()=>instant)
-    const orders=new WorkOrderRepository(db)
-    const firstId=first!.id,secondId=second!.id
-    assert.throws(()=>production.issueCommercialProvisionalOrder(at,firstId,{confirmed:true}),code('OS_PROVISIONAL_NOT_AVAILABLE'))
-    assert.throws(()=>production.confirmCommercialConsent(at,firstId,{confirmed:false}),code('BUDGET_CONSENT_REQUIRED'))
-    for(const id of [firstId,secondId]){
-      const accepted=production.confirmCommercialConsent(at,id,{confirmed:true})
-      assert.equal(accepted.experience,null)
-      assert.equal(accepted.budgets.find(item=>item.id===id)?.state,'consented')
-      production.confirmCommercialConsent(at,id,{confirmed:true})
-    }
-    const provisional=production.issueCommercialProvisionalOrder(at,firstId,{confirmed:true})
-    const other=production.issueCommercialProvisionalOrder(at,secondId,{confirmed:true})
-    assert.notEqual(provisional.number,other.number)
-    assert.match(provisional.number,/^OS-P-\d{6}$/)
-    assert.equal(provisional.budgetVersionId,firstId)
-    assert.equal(provisional.purpose,'commercial-provisional')
-    assert.equal(provisional.experienceId,undefined)
-    assert.deepEqual(production.issueCommercialProvisionalOrder(at,firstId,{confirmed:true}),provisional)
-    assert.equal(budgets.list(at).find(item=>item.id===firstId)?.commercialWorkOrderNumber,provisional.number)
-    assert.equal(budgets.list(at).find(item=>item.id===firstId)?.workOrderNumber,undefined)
-    assert.throws(()=>orders.get(at,firstId),code('OS_NOT_FOUND'))
-    assert.throws(()=>production.authorize(at,firstId,{confirmed:true}),code('BUDGET_CONSENT_REQUIRED'))
+    const id=first!.id
+    assert.throws(()=>production.confirmCommercialConsent(at,id,{confirmed:false}),code('BUDGET_CONSENT_REQUIRED'))
+    const accepted=production.confirmCommercialConsent(at,id,{confirmed:true})
+    assert.equal(accepted.experience,null)
+    assert.equal(accepted.budgets.find(item=>item.id===id)?.state,'consented')
+    assert.equal(budgets.list(at).find(item=>item.id===id)?.workOrderNumber,undefined)
+    assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'}),code('BUDGET_CONSENT_REQUIRED'))
     const record=new AtendimentoRepository(db).get(at,true)
-    production.schedule(at,{budgetIds:[firstId,secondId],scheduledEntry:'2026-11-20',deliveryDate:null,
+    production.schedule(at,{budgetIds:[id],scheduledEntry:'2026-11-20',deliveryDate:null,
       expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null})
-    assert.throws(()=>production.authorize(at,firstId,{confirmed:true,operator:'Supervisor QA'},true),code('INSPECTION_ENTRY_REQUIRED'))
-    const technical=production.authorize(at,firstId,{confirmed:true})
-    assert.match(technical.number,/^OS-\d{6}$/)
-    assert.ok(technical.experienceId)
-    assert.deepEqual(orders.getCommercialProvisional(at,firstId),provisional)
+    assert.throws(()=>production.authorize(at,id,{confirmed:true}),code('SUPERVISOR_REQUIRED'))
+    assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'}),code('INSPECTION_ENTRY_REQUIRED'))
+    assert.throws(()=>production.reject(at,id,'technical',{reason:'Sem entrada física',operator:'Supervisor QA'}),code('INSPECTION_ENTRY_REQUIRED'))
+    assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,0)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
-    const cancellation=new BudgetCancellationRepository(db,()=>instant).cancel(at,secondId,{})
-    assert.deepEqual(orders.getCommercialProvisional(at,secondId)?.cancellation,cancellation)
-    assert.throws(()=>production.issueCommercialProvisionalOrder(at,secondId,{confirmed:true}),code('BUDGET_CANCELLED'))
   }finally{db.close()}
 })
 

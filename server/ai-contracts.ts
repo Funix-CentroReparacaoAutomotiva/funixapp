@@ -258,7 +258,7 @@ const additionalArguments:Record<string,string[]> = {
   'orcamento.emitir':['atendimentoId','scenarioId','negotiation','previewToken','expectedAtendimentoRevision'],
   'orcamento.registrar_consentimento':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource'],
   'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','budgetIds','parties','scheduledEntry','deliveryDate'],
-  'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence','originalDepartureAt'],
+  'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence','originalDepartureAt','departureMode'],
   'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note'],
   'os.autorizar_tecnicamente':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','reason','technicalConfirmed'],
 }
@@ -409,11 +409,12 @@ const operationNotes:Record<string,string> = {
   'orcamento.emitir':'Use prévia oficial válida, revisão e negociação idênticas; emissão por lote.',
   'orcamento.registrar_consentimento':'Exige aceite real da versão e valor, com origem verificável; não inferir consentimento.',
   'os.autorizar_tecnicamente':'Somente após autorização técnica real do responsável; aprovação de lote não substitui evidência técnica.',
-  'experiencia.registrar_saida':'Exige saída confirmada com evidência verificável pelo supervisor, veículo finalizado e sem impedimentos. Ausência de foto ou inventário não basta. Informe data original quando conhecida. Não quita nem encerra comercialmente.',
+  'experiencia.registrar_saida':'Exige saída confirmada com evidência verificável pelo supervisor e sem impedimentos. Padrão executed: serviço finalizado com OS vigente. without-work: devolução sem execução, sem OS histórica, sem produção e sem aceite pendente; exige justificativa. Ausência de foto ou inventário não basta. Não quita nem encerra comercialmente.',
   'experiencia.registrar_entrada':'Presença física confirmada, não inferida de agendamento.',
   'financeiro.recebimento.registrar':'Registra recebimento efetivamente confirmado; não realiza pagamento ou transferência.',
 }
 const specific:Record<string, {arguments:Record<string,Parameter>;requiredArguments?:string[];notes?:string}> = {
+  'experiencia.registrar_saida':{arguments:{departureMode:{type:'string',enum:['executed','without-work']} }},
   'orcamento.previa':{arguments:{negotiation:{type:'object',allowedFields:['mode','value','acknowledgeResidual','valueIncludesComponents'],properties:{mode:{enum:['none','discount','discount_percent','adjust']},value:{type:'string'},valueIncludesComponents:{type:'boolean'},acknowledgeResidual:{type:'boolean'}}}},requiredArguments:['atendimentoId','scenarioId'],notes:'Para valor final incluindo componentes, use adjust com valueIncludesComponents=true e confira o total efetivo da prévia.'},
   'funil.listar': {arguments:{q:{type:'string',maxLength:150},stage,offset:{type:'integer',minimum:0,maximum:1000000},limit:{type:'integer',minimum:1,maximum:50}},notes:'Paginação por nextOffset; não inclui Experiências.'},
   'oficina.conciliar_patio':{arguments:{plates:{type:'array',description:'De 1 a 500 placas confirmadas'}},requiredArguments:['plates'],notes:'Somente leitura. Ausência no inventário não autoriza saída.'},

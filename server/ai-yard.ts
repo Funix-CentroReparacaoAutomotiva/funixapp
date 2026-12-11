@@ -134,9 +134,11 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
     return {id:record.id,data:record,change:{revision:record.revision,plate}}
   }
   if (operation==='experiencia.registrar_saida') {
-    const args=inputObject(input,['experienceId','revision','plate','departureEvidence','originalDepartureAt'])
+    const args=inputObject(input,['experienceId','revision','plate','departureEvidence','originalDepartureAt','departureMode'])
     const experienceId=id(args.experienceId),plate=plateOf(args.plate)
     const evidence=args.departureEvidence
+    const mode=args.departureMode??'executed'
+    if(mode!=='executed'&&mode!=='without-work')return invalid('Informe o tipo de saída: executed ou without-work.')
     if(typeof evidence!=='string'||evidence.trim().length<5||evidence.length>1000)
       return invalid('Informe a evidência da saída física confirmada para conferência do supervisor.')
     const clock=now(),recordedAt=new Date(clock).toISOString()
@@ -150,9 +152,9 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
        yard.some(item=>item.experienceId!==experienceId&&item.present&&normalizedPlate(item.plate)===plate))
       return conflict('O veículo tem vínculo conflitante ou classificação pendente.')
     const data=handleWorkshop({db,now:()=>clock,method:'POST',path:'/movement',query:new URLSearchParams(),participate:true,
-      body:{experienceId,requestId,revision:args.revision,action:'departure',operator:'IA:'+actor,note:evidence}})
+      body:{experienceId,requestId,revision:args.revision,action:mode==='without-work'?'return-without-work':'departure',operator:'IA:'+actor,note:evidence}})
     return {id:experienceId,data,change:{experienceId,before:{present:v.present,revision:v.revision,phase:v.phase},
-      after:{present:false,phase:'departed',departedAt:recordedAt},departureEvidence:evidence,originalDepartureAt:original,recordedAt}}
+      after:{present:false,phase:'departed',departedAt:recordedAt},departureEvidence:evidence,departureMode:mode,originalDepartureAt:original,recordedAt}}
   }
   if (operation==='experiencia.registrar_entrada') {
     const args=inputObject(input,['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note'])
@@ -211,7 +213,7 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
     return {id:version,data,change:{atendimentoId:at,before:budget.state,after:'consented',approvalSource:args.approvalSource}}
   }
   if (args.technicalConfirmed!==true) return invalid('A emissão exige autorização técnica explícita do supervisor.')
-  const data=production.authorize(at,version,{confirmed:true,operator:args.operator,...(args.reason===undefined?{}:{reason:args.reason})},true,true)
+  const data=production.authorize(at,version,{confirmed:true,operator:args.operator,...(args.reason===undefined?{}:{reason:args.reason})},true)
   return {id:data.id,data,change:{atendimentoId:at,budgetVersionId:version,operator:args.operator,orderNumber:data.number}}
 }
 

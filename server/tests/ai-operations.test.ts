@@ -191,7 +191,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
 
     // Operator/UI fixture alone performs physical entry and technical authorization.
     ui('/movement',{experienceId:xp,revision:vehicle().revision,action:'entry',operator:'Equipe QA',requestId:randomUUID()})
-    production.authorize(at,budget.id,{confirmed:true})
+    production.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
     assert.equal(vehicle().present,true)
     const state=production.get(at)
     assert.equal((await call('experiencia.reagendar',{...reschedule,expectedAtendimentoRevision:state.atendimentoRevision,

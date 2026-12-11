@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { workshopPhases, type WorkshopPhase, type WorkshopVehicle } from '../../shared/erp.ts'
 import { deliveryPlan, latestObservation } from './delivery-plan.ts'
 import { ServiceError } from '../errors.ts'
+import {canReturnWithoutWork,canDeliverExecutedWork} from './workshop-departure.ts'
 
 export const phaseIds = workshopPhases.map(phase => phase.id)
 export function isWorkshopPhase(value: unknown): value is WorkshopPhase {
@@ -22,6 +23,7 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
       json_extract(e.payer_json,'$.text') AS payer,
       json_extract(e.vehicle_json,'$.modelYear') AS year,
       w.sequence,w.phase,w.blocked,w.entered_at,w.departed_at,w.commercial_closed_at,
+      EXISTS(SELECT 1 FROM erp_workshop_events x WHERE x.experience_id=e.id AND x.action='return-without-work') AS returned_without_work,
       EXISTS(SELECT 1 FROM work_orders legacy WHERE legacy.atendimento_id=e.atendimento_id AND legacy.experience_id IS NULL) AS legacy_order
     FROM production_experiences e JOIN atendimentos a ON a.id=e.atendimento_id
     LEFT JOIN erp_workshop_events w ON w.sequence=(
@@ -38,8 +40,12 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
     commercialClosedAt: row.commercial_closed_at as string|null,
     revision: Number(row.sequence ?? 0), year: row.year === null ? null : String(row.year),
     requiresClassification: !row.plate || ((row.legacy_order === 1 || row.in_operation === 1) && row.sequence === null),
+    ...(row.returned_without_work===1?{returnedWithoutWork:true}:{}),
   })).map(vehicle=>{
-    if(!vehicle.present||vehicle.phase==='finished')return vehicle
+    if(!vehicle.present)return vehicle
+    if(vehicle.phase==='finished')return canDeliverExecutedWork(db,vehicle.experienceId)?vehicle:{...vehicle,deliveryRequiresReview:true}
+    if(vehicle.phase==='entry-inspection'&&!vehicle.blocked&&!vehicle.requiresClassification&&canReturnWithoutWork(db,vehicle.experienceId,vehicle.atendimentoId))
+      return {...vehicle,returnWithoutWorkEligible:true}
     const observed=latestObservation(db,vehicle.experienceId)
     if(observed)return {...vehicle,observedAt:String(observed.happened_at),awaitingStart:observed.action==='awaiting-start'}
     if(vehicle.blocked)return vehicle

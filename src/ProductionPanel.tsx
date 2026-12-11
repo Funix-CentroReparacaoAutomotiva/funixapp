@@ -92,7 +92,7 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
   }
 
   const experience=data?.experience
-  const candidates=data?.budgets.flatMap(budget=>budget.state==='negotiating'?[{...budget,state:budget.state}]:[])??[]
+  const candidates=data?.budgets.flatMap(budget=>(budget.state==='negotiating'||(!experience&&budget.state==='consented'))?[{...budget,state:budget.state}]:[])??[]
   const customers=data?.references.person.filter(ref=>ref.text)??[]
   const vehicles=data?.references.vehicle.filter(ref=>ref.text||ref.plate)??[]
   const payers=data?.references.payer.filter(ref=>ref.text)??[]

@@ -541,15 +541,6 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada.')
         return send(201, finance.experienceEntry(at, body))
       }
-      const experienceOperationRoute = /^\/api\/atendimentos\/([^/]{1,100})\/experiencia\/operacao$/.exec(url.pathname)
-      if (experienceOperationRoute) {
-        if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
-        if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem não autorizada.')
-        if (!req.headers['content-type']?.startsWith('application/json')) return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
-        const body = await readJson(req, 1024)
-        if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a solicitação.')
-        return send(200, production.setInOperation(experienceOperationRoute[1]!, body))
-      }
       if(url.pathname==='/api/atualizacoes/analises-gmail'){
         if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
         const ids=url.searchParams.has('ids')?(url.searchParams.get('ids')?url.searchParams.get('ids')!.split(','):[]):undefined
@@ -1307,7 +1298,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       const experienceRoute=/^\/api\/atendimentos\/([^/]{1,100})\/experiencia$/.exec(url.pathname)
       const scheduleRoute=/^\/api\/atendimentos\/([^/]{1,100})\/agendamento$/.exec(url.pathname)
-      const productionBudgetRoute=/^\/api\/atendimentos\/([^/]{1,100})\/orcamentos\/([^/]{1,100})\/(autorizacao-tecnica|rejeicao-tecnica|rejeicao-comercial|consentimento-comercial|os-provisoria)$/.exec(url.pathname)
+      const productionBudgetRoute=/^\/api\/atendimentos\/([^/]{1,100})\/orcamentos\/([^/]{1,100})\/(autorizacao-tecnica|rejeicao-tecnica|rejeicao-comercial|consentimento-comercial)$/.exec(url.pathname)
       if(experienceRoute || scheduleRoute || productionBudgetRoute){
         if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
         if(experienceRoute){
@@ -1322,9 +1313,8 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(scheduleRoute)return send(200,production.schedule(scheduleRoute[1]!,body))
         const [,at,versionId,action]=productionBudgetRoute!
         if(action==='consentimento-comercial')return send(200,production.confirmCommercialConsent(at!,versionId!,body))
-        if(action==='os-provisoria')return send(200,production.issueCommercialProvisionalOrder(at!,versionId!,body))
-        if(action==='autorizacao-tecnica')return send(200,production.authorize(at!,versionId!,body,true))
-        return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body,true))
+        if(action==='autorizacao-tecnica')return send(200,production.authorize(at!,versionId!,body))
+        return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body))
       }
       if (url.pathname === '/api/workspace' || url.pathname.startsWith('/api/experiencias')) {
         return fail(req.method === 'GET' ? 410 : 405, 'FEATURE_UNAVAILABLE', 'Esta função operacional não pertence ao MVP Comercial.')
@@ -1345,22 +1335,6 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const body=await readJson(req,2048)
         if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante o cancelamento.')
         return send(200,cancellations.cancel(cancellationRoute[1]!,cancellationRoute[2]!,body))
-      }
-      const provisionalPdf=/^\/api\/atendimentos\/([^/]{1,100})\/orcamentos\/([^/]{1,100})\/os-provisoria\/pdf$/.exec(url.pathname)
-      if(provisionalPdf){
-        if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
-        if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
-        const order=workOrders.getCommercialProvisional(provisionalPdf[1]!,provisionalPdf[2]!)
-        if(!order)return fail(404,'OS_NOT_FOUND','OS provisória não encontrada.')
-        let data:Buffer
-        if(officialOrderPdfEnabled()){
-          const original=await renderOfficialOrderPdf(order)
-          data=order.cancellation?await stampPdf(original):original
-        }else data=workOrderPdf(order) // the local renderer already stamps cancelled provisional copies
-        res.setHeader('Content-Type','application/pdf')
-        res.setHeader('Content-Disposition','inline; filename="FUNIX-'+order.number+'.pdf"')
-        res.setHeader('Content-Length',data.length)
-        res.writeHead(200);res.end(data);return
       }
       const orderRoute = /^\/api\/atendimentos\/([^/]{1,100})\/orcamentos\/([^/]{1,100})\/os(?:\/(revisoes)(?:\/([1-9][0-9]{0,8}))?)?(\/pdf)?$/.exec(url.pathname)
       if (orderRoute) {

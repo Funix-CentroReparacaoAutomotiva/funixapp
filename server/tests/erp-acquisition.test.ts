@@ -14,7 +14,7 @@ import {renderOrderV1} from '../os-template.ts'
 import {ServiceError} from '../errors.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
-import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
+import {enterForProduction,identifyForProduction,scheduleInput} from './fixtures/production.ts'
 import type {AcquisitionComponent} from '../../shared/acquisition.ts'
 
 test('Aquisição manual compartilha a referência e código da OS; saída física não muda recebimento',async()=>{
@@ -67,7 +67,8 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     const approved=update(requested,{action:'approve'})
     assert.equal(approved.statusUpdatedAt,new Date(now).toISOString())
     assert.throws(()=>update(id,{action:'receive',origin:'Seguradora'}),error=>error instanceof ServiceError&&error.status===409)
-    production.authorize(f.at.id,issued.id,{confirmed:true})
+    enterForProduction(db,f.at.id,()=>now)
+    production.authorize(f.at.id,issued.id,{confirmed:true,operator:'Supervisor QA'})
     items=listAcquisition(db,id.experienceId)
     assert.deepEqual(items.map(item=>item.status),['approved','identified'])
     const order=new WorkOrderRepository(db).get(f.at.id,issued.id)
@@ -88,7 +89,7 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     const move=(action:string,extra:Record<string,unknown>={})=>handleWorkshop({db,method:'POST',path:'/movement',
       query:new URLSearchParams(),now:()=>now,body:{experienceId:id.experienceId,requestId:randomUUID(),action,
         revision:listWorkshopVehicles(db).find(vehicle=>vehicle.experienceId===id.experienceId)!.revision,operator:'QA',...extra}})
-    move('entry');move('phase',{phase:'finished',note:'Etapas sintéticas concluídas'});move('departure')
+    move('phase',{phase:'finished',note:'Etapas sintéticas concluídas'});move('departure')
     assert.equal(listAcquisition(db).find(item=>item.lineId===received.lineId)?.custody,'stored')
     now+=86400000
     const resolved=update(received,{action:'validate'})
@@ -149,15 +150,12 @@ test('V35 preserva eventos V33 em banco V34, histórico, previsão opcional e v�
     const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
     const version=await budgets.emit(f.at.id,{...input,previewToken:budgets.preview(f.at.id,input).token,idempotencyKey:randomUUID()})
     production.confirmCommercialConsent(f.at.id,version.id,{confirmed:true})
-    const provisional=production.issueCommercialProvisionalOrder(f.at.id,version.id,{confirmed:true})
-    const existingOrders=db.prepare('SELECT * FROM commercial_work_orders').all()
     const experience=production.schedule(f.at.id,scheduleInput(db,f.at.id,[version.id])).experience!
     const line=version.snapshot.calculation.lines.find(item=>item.kind==='component')!
     db.prepare('INSERT INTO erp_component_events(budget_version_id,line_id,experience_id,status,origin,status_updated_at,custody,custody_updated_at,recorded_at) VALUES(?,?,?,?,?,?,?,?,?)').run(version.id,line.id,experience.id,'received','FUNIX',now,'stored',now,now)
     const old=db.prepare('SELECT sequence,status,origin,custody,recorded_at FROM erp_component_events').all()
     migrate(db);migrate(db)
-    assert.deepEqual(db.prepare('SELECT * FROM commercial_work_orders').all(),existingOrders)
-    assert.deepEqual(new WorkOrderRepository(db).getCommercialProvisional(f.at.id,version.id),provisional)
+    assert.equal(production.get(f.at.id).budgets.find(item=>item.id===version.id)?.state,'consented')
     assert.deepEqual(db.prepare('SELECT sequence,status,origin,custody,recorded_at FROM erp_component_events').all(),old)
     const item=listAcquisition(db)[0]!
     assert.equal(item.status,'received');assert.equal(item.custody,'stored');assert.equal(item.arrivalDate,null)

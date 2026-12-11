@@ -162,24 +162,6 @@ export class ProductionRepository {
     }))
   }
 
-  setInOperation(at: string, input: unknown): ProductionOverview {
-    const {inOperation}=inputObject(input,['inOperation'])
-    if(typeof inOperation!=='boolean')
-      throw new ServiceError(422,'INVALID_OPERATION_STATUS','Informe se a Experiência está em operação.')
-    return transaction(this.db,()=>{
-      const experience = this.row(at)
-      if (!experience) throw new ServiceError(404, 'EXPERIENCE_NOT_FOUND', 'Agende o Atendimento para registrar a operação.')
-      const status = Number(inOperation)
-      if (experience.in_operation === status) return this.overview(at)
-      assertNoArchivedEntityReference(this.db,at)
-      if (this.db.prepare('SELECT 1 FROM erp_workshop_events WHERE experience_id=? LIMIT 1').get(experience.id))
-        throw new ServiceError(409, 'WORKSHOP_MANAGED', 'Use o Pátio para registrar a movimentação física da Experiência.')
-      this.db.prepare(`UPDATE production_experiences SET in_operation=?,updated_at=?
-        WHERE atendimento_id=? AND in_operation<>?`).run(status,new Date(this.now()).toISOString(),at,status)
-      return this.overview(at)
-    })
-  }
-
   schedule(at: string, input: unknown, inTransaction = false): ProductionOverview {
     const data=inputObject(input,['budgetIds','parties','scheduledEntry','deliveryDate','expectedAtendimentoRevision','expectedExperienceRevision'])
     const entry=data.scheduledEntry
@@ -263,34 +245,19 @@ export class ProductionRepository {
     },participate)
   }
 
-  issueCommercialProvisionalOrder(at:string,versionId:string,input:unknown) {
-    if(inputObject(input,['confirmed']).confirmed!==true)
-      throw new ServiceError(422,'OS_AUTHORIZATION_REQUIRED','Confirme a emissão provisória para o orçamento aprovado.')
-    return transaction(this.db,()=>{
-      const state=this.current(at,versionId)
-      if(state==='cancelled')throw new ServiceError(409,'BUDGET_CANCELLED','O orçamento está cancelado.')
-      const existing=this.orders.getCommercialProvisional(at,versionId)
-      if(existing)return existing
-      assertNoArchivedEntityReference(this.db,at)
-      if(state!=='consented')
-        throw new ServiceError(409,'OS_PROVISIONAL_NOT_AVAILABLE','A OS provisória exige um orçamento consentido e disponível para autorização.')
-      return this.orders.createCommercialProvisional(at,this.budgets.get(at,versionId),new Date(this.now()).toISOString())
-    })
-  }
-
-  authorize(at: string, versionId: string, input: unknown, inspection=false, participate=false) {
-    const data=inputObject(input,inspection?['confirmed','operator','reason']:['confirmed'])
+  authorize(at: string, versionId: string, input: unknown, participate=false) {
+    const data=inputObject(input,['confirmed','operator','reason'])
     const operator=typeof data.operator==='string'?data.operator.trim():''
     const reason=typeof data.reason==='string'?data.reason.trim():''
-    if(inspection&&(!operator||operator.length>120))throw new ServiceError(422,'SUPERVISOR_REQUIRED','Informe o supervisor responsável pela aprovação.')
     if(data.reason!==undefined&&(reason.length<5||reason.length>500))throw new ServiceError(422,'REJECTION_REASON_REQUIRED','Informe as ressalvas de 5 a 500 caracteres.')
     if(data.confirmed!==true)
       throw new ServiceError(422,'OS_AUTHORIZATION_REQUIRED','Confirme a autorização técnica do orçamento emitido.')
+    if(!operator||operator.length>120)throw new ServiceError(422,'SUPERVISOR_REQUIRED','Informe o supervisor responsável pela aprovação.')
     return transaction(this.db,()=>{
       const state=this.current(at,versionId)
       if(state==='cancelled')throw new ServiceError(409,'BUDGET_CANCELLED','O orçamento está cancelado.')
       if(state==='authorized'||state==='executed'){
-        if(inspection){
+        {
           const prior=this.db.prepare("SELECT reason,operator_id FROM production_budget_transitions WHERE budget_version_id=? AND state='authorized' ORDER BY id DESC LIMIT 1").get(versionId)
           if(prior?.reason!==(reason||null)||prior?.operator_id!==operator)
             throw new ServiceError(409,'INSPECTION_ALREADY_DECIDED','Este orçamento já possui uma decisão técnica. Consulte a OS.')
@@ -301,9 +268,12 @@ export class ProductionRepository {
       const row=this.row(at)
       if(state!=='consented'||!row)
         throw new ServiceError(409,'BUDGET_CONSENT_REQUIRED','Confirme o consentimento comercial e agende a Experiência antes de autorizar.')
-      if(inspection&&!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da aprovação técnica.')
       const version=this.budgets.get(at,versionId)
-      if(inspection){
+      this.assertReplacementAvailable(at,versionId)
+      // Identity and physical presence are invariant, including internal callers.
+      assertBudgetIdentity(version,experienceFrom(row,this.atendimentos.get(at).deliveryDate??null))
+      if(!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da aprovação técnica.')
+      {
         const previous=new Set(authorizedOrderSources(this.db,String(row.id)).flatMap(source=>
           source.scope.lines.filter(line=>(line.sourceBudgetId??source.budgetId)===source.budgetId).map(line=>line.sourceLineId??line.id)))
         if(version.snapshot.calculation.lines.some(line=>line.included&&previous.has(line.id)))
@@ -312,17 +282,17 @@ export class ProductionRepository {
       const experience=experienceFrom(row,this.atendimentos.get(at).deliveryDate??null)
       const now=new Date(this.now()).toISOString()
       this.append(at,versionId,'consented','authorized','technical',now,reason||null,operator||null)
-      const order=this.orders.createAuthorized(at,version,experience,now,inspection)
+      const order=this.orders.createAuthorized(at,version,experience,now)
       capturePlansForAtendimento(this.db,at,now,operator||'Sistema','autorização de OS')
       if(reason)requestCommercialReview(this.db,at,'Aprovado com ressalvas: '+reason,now,operator,version.documentNumber??version.label)
       return order
     },participate)
   }
 
-  reject(at: string, versionId: string, origin: BudgetTransition['origin'], input: unknown, inspection=false) {
-    const data=inputObject(input,inspection&&origin==='technical'?['reason','operator']:['reason'])
+  reject(at: string, versionId: string, origin: BudgetTransition['origin'], input: unknown) {
+    const data=inputObject(input,origin==='technical'?['reason','operator']:['reason'])
     const operator=typeof data.operator==='string'?data.operator.trim():''
-    if(origin==='technical'&&inspection&&(!operator||operator.length>120))throw new ServiceError(422,'SUPERVISOR_REQUIRED','Informe o supervisor responsável pela inspeção.')
+    if(origin==='technical'&&(!operator||operator.length>120))throw new ServiceError(422,'SUPERVISOR_REQUIRED','Informe o supervisor responsável pela inspeção.')
     const reason=typeof data.reason==='string'?data.reason.trim():''
     if(reason.length<5 || reason.length>500)
       throw new ServiceError(422,'REJECTION_REASON_REQUIRED','Informe um motivo de 5 a 500 caracteres.')
@@ -332,11 +302,11 @@ export class ProductionRepository {
       if(state==='rejected'){
         const last=this.db.prepare(`SELECT origin,reason,operator_id FROM production_budget_transitions
           WHERE atendimento_id=? AND budget_version_id=? ORDER BY id DESC LIMIT 1`).get(at,versionId)
-        if(last?.origin===origin && last.reason===reason && (!inspection||origin==='commercial'||last.operator_id===operator))return this.overview(at)
+        if(last?.origin===origin && last.reason===reason && (origin==='commercial'||last.operator_id===operator))return this.overview(at)
       }
       if(state!==from)
         throw new ServiceError(409,'BUDGET_REJECTION_CONFLICT','O orçamento não está no estado exigido para esta rejeição.')
-      if(origin==='technical'&&inspection&&!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da inspeção.')
+      if(origin==='technical'&&!requirePhysicalEntry(this.db,at))throw new ServiceError(409,'INSPECTION_ENTRY_REQUIRED','Registre a entrada física antes da inspeção.')
       const now=new Date(this.now()).toISOString()
       this.append(at,versionId,from,'rejected',origin,now,reason,operator||null)
       if(origin==='technical') {

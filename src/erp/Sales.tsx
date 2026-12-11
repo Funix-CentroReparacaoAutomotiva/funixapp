@@ -256,7 +256,7 @@ export function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}
     </form>}
   </section>
 }
-type HandoffAction='entry'|'departure'|'forecast'
+type HandoffAction='entry'|'departure'|'return-without-work'|'forecast'
 
 export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}:{card:TrackingCard;refreshing:boolean;onSave:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
   const {vehicle,context}=card
@@ -264,7 +264,7 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
   const [busy,setBusy]=useState(false),[failure,setFailure]=useState('')
   const request=useRef({id:crypto.randomUUID(),locked:false})
   const scheduled=vehicle.phase==='scheduled'&&!vehicle.enteredAt
-  const ready=vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected&&!vehicle.blocked
+  const ready=vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected&&!vehicle.blocked&&!vehicle.deliveryRequiresReview
   const missingDate=vehicle.present&&!vehicle.deliveryDate
   const action=draft?.action
   const today=draft?todayInSaoPaulo():''
@@ -287,6 +287,7 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
         await workshopApi('/movement',{
           experienceId:vehicle.experienceId,revision:draft.revision,requestId:request.current.id,
           action:draft.action,operator:field(form,'operator'),
+          ...(draft.action==='return-without-work'?{note:field(form,'note')} :{}),
           ...(draft.action==='entry'&&deliveryDate?{deliveryDate,expectedDeliveryDate:draft.expectedDate}:{})
         })
       }
@@ -305,26 +306,29 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
     <h2>Recepção e entrega</h2>
     {vehicle.enteredAt?<p>Entrada registrada em {dateLabel(vehicle.enteredAt)}.</p>:<p>Aguardando entrada do veículo</p>}
     {ready&&<p>Pronto para entrega</p>}
-    {vehicle.departedAt&&<p>Entregue ao cliente em {dateLabel(vehicle.departedAt)}.</p>}
+    {vehicle.departedAt&&<p>{vehicle.returnedWithoutWork?'Devolvido sem execução':'Entregue ao cliente'} em {dateLabel(vehicle.departedAt)}.</p>}
+    {vehicle.deliveryRequiresReview&&<p className="erp-sales-alert">Confira a OS vigente antes de registrar a entrega.</p>}
     {vehicle.deliveryDate&&<p>Entrega prevista para {calendarDay(vehicle.deliveryDate)}.</p>}
     {scheduled&&!vehicle.plate&&<p className="erp-sales-alert">Informe a placa do veículo em Dados para registrar a entrada.</p>}
     {missingDate&&<p className="erp-sales-alert">Previsão de entrega pendente. Informe a data quando estiver combinada com o cliente.</p>}
     {!draft&&<div className="erp-sales-actions">
       {scheduled&&vehicle.plate&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('entry')}>Registrar entrada</button>}
       {ready&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('departure')}>Registrar entrega</button>}
+      {vehicle.returnWithoutWorkEligible&&<button type="button" disabled={refreshing} onClick={()=>open('return-without-work')}>Registrar devolução sem execução</button>}
       {missingDate&&<button type="button" disabled={refreshing} onClick={()=>open('forecast')}>Informar previsão de entrega</button>}
     </div>}
-    {draft&&<form className="erp-sales-form" aria-label={action==='entry'?'Entrada do veículo':action==='departure'?'Entrega ao cliente':'Previsão de entrega'}
+    {draft&&<form className="erp-sales-form" aria-label={action==='entry'?'Entrada do veículo':action==='departure'?'Entrega ao cliente':action==='return-without-work'?'Devolução sem execução':'Previsão de entrega'}
       onSubmit={submit} onChange={()=>{request.current.id=crypto.randomUUID()}}>
       {action!=='forecast'&&<label>Responsável do Comercial<input name="operator" required maxLength={120} defaultValue={context.owner} disabled={busy}/></label>}
-      {action!=='departure'&&<label>Data prevista de entrega{action==='entry'?' (opcional)':''}
+      {(action==='entry'||action==='forecast')&&<label>Data prevista de entrega{action==='entry'?' (opcional)':''}
         <input type="date" name="deliveryDate" defaultValue={draft.expectedDate??''}
           min={draft.expectedDate&&draft.expectedDate<today?draft.expectedDate:today} required={action==='forecast'} disabled={busy}/>
       </label>}
       {action==='entry'&&<small>Se a data ainda estiver em aberto, você pode registrar a entrada e informar a previsão depois.</small>}
       {action==='departure'&&<small>Confirme quando o veículo for entregue ao cliente.</small>}
+      {action==='return-without-work'&&<label>Motivo da devolução sem execução<input name="note" required minLength={5} maxLength={1000} disabled={busy}/></label>}
       <div className="erp-sales-actions">
-        <button type="submit" className="primary-btn" disabled={busy}>{busy?'Salvando…':action==='entry'?'Confirmar entrada':action==='departure'?'Confirmar entrega':'Salvar previsão'}</button>
+        <button type="submit" className="primary-btn" disabled={busy}>{busy?'Salvando…':action==='entry'?'Confirmar entrada':action==='departure'?'Confirmar entrega':action==='return-without-work'?'Confirmar devolução':'Salvar previsão'}</button>
         <button type="button" disabled={busy} onClick={()=>{setDraft(null);setFailure('')}}>Cancelar</button>
       </div>
     </form>}

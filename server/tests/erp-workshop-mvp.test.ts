@@ -47,20 +47,20 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
       return handleWorkshop({db,path:route!,query:new URLSearchParams(search),method:body===undefined?'GET':'POST',body,now}) as T
     }
     const approval={confirmed:true,operator:'Supervisor QA',reason:'Solicitar suporte adicional'}
-    assert.throws(()=>prod.authorize(f.at.id,first.id,approval,true),errorCode('INSPECTION_ENTRY_REQUIRED'))
+    assert.throws(()=>prod.authorize(f.at.id,first.id,approval),errorCode('INSPECTION_ENTRY_REQUIRED'))
     const entry=call<WorkshopVehicle & {revision:number}>('/movement',{experienceId:exp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
     assert.equal(entry.phase,'entry-inspection')
     const reject={reason:'Escopo não corresponde ao veículo',operator:'Supervisor QA'}
-    prod.reject(f.at.id,rejected.id,'technical',reject,true)
-    prod.reject(f.at.id,rejected.id,'technical',reject,true)
+    prod.reject(f.at.id,rejected.id,'technical',reject)
+    prod.reject(f.at.id,rejected.id,'technical',reject)
     assert.equal(db.prepare('SELECT COUNT(*) n FROM work_orders').get()!.n,0)
-    const order=prod.authorize(f.at.id,first.id,approval,true)
+    const order=prod.authorize(f.at.id,first.id,approval)
     assert.equal(order.operationalStatus,'current')
     assert.throws(()=>call('/movement',{experienceId:exp.id,revision:entry.revision,requestId:randomUUID(),
       action:'departure',operator:'Comercial QA'}),errorCode('WORKSHOP_VALIDATION'))
     assert.deepEqual(order.scope.sourceBudgetIds,[first.id])
-    assert.equal(prod.authorize(f.at.id,first.id,approval,true).id,order.id)
-    assert.throws(()=>prod.authorize(f.at.id,first.id,{confirmed:true,operator:'Outro'},true),errorCode('INSPECTION_ALREADY_DECIDED'))
+    assert.equal(prod.authorize(f.at.id,first.id,approval).id,order.id)
+    assert.throws(()=>prod.authorize(f.at.id,first.id,{confirmed:true,operator:'Outro'}),errorCode('INSPECTION_ALREADY_DECIDED'))
     const tasks=db.prepare('SELECT owner,sector,title,description FROM erp_tasks WHERE atendimento_id=?').all(f.at.id)
     assert.equal(tasks.length,2)
     assert.ok(tasks.every(row=>row.owner==='Vendedor QA'&&row.sector==='Vendas'&&String(row.title).includes('QA-000')))
@@ -68,7 +68,7 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     assert.ok(tasks.some(row=>String(row.description).includes('Reprovado na inspeção')))
     call('/planning/setup',{action:'mapping',stageId:'body',phase:'bodywork'})
     call('/delivery-date',{experienceId:exp.id,deliveryDate:'2026-11-27',expectedDate:null})
-    const detail=()=>call<{vehicle:WorkshopVehicle;plan:DeliveryPlan;identity:{supervisor:string}}>('/vehicle?experienceId='+exp.id)
+    const detail=()=>call<{vehicle:WorkshopVehicle & {revision:number};plan:DeliveryPlan;identity:{supervisor:string}}>('/vehicle?experienceId='+exp.id)
     assert.equal(detail().identity.supervisor,'Supervisor QA')
     assert.equal(detail().plan.totalPoints,'45')
     assert.deepEqual(detail().plan.phases,[{phase:'bodywork',points:'30',due:'2026-11-26'},{phase:'preparation',points:'15',due:'2026-11-27'}])
@@ -90,13 +90,13 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     cr.save(f.at.id,{pieceId:f.item.id,name:'Suporte QA',quantity:'1',manualPrice:'5',notes:''})
     const duplicated=await emit()
     prod.schedule(f.at.id,scheduleInput(db,f.at.id,[duplicated.id]))
-    assert.throws(()=>prod.authorize(f.at.id,duplicated.id,{confirmed:true,operator:'Supervisor QA'},true),errorCode('OS_SCOPE_OVERLAP'))
+    assert.throws(()=>prod.authorize(f.at.id,duplicated.id,{confirmed:true,operator:'Supervisor QA'}),errorCode('OS_SCOPE_OVERLAP'))
     new BudgetCancellationRepository(db,now).cancel(f.at.id,duplicated.id,{reason:'Orçamento inclui escopo anterior'})
     const scenario=f.scenarios.list(f.at.id)[0]!
     f.scenarios.update(f.at.id,scenario.id,{revision:scenario.revision,serviceFlags:Object.fromEntries(Object.keys(scenario.serviceFlags).map(id=>[id,false])),componentFlags:{[component.lineId]:false},deadline:{mode:'manual',manualDays:1}})
     const extra=await emit()
     prod.schedule(f.at.id,scheduleInput(db,f.at.id,[extra.id]))
-    const newOrder=prod.authorize(f.at.id,extra.id,{confirmed:true,operator:'Supervisor QA'},true)
+    const newOrder=prod.authorize(f.at.id,extra.id,{confirmed:true,operator:'Supervisor QA'})
     assert.notEqual(newOrder.number,order.number)
     assert.deepEqual(newOrder.scope.sourceBudgetIds,[first.id,extra.id])
     assert.equal(currentOrder(db,exp.id).order?.id,newOrder.id)
@@ -116,6 +116,10 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     new BudgetCancellationRepository(db,now).cancel(f.at.id,extra.id,{reason:'Cancelamento de teste'})
     assert.equal(currentOrder(db,exp.id).order,null)
     assert.equal(detail().plan.reason,'consolidation')
+    const revision=detail().vehicle.revision
+    const before=db.prepare('SELECT COUNT(*) n FROM erp_workshop_events').get()!.n
+    for(const action of ['observe','phase'])assert.throws(()=>call('/movement',{experienceId:exp.id,revision,requestId:randomUUID(),action,phase:'paint',operator:'Supervisor QA',note:'Tentativa após cancelamento'}),{status:409,code:'WORKSHOP_VALIDATION'})
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM erp_workshop_events').get()!.n,before)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })
@@ -139,7 +143,7 @@ test('Registro persistente de vistoria exige entrada, decisões técnicas e revi
   assert.throws(()=>call(start),errorCode('WORKSHOP_VALIDATION'))
   const complete={...start,revision:1,action:'complete',notes:'Escopo conferido'}
   assert.throws(()=>call(complete),errorCode('WORKSHOP_VALIDATION'))
-  const order=prod.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'},true)
+  const order=prod.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
   const result=call(complete)
   assert.equal(result.status,'completed')
   assert.deepEqual(result.history[1]!.budgetDecisions,[{budgetId:budget.id,state:'authorized'}])
@@ -183,7 +187,7 @@ test('Pintura é vinculada ao veículo permanente e decisões por vistoria prese
   assert.equal(pending.history[0]?.status,'pending')
   const confirmed=save({status:'identified',source:'previous'})
   assert.deepEqual(confirmed.current?.identification,first.current?.identification)
-  prod.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'},true)
+  prod.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
   call('/entry-inspection',{experienceId:exp.id,revision:1,action:'complete',operator:'Supervisor QA',notes:''})
   const corrected=save({...manual,code:'QA-2'})
   assert.equal(corrected.history[0]?.afterInspection,true)
@@ -241,7 +245,7 @@ test('Oficina preserva consultas históricas e bloqueia novas decisões com enti
   const paint={experienceId:exp.id,vehicleId:state.vehicleId,vehicleRevision:state.vehicleRevision,expectedCurrentId:null,expectedEventId:null,operator:'Supervisor QA',notes:'',status:'identified',source:'manual',code:'QA-01',name:'Cor QA',finish:'Sólida'}
   const saved=call('/vehicle-paint',paint) as VehiclePaint
   const draft=f.scenarios.create(record.id,{name:'Substituição QA',replacementOf:budget.id})
-  prod.authorize(record.id,budget.id,{confirmed:true,operator:'Supervisor QA'},true)
+  prod.authorize(record.id,budget.id,{confirmed:true,operator:'Supervisor QA'})
   db.prepare("UPDATE entity_registry SET data=json_set(data,'$.registryInactiveAt',?,'$.registryCanonicalId',?),revision=revision+1 WHERE id=?").run(new Date(now()).toISOString(),canonical.id,archived.id)
   const tables=['erp_entry_inspection_events','erp_vehicle_paint_events','scenarios','scenario_budget_replacements','budget_versions','work_orders']
   const snapshot=()=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())

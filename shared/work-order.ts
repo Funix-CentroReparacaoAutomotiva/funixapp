@@ -15,11 +15,8 @@ export interface WorkOrderScope {
   /** Fixed at each document issue; independent from the budget's estimated working days. */
   deliveryDate?:string|null;
 }
-export const commercialWorkOrderNumber=(serial:number)=>'OS-P-'+String(serial).padStart(6,'0')
-
 export interface WorkOrder {
   experienceId?:string;
-  purpose?:'commercial-provisional';
   operationalStatus?:'current'|'superseded'|'review-required';
   cancellation?: {cancelledAt:string;reason:string};
   id:string;number:string;atendimentoId:string;budgetVersionId:string;

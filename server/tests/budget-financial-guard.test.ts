@@ -9,6 +9,7 @@ import {FinanceRepository} from '../finance.ts'
 import {ProductionRepository} from '../production.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
+import {enterForProduction} from './fixtures/production.ts'
 
 const blocked={code:'BUDGET_FINANCIAL_RECONCILIATION_REQUIRED',status:409}
 const instant=()=>Date.parse('2026-11-18T11:45:00Z')
@@ -28,7 +29,8 @@ async function setup(db:Db) {
   const original=await emit(f.scenario.id)
   const current=records.get(at,true)
   production.schedule(at,{budgetIds:[original.id],scheduledEntry:'2026-11-20T10:30',deliveryDate:null,expectedAtendimentoRevision:current.revision,expectedExperienceRevision:null})
-  production.authorize(at,original.id,{confirmed:true})
+  enterForProduction(db,at,instant)
+  production.authorize(at,original.id,{confirmed:true,operator:'Supervisor QA'})
   assert.equal(finance.experience(at).totalCents,30015)
   return {f,at,budgets,production,finance,cancel,emit,original}
 }
@@ -129,7 +131,7 @@ for(const base of ['100.01','50.00','150.00'] as const){
       // Reproduce a prior consent, then ensure technical authorization cannot bypass the guard.
       db.prepare('INSERT INTO production_budget_transitions(atendimento_id,budget_version_id,previous_state,state,origin,occurred_at,reason,operator_id) VALUES (?,?,?,?,?,?,?,?)').run(at,replacement.id,'negotiating','consented','commercial',new Date(instant()).toISOString(),null,null)
       const priorConsent=snapshot(db)
-      assert.throws(()=>production.authorize(at,replacement.id,{confirmed:true}),blocked)
+      assert.throws(()=>production.authorize(at,replacement.id,{confirmed:true,operator:'Supervisor QA'}),blocked)
       assert.deepEqual(snapshot(db),priorConsent)
       assert.deepEqual(budgets.pdf(at,original.id),pdf)
       integrity(db)

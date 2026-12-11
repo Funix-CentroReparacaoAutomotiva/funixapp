@@ -70,7 +70,7 @@ function dependencies(db:DatabaseSync,record:ReturnType<typeof row>){
       OR json_extract(data,'$.registryPredecessorContactId')=? OR json_extract(data,'$.registrySuccessorContactId')=?`,record.id,record.id,record.id,record.id,record.id,record.id))
   // Frozen JSON may retain an identifier after a live link changed. Read, never rewrite.
   for(const [table,column] of [['budget_versions','snapshot'],['budget_emission_attempts','snapshot'],['work_orders','scope_json'],
-    ['work_order_revisions','scope_json'],['commercial_work_orders','scope_json'],['production_experiences','customer_json'],['production_experiences','payer_json'],['v20_association_receipts','result_json']] as const){
+    ['work_order_revisions','scope_json'],['production_experiences','customer_json'],['production_experiences','payer_json'],['v20_association_receipts','result_json']] as const){
     if(tableExists(db,table))add(table+'.'+column,count(db,`SELECT count(*) AS n FROM ${quote(table)} t
       WHERE EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(t.${quote(column)}) THEN t.${quote(column)} ELSE '{}' END) j WHERE j.type='text' AND j.atom=?)`,record.id))
   }

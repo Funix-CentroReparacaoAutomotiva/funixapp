@@ -128,3 +128,48 @@ export function addCommercialWorkOrders(db:DatabaseSync) {
       BEGIN SELECT RAISE(ABORT,'Commercial work order is immutable'); END;
   `)
 }
+
+
+/** V54 is a controlled cutover, not a startup cleanup of populated databases.
+ * A nonempty table requires an exact, audited count supplied by the maintenance caller.
+ * Historical migrations remain intact; the active schema has no provisional document table. */
+export function retireCommercialWorkOrders(db:DatabaseSync,expectedCount=0) {
+  if(!db.isTransaction)throw Error('V54 exige uma transação de migração.')
+  if(!Number.isSafeInteger(expectedCount)||expectedCount<0)throw Error('V54: quantidade de descarte inválida.')
+  const actual=Number(db.prepare('SELECT COUNT(*) n FROM commercial_work_orders').get()!.n)
+  if(actual!==expectedCount)throw Error('V54: quantidade de OS provisórias divergente; banco preservado. Confirme o inventário e o backup antes do corte.')
+  db.exec(`
+    DROP TRIGGER commercial_work_order_immutable_update;
+    DROP TRIGGER commercial_work_order_immutable_delete;
+    DROP TABLE commercial_work_orders;
+    CREATE TRIGGER production_technical_physical_entry_guard BEFORE INSERT ON production_budget_transitions
+      WHEN NEW.origin='technical' AND NEW.state IN ('authorized','rejected') AND (
+        NEW.operator_id IS NULL OR length(trim(NEW.operator_id)) NOT BETWEEN 1 AND 120
+        OR NOT EXISTS (
+          SELECT 1 FROM production_experiences e JOIN erp_workshop_events w
+          ON w.sequence=(SELECT MAX(sequence) FROM erp_workshop_events WHERE experience_id=e.id)
+          WHERE e.atendimento_id=NEW.atendimento_id AND w.entered_at IS NOT NULL AND w.departed_at IS NULL
+        ))
+      BEGIN SELECT RAISE(ABORT,'Technical decision requires supervisor and physical entry'); END;
+    CREATE TRIGGER production_order_physical_entry_guard BEFORE INSERT ON work_orders
+      WHEN NOT EXISTS (
+        SELECT 1 FROM production_experiences e JOIN erp_workshop_events w
+        ON w.sequence=(SELECT MAX(sequence) FROM erp_workshop_events WHERE experience_id=e.id)
+        WHERE e.id=NEW.experience_id AND e.atendimento_id=NEW.atendimento_id
+          AND w.entered_at IS NOT NULL AND w.departed_at IS NULL
+      ) OR NOT EXISTS (
+        SELECT 1 FROM production_budget_transitions t WHERE t.id=(
+          SELECT MAX(id) FROM production_budget_transitions WHERE atendimento_id=NEW.atendimento_id AND budget_version_id=NEW.budget_version_id
+        ) AND t.state='authorized' AND t.origin='technical' AND length(trim(t.operator_id)) BETWEEN 1 AND 120
+      )
+      BEGIN SELECT RAISE(ABORT,'Work order requires supervisor and physical entry'); END;
+  `)
+  if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('V54: integridade referencial inválida; banco preservado.')
+}
+
+export function assertCanonicalProductionV54Lineage(db:DatabaseSync) {
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='commercial_work_orders'").get()||
+     !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='production_technical_physical_entry_guard'").get()||
+     !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='production_order_physical_entry_guard'").get())
+    throw Error('V54: estrutura de produção incompatível.')
+}

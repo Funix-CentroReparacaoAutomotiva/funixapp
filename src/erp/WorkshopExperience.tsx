@@ -45,7 +45,7 @@ type SavedPlan={recordedAt:string;operator:string;origin:string;deliveryDate:str
 type PlanningHistory={original:SavedPlan|null;revisions:SavedPlan[];closure:{recordedAt:string;status:string;observedPhases:WorkshopPhase[]}|null}
 const planningStatus:Record<string,string>={unplanned:'Encerrado sem planejamento registrado','unplanned-with-observations':'Sem planejamento registrado · com acompanhamento','planned-untracked':'Encerrado sem acompanhamento',partial:'Acompanhamento parcial',complete:'Acompanhamento completo (fases registradas)'}
 type VehicleDetails={planning?:PlanningHistory;vehicle:YardVehicle;identity:ExperienceIdentity;phases:PhasePresentation[];events:Movement[];plan:DeliveryPlan;holidays?:{day:string;name:string}[]}
-const actions={entry:'Registrar entrada',phase:'Alterar fase',observe:'Etapa informada','awaiting-start':'Aguardando início',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','commercial-close':'Encerrar comercialmente'}
+const actions={entry:'Registrar entrada',phase:'Alterar fase',observe:'Etapa informada','awaiting-start':'Aguardando início',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','return-without-work':'Devolução sem execução','commercial-close':'Encerrar comercialmente'}
 type Action=keyof typeof actions
 const stamp=(iso:string)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(iso))
 const pendingTask=(task:Task)=>task.status!=='done'&&task.status!=='approved'
@@ -156,6 +156,7 @@ function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
 
 function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commercialActions,editIdentity}:{details:VehicleDetails;editIdentity?:()=>void;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;sales?:boolean;commercialActions?:ReactNode}){
   const {vehicle,events,identity,plan}=details
+  const needsOrder=['authorization','consolidation'].includes(plan.reason??'')
   const [notesVersion,setNotesVersion]=useState(0)
   const [observing,setObserving]=useState(false)
   const observationKey=useRef(crypto.randomUUID())
@@ -182,9 +183,10 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
         const data=new FormData(event.currentTarget),phase=data.get('phase')
         void run(()=>workshopApi('/movement',{experienceId:vehicle.experienceId,revision:vehicle.revision,requestId:observationKey.current,action:phase==='waiting'?'awaiting-start':'observe',...(phase==='waiting'?{}:{phase}),operator:data.get('operator'),note:data.get('note')}),()=>{setObserving(false);observationKey.current=crypto.randomUUID()})
       }}>
-        <label>Etapa real<select name="phase" defaultValue={vehicle.awaitingStart?'waiting':vehicle.phaseProjected?'waiting':vehicle.phase} required disabled={pending}>
+        {needsOrder&&<p role="status" className="experience-warning">Autorize tecnicamente o escopo e confira a OS vigente antes de avançar a produção.</p>}
+        <label>Etapa real<select name="phase" defaultValue={vehicle.awaitingStart||vehicle.phaseProjected||needsOrder&&vehicle.phase!=='entry-inspection'?'waiting':vehicle.phase} required disabled={pending}>
           <option value="waiting">Aguardando início</option>
-          {details.phases.filter(item=>!['scheduled','finished','departed'].includes(item.id)).map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+          {details.phases.filter(item=>!['scheduled','finished','departed'].includes(item.id)&&(!needsOrder||item.id==='entry-inspection')).map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
         </select></label>
         <label>Responsável<input name="operator" maxLength={120} required defaultValue={identity.supervisor} disabled={pending}/></label>
         <label>Observação (opcional)<input name="note" maxLength={1000} disabled={pending}/></label>
@@ -218,9 +220,9 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
         {date!==null&&<div className="experience-actions"><button className="primary-btn" disabled={pending||!date}>Salvar previsão</button><button type="button" className="experience-secondary" onClick={()=>setDate(null)}>Cancelar</button></div>}
       </form>}
       {vehicle.requiresClassification&&<p className="experience-warning" role="status">Cadastro ou vínculo de OS pendente.</p>}
-      {!sales&&(vehicle.phase==='scheduled'||vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected)&&
+      {!sales&&(vehicle.phase==='scheduled'||vehicle.returnWithoutWorkEligible||vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected&&!vehicle.deliveryRequiresReview)&&
         <a className="experience-secondary" href={'/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)+'?comercial=1&aba=resumo'}>
-          {vehicle.phase==='scheduled'?'Registrar entrada em Vendas':'Registrar entrega em Vendas'}
+          {vehicle.phase==='scheduled'?'Registrar entrada em Vendas':vehicle.returnWithoutWorkEligible?'Registrar devolução em Vendas':'Registrar entrega em Vendas'}
         </a>}
       {!sales&&vehicle.present&&!vehicle.blocked&&(vehicle.phase!=='finished'||vehicle.phaseProjected)&&!['authorization','consolidation'].includes(plan.reason??'')&&!action&&
         <button className="experience-secondary" type="button" onClick={()=>setAction(true)}>Marcar serviço concluído</button>}

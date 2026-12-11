@@ -54,29 +54,6 @@ test('V1 prints frozen OS scope safely, with dynamic header and no invented deli
  assert(!result.content.includes('25/11/2026'))
 })
 
-test('provisional OS reuses the identical V1.1 matrix and marks every header as commercial only',async()=>{
- const order:WorkOrder={...structuredClone(sample),number:'OS-P-000142',purpose:'commercial-provisional'}
- const before=JSON.stringify(order)
- const print=renderOrderV1(order),definitive=renderOrderV1(sample)
- assert.equal(print.content,definitive.content)
- assert.equal(print.footerTemplate,definitive.footerTemplate)
- assert.match(print.headerTemplate,/OS-P-000142/)
- assert.match(print.headerTemplate,/PROVISÓRIA · VIA COMERCIAL · NÃO AUTORIZA EXECUÇÃO/)
- assert.doesNotMatch(definitive.headerTemplate,/PROVISÓRIA/)
- assert.equal(JSON.stringify(order),before)
- const pdf=await renderOrderJsreport(order,{endpoint:'https://example.invalid/api/report',username:'qa',password:'secret'},async(_url,init)=>{
-   const payload=JSON.parse(String(init?.body))
-   assert.equal(payload.template.recipe,'chrome-pdf')
-   assert.equal(payload.template.chrome.format,'A4')
-   assert.equal(payload.template.chrome.landscape,true)
-   assert.equal(payload.template.chrome.displayHeaderFooter,true)
-   assert.equal(payload.template.content,print.content)
-   assert.equal(payload.template.chrome.headerTemplate,print.headerTemplate)
-   assert.equal(payload.template.chrome.footerTemplate,print.footerTemplate)
-   return new Response(new Uint8Array(fakePdf),{headers:{'content-type':'application/pdf'}})
- })
- assert.deepEqual(pdf,fakePdf)
-})
 
 test('OS omite diagnóstico e intensidade, preserva notas operacionais e não altera o escopo',()=>{
  const order=structuredClone(sample)

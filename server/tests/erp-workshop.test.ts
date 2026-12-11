@@ -8,10 +8,11 @@ import { openDatabase } from '../database.ts'
 import { handleSales } from '../erp/sales.ts'
 import { handleWorkshop, listWorkshopVehicles, migrateWorkshop } from '../erp/workshop.ts'
 import { ServiceError } from '../errors.ts'
+import { BudgetCancellationRepository } from '../budget-cancellations.ts'
 import { ProductionRepository } from '../production.ts'
 import { BudgetRepository } from './fixtures/budget-renderer.ts'
 import { commercialFixture } from './fixtures/commercial.ts'
-import { identifyForProduction, scheduleInput } from './fixtures/production.ts'
+import {enterForProduction, identifyForProduction, scheduleInput } from './fixtures/production.ts'
 
 const instant = Date.parse('2026-11-27T12:00:00Z')
 type Db = ReturnType<typeof openDatabase>
@@ -43,12 +44,22 @@ function schedule(db:Db, plate:string, inOperation=false) {
   return id
 }
 
-test('Pátio separa agendamento, presença, impedimento, saída e fechamento financeiro/comercial', () => {
+async function scheduledOrderFixture(db:Db) {
+  const fixture=commercialFixture(db),production=new ProductionRepository(db,()=>instant)
+  identifyForProduction(db,fixture.at.id)
+  const budgets=new BudgetRepository(db),input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'} as const}
+  const issued=await budgets.emit(fixture.at.id,{...input,previewToken:budgets.preview(fixture.at.id,input).token,idempotencyKey:randomUUID()})
+  const experience=production.schedule(fixture.at.id,scheduleInput(db,fixture.at.id,[issued.id])).experience!
+  return {experienceId:experience.id,authorize:()=>production.authorize(fixture.at.id,issued.id,{confirmed:true,operator:'Supervisor QA'})}
+}
+
+test('Pátio separa agendamento, presença, impedimento, saída e fechamento financeiro/comercial', async () => {
   const db = openDatabase(':memory:')
   try {
-    const call = context(db), experienceId = schedule(db,'QA00001',true)
+    const call = context(db), legacyId = schedule(db,'QA00001',true)
+    const {experienceId,authorize}=await scheduledOrderFixture(db)
     const unplated = schedule(db,'')
-    const original = call<Yard>('/yard').vehicles.find(item => item.experienceId===experienceId)!
+    const original = call<Yard>('/yard').vehicles.find(item => item.experienceId===legacyId)!
     assert.equal(original.present,false)
     assert.equal(original.requiresClassification,true)
     assert.equal(original.phase,'scheduled')
@@ -71,7 +82,10 @@ test('Pátio separa agendamento, presença, impedimento, saída e fechamento fin
     const quality = send('quality',blocked.revision,{note:'Qualidade registrada'})
     const unblocked = send('unblock',quality.revision,{note:'Peça recebida'})
     assert.throws(() => send('phase',unblocked.revision,{phase:'finished'}),code(422))
-    const finished = send('phase',unblocked.revision,{phase:'finished',note:'Demais etapas não se aplicam ao serviço'})
+    assert.throws(()=>send('phase',unblocked.revision,{phase:'finished',note:'Demais etapas não se aplicam ao serviço'}),code(409))
+    authorize()
+    const authorizedRevision=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision
+    const finished = send('phase',authorizedRevision,{phase:'finished',note:'Demais etapas não se aplicam ao serviço'})
     assert.equal(finished.present,true)
     const departed = send('departure',finished.revision)
     assert.equal(departed.present,false)
@@ -104,11 +118,21 @@ test('Planejamento usa escopo autorizado, conserva energia, histórico e datas r
     const budgets = new BudgetRepository(db)
     const input = {scenarioId:fixture.scenario.id,negotiation:{mode:'none'} as const}
     const issued = await budgets.emit(fixture.at.id,{...input,previewToken:budgets.preview(fixture.at.id,input).token,idempotencyKey:randomUUID()})
+    // A complement must contain a distinct service line, not a copy of the authorized scope.
+    const originalLine=fixture.item.services[0]!
+    const changed=fixture.commercial.updateDiagnosis(fixture.at.id,fixture.item.id,{revision:fixture.item.revision,services:[
+      {id:originalLine.id,serviceId:originalLine.serviceId,dimensionId:originalLine.dimensionId,quantity:originalLine.quantity},
+      {serviceId:originalLine.serviceId,dimensionId:originalLine.dimensionId,quantity:originalLine.quantity}
+    ]})
+    const scenario=fixture.scenarios.list(fixture.at.id)[0]!
+    const added=changed.services.find(line=>line.id!==originalLine.id)!
+    fixture.scenarios.update(fixture.at.id,scenario.id,{revision:scenario.revision,serviceFlags:{[originalLine.id]:false,[added.id]:true}})
     const complement = await budgets.emit(fixture.at.id,{...input,previewToken:budgets.preview(fixture.at.id,input).token,idempotencyKey:randomUUID()})
     production.schedule(fixture.at.id,scheduleInput(db,fixture.at.id,[issued.id,complement.id]))
     assert.equal(call<Planning>('/planning').sources.length,0)
-    production.authorize(fixture.at.id,issued.id,{confirmed:true})
-    production.authorize(fixture.at.id,complement.id,{confirmed:true})
+    enterForProduction(db,fixture.at.id,()=>instant)
+    production.authorize(fixture.at.id,issued.id,{confirmed:true,operator:'Supervisor QA'})
+    production.authorize(fixture.at.id,complement.id,{confirmed:true,operator:'Supervisor QA'})
     const configured = call<Planning>('/planning')
     const [first,second] = configured.sources
     assert.equal(first?.energy,'15')
@@ -138,6 +162,9 @@ test('Planejamento usa escopo autorizado, conserva energia, histórico e datas r
     assert.deepEqual(history.events.map(event=>event.action),['plan','actual','plan'])
     call('/planning/setup',{action:'resource',id:'resource',name:'Equipe sintética',dailyEnergy:'4',exclusive:true})
     assert.throws(() => call('/planning/segment',{...dependent,predecessor:null,revision:1,start,end}),code(409))
+    new BudgetCancellationRepository(db,()=>instant).cancel(fixture.at.id,complement.id,{reason:'Cancelamento do complemento sintético'})
+    assert.equal(call<Planning>('/planning').sources.length,0)
+    assert.throws(()=>call('/planning/segment',{action:'actual',sourceId:first!.id,revision:3,actualStart:start}),code(409))
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   } finally {db.close()}
 })
@@ -169,10 +196,10 @@ test('Correspondências e cores são compartilhadas entre Pátio, Planejamento e
   } finally {db.close()}
 })
 
-test('Entrada comercial grava previsão opcional junto ao evento e entrega exige conclusão registrada',()=>{
+test('Entrada comercial grava previsão opcional junto ao evento e entrega exige conclusão registrada',async()=>{
   const db=openDatabase(':memory:')
   try{
-    const call=context(db),experienceId=schedule(db,'QA00123')
+    const call=context(db),{experienceId,authorize}=await scheduledOrderFixture(db)
     const vehicle=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!
     const repo=new AtendimentoRepository(db)
     const action={action:'entry',experienceId,revision:vehicle.revision,requestId:randomUUID(),
@@ -190,7 +217,9 @@ test('Entrada comercial grava previsão opcional junto ao evento e entrega exige
     assert.equal(db.prepare('SELECT count(*) AS n FROM atendimento_delivery_date_history WHERE atendimento_id=?').get(vehicle.atendimentoId)?.n,1)
     const departure={action:'departure',experienceId,revision:entered.revision,requestId:randomUUID(),operator:'Comercial sintético'}
     assert.throws(()=>call('/movement',departure),code(422))
-    const finished=call<typeof vehicle>('/movement',{action:'phase',phase:'finished',experienceId,revision:entered.revision,
+    authorize()
+    const authorizedRevision=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision
+    const finished=call<typeof vehicle>('/movement',{action:'phase',phase:'finished',experienceId,revision:authorizedRevision,
       requestId:randomUUID(),operator:'Supervisão sintética',note:'Serviço concluído após a conferência técnica.'})
     assert.equal(finished.present,true)
     assert.equal(finished.departedAt,null)
@@ -201,21 +230,30 @@ test('Entrada comercial grava previsão opcional junto ao evento e entrega exige
   }finally{db.close()}
 })
 
-test('Acompanhamento facultativo permite observar, voltar e reconfirmar fase sem inventar conclusão',()=>{
+test('Acompanhamento facultativo permite observar, voltar e reconfirmar fase sem inventar conclusão',async()=>{
   const db=openDatabase(':memory:')
   try {
-    const call=context(db),experienceId=schedule(db,'QA00999')
+    const call=context(db),{experienceId,authorize}=await scheduledOrderFixture(db)
     const send=(action:string,revision:number,fields:Record<string,unknown>={},now=instant)=>
       call<Yard['vehicles'][number]>('/movement',{experienceId,action,revision,operator:'Equipe QA',requestId:randomUUID(),...fields},now)
     const entry=send('entry',0)
     const waiting=send('awaiting-start',entry.revision)
     assert.equal(waiting.awaitingStart,true)
     assert.ok(waiting.observedAt)
+    const before=countEvents()
+    function countEvents(){return db.prepare('SELECT COUNT(*) n FROM erp_workshop_events').get()!.n}
+    assert.throws(()=>send('observe',waiting.revision,{phase:'preparation'}),code(409))
+    assert.throws(()=>send('phase',waiting.revision,{phase:'disassembly'}),code(409))
+    assert.throws(()=>send('phase',waiting.revision,{phase:'finished',note:'Conclusão indevida'}),code(409))
+    assert.equal(countEvents(),before)
+    assert.equal(call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision,waiting.revision)
+    authorize()
+    const authorizedRevision=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision
     const requestId=randomUUID()
-    const prep=send('observe',waiting.revision,{phase:'preparation',requestId})
+    const prep=send('observe',authorizedRevision,{phase:'preparation',requestId})
     assert.equal(prep.phase,'preparation')
     assert.equal(prep.awaitingStart,false)
-    assert.deepEqual(send('observe',waiting.revision,{phase:'preparation',requestId}),prep)
+    assert.deepEqual(send('observe',authorizedRevision,{phase:'preparation',requestId}),prep)
     const repeated=send('observe',prep.revision,{phase:'preparation'},instant+86400000)
     assert.notEqual(repeated.observedAt,prep.observedAt)
     const back=send('observe',repeated.revision,{phase:'disassembly'},instant+86400000)
@@ -244,18 +282,18 @@ test('Previsão por energia mantém plano registrado, replaneja trabalho restant
     const budgets=new BudgetRepository(db),input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'} as const}
     const issued=await budgets.emit(fixture.at.id,{...input,previewToken:budgets.preview(fixture.at.id,input).token,idempotencyKey:randomUUID()})
     production.schedule(fixture.at.id,scheduleInput(db,fixture.at.id,[issued.id]))
-    production.authorize(fixture.at.id,issued.id,{confirmed:true})
     const experienceId=call<Yard>('/yard').vehicles.find(item=>item.atendimentoId===fixture.at.id)!.experienceId
     const monday=Date.parse('2026-11-30T12:00:00Z'),wednesday=monday+2*86400000,thursday=monday+3*86400000
     const send=(action:string,revision:number,now:number,fields:Record<string,unknown>={})=>
       call<Yard['vehicles'][number]>('/movement',{experienceId,action,revision,operator:'Equipe QA',requestId:randomUUID(),...fields},now)
     const detail=(now:number)=>call<{plan:DeliveryPlan;planning:{original:{plan:DeliveryPlan};revisions:unknown[];closure:{status:string}|null};vehicle:Yard['vehicles'][number]}>('/vehicle?experienceId='+experienceId,undefined,now)
-    const entry=send('entry',0,monday,{deliveryDate:'2026-12-04',expectedDeliveryDate:null})
+    send('entry',0,monday,{deliveryDate:'2026-12-04',expectedDeliveryDate:null})
+    new ProductionRepository(db,()=>monday).authorize(fixture.at.id,issued.id,{confirmed:true,operator:'Supervisor QA'})
     const initial=detail(monday)
     assert.deepEqual(initial.plan.phases.map(item=>[item.phase,item.due]),[['preparation','2026-12-02'],['paint','2026-12-04']])
     assert.equal(initial.plan.totalPoints,'30')
     assert.deepEqual(initial.planning.original.plan.phases,initial.plan.phases)
-    const waiting=send('awaiting-start',entry.revision,wednesday)
+    const waiting=send('awaiting-start',initial.vehicle.revision,wednesday)
     assert.deepEqual(detail(wednesday).plan.phases.map(item=>item.due),['2026-12-03','2026-12-04'])
     const paint=send('observe',waiting.revision,wednesday,{phase:'paint'})
     assert.equal(detail(wednesday).plan.totalPoints,'15')
@@ -290,5 +328,32 @@ test('Gestão à Vista: projeção mínima de leitura, conserva veículos presen
     assert.equal(JSON.stringify(result).includes('Equipe sintética'),false)
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM erp_workshop_events').get()?.n,before)
     assert.throws(()=>call('/visual-management',{}),code(404))
+  }finally{db.close()}
+})
+
+test('Devolução sem execução exige decisão resolvida, preserva presença e não inventa OS ou conclusão',async()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const call=context(db),f=commercialFixture(db),prod=new ProductionRepository(db,()=>instant)
+    identifyForProduction(db,f.at.id)
+    const budgets=new BudgetRepository(db),input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
+    const budget=await budgets.emit(f.at.id,{...input,previewToken:budgets.preview(f.at.id,input).token,idempotencyKey:randomUUID()})
+    const xp=prod.schedule(f.at.id,scheduleInput(db,f.at.id,[budget.id])).experience!
+    const move=(action:string,revision:number,note?:string)=>call<Yard['vehicles'][number]>('/movement',{experienceId:xp.id,action,revision,note,operator:'QA',requestId:randomUUID()})
+    const entry=move('entry',0)
+    assert.throws(()=>move('return-without-work',entry.revision,'Sem execução confirmada'),code(409))
+    prod.reject(f.at.id,budget.id,'technical',{operator:'Supervisor QA',reason:'Escopo reprovado na vistoria'})
+    const reviewed=call<Yard>('/yard').vehicles.find(v=>v.experienceId===xp.id)!
+    assert.equal(reviewed.returnWithoutWorkEligible,true)
+    assert.throws(()=>move('departure',reviewed.revision),code(422))
+    assert.throws(()=>move('return-without-work',reviewed.revision),code(409))
+    const returned=move('return-without-work',reviewed.revision,'Devolvido sem serviço executado')
+    assert.equal(returned.present,false)
+    assert.equal(returned.returnedWithoutWork,true)
+    assert.equal(returned.commercialClosedAt,null)
+    assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,0)
+    assert.equal(db.prepare("SELECT count(*) n FROM erp_workshop_events WHERE phase='finished'").get()!.n,0)
+    assert.equal(prod.get(f.at.id).budgets[0]!.state,'rejected')
+    assert.ok(move('commercial-close',returned.revision).commercialClosedAt)
   }finally{db.close()}
 })

@@ -1,4 +1,4 @@
-import {identifyForProduction,issueProductionOrder,legacyOrder,removeV24FixtureSchema,scheduleInput} from './fixtures/production.ts'
+import {enterForProduction,identifyForProduction,issueProductionOrder,legacyOrder,removeV24FixtureSchema,scheduleInput} from './fixtures/production.ts'
 import {ProductionRepository} from '../production.ts'
 import {migrate} from '../migrations.ts'
 import test from 'node:test'
@@ -42,14 +42,14 @@ test('Technical authorization creates a frozen, operational-only OS, with no com
   assert.throws(()=>orders.get(fixture.at.id,version.id),error(404,'OS_NOT_FOUND'))
   const production=new ProductionRepository(db)
   assert.throws(()=>production.authorize(fixture.at.id,version.id,{confirmed:false}),error(422,'OS_AUTHORIZATION_REQUIRED'))
-  assert.throws(()=>production.authorize(fixture.at.id,version.id,{confirmed:true,operator:'invented'}),error(400,'INVALID_COMMERCIAL_DATA'))
+  assert.throws(()=>production.authorize(fixture.at.id,version.id,{confirmed:true}),error(422,'SUPERVISOR_REQUIRED'))
   const original=structuredClone(version),pdf=budgets.pdf(fixture.at.id,version.id)
   const os=issueProductionOrder(db,fixture.at.id,version.id)
   assert.equal(os.number,'OS-000001')
   assert.equal(os.budgetVersionId,version.id)
   assert.equal(os.authorization.operatorId,null)
   assert.equal(os.authorization.source,'authenticated-session-confirmation')
-  assert.deepEqual(os.scope,{...operationalScope(version),vehicle:{description:'Veículo sintético',plate:'QA-000'},deliveryDate:null})
+  assert.deepEqual(os.scope,{...operationalScope(version),vehicle:{description:'Veículo sintético',plate:'QA-000'},deliveryDate:null,sourceBudgetIds:[version.id]})
   assert.deepEqual(os.scope.lines.map(l=>l.id),version.snapshot.calculation.lines.filter(l=>l.included).map(l=>l.id))
   const only=JSON.stringify(os)
   for(const privateKey of ['finalUnit','manualPrice','discount','subtotal','installments','factors','energy','conditions','residual','unit','total'])
@@ -115,7 +115,7 @@ test('OS persists after restart, later changes to Atendimento and scenario canno
  }finally{db.close();rmSync(folder,{recursive:true,force:true})}
 })
 
-test('Different emitted versions can produce distinct OSs while each version has a unique OS',async()=>{
+test('Repeated scope in another emitted budget cannot create a second OS',async()=>{
  const db=openDatabase(':memory:')
  try{
   const{fixture,budgets,version}=await emitted(db)
@@ -123,11 +123,9 @@ test('Different emitted versions can produce distinct OSs while each version has
   const preview=budgets.preview(fixture.at.id,nextRequest)
   const second=await budgets.emit(fixture.at.id,{...nextRequest,previewToken:preview.token,idempotencyKey:randomUUID()})
   const first=issueProductionOrder(db,fixture.at.id,version.id)
-  const other=issueProductionOrder(db,fixture.at.id,second.id)
-  assert.notEqual(first.id,other.id)
-  assert.equal(other.number,'OS-000002')
+  assert.throws(()=>issueProductionOrder(db,fixture.at.id,second.id),error(409,'OS_SCOPE_OVERLAP'))
   assert.equal(issueProductionOrder(db,fixture.at.id,version.id).id,first.id)
-  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM work_orders').get()!.count,2)
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM work_orders').get()!.count,1)
   assert.equal((budgets.list(fixture.at.id) as unknown as {id:string;workOrderNumber?:string}[]).find(v=>v.id===version.id)?.workOrderNumber,first.number)
  }finally{db.close()}
 })
@@ -216,80 +214,31 @@ test('HTTP OS endpoints require login and Origin and return the persisted operat
 
 
 
-test('HTTP uses the official renderer for commercial provisional PDFs without creating or changing the definitive OS',async()=>{
+test('HTTP rejects removed entry and document shortcuts, including after consent and scheduling',async()=>{
  const db=openDatabase(':memory:'),origin='http://localhost:5173'
- const rendered:string[]=[]
- let failRender=false,stamps=0
- const officialPdf=Buffer.from('%PDF-1.7\nOfficial synthetic OS\n%%EOF')
- const cancelledMarker=Buffer.from('CANCELADO-MOCK')
- const server=createApp({atendimentos:new AtendimentoRepository(db),password:'synthetic-password-123',origin,
-  budgetRenderer:syntheticRenderer,
-  osPdfRenderer:async order=>{
-   if(failRender)throw new ServiceError(503,'OS_PDF_RENDER_UNAVAILABLE','Renderer synthetic failure')
-   const header=renderOrderV1(order).headerTemplate
-   rendered.push(order.number)
-   assert(header.includes(order.number))
-   assert.equal(header.includes('PROVISÓRIA · VIA COMERCIAL'),order.purpose==='commercial-provisional')
-   return officialPdf
-  },
-  cancelledPdfRenderer:async source=>{
-   stamps++
-   assert.deepEqual(source,officialPdf)
-   return Buffer.concat([source,cancelledMarker])
-  }
- })
+ const server=createApp({atendimentos:new AtendimentoRepository(db),password:'synthetic-password-123',origin,budgetRenderer:syntheticRenderer})
  try{
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
   const address=server.address()
   assert(address&&typeof address==='object')
   const api='http://127.0.0.1:'+address.port
-  const {fixture,budgets,version}=await emitted(db)
-  const at=fixture.at.id, path='/api/atendimentos/'+at+'/orcamentos/'+version.id
+  const {fixture,version}=await emitted(db)
+  const at=fixture.at.id,path='/api/atendimentos/'+at+'/orcamentos/'+version.id
   const production=new ProductionRepository(db)
-  const orders=new WorkOrderRepository(db)
-  const budgetBefore=budgets.pdf(at,version.id)
   const login=await fetch(api+'/api/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({password:'synthetic-password-123'})})
   assert.equal(login.status,200)
   const cookie=login.headers.get('set-cookie')!.split(';')[0]!
-  const get=(suffix:string)=>fetch(api+path+suffix,{headers:{cookie}})
-  assert.equal((await fetch(api+path+'/os-provisoria/pdf')).status,401)
-  assert.equal((await get('/os-provisoria/pdf')).status,404)
+  const post=(url:string,body:unknown)=>fetch(api+url,{method:'POST',headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify(body)})
   production.confirmCommercialConsent(at,version.id,{confirmed:true})
-  const provisional=production.issueCommercialProvisionalOrder(at,version.id,{confirmed:true})
-  const before=production.get(at)
-  const pdf=await get('/os-provisoria/pdf')
-  assert.equal(pdf.status,200)
-  assert.equal(pdf.headers.get('content-type'),'application/pdf')
-  assert.equal(pdf.headers.get('content-disposition'),'inline; filename="FUNIX-'+provisional.number+'.pdf"')
-  assert.deepEqual(Buffer.from(await pdf.arrayBuffer()),officialPdf)
-  assert.deepEqual(rendered,[provisional.number])
-  assert.equal((await get('/os')).status,404)
-  assert.deepEqual(production.get(at),before)
-  assert.equal(db.prepare('SELECT count(*) n FROM work_order_pdf_cache').get()!.n,0)
-  failRender=true
-  const failed=await get('/os-provisoria/pdf')
-  assert.equal(failed.status,503)
-  assert.equal((await failed.json()).error.code,'OS_PDF_RENDER_UNAVAILABLE')
-  failRender=false
+  assert.ok([404,405].includes((await post(path+'/os-provisoria',{confirmed:true})).status))
+  assert.equal((await fetch(api+path+'/os-provisoria/pdf',{headers:{cookie}})).status,404)
+  assert.equal((await post(path+'/os',{confirmed:true})).status,409)
   identifyForProduction(db,at)
   production.schedule(at,scheduleInput(db,at,[version.id]))
-  const definitive=production.authorize(at,version.id,{confirmed:true})
-  const definitivePdf=await get('/os/pdf')
-  assert.equal(definitivePdf.status,200)
-  assert.deepEqual(Buffer.from(await definitivePdf.arrayBuffer()),officialPdf)
-  assert.deepEqual(Buffer.from(await (await get('/os/pdf')).arrayBuffer()),officialPdf)
-  assert.deepEqual(rendered,[provisional.number,definitive.number])
-  assert.deepEqual(orders.getCommercialProvisional(at,version.id),provisional)
-  assert.equal(db.prepare('SELECT count(*) n FROM work_order_pdf_cache').get()!.n,1)
-  assert.equal(stamps,0)
-  new BudgetCancellationRepository(db).cancel(at,version.id,{})
-  const cancelled=await get('/os-provisoria/pdf')
-  assert.equal(cancelled.status,200)
-  assert.deepEqual(Buffer.from(await cancelled.arrayBuffer()),Buffer.concat([officialPdf,cancelledMarker]))
-  assert.deepEqual(rendered,[provisional.number,definitive.number,provisional.number])
-  assert.equal(stamps,1)
-  assert.deepEqual(new BudgetRepository(db).pdf(at,version.id),budgetBefore)
-  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  assert.ok([404,405].includes((await post('/api/atendimentos/'+at+'/experiencia/operacao',{inOperation:true})).status))
+  assert.equal((await post(path+'/autorizacao-tecnica',{confirmed:true,operator:'Supervisor QA'})).status,409)
+  assert.equal(production.get(at).experience?.inOperation,false)
+  assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,0)
  }finally{
   await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()))
   db.close()
@@ -396,8 +345,9 @@ test('Separate SQLite connections cannot create two OS records for the same issu
   identifyForProduction(firstDb,fixture.at.id)
   const a=new ProductionRepository(firstDb),b=new ProductionRepository(secondDb)
   a.schedule(fixture.at.id,scheduleInput(firstDb,fixture.at.id,[version.id]))
-  const results=await Promise.all([Promise.resolve().then(()=>a.authorize(fixture.at.id,version.id,{confirmed:true})),
-    Promise.resolve().then(()=>b.authorize(fixture.at.id,version.id,{confirmed:true}))])
+  enterForProduction(firstDb,fixture.at.id)
+  const results=await Promise.all([Promise.resolve().then(()=>a.authorize(fixture.at.id,version.id,{confirmed:true,operator:'Supervisor QA'})),
+    Promise.resolve().then(()=>b.authorize(fixture.at.id,version.id,{confirmed:true,operator:'Supervisor QA'}))])
   assert.equal(results[0]!.id,results[1]!.id)
   assert.equal(firstDb.prepare('SELECT COUNT(*) AS n FROM work_orders').get()!.n,1)
  }finally{firstDb.close();secondDb.close();rmSync(directory,{recursive:true,force:true})}
@@ -420,7 +370,8 @@ test('Manual delivery choice is independent from the estimated duration and atom
   assert.deepEqual(repo.get(at),before)
   const input={...choose,deliveryDate:'2026-11-27'}
   const scheduled=production.schedule(at,input)
-  const first=production.authorize(at,version.id,{confirmed:true})
+  enterForProduction(db,at)
+  const first=production.authorize(at,version.id,{confirmed:true,operator:'Supervisor QA'})
   assert.equal(first.scope.deliveryDate,'2026-11-27')
   assert.equal(first.scope.deadlineDays,operationalScope(version).deadlineDays)
   assert.equal(repo.get(at).deliveryDate,'2026-11-27')
@@ -438,7 +389,11 @@ test('Optional empty delivery, explicit reissue, historical PDFs and cancellatio
  try{
   const {fixture,budgets,version}=await emitted(db)
   const at=fixture.at.id,repo=new AtendimentoRepository(db),orders=new WorkOrderRepository(db)
-  const first=issueProductionOrder(db,at,version.id)
+  // Historical document fixture, not an alternate runtime issuance path.
+  removeV24FixtureSchema(db)
+  legacyOrder(db,version,{...operationalScope(version),deliveryDate:null})
+  migrate(db)
+  const first=orders.get(at,version.id)
   assert.equal(first.scope.deliveryDate,null)
   assert.equal(repo.get(at).deliveryDate??null,null)
   assert.equal(db.prepare('SELECT COUNT(*) n FROM atendimento_delivery_date_history').get()!.n,0)
