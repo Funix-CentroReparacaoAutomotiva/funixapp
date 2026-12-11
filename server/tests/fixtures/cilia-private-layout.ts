@@ -4,8 +4,8 @@ type Command={commands:string}
 const draw=(value:string,x:number,y:number,bold=false,orange=false,courier=false)=>
  `${orange?'0.93 0.38 0.05':'0 0 0'} rg BT /${bold?'F2':courier?'F1':'F3'} 10 Tf 1 0 0 1 ${x} ${y} Tm (${value.replace(/[\\()]/g,'\\$&')}) Tj ET`
 export const privateLayoutTitles=['Lanterna de ensaio','Para-choque de ensaio','Engate de ensaio','Instalação de ensaio','Ponteira de ensaio','Diagnóstico de ensaio','Presilha de ensaio','Remoção de suportes de ensaio']
-export function privateLayoutPdf({previous='58,50',difference='600,00',strike=true,coverage='IMPACTO',fixed='352,50',deduction,net='658,50',conclusions=['Tipo de Conclusão: Não autorizado | Motivo: Não autorizado | Nota: Ensaio','Tipo de Conclusão: Não autorizado    Motivo: Não autorizado'],discount='0%',vehicleTitle='Fiat Toro 2020/2021',fixedColumn=345,distributed=false,workshopParts='0,00',dash=false,noHistory=false,servicesLayout='stack',carryConclusion=false,mixedPartner=false,omitHourly=false}:{
- previous?:string;difference?:string;strike?:boolean;coverage?:string;fixed?:string;deduction?:string;net?:string;conclusions?:string[];discount?:string;vehicleTitle?:string;fixedColumn?:number;distributed?:boolean;workshopParts?:string;dash?:boolean;noHistory?:boolean;servicesLayout?:'stack'|'inline'|'dash';carryConclusion?:boolean;mixedPartner?:boolean;omitHourly?:boolean
+export function privateLayoutPdf({previous='58,50',difference='600,00',strike=true,coverage='IMPACTO',fixed='352,50',deduction,net='658,50',conclusions=['Tipo de Conclusão: Não autorizado | Motivo: Não autorizado | Nota: Ensaio','Tipo de Conclusão: Não autorizado    Motivo: Não autorizado'],discount='0%',vehicleTitle='Fiat Toro 2020/2021',fixedColumn=345,distributed=false,workshopParts='0,00',dash=false,noHistory=false,servicesLayout='stack',carryConclusion=false,mixedPartner=false,omitHourly=false,highlightCurrent=false}:{
+ previous?:string;difference?:string;strike?:boolean;coverage?:string;fixed?:string;deduction?:string;net?:string;conclusions?:string[];discount?:string;vehicleTitle?:string;fixedColumn?:number;distributed?:boolean;workshopParts?:string;dash?:boolean;noHistory?:boolean;servicesLayout?:'stack'|'inline'|'dash';carryConclusion?:boolean;mixedPartner?:boolean;omitHourly?:boolean;highlightCurrent?:boolean
 }={}){
  const page:Command[]=[],second:Command[]=[],third:Command[]=[]
  const current=mixedPartner?'718,50':servicesLayout==='dash'?'306,00':'658,50'
@@ -70,7 +70,8 @@ export function privateLayoutPdf({previous='58,50',difference='600,00',strike=tr
   paired(page,260,122,'R$ '+previous,'R$ '+current,false)
   paired(second,205,868,'R$ '+previous,'R$ '+current,true)
   paired(second,635,868,'R$ '+previous,'R$ '+currentNet,true)
- }else put(second,858,[[205,'R$ '+current],[635,'R$ '+currentNet]],true)
+ }else if(highlightCurrent)second.push({commands:draw('R$ '+current,205,858,true,true)+'\n'+draw('R$ '+currentNet,635,858,true,true)})
+ else put(second,858,[[205,'R$ '+current],[635,'R$ '+currentNet]],true)
  if(deduction)put(second,858,[[405,'R$ '+deduction]],true)
  if(mixedPartner)put(second,858,[[303,'Peças pela Associação'],[440,'R$ 60,00']],true)
  put(second,833,[[190,'Total Geral'],...(deduction?[[385,'Participação'] as [number,string]]:[]),[613,'Líquido Geral']],true)

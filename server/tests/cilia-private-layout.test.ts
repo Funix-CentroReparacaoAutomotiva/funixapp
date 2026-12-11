@@ -191,6 +191,10 @@ test('revisão marcada com valor vigente conciliado e sem delta histórico',asyn
  assert.equal(source.revisions.length,0)
  assert.ok(source.items.some(row=>row.revisionMarker==='EDITADA'))
  assert.equal(result.canWrite,false)
+ const highlighted=(await read({noHistory:true,highlightCurrent:true})).pdfSource!
+ assert.equal(highlighted.reconciliation.total,'658.50')
+ assert.equal(highlighted.revision.history,'unavailable')
+ assert.ok(highlighted.revisionReview?.some(candidate=>candidate.reason==='REVISION_VISUAL_UNPAIRED'))
 })
 
 test('conclusão continua na terceira página e respeita os limites da seção',async()=>{

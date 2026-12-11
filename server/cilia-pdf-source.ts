@@ -320,7 +320,8 @@ export function readCiliaPdfSource(
  const summary=start<0?[]:lines.slice(start+1,start+121).filter(line=>line.page<=heads[0]!.page+1)
  const {totals,totalEvidence,footerDeduction,footerCount,hasCurrent}=readTotals(summary,legacy,extracted.revisions,issues)
  const complement=headerLines.some(line=>/\b(?:ORCAMENTO COMPLEMENTAR|COMPLEMENTO)\b/.test(norm(line.raw)))||totalEvidence.difference!==undefined
- const revised=complement||hasCurrent||totalEvidence.previous!==undefined||extracted.revisions.length>0||parsed.rows.some(row=>row.revisionMarker)
+ const markedRevision=parsed.rows.some(row=>row.revisionMarker!==null)
+ const revised=complement||hasCurrent||totalEvidence.previous!==undefined||extracted.revisions.length>0||markedRevision
  const items:CiliaPdfSource['items']=[],parts:CiliaPdfSource['parts']=[]
  // Financial attribution requires a complete set of eligible rows whose
  // net values close against the independent printed Services subtotal.
@@ -415,7 +416,11 @@ export function readCiliaPdfSource(
  if(history==='review')issues.push('PDF_SOURCE_REVISION_REVIEW')
  const hasSummary=heads.length===1&&(footerCount===1||legacy.state==='summary-verified')&&general!==null&&totals.net!==null
  if(!hasSummary)issues.push('PDF_SOURCE_SUMMARY_INCOMPLETE')
- const status=heads.length===0?'unavailable':totals.current===null||issues.some(i=>!i.startsWith('PDF_IDENTITY_CONFLICT:'))?'review':'reconciled'
+ // A solitary highlight is not historical evidence. It is compatible
+ // with a marked revision when the independently read current total closes.
+ const blocksCurrent=(issue:string)=>!issue.startsWith('PDF_IDENTITY_CONFLICT:')&&
+  !(issue==='REVISION_VISUAL_UNPAIRED'&&markedRevision&&lacksHistory)
+ const status=heads.length===0?'unavailable':totals.current===null||issues.some(blocksCurrent)?'review':'reconciled'
  return {version:1,identity,authorization,revision:{history,kind:complement?'complement':revised?'revision':'standard',state:status==='reconciled'?'reconciled':revised?'review':'read'},
   revisions:extracted.revisions,...(extracted.review.length?{revisionReview:extracted.review}:{}),totals,totalEvidence,reconciliation:{state:status,total:status==='reconciled'?sourceTotal:null,
    difference:history==='verified'&&current!==null&&old!==null?cents(current-old):null,hours:computedHours,knownHours,
