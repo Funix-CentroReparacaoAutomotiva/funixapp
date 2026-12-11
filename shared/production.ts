@@ -2,6 +2,7 @@ import type {CustomerReference, CustomerReferences} from './customer.ts'
 import {deliveryDateLabel} from './delivery-date.ts'
 
 export function scheduledEntryLabel(entry: string): string {
+  if(!entry)return 'Sem agendamento'
   const [date, time] = entry.split('T')
   return deliveryDateLabel(date) + (time ? ' às ' + time : ' · horário a combinar')
 }
@@ -30,6 +31,7 @@ export type Experience = ExperienceParties & {
   scheduledEntry: string
   deliveryDate: string | null
   inOperation: boolean
+  entryPurpose: import('./entry-inspection.ts').EntryPurpose | null
 }
 
 export type ExperienceInOperation = Pick<Experience, 'id' | 'customer' | 'vehicle' | 'scheduledEntry' | 'inOperation'> & {

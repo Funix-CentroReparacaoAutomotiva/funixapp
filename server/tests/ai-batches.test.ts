@@ -96,7 +96,7 @@ test('lote de 320 ações retoma após reabertura e separa conflito de veículo 
   }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })
 
-test('pátio pela API usa conciliação sem escrita e lote confirmado emite orçamento, registra entrada e gera OS',async()=>{
+test('pátio pela API recebe sem orçamento por lote supervisionado e libera OS somente após consentimento',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-yard-')),file=join(dir,'funix.sqlite'),db=openDatabase(file)
   writeFileSync(join(dir,'ai-tools.production.credentials.json'),JSON.stringify([actor]),{mode:0o600})
   const f=commercialFixture(db)
@@ -127,15 +127,15 @@ test('pátio pela API usa conciliação sem escrita e lote confirmado emite orç
     assert.equal(before.items[0].status,'sem-experiencia')
     const id=randomUUID(), group='QA'
     const plan=await call(aiBatchPath,'lote.preparar',{id,actions:[
+      {id:'experience',group,operation:'experiencia.criar',
+        arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,scheduledEntry:null,entryPurpose:'repair',deliveryDate:null}},
+      {id:'entry',group,operation:'experiencia.registrar_entrada',recordFrom:{experienceId:'experience'},
+        arguments:{plate,revision:0,presenceConfirmed:true,note:'Presença atual conferida pelo operador QA'}},
       {id:'budget',group,operation:'orcamento.emitir',arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,
         scenarioId:f.scenario.id,negotiation:{mode:'none'},previewToken:preview.token}},
       {id:'consent',group,operation:'orcamento.registrar_consentimento',recordFrom:{budgetVersionId:'budget'},
         arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,expectedTotal:preview.snapshot.calculation.total,
           commercialConfirmed:true,approvalSource:'Aceite sintético da versão'}},
-      {id:'experience',group,operation:'experiencia.criar',recordFrom:{budgetIds:'budget'},
-        arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,scheduledEntry:'2026-12-03',deliveryDate:null}},
-      {id:'entry',group,operation:'experiencia.registrar_entrada',recordFrom:{experienceId:'experience'},
-        arguments:{plate,revision:0,presenceConfirmed:true}},
       {id:'order',group,operation:'os.autorizar_tecnicamente',recordFrom:{budgetVersionId:'budget'},
         arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,expectedTotal:preview.snapshot.calculation.total,
           operator:'Supervisor sintético',technicalConfirmed:true}}
@@ -158,6 +158,9 @@ test('pátio pela API usa conciliação sem escrita e lote confirmado emite orç
     const after=await call(aiToolsPath,'oficina.conciliar_patio',{plates:[plate]})
     assert.equal(after.items[0].status,'presente')
     assert.equal(after.items[0].candidates[0].budgets[0].state,'authorized')
+    assert.equal(after.items[0].candidates[0].entryPurpose,'repair')
+    assert.equal(after.items[0].candidates[0].originalArrivalAt,null)
+    assert.deepEqual(after.items[0].candidates[0].repairBlockers,[])
     assert.equal(db.prepare('SELECT count(*) AS n FROM work_orders').get()?.n,1)
     const vehicle=after.items[0].candidates[0]
     const exitAction={id:'departure',group:'QA',operation:'experiencia.registrar_saida',arguments:{

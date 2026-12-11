@@ -29,6 +29,8 @@ export type WorkshopVehicle = {
   customer: string
   payer: string
   scheduledEntry: string
+  entryPurpose: import('./entry-inspection.ts').EntryPurpose|null
+  commercialPending: boolean
   deliveryDate: string | null
   phase: WorkshopPhase
   phaseProjected?:boolean

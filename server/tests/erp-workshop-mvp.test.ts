@@ -11,7 +11,7 @@ import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
 import {ComponentRepository} from '../components.ts'
 import {ProductionRepository} from '../production.ts'
 import {WorkOrderRepository} from '../work-orders.ts'
-import {handleWorkshop} from '../erp/workshop.ts'
+import {handleWorkshop,listWorkshopVehicles} from '../erp/workshop.ts'
 import {listAcquisition,handleAcquisition} from '../erp/acquisition.ts'
 import {currentOrder} from '../erp/current-order.ts'
 import {BudgetCancellationRepository} from '../budget-cancellations.ts'
@@ -124,7 +124,7 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
   }finally{db.close()}
 })
 
-test('Registro persistente de vistoria exige entrada, decisões técnicas e revisão atual, sem reescrever documentos',async()=>{
+test('Registro persistente de vistoria exige entrada e revisão atual, sem reescrever documentos',async()=>{
  const db=openDatabase(':memory:')
  const now=()=>Date.parse('2026-11-23T12:00:00Z')
  try{
@@ -142,14 +142,14 @@ test('Registro persistente de vistoria exige entrada, decisões técnicas e revi
   assert.equal(call(start).status,'in-progress')
   assert.throws(()=>call(start),errorCode('WORKSHOP_VALIDATION'))
   const complete={...start,revision:1,action:'complete',notes:'Escopo conferido'}
-  assert.throws(()=>call(complete),errorCode('WORKSHOP_VALIDATION'))
-  const order=prod.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
   const result=call(complete)
   assert.equal(result.status,'completed')
-  assert.deepEqual(result.history[1]!.budgetDecisions,[{budgetId:budget.id,state:'authorized'}])
+  assert.deepEqual(result.history[1]!.budgetDecisions,[])
+  assert.equal(result.pendingBudgetCount,1)
   assert.deepEqual(call(),result)
   assert.throws(()=>call(complete),errorCode('WORKSHOP_VALIDATION'))
   assert.throws(()=>db.prepare("UPDATE erp_entry_inspection_events SET notes='alterado' WHERE experience_id=?").run(exp.id),/immutable/)
+  const order=prod.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
   assert.equal(new WorkOrderRepository(db).get(at,budget.id).id,order.id)
   assert.deepEqual(budgets.get(at,budget.id),budget)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
@@ -212,7 +212,13 @@ test('Pintura é vinculada ao veículo permanente e decisões por vistoria prese
   assert.equal(restored.current?.identification?.code,'QA-2')
   assert.deepEqual(restored.history,[])
   assert.equal(restored.editable,false)
-  visit('/movement',{experienceId:nextExp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'})
+  const nextEntry={experienceId:nextExp.id,revision:0,requestId:randomUUID(),action:'entry',operator:'Recepção QA'}
+  assert.throws(()=>visit('/movement',nextEntry),errorCode('WORKSHOP_VALIDATION'))
+  const current=listWorkshopVehicles(db,now()).find(v=>v.experienceId===exp.id)!
+  const finished=call('/movement',{experienceId:exp.id,revision:current.revision,requestId:randomUUID(),action:'phase',
+    phase:'finished',operator:'Supervisor QA',note:'Conclusão sintética para o retorno'}) as typeof current
+  call('/movement',{experienceId:exp.id,revision:finished.revision,requestId:randomUUID(),action:'departure',operator:'Recepção QA'})
+  visit('/movement',nextEntry)
   visit('/entry-inspection',{experienceId:nextExp.id,revision:0,action:'start',operator:'Supervisor QA',notes:''})
   const reused=visit('/vehicle-paint',{experienceId:nextExp.id,vehicleId:restored.vehicleId,vehicleRevision:restored.vehicleRevision,expectedCurrentId:restored.current?.id,expectedEventId:null,status:'identified',source:'previous',operator:'Supervisor QA',notes:''}) as VehiclePaint
   assert.equal(reused.history.length,1)

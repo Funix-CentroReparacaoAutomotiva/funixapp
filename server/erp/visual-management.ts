@@ -16,7 +16,7 @@ export function readVisualManagement(db:DatabaseSync,now:number):VisualBoard {
   for(const v of listWorkshopVehicles(db,now)){
     const departedDay=v.departedAt?workshopDay(Date.parse(v.departedAt)):null
     if(departedDay&&departedDay!==today)continue
-    if(!v.present&&!departedDay&&!v.requiresClassification&&v.scheduledEntry.slice(0,10)>end)continue
+    if(!v.present&&!departedDay&&!v.requiresClassification&&(!v.scheduledEntry||v.scheduledEntry.slice(0,10)>end))continue
     const record=identity.get(v.atendimentoId)
     const brand=String(record?.brand??'').trim(),model=String(record?.model??'').trim()
     const label=model?(brand&&!model.toLocaleLowerCase('pt-BR').startsWith(brand.toLocaleLowerCase('pt-BR')+' ')?brand+' '+model:model):v.model

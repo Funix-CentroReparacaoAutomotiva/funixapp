@@ -1,3 +1,4 @@
+import {entryPurposeLabels} from '../../shared/entry-inspection'
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react'
 import {workshopPhases,type DeliveryPlan,type WorkshopPhase} from '../../shared/erp'
 import type {ProductionBudget,ProductionOverview} from '../../shared/production'
@@ -118,7 +119,7 @@ const calendarShort:Record<WorkshopPhase,string>={scheduled:'Agend.', 'entry-ins
 function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
   const start=vehicle.enteredAt?localWorkshopDay(vehicle.enteredAt):vehicle.scheduledEntry.slice(0,10)
   const end=vehicle.deliveryDate
-  const weeks=end?calendarWeeks(start,end):[]
+  const weeks=start&&end?calendarWeeks(start,end):[]
   const today=localWorkshopDay(new Date().toISOString())
   const holidayNames=new Map(holidays.map(holiday=>[holiday.day,holiday.name]))
   const scheduled=new Map<string,{phase:WorkshopPhase;label:string;short:string}[]>()
@@ -128,7 +129,7 @@ function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
     items.push({phase,label:name,short:calendarShort[phase]})
     scheduled.set(day,items)
   }
-  place(start,vehicle.enteredAt?'entry-inspection':'scheduled',vehicle.enteredAt?'Entrada registrada':'Entrada agendada')
+  if(start)place(start,vehicle.enteredAt?'entry-inspection':'scheduled',vehicle.enteredAt?'Entrada registrada':'Entrada agendada')
   for(const stage of plan.phases)place(stage.due,stage.phase)
   if(end)place(end,'finished','Entrega prevista')
   if(vehicle.departedAt)place(localWorkshopDay(vehicle.departedAt),'departed','Saída registrada')
@@ -202,6 +203,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
     </section>
   const overview=<section className="experience-section experience-overview" aria-label="Identificação e situação">
       <div className="experience-section-heading"><h2>{sales?'Dados cadastrais e do veículo':'Dados do veículo'}</h2>{sales&&editIdentity&&<button type="button" className="experience-secondary" onClick={editIdentity}>Editar dados cadastrais</button>}</div>
+      {!sales&&vehicle.present&&vehicle.commercialPending&&<p className="experience-warning">Aceite comercial pendente.</p>}
       {vehicle.blocked&&<strong className="experience-warning">Impedimento ativo</strong>}
       <dl className="experience-fields">
         <div><dt>Veículo</dt><dd>{vehicle.model||'Não informado'}</dd></div>
@@ -210,7 +212,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
         <div><dt>Pagador</dt><dd>{vehicle.payer||'—'}</dd></div>
         <div><dt>Ano</dt><dd>{vehicle.year||'—'}</dd></div>
         <div><dt>Situação física</dt><dd>{vehicle.present?'Na oficina':vehicle.departedAt?'Saiu':'Aguardando entrada'}</dd></div>
-        <div><dt>Entrada prevista</dt><dd>{displayDay(vehicle.scheduledEntry)} {vehicle.scheduledEntry.slice(11,16)}</dd></div>
+        <div><dt>Entrada prevista</dt><dd>{vehicle.scheduledEntry?displayDay(vehicle.scheduledEntry)+' '+vehicle.scheduledEntry.slice(11,16):'Sem agendamento'}</dd></div>
         <div><dt>Entrega prevista</dt><dd>{vehicle.deliveryDate?displayDay(vehicle.deliveryDate):'—'}</dd></div>
         {vehicle.enteredAt&&<div><dt>Entrada registrada</dt><dd>{stamp(vehicle.enteredAt)}</dd></div>}
         {vehicle.departedAt&&<div><dt>Saída registrada</dt><dd>{stamp(vehicle.departedAt)}</dd></div>}
@@ -255,7 +257,7 @@ function EntryInspectionRecord({vehicle,supervisor,refreshVersion,onBusy,onAuthR
  async function save(){
   if(lock.current||!data||!vehicle.present||vehicle.commercialClosedAt||data.status==='completed'||!operator.trim())return
   const action=data.status==='not-started'?'start':'complete'
-  if(action==='complete'&&!window.confirm('Concluir a vistoria de entrada com as decisões técnicas registradas?'))return
+  if(action==='complete'&&!window.confirm('Concluir a vistoria de entrada?'))return
   lock.current=true;setBusy(true);onBusy(true);setError('')
   try{
    const result=await workshopApi<EntryInspection>('/entry-inspection',{experienceId:vehicle.experienceId,revision:data.revision,action,operator,notes})
@@ -268,15 +270,14 @@ function EntryInspectionRecord({vehicle,supervisor,refreshVersion,onBusy,onAuthR
   {error&&<p role="alert" className="experience-error">{error} <button type="button" className="experience-secondary" disabled={busy} onClick={()=>setRefresh(v=>v+1)}>Atualizar registro</button></p>}
   {!data&&!error&&<p role="status">Carregando registro…</p>}
   {data&&<><p><strong>{data.status==='completed'?'Concluída':data.status==='in-progress'?'Em andamento':'Não iniciada'}</strong></p>
-   {data.history.map(event=><article className="experience-order" key={event.revision}><strong>{event.action==='start'?'Iniciada':'Concluída'} por {event.operator}</strong><small>{stamp(event.happenedAt)}</small>{event.notes&&<p>{event.notes}</p>}{event.action==='complete'&&<small>{event.budgetDecisions.length} decisões técnicas registradas na conclusão</small>}</article>)}
+   <p>Finalidade da entrada · {data.purpose?entryPurposeLabels[data.purpose]:'Sem registro'}</p>
+   {data.history.map(event=><article className="experience-order" key={event.revision}><strong>{event.action==='start'?'Iniciada':'Concluída'} por {event.operator}</strong><small>{stamp(event.happenedAt)}</small>{event.notes&&<p>{event.notes}</p>}{event.budgetDecisions.length>0&&<small>{event.budgetDecisions.length} decisões técnicas registradas na conclusão</small>}</article>)}
    {data.status!=='completed'&&vehicle.present&&!vehicle.commercialClosedAt&&<form className="experience-form" onSubmit={event=>{event.preventDefault();void save()}}>
     <label>Responsável pela vistoria<input value={operator} onChange={event=>setOperator(event.target.value)} required maxLength={120} disabled={busy}/></label>
     <label>Observações da vistoria<textarea value={notes} onChange={event=>setNotes(event.target.value)} maxLength={3000} disabled={busy}/></label>
-    {data.status==='in-progress'&&data.pendingBudgetCount>0&&<small>Existem {data.pendingBudgetCount} orçamentos consentidos aguardando decisão técnica.</small>}
-    <button type="submit" className="primary-btn" disabled={busy||!operator.trim()||(data.status==='in-progress'&&data.pendingBudgetCount>0)}>{data.status==='not-started'?'Iniciar vistoria':'Concluir vistoria'}</button>
+    <button type="submit" className="primary-btn" disabled={busy||!operator.trim()}>{data.status==='not-started'?'Iniciar vistoria':'Concluir vistoria'}</button>
    </form>}
    {data.status!=='completed'&&!vehicle.present&&<small>A vistoria exige a entrada física do veículo.</small>}
-   {data.status==='completed'&&data.pendingBudgetCount>0&&<small>Existem novos orçamentos aguardando decisão técnica. A vistoria anterior permanece preservada.</small>}
   </>}
  </section>
 }
@@ -328,7 +329,7 @@ function ExperienceOrders({vehicle,supervisor,onBusy,onAuthRequired,reload,inspe
     </article>
   }
   return <section className="experience-section" aria-label={inspection?"Vistoria de entrada":"Ordens de serviço"}>
-    <h2>{inspection?"Vistoria de entrada":"OS vigente"}</h2>
+    <h2>{inspection?"Autorização técnica":"OS vigente"}</h2>
     {inspection&&<p>{!vehicle.present?"Aguardando entrada física do veículo.":"Confira os orçamentos consentidos, revise o diagnóstico quando necessário e registre a decisão técnica para cada orçamento."}</p>}
     {notice&&<p role="status" className="experience-success">{notice}</p>}{error&&<p role="alert" className="experience-error">{error}</p>}
     {!entries&&!error&&<p role="status">{inspection?"Carregando escopo técnico…":"Carregando OSs…"}</p>}
@@ -387,8 +388,8 @@ function ExperienceTasks({vehicle,supervisor,onAuthRequired,onBusy,sales=false}:
 
 
 type OpenAtendimento=(id:string,aba:string,version?:string,scenario?:string)=>boolean
-async function createComplement(atendimentoId:string){
- return api<Scenario>('/api/atendimentos/'+encodeURIComponent(atendimentoId)+'/cenarios',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Complemento'})})
+async function createComplement(atendimentoId:string,name='Complemento'){
+ return api<Scenario>('/api/atendimentos/'+encodeURIComponent(atendimentoId)+'/cenarios',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})})
 }
 function SalesExperienceControls({vehicle,reload,onBusy,onAuthRequired}:{vehicle:YardVehicle;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
  const [card,setCard]=useState<TrackingCard|null>(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false)
@@ -414,11 +415,12 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
   try{await action()}catch(e){setError((e as Error).message);if((e as RequestFailure).status===401)onAuthRequired()}
   finally{locked.current=false;setBusy(false);onBusy(false)}
  }
+ const isAdditional=data?.budgets.some(b=>b.history.some(event=>event.to==='consented'))??false
  async function newBudget(){
   if(!canChange||locked.current)return
-  if(!window.confirm('Criar um cenário vazio para orçar somente os serviços e componentes adicionais?'))return
+  if(!window.confirm(isAdditional?'Criar um cenário vazio para orçar somente os serviços e componentes adicionais?':'Criar um cenário para o novo orçamento?'))return
   let scenario:Scenario|undefined
-  await run(async()=>{scenario=await createComplement(vehicle.atendimentoId)})
+  await run(async()=>{scenario=await createComplement(vehicle.atendimentoId,isAdditional?'Complemento':'Orçamento inicial')})
   if(scenario)openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,scenario.id)
  }
  async function prepareReplacement(budget:ProductionBudget){
@@ -435,8 +437,8 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
   await run(async()=>{const result=await api<ProductionOverview>(base+'/orcamentos/'+encodeURIComponent(id)+(accept?'/consentimento-comercial':'/rejeicao-comercial'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(accept?{confirmed:true}:{reason:reason.trim()})});setData(result);setRefusal(null);setReason('');setVersion(v=>v+1);reload()})
  }
  return <section className="experience-section sales-experience-budgets" aria-label="Orçamentos da experiência">
-  <div className="experience-section-heading"><h2>{workshop?'Diagnóstico e orçamentos':'Orçamentos'}</h2>{canChange&&<button type="button" className="primary-btn" disabled={busy||!data||!!error} onClick={()=>void newBudget()}>{workshop?'+ Orçamento adicional':'+ Novo orçamento'}</button>}</div>
-  {workshop&&<small>Orçamentos emitidos são imutáveis. Para incluir serviços ou componentes, crie um orçamento adicional. Para retirar ou alterar itens contratados, cancele o orçamento afetado e emita outro, com novo consentimento.</small>}
+  <div className="experience-section-heading"><h2>{workshop?'Diagnóstico e orçamentos':'Orçamentos'}</h2>{canChange&&<button type="button" className="primary-btn" disabled={busy||!data||!!error} onClick={()=>void newBudget()}>{workshop&&isAdditional?'+ Orçamento adicional':'+ Novo orçamento'}</button>}</div>
+  {workshop&&isAdditional&&<small>Orçamentos emitidos são imutáveis. Para incluir serviços ou componentes, crie um orçamento adicional. Para retirar ou alterar itens contratados, cancele o orçamento afetado e emita outro, com novo consentimento.</small>}
   {workshop&&!vehicle.present&&!vehicle.commercialClosedAt&&<p>Registre a entrada do veículo para elaborar orçamentos pela Oficina.</p>}
   {error&&<p role="alert" className="experience-error">{error}</p>}
   {!data&&!error&&<p role="status">Carregando orçamentos…</p>}

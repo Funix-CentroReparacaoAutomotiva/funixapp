@@ -257,9 +257,9 @@ const additionalArguments:Record<string,string[]> = {
   'patio.atendimento.criar':['plate','name','vehicle','brand','model','fabricationYear','modelYear','reason','references'],
   'orcamento.emitir':['atendimentoId','scenarioId','negotiation','previewToken','expectedAtendimentoRevision'],
   'orcamento.registrar_consentimento':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource'],
-  'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','budgetIds','parties','scheduledEntry','deliveryDate'],
+  'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','budgetIds','parties','scheduledEntry','deliveryDate','entryPurpose'],
   'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence','originalDepartureAt','departureMode'],
-  'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note'],
+  'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note','entryPurpose'],
   'os.autorizar_tecnicamente':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','reason','technicalConfirmed'],
 }
 
@@ -383,7 +383,7 @@ const requiredArguments:Record<string,string[]> = {
   'patio.atendimento.criar':['plate'],
   'orcamento.emitir':['atendimentoId','scenarioId','previewToken','expectedAtendimentoRevision'],
   'orcamento.registrar_consentimento':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource'],
-  'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','budgetIds'],
+  'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','scheduledEntry'],
   'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence'],
   'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed'],
   'os.autorizar_tecnicamente':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','technicalConfirmed'],
@@ -410,10 +410,16 @@ const operationNotes:Record<string,string> = {
   'orcamento.registrar_consentimento':'Exige aceite real da versão e valor, com origem verificável; não inferir consentimento.',
   'os.autorizar_tecnicamente':'Somente após autorização técnica real do responsável; aprovação de lote não substitui evidência técnica.',
   'experiencia.registrar_saida':'Exige saída confirmada com evidência verificável pelo supervisor e sem impedimentos. Padrão executed: serviço finalizado com OS vigente. without-work: devolução sem execução, sem OS histórica, sem produção e sem aceite pendente; exige justificativa. Ausência de foto ou inventário não basta. Não quita nem encerra comercialmente.',
-  'experiencia.registrar_entrada':'Presença física confirmada, não inferida de agendamento.',
+  'experiencia.registrar_entrada':'Exige presença física explicitamente confirmada. Informe entryPurpose (evaluation ou repair) se a finalidade ainda não foi registrada.',
   'financeiro.recebimento.registrar':'Registra recebimento efetivamente confirmado; não realiza pagamento ou transferência.',
 }
+const entryPurpose:Parameter={type:'string',enum:['evaluation','repair'],description:'Finalidade declarada pelo operador.'}
 const specific:Record<string, {arguments:Record<string,Parameter>;requiredArguments?:string[];notes?:string}> = {
+  'experiencia.criar': {
+    arguments:{entryPurpose,scheduledEntry:{description:'Data confirmada no formato AAAA-MM-DD ou AAAA-MM-DDTHH:mm. Envie null quando não houver agendamento.'},budgetIds:{type:'array'}},
+    notes:'Use entryPurpose para criar sem orçamento. A presença física é confirmada em operação própria. Informe somente versões consentidas em budgetIds.',
+  },
+  'experiencia.registrar_entrada': {arguments:{entryPurpose}},
   'experiencia.registrar_saida':{arguments:{departureMode:{type:'string',enum:['executed','without-work']} }},
   'orcamento.previa':{arguments:{negotiation:{type:'object',allowedFields:['mode','value','acknowledgeResidual','valueIncludesComponents'],properties:{mode:{enum:['none','discount','discount_percent','adjust']},value:{type:'string'},valueIncludesComponents:{type:'boolean'},acknowledgeResidual:{type:'boolean'}}}},requiredArguments:['atendimentoId','scenarioId'],notes:'Para valor final incluindo componentes, use adjust com valueIncludesComponents=true e confira o total efetivo da prévia.'},
   'funil.listar': {arguments:{q:{type:'string',maxLength:150},stage,offset:{type:'integer',minimum:0,maximum:1000000},limit:{type:'integer',minimum:1,maximum:50}},notes:'Paginação por nextOffset; não inclui Experiências.'},
@@ -524,7 +530,7 @@ export function describeAiOperation(name:string,delegated=false) {
     'cadastro.editar':'Corrige somente nome de Entidade não provisória ou apelido de Contato vigente; um campo por ação, revisão e motivo obrigatórios. Não altera telefone, titularidade, documento ou papéis.',
     'cadastro.salvar':'Delegação limitada a novo cadastro individual; sem edição de identidade existente ou inclusão em massa de contatos. Busque cadastros existentes e confira alertas de nomes coincidentes antes de vincular registros.',
     'cadastro.atendimento.completar':'Vincula cadastros existentes sem remover ou substituir vínculos; não altera ficha com Experiência ou OS.',
-    'experiencia.criar':'Agenda após consentimento da versão já registrado; não confirma presença nem cria autorização técnica.',
+    'experiencia.criar':'Cria Experiência com ou sem agendamento e orçamento. Informe entryPurpose (evaluation ou repair) sem orçamento, e scheduledEntry null quando não houver agendamento. Orçamentos opcionais exigem consentimento já registrado.',
     'peca.substituir':'Somente rascunho, revisões explícitas e peça sem uso simultâneo em alternativas.',
     'componente.editar':'Somente rascunho; não altera atributos de componente compartilhado com outro cenário.',
     'recomendacoes.aplicar':'Somente regras selecionadas explicitamente no diagnóstico confirmado; não substitui inspeção.',

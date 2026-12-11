@@ -3,6 +3,7 @@ import {ExperienceFinancePanel} from './ExperienceFinancePanel'
 import {useEffect, useEffectEvent, useRef, useState} from 'react'
 import type {FormEvent} from 'react'
 import type {CustomerReference} from '../shared/customer'
+import {entryPurposeLabels} from '../shared/entry-inspection'
 import {deliveryDateLabel} from '../shared/delivery-date'
 import {budgetLifecycleLabels, scheduledEntryLabel} from '../shared/production'
 import type {ProductionBudget, ProductionOverview} from '../shared/production'
@@ -31,6 +32,7 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
   const [editing,setEditing]=useState(false)
   const [entryDate,setEntryDate]=useState(''), [entryTime,setEntryTime]=useState(''), [delivery,setDelivery]=useState('')
   const [selections,setSelections]=useState({customer:'',vehicle:'',payer:''})
+  const [purpose,setPurpose]=useState('')
   const [budgetIds,setBudgetIds]=useState<string[]>([])
   const locked=useRef(false)
   const requireAuth=useEffectEvent(onAuthRequired)
@@ -68,7 +70,8 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
     setEntryDate(date)
     setEntryTime(time)
     setDelivery(data?.deliveryDate??'')
-    setBudgetIds(!experience&&candidates.length===1?[candidates[0]!.id]:[])
+    setBudgetIds([])
+    setPurpose(experience?.entryPurpose??'')
     setSelections({customer:'',vehicle:'',payer:''})
     setError('');setNotice('');setEditing(true)
   }
@@ -83,10 +86,11 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
     let newExperienceId:string|undefined
     void run(async()=>{
       const result=await post<ProductionOverview>('/agendamento',{
-        parties, budgetIds, scheduledEntry:entryTime?entryDate+'T'+entryTime:entryDate, deliveryDate:delivery||null,
+        parties, budgetIds, scheduledEntry:entryDate?(entryTime?entryDate+'T'+entryTime:entryDate):null, deliveryDate:delivery||null,
+        ...(purpose&&purpose!==current?.entryPurpose?{entryPurpose:purpose}:{}),
         expectedAtendimentoRevision:data.atendimentoRevision, expectedExperienceRevision:current?.revision??null,
       })
-      setData(result);onScheduleSaved();setEditing(false);setNotice('Agendamento confirmado.')
+      setData(result);onScheduleSaved();setEditing(false);setNotice(entryDate?'Agendamento confirmado.':'Experiência salva.')
       if(!current)newExperienceId=result.experience?.id
     }).then(()=>{if(newExperienceId)onExperienceScheduled?.(newExperienceId)})
   }
@@ -103,7 +107,8 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
   ] as const
   const requiredReferences=customers.length>0 && vehicles.length>0
   const selectionsValid=fields.every(field=>field.options.length<=1||selections[field.name])
-  const showSchedule=!!data && (experience||candidates.length>0 && requiredReferences)
+  const purposeEditable=!experience?.inOperation
+  const showSchedule=!!data && (experience||requiredReferences)
 
   return <section className="production-panel" aria-label="Experiência do Atendimento">
     {error&&<div className="production-feedback"><p className="form-error" role="alert">{error}</p>
@@ -115,6 +120,7 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
       <div><dt>Cliente</dt><dd>{label(experience.customer)}</dd></div>
       <div><dt>Veículo</dt><dd>{label(experience.vehicle)}</dd></div>
       <div><dt>Pagador</dt><dd>{label(experience.payer)}</dd></div>
+      {experience.entryPurpose&&<div><dt>Finalidade da entrada</dt><dd>{entryPurposeLabels[experience.entryPurpose]}</dd></div>}
       <div><dt>Entrada agendada</dt><dd>{scheduledEntryLabel(experience.scheduledEntry)}</dd></div>
       <div><dt>Entrega combinada</dt><dd>{experience.deliveryDate?deliveryDateLabel(experience.deliveryDate):'A combinar'}</dd></div>
     </dl>}
@@ -124,8 +130,8 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
     </div>}
     {experience&&<div className="diagnosis-card production-form"><AcquisitionComponents key={experience.id+':'+(data?.budgets.map(b=>b.state).join(',')??'')} experienceId={experience.id}/></div>}
     {experience&&<ExperienceFinancePanel key={experience.id} at={at} experienceId={experience.id} onBusy={onBusy} onAuthRequired={onAuthRequired} refreshKey={data?.budgets.map(b=>b.id+':'+b.state).join('|')}/>}
-    {data&&!experience&&!showSchedule&&<p className="at-form-hint">{!candidates.length?'Nenhum orçamento emitido disponível para agendamento.':'Identifique cliente e veículo na ficha do Atendimento para agendar.'}</p>}
-    {showSchedule&&!editing&&<button type="button" className="primary-btn" disabled={busy} onClick={openSchedule}>{experience?'Reagendar ou incluir orçamentos':'Agendar Atendimento'}</button>}
+    {data&&!experience&&!showSchedule&&<p className="at-form-hint">Identifique cliente e veículo na ficha do Atendimento para criar a Experiência.</p>}
+    {showSchedule&&!editing&&<button type="button" className="primary-btn" disabled={busy} onClick={openSchedule}>{experience?'Editar Experiência ou incluir orçamentos':'Criar Experiência'}</button>}
     {editing&&data&&<form className="production-form diagnosis-card" aria-label="Agendamento" onSubmit={submitSchedule}>
       {!experience&&fields.map(field=>field.options.length<=1
         ? <p className="at-form-hint" key={field.name}>{field.caption} · {field.options[0]?label(field.options[0]):'O mesmo cliente'}</p>
@@ -137,11 +143,18 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
           {field.options.map((ref,index)=><option key={index} value={JSON.stringify(ref)}>{label(ref)}</option>)}
         </select>
       </div>)}
-      <label className="at-field">Data da entrada
-        <input type="date" required value={entryDate} disabled={busy} onChange={event=>setEntryDate(event.target.value)}/>
+      {purposeEditable&&<label className="at-field">Finalidade da entrada
+        <select value={purpose} disabled={busy} required={!experience} onChange={event=>setPurpose(event.target.value)}>
+          <option value="">Selecionar…</option>
+          <option value="evaluation">Avaliação — ainda precisamos definir o serviço</option>
+          <option value="repair">Reparação — o serviço pretendido já está definido</option>
+        </select>
+      </label>}
+      <label className="at-field">Data agendada (opcional)
+        <input type="date" value={entryDate} disabled={busy} onChange={event=>setEntryDate(event.target.value)}/>
       </label>
       <label className="at-field">Horário da entrada (opcional, Brasília)
-        <input type="time" value={entryTime} disabled={busy} onChange={event=>setEntryTime(event.target.value)}/>
+        <input type="time" value={entryTime} disabled={busy||!entryDate} onChange={event=>setEntryTime(event.target.value)}/>
       </label>
       <label className="at-field">Entrega combinada (opcional)
         <input type="date" min={entryDate||undefined} value={delivery} disabled={busy} onChange={event=>setDelivery(event.target.value)}/>
@@ -155,7 +168,7 @@ export function ProductionPanel({at,onBusy,onAuthRequired,onOpenBudget,onSchedul
         </label>)}
       </fieldset>}
       <div className="production-actions">
-        <button className="primary-btn" disabled={busy||(!experience&&(!budgetIds.length||!selectionsValid))}>Confirmar agendamento</button>
+        <button className="primary-btn" disabled={busy||(!experience&&!selectionsValid)}>Salvar Experiência</button>
         <button type="button" className="fh-filter" disabled={busy} onClick={()=>{setEditing(false);setError('')}}>Cancelar</button>
       </div>
     </form>}

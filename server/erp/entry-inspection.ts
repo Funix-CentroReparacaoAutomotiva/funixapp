@@ -37,13 +37,9 @@ function read(db:DatabaseSync,id:string,now:()=>number){
   budgetDecisions:JSON.parse(String(r.decisions_json)) as EntryInspectionEvent['budgetDecisions']
  }))
  const pendingBudgetCount=overview.budgets.filter(b=>b.state==='consented'&&!b.legacyOrder).length
- const record:EntryInspection={experienceId:id,revision:history.length,status:history.length===2?'completed':history.length===1?'in-progress':'not-started',history,pendingBudgetCount}
- const decisions:EntryInspectionEvent['budgetDecisions']=overview.budgets.flatMap(b=>{
-  if(b.legacyOrder||!b.history.some(h=>h.origin==='technical'))return []
-  if(b.state==='authorized'||b.state==='executed'||b.state==='rejected')return [{budgetId:b.id,state:b.state}]
-  return []
- })
- return {at,record,decisions}
+ const record:EntryInspection={experienceId:id,revision:history.length,status:history.length===2?'completed':history.length===1?'in-progress':'not-started',
+  history,pendingBudgetCount,purpose:overview.experience?.entryPurpose??null}
+ return {at,record}
 }
 
 export function handleEntryInspection(request:ErpRequest):EntryInspection{
@@ -59,14 +55,13 @@ export function handleEntryInspection(request:ErpRequest):EntryInspection{
  if(typeof experienceId!=='string'||!experienceId||!Number.isSafeInteger(revision)||(action!=='start'&&action!=='complete')||typeof operator!=='string'||!operator.trim()||operator.trim().length>120||typeof notes!=='string'||notes.length>3000)
   throw workshopError('Informe a ação, revisão, supervisor e observações válidos.')
  return transaction(db,()=>{
-  const {at,record,decisions}=read(db,experienceId,now)
+  const {at,record}=read(db,experienceId,now)
   assertNoArchivedEntityReference(db,at)
   if(record.revision!==revision)throw workshopError('A vistoria foi alterada. Atualize a consulta.',409)
   if(!requirePhysicalEntry(db,at))throw workshopError('Registre a entrada física do veículo antes da vistoria.')
   if(action==='start'&&record.status!=='not-started'||action==='complete'&&record.status!=='in-progress')throw workshopError('A vistoria não está na situação exigida.',409)
-  if(action==='complete'&&(record.pendingBudgetCount>0||!decisions.length))throw workshopError('Conclua as decisões técnicas dos orçamentos consentidos antes de encerrar a vistoria.',409)
   db.prepare('INSERT INTO erp_entry_inspection_events(experience_id,revision,action,operator,happened_at,notes,decisions_json) VALUES(?,?,?,?,?,?,?)')
-   .run(experienceId,record.revision+1,action,operator.trim(),new Date(now()).toISOString(),notes.trim(),JSON.stringify(action==='complete'?decisions:[]))
+   .run(experienceId,record.revision+1,action,operator.trim(),new Date(now()).toISOString(),notes.trim(),'[]')
   return read(db,experienceId,now).record
  },request.participate)
 }

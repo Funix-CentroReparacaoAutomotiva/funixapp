@@ -2,6 +2,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository, normalizedPlate} from './atendimentos.ts'
 import {customerCatalog} from './customer-catalog.ts'
 import {handleWorkshop, listWorkshopVehicles} from './erp/workshop.ts'
+import {currentOrder} from './erp/current-order.ts'
 import {ServiceError} from './errors.ts'
 import type {ProductionRepository} from './production.ts'
 import {inputObject} from './scenarios.ts'
@@ -47,6 +48,7 @@ export function reconcileAiYard(db: DatabaseSync, production: ProductionReposito
         const departure=v?db.prepare(`SELECT change_json FROM ai_tool_mutations WHERE record_id=?
           AND operation='experiencia.registrar_saida' ORDER BY occurred_at DESC LIMIT 1`).get(v.experienceId):undefined
         const exit=departure?JSON.parse(String(departure.change_json)) as Record<string,unknown>:null
+        const order=v?currentOrder(db,v.experienceId):null
         return {...item, displayNumber:record.displayNumber,brand:record.brand,model:record.model||record.vehicle,
           fabricationYear:record.fabricationYear,modelYear:record.modelYear,purpose:record.purpose,
           originalArrivalAt:arrival?.originalArrivalAt??null,presenceConfirmedAt:arrival?.presenceConfirmedAt??null,
@@ -54,13 +56,20 @@ export function reconcileAiYard(db: DatabaseSync, production: ProductionReposito
           originalDepartureAt:exit?.originalDepartureAt??null,departureRecordedAt:exit?.recordedAt??v?.departedAt??null,
           movementRevision:v?.revision??null,present:v?.present??false,enteredAt:v?.enteredAt??null,departedAt:v?.departedAt??null,
           phase:v?.phase??null,blocked:v?.blocked??false,deliveryDate:overview.deliveryDate,
+          entryPurpose:v?.entryPurpose??null,commercialPending:v?.commercialPending??null,
+          repairBlockers:v?[
+            ...(!v.present?['presence-required']:[]),
+            ...(v.commercialPending?['commercial-consent-required']:[]),
+            ...(!order?.order?[order?.requiresConsolidation?'work-order-consolidation-required':'technical-authorization-and-work-order-required']:[]),
+            ...(v.blocked?['operational-hold']:[]),
+          ]:[],
           budgets:overview.budgets.map(b=>({id:b.id,total:b.total,state:b.state,workOrderNumber:b.workOrderNumber,workOrderStatus:b.workOrderStatus}))}
       })
       const first=matches[0]
       const status=candidates.length>1?'duplicado':!first?'sem-atendimento':first.closed||first.stage==='rejeitados'?'atendimento-encerrado':
         !first.experienceId?'sem-experiencia':first.present?'presente':first.departedAt?'saida-registrada':'entrada-pendente'
       const nextAction={duplicado:'conferir-vinculos','sem-atendimento':'cadastrar-atendimento','atendimento-encerrado':'revisar-comercialmente',
-        'sem-experiencia':'conferir-orcamento-e-experiencia',presente:'conferir-os','saida-registrada':'verificar-movimentacao','entrada-pendente':'confirmar-presenca-e-entrada'}[status]
+        'sem-experiencia':'criar-experiencia',presente:'conferir-os','saida-registrada':'verificar-movimentacao','entrada-pendente':'confirmar-presenca-e-entrada'}[status]
       const authorizedWithoutOrder=matches.flatMap(item=>item.budgets
         .filter(b=>['authorized','executed'].includes(b.state??'')&&!b.workOrderNumber).map(b=>b.id))
       return {plate,status,nextAction,authorizedWithoutOrder,candidates:matches,otherCandidates:cases.filter(item=>!matches.some(m=>m.id===item.id))}
@@ -157,7 +166,7 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
       after:{present:false,phase:'departed',departedAt:recordedAt},departureEvidence:evidence,departureMode:mode,originalDepartureAt:original,recordedAt}}
   }
   if (operation==='experiencia.registrar_entrada') {
-    const args=inputObject(input,['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note'])
+    const args=inputObject(input,['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note','entryPurpose'])
     const experienceId=id(args.experienceId),plate=plateOf(args.plate)
     if (args.presenceConfirmed!==true) return invalid('Confirme a presença física atual no plano.')
     const recordedAt=new Date(now()).toISOString()
@@ -179,11 +188,11 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
     const at=atendimentos.get(v.atendimentoId)
     if (at.closedAt || at.stage==='rejeitados') return conflict('O Atendimento está encerrado.')
     const data=handleWorkshop({db,now,method:'POST',path:'/movement',query:new URLSearchParams(),participate:true,
-      body:{experienceId,requestId,revision:args.revision,action:'entry',operator:'IA:'+actor,note:args.note}})
-    return {id:experienceId,data,change:{experienceId,presenceConfirmedAt,originalArrivalAt,recordedAt}}
+      body:{experienceId,requestId,revision:args.revision,action:'entry',operator:'IA:'+actor,note:args.note,entryPurpose:args.entryPurpose}})
+    return {id:experienceId,data,change:{experienceId,presenceConfirmedAt,originalArrivalAt,recordedAt,entryPurpose:args.entryPurpose??v.entryPurpose}}
   }
   if (operation==='experiencia.criar') {
-    const args=inputObject(input,['atendimentoId','expectedAtendimentoRevision','budgetIds','parties','scheduledEntry','deliveryDate'])
+    const args=inputObject(input,['atendimentoId','expectedAtendimentoRevision','budgetIds','parties','scheduledEntry','deliveryDate','entryPurpose'])
     const at=id(args.atendimentoId),record=atendimentos.get(at,true)
     const plate=plateOf(record.plate)
     if (record.closedAt || record.stage==='rejeitados' || activeCases(db,plate).some(row=>row.id!==at) ||
@@ -192,11 +201,11 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
     const prior=production.get(at,true)
     if (prior.experience || prior.atendimentoRevision!==args.expectedAtendimentoRevision)
       return conflict('Confira a revisão e reutilize a Experiência existente.')
-    if (!Array.isArray(args.budgetIds) || args.budgetIds.some(b=>!prior.budgets.some(item=>item.id===b&&['consented','authorized','executed'].includes(item.state??''))))
+    if (args.budgetIds!==undefined&&(!Array.isArray(args.budgetIds) || args.budgetIds.some(b=>!prior.budgets.some(item=>item.id===b&&['consented','authorized','executed'].includes(item.state??'')))))
       return conflict('Registre o consentimento específico antes de agendar a Experiência.')
     const {atendimentoId:_,...schedule}=args
     const data=production.schedule(at,{...schedule,expectedExperienceRevision:null},true)
-    return {id:data.experience!.id,data,change:{atendimentoId:at,revision:data.experience!.revision}}
+    return {id:data.experience!.id,data,change:{atendimentoId:at,revision:data.experience!.revision,entryPurpose:data.experience!.entryPurpose}}
   }
   const args=inputObject(input,operation==='orcamento.registrar_consentimento'
     ? ['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource']

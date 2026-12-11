@@ -153,8 +153,9 @@ function datesInOrder(a:string|null,b:string|null) {
 }
 function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listRecords(db,query.get('q')??'')) {
   const stages=config(db), contexts=getContexts(db), clocks=activityClock(db)
-  const scheduled=new Set(db.prepare('SELECT atendimento_id FROM production_experiences').all().map(row=>String(row.atendimento_id)))
-  const openExperiences=new Set(listWorkshopVehicles(db,now).filter(v=>!v.commercialClosedAt).map(v=>v.experienceId))
+  const vehicles=listWorkshopVehicles(db,now)
+  const operationalOnly=new Set(vehicles.filter(v=>!v.commercialPending||v.departedAt||v.commercialClosedAt).map(v=>v.atendimentoId))
+  const openExperiences=new Set(vehicles.filter(v=>!v.commercialClosedAt).map(v=>v.experienceId))
   const pending=new Map<string,{experienceId:string;budgetIds:string[];totals:string[];issuedAt:string}>()
   // A complement is an immutable emitted document, never the original opportunity or a draft.
   for(const row of db.prepare(`SELECT e.id experience_id,e.atendimento_id,b.id,b.created_at,json_extract(b.snapshot,'$.calculation.total') total
@@ -169,7 +170,7 @@ function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listReco
     item.budgetIds.push(String(row.id));if(row.total!==null)item.totals.push(String(row.total));pending.set(at,item)
   }
   const lane=(record:Atendimento)=>isAdministrativeDuplicate(record)?'rejeitados':pending.has(record.id)?'em-negociacao':record.purpose==='unclassified'?'triage':record.purpose==='non_commercial'?'non-commercial':record.stage
-  const available=source.filter(r=>scheduled.has(r.id)?pending.has(r.id):(!r.closedAt||r.stage==='rejeitados'||isAdministrativeDuplicate(r)))
+  const available=source.filter(r=>operationalOnly.has(r.id)?pending.has(r.id):(!r.closedAt||r.stage==='rejeitados'||isAdministrativeDuplicate(r)))
   const availableContexts=available.map(r=>contexts.get(r.id)??blankContext)
   const selected=available.filter((r,index)=>criteria(availableContexts[index]!,query)&&(!query.get('stage')||query.get('stage')===lane(r)))
   const records=funnelProjection(db,selected.filter(r=>!pending.has(r.id)))

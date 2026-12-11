@@ -1,5 +1,6 @@
 import {applyCiliaV53,assertCiliaV53Lineage} from './cilia-schema.ts'
 import {ensureVehiclePaintSchema} from './erp/vehicle-paint.ts'
+import {ensureEntryPurposeSchema} from './erp/entry-purpose.ts'
 import {ensureEntryInspectionSchema} from './erp/entry-inspection.ts'
 import type {V49ProductionPreservation} from './v49-production-preservation.ts'
 import {applyContactOwnerV52,assertContactOwnerV52Lineage} from './contact-owner-v52.ts'
@@ -477,6 +478,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53|54=
       );
     `)
     ensureEntryInspectionSchema(db)
+    ensureEntryPurposeSchema(db)
     ensureVehiclePaintSchema(db)
     db.exec('COMMIT')
     return finalReport

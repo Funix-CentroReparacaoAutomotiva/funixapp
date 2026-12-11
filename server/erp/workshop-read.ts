@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { workshopPhases, type WorkshopPhase, type WorkshopVehicle } from '../../shared/erp.ts'
+import {parseEntryPurpose} from './entry-purpose.ts'
 import { deliveryPlan, latestObservation } from './delivery-plan.ts'
 import { ServiceError } from '../errors.ts'
 import {canReturnWithoutWork,canDeliverExecutedWork} from './workshop-departure.ts'
@@ -16,7 +17,11 @@ export const workshopError = (message: string, status = 422) => new ServiceError
 type YardVehicle = WorkshopVehicle & { revision: number; enteredAt: string|null; year: string|null; requiresClassification: boolean }
 export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehicle[] {
   return db.prepare(`
-    SELECT e.id, e.atendimento_id, e.scheduled_entry, e.in_operation, a.delivery_date,
+    SELECT e.id, e.atendimento_id, e.scheduled_entry, e.in_operation, a.delivery_date,p.purpose,
+      NOT EXISTS(SELECT 1 FROM budget_versions b WHERE b.atendimento_id=e.atendimento_id
+        AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=b.id)
+        AND (SELECT t.state FROM production_budget_transitions t WHERE t.budget_version_id=b.id ORDER BY t.id DESC LIMIT 1)
+          IN ('consented','authorized','executed')) AS commercial_pending,
       COALESCE(NULLIF(json_extract(e.vehicle_json,'$.text'),''),NULLIF(a.vehicle,''),a.model) AS model,
       COALESCE(NULLIF(json_extract(e.vehicle_json,'$.plate'),''),a.plate) AS plate,
       json_extract(e.customer_json,'$.text') AS customer,
@@ -26,6 +31,7 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
       EXISTS(SELECT 1 FROM erp_workshop_events x WHERE x.experience_id=e.id AND x.action='return-without-work') AS returned_without_work,
       EXISTS(SELECT 1 FROM work_orders legacy WHERE legacy.atendimento_id=e.atendimento_id AND legacy.experience_id IS NULL) AS legacy_order
     FROM production_experiences e JOIN atendimentos a ON a.id=e.atendimento_id
+    LEFT JOIN erp_entry_purpose p ON p.experience_id=e.id
     LEFT JOIN erp_workshop_events w ON w.sequence=(
       SELECT sequence FROM erp_workshop_events WHERE experience_id=e.id ORDER BY sequence DESC LIMIT 1
     )
@@ -33,6 +39,7 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
   `).all().map(row => ({
     experienceId: String(row.id), atendimentoId: String(row.atendimento_id),
     scheduledEntry: String(row.scheduled_entry), deliveryDate: row.delivery_date as string|null,
+    entryPurpose:parseEntryPurpose(row.purpose??undefined)??null, commercialPending:row.commercial_pending===1,
     model: String(row.model ?? ''), plate: String(row.plate ?? ''), customer: String(row.customer ?? ''),
     payer: String(row.payer ?? ''), phase: (row.phase ?? 'scheduled') as WorkshopPhase,
     present: row.entered_at !== null && row.departed_at === null, blocked: row.blocked === 1,

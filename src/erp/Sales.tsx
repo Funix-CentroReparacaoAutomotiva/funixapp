@@ -1,3 +1,4 @@
+import {entryPurposeLabels} from '../../shared/entry-inspection'
 import {funnelName,funnelSorts,funnelVehicle,sortFunnelCards,type FunnelSort} from '../../shared/funnel-sort'
 import AcquisitionComponents from './AcquisitionComponents'
 import { useTaskRecord } from './task-record'
@@ -288,6 +289,8 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
           experienceId:vehicle.experienceId,revision:draft.revision,requestId:request.current.id,
           action:draft.action,operator:field(form,'operator'),
           ...(draft.action==='return-without-work'?{note:field(form,'note')} :{}),
+          ...(draft.action==='entry'&&field(form,'entryPurpose')?{entryPurpose:field(form,'entryPurpose')}:{}),
+          ...(draft.action==='entry'&&field(form,'entryNote')?{note:field(form,'entryNote')}:{}),
           ...(draft.action==='entry'&&deliveryDate?{deliveryDate,expectedDeliveryDate:draft.expectedDate}:{})
         })
       }
@@ -305,6 +308,8 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
   return <section className="erp-sales-detail sales-handoff" aria-label="Recepção e entrega">
     <h2>Recepção e entrega</h2>
     {vehicle.enteredAt?<p>Entrada registrada em {dateLabel(vehicle.enteredAt)}.</p>:<p>Aguardando entrada do veículo</p>}
+    {vehicle.entryPurpose&&<p>Finalidade da entrada · {entryPurposeLabels[vehicle.entryPurpose]}</p>}
+    {vehicle.present&&vehicle.commercialPending&&<p className="erp-sales-alert">Aguardando orçamento com aceite comercial para liberar reparos.</p>}
     {ready&&<p>Pronto para entrega</p>}
     {vehicle.departedAt&&<p>{vehicle.returnedWithoutWork?'Devolvido sem execução':'Entregue ao cliente'} em {dateLabel(vehicle.departedAt)}.</p>}
     {vehicle.deliveryRequiresReview&&<p className="erp-sales-alert">Confira a OS vigente antes de registrar a entrega.</p>}
@@ -323,6 +328,16 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
       {(action==='entry'||action==='forecast')&&<label>Data prevista de entrega{action==='entry'?' (opcional)':''}
         <input type="date" name="deliveryDate" defaultValue={draft.expectedDate??''}
           min={draft.expectedDate&&draft.expectedDate<today?draft.expectedDate:today} required={action==='forecast'} disabled={busy}/>
+      </label>}
+      {action==='entry'&&!vehicle.entryPurpose&&<label>Finalidade da entrada
+        <select name="entryPurpose" required={vehicle.commercialPending} disabled={busy}>
+          <option value="">Selecionar…</option>
+          <option value="evaluation">Avaliação — ainda precisamos definir o serviço</option>
+          <option value="repair">Reparação — o serviço pretendido já está definido</option>
+        </select>
+      </label>}
+      {action==='entry'&&<label>Observação sobre a presença (opcional)
+        <input name="entryNote" maxLength={1000} disabled={busy}/>
       </label>}
       {action==='entry'&&<small>Se a data ainda estiver em aberto, você pode registrar a entrada e informar a previsão depois.</small>}
       {action==='departure'&&<small>Confirme quando o veículo for entregue ao cliente.</small>}
