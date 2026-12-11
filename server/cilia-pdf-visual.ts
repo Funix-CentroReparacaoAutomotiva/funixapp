@@ -109,28 +109,47 @@ export function resolveCiliaVisualRevisions(layout:string,pages:ReturnType<typeo
      amounts.some(a=>a!==current&&orange(a.color)&&neighbors(a,candidate))){
     issues.push('REVISION_VISUAL_AMBIGUOUS');continue
    }
+   const overlap=Math.min(candidate.x+candidate.width,current.x+current.width)>Math.max(candidate.x,current.x)
    const old=escape(candidate.raw),now=escape(current.raw)
    const pair=new RegExp('(?<!\\S)(?:'+old+'[ \\t]+'+now+'|'+now+'[ \\t]+'+old+')(?![\\d.,/])','g')
-   const hits=lines.flatMap((line,i)=>[...line.matchAll(pair)].map(m=>({i,start:m.index!,length:m[0].length,next:false})))
+   const hits=lines.flatMap((line,i)=>[...line.matchAll(pair)].map(m=>({i,start:m.index!,length:m[0].length,continuations:0})))
    // Poppler may place a horizontally overlapping amount on a second
    // layout line. Accept an isolated continuation only where the runs overlap.
-   if(!hits.length&&Math.min(candidate.x+candidate.width,current.x+current.width)>Math.max(candidate.x,current.x)){
+   if(!hits.length&&overlap){
     for(const [i,line] of lines.entries()){
      for(const [a,b] of [[old,now],[now,old]]){
       const match=new RegExp('(?<!\\S)'+a+'\\s*$').exec(line)
       if(match&&line.slice(0,match.index).trim()&&new RegExp('^\\s*'+b+'\\s*$').test(lines[i+1]??''))
-       hits.push({i,start:match.index,length:match[0].length,next:true})
+       hits.push({i,start:match.index,length:match[0].length,continuations:1})
+     }
+    }
+   }
+   // Newer Poppler releases can keep both currency symbols on the label
+   // line and emit the numeric parts on their own lines. The contiguous
+   // fragment must contain exactly the symbols and numbers from this pair.
+   if(!hits.length&&overlap){
+    const parts=[candidate.raw,current.raw].map(raw=>/^([+-]?\s*R\$)\s*(\d[\d.]*,\d{2})$/.exec(raw))
+    if(parts.every(m=>m!==null)){
+     const symbols=parts.map(m=>m![1]!.replace(/\s/g,'')).sort().join('|')
+     const values=parts.map(m=>m![2]!).sort().join('|')
+     for(const [i,line] of lines.entries()){
+      const match=/(?<!\S)((?:[+-]\s*)?R\$)\s+((?:[+-]\s*)?R\$)\s*$/.exec(line)
+      if(!match||!line.slice(0,match.index).trim())continue
+      const actualSymbols=match.slice(1).map(symbol=>symbol.replace(/\s/g,'')).sort().join('|')
+      const numericLines=lines.slice(i+1,i+3).map(value=>value.trim())
+      if(actualSymbols===symbols&&numericLines.sort().join('|')===values)
+       hits.push({i,start:match.index,length:match[0].length,continuations:2})
      }
     }
    }
    if(hits.length!==1){issues.push('REVISION_LAYOUT_AMBIGUOUS');continue}
-   const {i,start,length,next}=hits[0]!,rawLines=lines.slice(i,i+(next?2:1))
+   const {i,start,length,continuations}=hits[0]!,rawLines=lines.slice(i,i+1+continuations)
    if(revisions.some(r=>r.page===index+1&&r.line===i+1&&r.previous.x===candidate.x&&r.previous.y===candidate.y)){
     issues.push('REVISION_LAYOUT_AMBIGUOUS');continue
    }
    const line=lines[i]!
    lines[i]=line.slice(0,start)+current.raw.padEnd(length)+line.slice(start+length)
-   if(next)lines[i+1]=''
+   for(let n=1;n<=continuations;n++)lines[i+n]=''
    const evidence=(a:TextAmount,isStruck:boolean):CiliaPdfVisualAmount=>({raw:a.raw,value:ciliaPdfMoney(a.raw)!,color:a.color,x:a.x,y:a.y,struck:isStruck})
    revisions.push({page:index+1,line:i+1,rawLines,previous:evidence(candidate,true),current:evidence(current,false)})
   }

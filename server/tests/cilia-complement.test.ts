@@ -91,3 +91,20 @@ test('visual ambiguity, stale or inconsistent footer, hours and fixed prices rem
   assert.ok(source.issues.includes(expected),JSON.stringify({options,expected,issues:source.issues}))
  }
 })
+
+test('overlap can split both currency symbols from their numeric parts',async()=>{
+ const {resolveCiliaVisualRevisions}=await import('../cilia-pdf-visual.ts')
+ const amounts=new Map([[1,[
+  {raw:'R$ 87,00',x:220,y:44,width:48,height:8,color:'#000000'},
+  {raw:'R$ 63,00',x:240,y:44,width:48,height:8,color:'#ed600c'},
+ ]]])
+ const strokes=new Map([[1,'<path fill="none" stroke="#000000" stroke-width="0.65" d="M 220 47 L 268 47 "/>']])
+ const layout='Total vigente:                       R$ R$\n                                        87,00\n                                           63,00'
+ const result=resolveCiliaVisualRevisions(layout,amounts,strokes)
+ assert.deepEqual(result.issues,[])
+ assert.match(result.layout,/Total vigente:\s+R\$ 63,00/)
+ assert.deepEqual(result.revisions[0]?.rawLines,layout.split('\n'))
+ const conflict=resolveCiliaVisualRevisions(layout.replace('87,00','88,00'),amounts,strokes)
+ assert.deepEqual(conflict.issues,['REVISION_LAYOUT_AMBIGUOUS'])
+ assert.equal(conflict.revisions.length,0)
+})
