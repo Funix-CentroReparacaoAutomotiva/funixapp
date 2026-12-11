@@ -71,7 +71,7 @@ export const ciliaPdfHasRevisionColor=(pages:ReturnType<typeof readCiliaColoredA
 
 const vertical=(current:TextAmount,old:TextAmount)=>{
  const height=Math.min(current.height,old.height),dy=current.y-old.y
- return dy>height*0.65&&dy<=height*1.65&&Math.abs(current.x+current.width-old.x-old.width)<=height*0.65
+ return dy>height*0.65&&dy<=height*1.65&&(Math.abs(current.x+current.width-old.x-old.width)<=height*0.65||Math.abs(current.x-old.x)<=height*0.65)
 }
 const neighbors=(current:TextAmount,old:TextAmount)=>current!==old&&(vertical(current,old)||
  Math.abs(current.y-old.y)<=Math.min(current.height,old.height)*0.6&&
@@ -154,7 +154,7 @@ export function resolveCiliaVisualRevisions(layout:string,pages:ReturnType<typeo
      if(i<0)continue
      const older=cells(value,old),newer=cells(original[i]!,now)
      for(const prior of older){
-      const aligned=newer.filter(latest=>Math.abs(prior.index!+prior[0].length-latest.index!-latest[0].length)<=3)
+      const aligned=newer.filter(latest=>Math.abs(prior.index!+prior[0].length-latest.index!-latest[0].length)<=3||Math.abs(prior.index!-latest.index!)<=3)
       if(aligned.length!==1)continue
       const latest=aligned[0]!
       hits.push({i,start:latest.index!,length:latest[0].length,continuations:0,oldLine,oldStart:prior.index!,oldLength:prior[0].length})

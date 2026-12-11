@@ -79,6 +79,7 @@ function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,is
   hits.push(evidence(line,value));detected.set(field,hits)
  }
  const fieldFor=(label:string)=>Object.hasOwn(identityLabels,label)?identityLabels[label]:undefined
+ const companionLabels=new Set(['RESPONSAVEL','GRUPO DE FORNECIMENTO','CNPJ DA ASSOCIACAO','CNPJ DA SEGURADORA','NUMERO DE INTEGRACAO'])
  const nonempty=header.filter(l=>l.raw.trim())
  for(const [i,line] of nonempty.entries()){
   for(const {label,raw} of labeledCells(line.raw)){
@@ -86,10 +87,12 @@ function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,is
    if(field)record(field,raw,line)
   }
   const labels=columns(line.raw),next=nonempty[i+1],fields=labels.map(c=>fieldFor(norm(c.value)))
-  if(labels.length<2||fields.some(f=>!f)||new Set(fields).size!==fields.length||!next||next.line-line.line>4)continue
+  const known=fields.filter(f=>f!==undefined)
+  if(labels.length<2||!known.length||fields.some((f,j)=>!f&&!companionLabels.has(norm(labels[j]!.value)))||
+   new Set(known).size!==known.length||!next||next.line-line.line>4)continue
   const values=columns(next.raw)
   if(values.length!==labels.length||values.some((v,j)=>Math.abs(v.column-labels[j]!.column)>3||fieldFor(norm(v.value))))continue
-  fields.forEach((field,j)=>record(field!,values[j]!.value,next))
+  fields.forEach((field,j)=>{if(field)record(field,values[j]!.value,next)})
   // The free vehicle title sits directly above the aligned budget metadata.
   // Without a masthead, require a leading title with a printed model year.
   const title=nonempty[i-1],masthead=nonempty[i-2]
@@ -100,6 +103,12 @@ function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,is
      /^\p{L}[\p{L}\d .+/-]{2,75}$/u.test(title.raw.trim())&&!fieldFor(norm(title.raw)))
    record('vehicle',title.raw.trim(),title)
  }
+ const first=nonempty[0]
+ // A leading title may precede multiple metadata groups. Require all
+ // three independently read budget anchors, not merely their labels.
+ if(first&&first.line<=3&&detected.has('partner')&&detected.has('event')&&detected.has('number')&&
+  /^(?!ASSOCIACAO\b|SEGURADORA\b|CLIENTE\b|EVENTO\b|ORCAMENTO\b|RELATORIO\b)\p{L}[\p{L}\d .+()/\-]{2,100}\s(?:19|20)\d{2}(?:\s*[/–-]\s*(?:(?:19|20)\d{2}|\d{2}))?$/u.test(norm(first.raw)))
+  record('vehicle',first.raw.trim(),first)
  for(const line of conclusion){
   const raw=line.raw.trim()
   if(authorizationState(raw))record('authorization',raw,line)
@@ -114,7 +123,10 @@ function readIdentity(header:Line[],conclusion:Line[],vehicle:CiliaPdfVehicle,is
    if(explicitReversals.some(reason=>decisions.some(decision=>norm(reason.raw)!==norm(decision.raw))))
     issues.push('PDF_IDENTITY_CONFLICT:authorization')
   }
-  for(const cell of cells)if(fieldFor(cell.label)==='authorization')record('authorization',cell.raw,line)
+  for(const cell of cells){
+   if(fieldFor(cell.label)==='authorization')record('authorization',cell.raw,line)
+   if(cell.label==='STATUS DO ORCAMENTO'||cell.label==='SITUACAO DO ORCAMENTO')record('status',cell.raw.split(/\s*\|\s*/)[0]!,line)
+  }
  }
  if(vehicle.state==='read'&&vehicle.plate){
   const hits=detected.get('plate')??[]
@@ -185,7 +197,11 @@ function readTotals(summary:Line[],legacy:CiliaPdfFinancial,revisions:CiliaPdfSo
    for(const label of stackedServices){
     const candidates=amountLine?.page===line.page?columns(amountLine.raw).filter(cell=>
      ciliaPdfMoney(cell.value)!==null&&(Math.abs(cell.column-label.column)<=3||
-      Math.abs(cell.column+cell.value.length-label.column-label.value.length)<=3)):[]
+      Math.abs(cell.column+cell.value.length-label.column-label.value.length)<=3||
+      revisions.some(r=>r.page===line.page&&r.previousLine===line.line&&r.line===amountLine.line&&r.column===cell.column&&
+       r.current.value===ciliaPdfMoney(cell.value)&&r.previous.struck&&
+       columns(r.rawLines[0]??'').some(c=>c.column===label.column&&norm(c.value)===norm(label.value))&&
+       columns(r.rawLines[0]??'').filter(c=>ciliaPdfMoney(c.value)!==null).length===1))):[]
     if(stackedServices.length===1&&candidates.length===1)record('fixed',candidates[0]!.value,amountLine!)
     else record('fixed','',line)
    }
@@ -249,7 +265,10 @@ export function readCiliaPdfSource(
  // Financial attribution requires a complete set of eligible rows whose
  // net values close against the independent printed Services subtotal.
  const covered=(row:{scope:string|null;area:string|null})=>norm(row.scope??'')==='IMPACTO'&&!!row.area
- const possibleFixed=parsed.rows.filter(row=>row.typeKind==='unknown'&&row.code===null&&!row.rawFlags.troca&&!row.operations.length&&row.netPrice!==null)
+ // A code is not a technical classification. For coded unknown rows,
+ // require the printed workshop-parts total to be zero in addition to
+ // the independent fixed subtotal and the existing coverage/price checks.
+ const possibleFixed=parsed.rows.filter(row=>row.typeKind==='unknown'&&(row.code===null||totals.workshopParts==='0.00')&&!row.rawFlags.troca&&!row.operations.length&&row.netPrice!==null)
  const explicitFixed=parsed.rows.filter(row=>row.typeKind==='service')
  const financialFixed=[...explicitFixed,...possibleFixed]
  const fixedSum=addMoney(financialFixed.map(row=>row.netPrice))

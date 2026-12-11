@@ -120,3 +120,29 @@ test('sem título válido os metadados do orçamento não inventam veículo ou m
   assert.equal(source.identity.number?.value,'QA-ORC')
  }
 })
+
+
+test('metadados distribuídos, serviços com código e revisão vertical alinhada à esquerda',async()=>{
+ const source=(await read({distributed:true})).pdfSource!
+ assert.equal(source.reconciliation.total,'658.50',JSON.stringify(source.issues))
+ assert.equal(source.totals.difference,null)
+ assert.equal(source.reconciliation.difference,'600.00')
+ assert.equal(source.totals.fixed,'352.50')
+ assert.equal(source.reconciliation.fixed,'352.50')
+ assert.deepEqual(source.items.slice(-3).map(row=>[row.code,row.type,row.fixed]),[
+  ['QA-F1','unknown','22.50'],['QA-F2','unknown','80.00'],['QA-F3','unknown','250.00'],
+ ])
+ assert.equal(source.identity.vehicle?.value,'PICKUP (2018 A 2022) ENSAIO 2021')
+ assert.equal(source.identity.partner?.value,'Associação QA')
+ assert.equal(source.identity.event?.value,'QA-EVT')
+ assert.equal(source.identity.number?.value,'QA-ORC')
+ assert.equal(source.identity.status?.value,'Em orçamentação')
+ assert.equal(source.authorization.state,'not-authorized')
+ assert.equal(source.identity.model,undefined)
+ const noStrike=(await read({distributed:true,strike:false})).pdfSource!
+ assert.equal(noStrike.reconciliation.state,'review')
+ assert.equal(noStrike.reconciliation.total,null)
+ const partsConflict=(await read({distributed:true,workshopParts:'1,00'})).pdfSource!
+ assert.equal(partsConflict.reconciliation.state,'review')
+ assert.equal(partsConflict.items.filter(row=>row.fixed!==null).length,0)
+})
