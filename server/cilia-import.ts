@@ -7,7 +7,7 @@ import type {CiliaApplyResult,CiliaExclusion,CiliaImportAudit,CiliaImportReceipt
 import {Q} from './exact.ts'
 import type {Negotiation,PricedLine} from '../shared/pricing.ts'
 import {readCiliaComparisonRequest,compareCiliaScope} from './cilia-comparison.ts'
-import {readCiliaPreviewUpload} from './cilia-preview.ts'
+import {ciliaEvidenceSha256,readCiliaPreviewUpload,type CiliaDocument} from './cilia-preview.ts'
 import {CommercialRepository} from './commercial.ts'
 import {ComponentRepository} from './components.ts'
 import {AtendimentoRepository} from './atendimentos.ts'
@@ -76,8 +76,11 @@ export class CiliaImportRepository{
   return row?this.receipt(row):undefined
  }
  apply(preview:CiliaPreview,request:ApplyRequest,centralIntent?:string):CiliaApplyResult{
-  const at=preview.attendance.id,{format,bytes,steering}=readCiliaPreviewUpload(request.upload)
-  const evidence=createHash('sha256').update(bytes).digest('hex')
+  return this.applyDocument(preview,readCiliaPreviewUpload(request.upload),request,centralIntent)
+ }
+ applyDocument(preview:CiliaPreview,document:CiliaDocument,request:Omit<ApplyRequest,'upload'>,centralIntent?:string):CiliaApplyResult{
+  const at=preview.attendance.id,{format,bytes,steering}=document
+  const evidence=ciliaEvidenceSha256(bytes)
   if(format!==preview.format||evidence!==preview.evidenceSha256||evidence!==request.review.evidenceSha256)return invalid('Arquivo não corresponde à revisão.')
   const requestSha=digest(['cilia-import-v1',at,format,evidence,steering,request.review,request.exclusions,request.externalServicesReviewed,...(request.independentGroupAnchors.length?[['independent-v1',request.independentGroupAnchors]]:[]),...(request.commercialPartnerId?[['commercial-partner-v1',request.commercialPartnerId]]:[]),...(request.negotiateLabor?[['negotiate-labor-v1',true]]:[])]),identity=xmlIdentity(preview)
   return transaction(this.db,()=>{

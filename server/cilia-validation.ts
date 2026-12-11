@@ -1,7 +1,7 @@
 import type {CatalogItem} from '../shared/commercial.ts'
 import type {PricingConfiguration,PricingSettings,Negotiation} from '../shared/pricing.ts'
-import type {CiliaPreview,CiliaPreviewRow} from '../shared/cilia-preview.ts'
-import type {CiliaComparison,CiliaScopeReview} from '../shared/cilia-comparison.ts'
+import type {CiliaPreview,CiliaPreviewRow,CiliaSteering} from '../shared/cilia-preview.ts'
+import type {CiliaComparison,CiliaReviewContext,CiliaScopeReview} from '../shared/cilia-comparison.ts'
 import {
  CILIA_WHOLE_VEHICLE,ciliaOriginNote,type CiliaValidation,type CiliaValidationAmount,type CiliaValidationCorrections,
  type CiliaValidationDimensions,type CiliaValidationComponent,type CiliaValidationOperation,type CiliaValidationPiece,type CiliaValidationRow,type CiliaValidationService,type CiliaValidationNegotiation,
@@ -9,7 +9,7 @@ import {
 import {initialCiliaHourlyPieces,summarizeCiliaHourlyReference,CILIA_HOURLY_NATIVE_SERVICES} from '../shared/cilia-hourly.ts'
 import {ciliaInitialOperations,ciliaOperationClass} from '../shared/cilia-review-batch.ts'
 import {ciliaReviewCatalog,ciliaReviewContext,compareCiliaScope,sameCiliaContext} from './cilia-comparison.ts'
-import {readCiliaPreviewUpload} from './cilia-preview.ts'
+import {readCiliaPreviewUpload,type CiliaDocument} from './cilia-preview.ts'
 import {Q,sum} from './exact.ts'
 import {ServiceError} from './errors.ts'
 
@@ -21,11 +21,28 @@ const record=(value:unknown):Record<string,unknown>=>{
 const identifier=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9_.:-]{1,180}$/.test(value)
 const digest=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)
 const quantity=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9]\d{0,8})(?:\.\d{1,6})?$/.test(value)&&/[^0.]/.test(value)
-export function readCiliaValidationRequest(raw:unknown){
+export type CiliaCentralRequest={
+ document:CiliaDocument
+ attendanceId?:string
+ attendanceRevision?:number
+ createConfirmed?:true
+ corrections:CiliaValidationCorrections
+ dimensions:CiliaValidationDimensions
+ rememberIds?:string[]
+ dictionaryRevision?:number
+ reviewSteering?:CiliaSteering
+ expected:{evidenceSha256:string;context:CiliaReviewContext}|null
+}
+export function readCiliaValidationRequest(raw:unknown):CiliaCentralRequest{
  const r=record(raw)
  const upload={format:r.format,fileBase64:r.fileBase64,steering:r.steering??'unknown'}
  if(r.format!=='pdf')return invalid()
- readCiliaPreviewUpload(upload)
+ return readCiliaReviewRequest(readCiliaPreviewUpload(upload),r)
+}
+
+export function readCiliaReviewRequest(document:CiliaDocument,raw:unknown):CiliaCentralRequest{
+ const r=record(raw)
+ if(document.format!=='pdf')return invalid()
  const entries=(value:unknown,max:number)=>{
   const pairs=Object.entries(record(value??{}))
   if(pairs.length>max||pairs.some(([key])=>!identifier(key)))return invalid()
@@ -64,7 +81,7 @@ export function readCiliaValidationRequest(raw:unknown){
  if(dictionaryRevision!==undefined&&(typeof dictionaryRevision!=='number'||!Number.isSafeInteger(dictionaryRevision)||dictionaryRevision<0))return invalid()
  const reviewSteering=r.reviewSteering
  if(reviewSteering!==undefined&&reviewSteering!=='unknown'&&reviewSteering!=='left'&&reviewSteering!=='right')return invalid()
- return {upload,attendanceId,attendanceRevision,createConfirmed,corrections:edits,dimensions,rememberIds:rememberIds as string[]|undefined,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:context.settingsRevision as number}}:null}
+ return {document,attendanceId,attendanceRevision:typeof attendanceRevision==='number'?attendanceRevision:undefined,createConfirmed,corrections:edits,dimensions,rememberIds:rememberIds as string[]|undefined,dictionaryRevision,reviewSteering,expected:context?{evidenceSha256:r.evidenceSha256 as string,context:{catalogDigest:context.catalogDigest as string,configurationRevision:context.configurationRevision as number,settingsRevision:context.settingsRevision as number}}:null}
 }
 const exact=(v:string)=>{
  const [whole,fraction='']=v.split('.')
@@ -113,7 +130,7 @@ function estimateDimension(piece:CiliaValidationPiece,service:CiliaValidationSer
 export function projectCiliaValidation(
  preview:CiliaPreview,catalog:CatalogItem[],configuration:PricingConfiguration,dictionary:Parameters<typeof initialCiliaHourlyPieces>[0]['dictionary'],
  corrections:CiliaValidationCorrections,dimensions:CiliaValidationDimensions,
- expected:ReturnType<typeof readCiliaValidationRequest>['expected']=null,
+ expected:CiliaCentralRequest['expected']=null,
  attendanceState?:{revision:number;settings:PricingSettings},
  onPlan?:(review:CiliaScopeReview,comparison:CiliaComparison|null)=>void,
 ):CiliaValidation{
