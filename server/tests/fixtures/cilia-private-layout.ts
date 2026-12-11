@@ -4,8 +4,8 @@ type Command={commands:string}
 const draw=(value:string,x:number,y:number,bold=false,orange=false,courier=false)=>
  `${orange?'0.93 0.38 0.05':'0 0 0'} rg BT /${bold?'F2':courier?'F1':'F3'} 10 Tf 1 0 0 1 ${x} ${y} Tm (${value.replace(/[\\()]/g,'\\$&')}) Tj ET`
 export const privateLayoutTitles=['Lanterna de ensaio','Para-choque de ensaio','Engate de ensaio','Instalação de ensaio','Ponteira de ensaio','Diagnóstico de ensaio','Presilha de ensaio','Remoção de suportes de ensaio']
-export function privateLayoutPdf({previous='58,50',difference='600,00',strike=true,coverage='IMPACTO',fixed='352,50',deduction,net='658,50',conclusions=['Tipo de Conclusão: Não autorizado | Motivo: Não autorizado | Nota: Ensaio','Tipo de Conclusão: Não autorizado    Motivo: Não autorizado'],discount='0%',vehicleTitle='Fiat Toro 2020/2021',fixedColumn=345,distributed=false,workshopParts='0,00',dash=false,noHistory=false,servicesLayout='stack',carryConclusion=false,mixedPartner=false,omitHourly=false,highlightCurrent=false}:{
- previous?:string;difference?:string;strike?:boolean;coverage?:string;fixed?:string;deduction?:string;net?:string;conclusions?:string[];discount?:string;vehicleTitle?:string;fixedColumn?:number;distributed?:boolean;workshopParts?:string;dash?:boolean;noHistory?:boolean;servicesLayout?:'stack'|'inline'|'dash';carryConclusion?:boolean;mixedPartner?:boolean;omitHourly?:boolean;highlightCurrent?:boolean
+export function privateLayoutPdf({previous='58,50',difference='600,00',strike=true,coverage='IMPACTO',fixed='352,50',deduction,net='658,50',conclusions=['Tipo de Conclusão: Não autorizado | Motivo: Não autorizado | Nota: Ensaio','Tipo de Conclusão: Não autorizado    Motivo: Não autorizado'],discount='0%',vehicleTitle='Fiat Toro 2020/2021',fixedColumn=345,distributed=false,workshopParts='0,00',dash=false,noHistory=false,servicesLayout='stack',carryConclusion=false,mixedPartner=false,omitHourly=false,highlightCurrent=false,splitPartner=false,partnerQuantity=1,partnerGross='6,00',splitLabor=false}:{
+ previous?:string;difference?:string;strike?:boolean;coverage?:string;fixed?:string;deduction?:string;net?:string;conclusions?:string[];discount?:string;vehicleTitle?:string;fixedColumn?:number;distributed?:boolean;workshopParts?:string;dash?:boolean;noHistory?:boolean;servicesLayout?:'stack'|'inline'|'dash';carryConclusion?:boolean;mixedPartner?:boolean;omitHourly?:boolean;highlightCurrent?:boolean;splitPartner?:boolean;partnerQuantity?:number;partnerGross?:string;splitLabor?:boolean
 }={}){
  const page:Command[]=[],second:Command[]=[],third:Command[]=[]
  const current=mixedPartner?'718,50':servicesLayout==='dash'?'306,00':'658,50'
@@ -16,8 +16,8 @@ export function privateLayoutPdf({previous='58,50',difference='600,00',strike=tr
   local(y,'ITENS DO TIPO '+scope+' - ÁREA DE IMPACTO '+n)
   put(page,y-24,[[20,'OPERAÇÕES'],[180,'QTD.'],[235,'CÓDIGO'],[345,'TÍTULO'],[655,'FORNECIMENTO'],[775,'PREÇO'],[890,'DESCONTO'],[1010,'PREÇO LÍQUIDO']])
  }
- const row=(y:number,i:number,op:string,price='-',code='-',supplier='Oficina',gross=price,rebate='0%')=>
-  put(page,y,[[20,op],[180,'1'],[235,code],[345,(noHistory&&i===2?'EDITADA ':'')+privateLayoutTitles[i]!],[655,supplier],[775,gross],[890,price==='-'?'-':rebate],[1010,price]])
+ const row=(y:number,i:number,op:string,price='-',code='-',supplier='Oficina',gross=price,rebate='0%',quantity=1)=>
+  put(page,y,[[20,op],[180,String(quantity)],[235,code],[345,(noHistory&&i===2?'EDITADA ':'')+privateLayoutTitles[i]!],[655,supplier],[775,gross],[890,price==='-'?'-':rebate],[1010,price]])
  const mark=(x:number,y:number,width:number)=>strike?`0 0 0 rg ${x} ${y+2.8} ${width} 0.8 re f`:''
  const paired=(target:Command[],x:number,y:number,old:string,current:string,vertical:boolean,leftAligned=false)=>target.push({commands:[
   draw(old,x,y,true),mark(x,y,old.length*5.3),draw(current,vertical?x+(leftAligned?0:(old.length-current.length)*5.55):x+old.length*5.3,y-(vertical?10:0),true,true),
@@ -38,7 +38,7 @@ export function privateLayoutPdf({previous='58,50',difference='600,00',strike=tr
  put(page,727,[[400,'Mão de obra'],[580,'Reparação'],[785,'Pintura (Metálica)']])
  put(page,709,[[400,'R$ 45,00/h'],[580,'R$ 45,00/h'],[785,'R$ 45,00/h']])
  section(672,'IMPACTO',1)
- row(622,0,dash?'T -':'T 0,30',mixedPartner?'R$ 12,00':'-','QA-A','Associação')
+ row(622,0,dash?'T -':'T 0,30',mixedPartner?'R$ 12,00':'-','QA-A','Associação',splitPartner?'R$ '+partnerGross:mixedPartner?'R$ 12,00':'-',splitPartner?'-':'0%',partnerQuantity)
  row(591,1,dash?'T 1,00 R 0,30':'T 1,00',mixedPartner?'R$ 48,00':'-','QA-B','Associação')
  row(560,2,dash?'R&I -':'R&I 2,00')
  local(532,'Troca / R&I     Pintura     Reparação')
@@ -72,8 +72,15 @@ export function privateLayoutPdf({previous='58,50',difference='600,00',strike=tr
   paired(second,635,868,'R$ '+previous,'R$ '+currentNet,true)
  }else if(highlightCurrent)second.push({commands:draw('R$ '+current,205,858,true,true)+'\n'+draw('R$ '+currentNet,635,858,true,true)})
  else put(second,858,[[205,'R$ '+current],[635,'R$ '+currentNet]],true)
+ if(splitLabor){
+  put(second,936,[[780,'Líquido de Mão de Obra']])
+  paired(second,1000,925,'R$ 58,50','R$ 658,50',true,true)
+ }
  if(deduction)put(second,858,[[405,'R$ '+deduction]],true)
- if(mixedPartner)put(second,858,[[303,'Peças pela Associação'],[440,'R$ 60,00']],true)
+ if(mixedPartner){
+  if(splitPartner){put(second,868,[[440,'R$ 60,00']],true);put(second,858,[[410,'Peças pela Associação']],true)}
+  else put(second,858,[[303,'Peças pela Associação'],[440,'R$ 60,00']],true)
+ }
  put(second,833,[[190,'Total Geral'],...(deduction?[[385,'Participação'] as [number,string]]:[]),[613,'Líquido Geral']],true)
  put(second,carryConclusion?44:783,[[20,'CONCLUSÃO']],true)
  const destination=carryConclusion?third:second

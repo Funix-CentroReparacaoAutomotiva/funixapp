@@ -240,3 +240,50 @@ test('uma coluna monetária vizinha sem risco não concorre com a revisão verti
  assert.match(result.layout,/R\$ 63,00\s+R\$ 26,00/)
  assert.equal(resolveCiliaVisualRevisions(layout,amounts,new Map([[1,'']])).revisions.length,0)
 })
+
+
+test('risco preto com escala e translação preserva o vínculo em coordenadas da página',async()=>{
+ const {resolveCiliaVisualRevisions}=await import('../cilia-pdf-visual.ts')
+ const layout='     R$ 90,00\n  Rótulo de ensaio\n     R$ 63,00'
+ const amounts=new Map([[1,[
+  {raw:'R$ 90,00',x:120,y:44,width:38,height:9,color:'#000000'},
+  {raw:'R$ 63,00',x:120,y:54,width:38,height:9,color:'#ed600c'},
+ ]]])
+ const path='<path fill="none" stroke="rgb(0%, 0%, 0%)" stroke-width="2" d="M 220 76 L 296 76" transform="matrix(0.5, 0, 0, 0.5, 10, 10)"/>'
+ const result=resolveCiliaVisualRevisions(layout,amounts,new Map([[1,path]]))
+ assert.deepEqual(result.issues,[])
+ assert.equal(result.revisions[0]?.previous.value,'90.00')
+ assert.equal(result.revisions[0]?.line,3)
+ for(const invalid of [path.replace('0.5, 0, 0, 0.5','0.5, 0.2, 0, 0.5'),path.replace('rgb(0%, 0%, 0%)','rgb(100%, 0%, 0%)'),path.replace('stroke-width="2"','stroke-width="20"')]){
+  assert.equal(resolveCiliaVisualRevisions(layout,amounts,new Map([[1,invalid]])).revisions.length,0)
+ }
+})
+
+test('dedução em linha anterior e quantidade de peça fornecida sem horas individuais',async()=>{
+ const options={mixedPartner:true,splitPartner:true,dash:true,partnerQuantity:2,servicesLayout:'inline'} as const
+ const result=await read(options),source=result.pdfSource!
+ assert.equal(source.reconciliation.total,'718.50',JSON.stringify(source.issues))
+ assert.equal(source.totals.net,'658.50')
+ assert.equal(source.totals.deduction,'60.00')
+ assert.equal(source.reconciliation.undisclosedCharge,'verified-zero')
+ assert.equal(source.parts[0]?.quantity,'2')
+ assert.equal(source.items[0]?.operations[0]?.hours,null)
+ assert.equal(source.items[0]?.operations[0]?.amount,null)
+ assert.equal(result.canWrite,false)
+ const badPrice=(await read({...options,partnerGross:'5,00'})).pdfSource!
+ assert.equal(badPrice.reconciliation.total,null)
+ assert.ok(badPrice.issues.includes('PDF_SOURCE_PARTNER_TOTAL_REVIEW'))
+ const noStrike=(await read({...options,strike:false})).pdfSource!
+ assert.equal(noStrike.reconciliation.total,null)
+})
+
+
+test('subtotal de mão de obra com rótulo separado e par riscado comprova a cobrança agregada',async()=>{
+ const options={mixedPartner:true,splitPartner:true,dash:true,partnerQuantity:2,servicesLayout:'inline',omitHourly:true,splitLabor:true} as const
+ const source=(await read(options)).pdfSource!
+ assert.equal(source.totals.labor,'658.50',JSON.stringify(source.issues))
+ assert.equal(source.reconciliation.total,'718.50',JSON.stringify(source.issues))
+ assert.equal(source.reconciliation.undisclosedCharge,'verified-zero')
+ const withoutEvidence=(await read({...options,splitLabor:false})).pdfSource!
+ assert.equal(withoutEvidence.reconciliation.total,null)
+})

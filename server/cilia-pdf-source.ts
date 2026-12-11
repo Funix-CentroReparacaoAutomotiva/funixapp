@@ -200,7 +200,17 @@ function readTotals(summary:Line[],legacy:CiliaPdfFinancial,revisions:CiliaPdfSo
   if(labels[0]==='TOTAL GERAL'&&labels.at(-1)==='LIQUIDO GERAL'&&(labels.length===2||labels.length===3)){
    footerCount++
    const previous=summary.slice(Math.max(0,i-5),i).findLast(p=>p.raw.trim())
-   const row=previous?.page===line.page?footerAmountRow(previous.raw):null
+   let row=previous?.page===line.page?footerAmountRow(previous.raw):null
+   let deductionLine=previous
+   if(!row&&previous?.page===line.page&&labels.length===2){
+    const cells=columns(previous.raw),before=summary.slice(Math.max(0,i-6),summary.indexOf(previous)).findLast(p=>p.raw.trim())
+    const first=cells[0],last=cells[2],kind=cells.length===3?deductionField(cells[1]!.value):undefined
+    const center=before?.page===line.page?columns(before.raw):[]
+    if(first&&last&&kind&&center.length===1&&ciliaPdfMoney(center[0]!.value)!==null&&
+     Math.abs(center[0]!.column-cells[1]!.column)<=24&&center[0]!.column>first.column&&center[0]!.column<last.column&&
+     [first,last].every(c=>revisions.some(r=>r.page===line.page&&r.line===previous.line&&r.previousLine===before!.line&&r.column===c.column&&r.previous.struck&&r.current.value===ciliaPdfMoney(c.value))))
+     {row={amounts:[first,center[0]!,last],inlineDeduction:kind};deductionLine=before}
+   }
    const center=labels.length===3?(row?.inlineDeduction?undefined:deductionField(labels[1]!)):row?.inlineDeduction
    const first=row?.amounts[0],last=row?.amounts.at(-1)
    const aligned=first&&last&&Math.abs(first.column-labelCells[0]!.column)<=24&&Math.abs(last.column-labelCells.at(-1)!.column)<=24
@@ -212,14 +222,21 @@ function readTotals(summary:Line[],legacy:CiliaPdfFinancial,revisions:CiliaPdfSo
     if(priorGeneral.length>1)issues.push('PDF_SOURCE_REVISION_CONFLICT')
     if(center){
      footerDeduction=center
-     record('deduction',row.amounts[1]!.value,previous)
+     record('deduction',row.amounts[1]!.value,deductionLine!)
     }
    }else issues.push('PDF_SOURCE_FOOTER_REVIEW')
    continue
   }
   // Values and the inline party label belong to the mixed footer.
   const next=summary.slice(i+1,i+6).find(candidate=>candidate.raw.trim())
-  if(next?.page===line.page&&/^TOTAL GERAL\s{2,}LIQUIDO GERAL$/.test(norm(next.raw))&&footerAmountRow(line.raw)?.inlineDeduction)continue
+  if(next?.page===line.page&&/^TOTAL GERAL\s{2,}LIQUIDO GERAL$/.test(norm(next.raw))&&(footerAmountRow(line.raw)?.inlineDeduction||labelCells.length===3&&deductionField(labelCells[1]!.value)&&ciliaPdfMoney(labelCells[0]!.value)!==null&&ciliaPdfMoney(labelCells[2]!.value)!==null))continue
+  // A visually verified pair may straddle a label on a separate layout line.
+  for(const label of labelCells){
+   const field=norm(label.value)==='LIQUIDO DE MAO DE OBRA'?'labor':norm(label.value)==='TOTAL GERAL'?'general':null
+   if(!field)continue
+   const pairs=revisions.filter(r=>r.page===line.page&&r.previousLine!==undefined&&r.previous.struck&&r.line>line.line&&r.line-line.line<=3&&r.previousLine>=line.line-1&&r.column!==undefined&&r.column>label.column&&r.column-label.column<=60)
+   if(pairs.length===1){const r=pairs[0]!;record(field,r.current.raw,{...line,line:r.line});if(field==='general')record('previous',r.previous.raw,{...line,line:r.previousLine!})}
+  }
   // A printed Services subtotal may be adjacent or on the next aligned row.
   const plainServicesDash=/^SERVICOS\s+-$/i.test(norm(line.raw))
   if(plainServicesDash)recordFixed('-',line)
@@ -370,7 +387,7 @@ export function readCiliaPdfSource(
   (same(addMoney([knownHourly,fixed]),totals.labor)||same(fixed,totals.fixed)&&same(knownHourly,totals.labor))
  const dashEvidence=missing.length>0&&timed.length>0&&rates.state==='read'&&totals.workshopParts!==null&&
   laborEvidence&&
-  items.filter(row=>row.operations.some(o=>o.hours===null)).every(row=>covered(row)&&decimal(row.quantity)?.cmp(Q.from('1'))===0&&
+  items.filter(row=>row.operations.some(o=>o.hours===null)).every(row=>covered(row)&&(decimal(row.quantity)?.cmp(Q.from('1'))===0||parts.some(p=>p.rowId===row.id&&p.responsibility==='partner')&&/^\d+$/.test(row.quantity)&&(decimal(row.quantity)?.n??0n)>0n&&row.operations.every(o=>o.hours===null))&&
    row.operations.every(o=>o.hours!==null||o.rate!==null&&(decimal(o.rate)?.n??0n)>0n))
  const hourly=missing.length&&!dashEvidence?null:knownHourly
  const workshopParts=addMoney(parts.filter(p=>p.responsibility==='workshop').map(p=>p.net))
@@ -389,7 +406,7 @@ export function readCiliaPdfSource(
   !validNetPrice(r.grossPrice,r.netPrice,r.discount, r.quantity)))issues.push('PDF_SOURCE_ITEM_DISCOUNT_REVIEW')
  if(partnerCharge!==null&&money(partnerCharge)!==0n&&
     (!same(partnerCharge,partnerItems)&&!same(partnerCharge,legacy.values.partnerParts)||
-     partnerRows.some(row=>row.netPrice!==null&&!validNetPrice(row.grossPrice,row.netPrice,row.discount,row.quantity))))
+     partnerRows.some(row=>row.netPrice!==null&&!validNetPrice(row.grossPrice,row.netPrice,row.discount,row.quantity,true))))
   issues.push('PDF_SOURCE_PARTNER_TOTAL_REVIEW')
  if(totals.uncovered!==null&&money(totals.uncovered)!==0n)issues.push('PDF_SOURCE_COVERAGE_REVIEW')
  if(totals.workshopParts!==null&&!same(workshopParts,totals.workshopParts))issues.push('PDF_SOURCE_WORKSHOP_PARTS_MISMATCH')
@@ -430,12 +447,14 @@ export function readCiliaPdfSource(
    fixed:totalEvidence.fixed?.some(cell=>cell.value==='-')&&status!=='reconciled'?null:fixed,workshopParts},
   rates,items,parts,issues:[...new Set(issues)]}
 }
-function validNetPrice(gross:string|null,net:string|null,discount:{value:string|null;unit:string},quantity:string){
- if(net===null||gross===null||money(net)===null||money(gross)===null||decimal(quantity)?.cmp(Q.from('1'))!==0)return false
- if(discount.value===null)return money(net)===money(gross)
+function validNetPrice(gross:string|null,net:string|null,discount:{value:string|null;unit:string},quantity:string,partner=false){
+ const qty=decimal(quantity)
+ if(net===null||gross===null||money(net)===null||money(gross)===null||!qty||qty.n<=0n||(!partner&&qty.cmp(Q.from('1'))!==0)||partner&&!/^\d+$/.test(quantity))return false
+ const grossTotal=new Q(money(gross)!).mul(qty)
+ if(discount.value===null)return grossTotal.cmp(new Q(money(net)!))===0
  if(discount.unit!=='percent')return false
  const percent=decimal(discount.value)
  if(!percent||percent.cmp(Q.from('100'))>0)return false
- const expected=new Q(money(gross)!).mul(Q.from('100').sub(percent)).div(Q.from('100')).add(Q.from('0.5')).floor()
+ const expected=grossTotal.mul(Q.from('100').sub(percent)).div(Q.from('100')).add(Q.from('0.5')).floor()
  return money(net)===expected
 }

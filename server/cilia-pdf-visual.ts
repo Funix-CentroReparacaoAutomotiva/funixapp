@@ -91,14 +91,14 @@ function readHorizontalStrokes(svg:string):Stroke[]{
     }
    }
   }
-  if(a.fill!=='none'||!a.stroke||Number(a['stroke-opacity']??1)<=0.9||!Number.isFinite(width)||width<=0)continue
+  if(a.fill!=='none'||!(/^(?:#000000|rgb\(0%,\s*0%,\s*0%\))$/.test(a.stroke??''))||a['stroke-dasharray']||Number(a['stroke-opacity']??1)<=0.9||!Number.isFinite(width)||width<=0)continue
   const d=/^M\s+(-?[\d.]+)\s+(-?[\d.]+)\s+L\s+(-?[\d.]+)\s+(-?[\d.]+)\s*$/.exec(a.d??'')
-  const m=/^matrix\(1, 0, 0, (-?1), (-?[\d.]+), (-?[\d.]+)\)$/.exec(a.transform??'')
+  const m=/^matrix\((-?[\d.]+), 0, 0, (-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)$/.exec(a.transform??'')
   if(!d||a.transform&&!m)continue
   const [x1,y1,x2,y2]=d.slice(1).map(Number) as [number,number,number,number]
-  if(![x1,y1,x2,y2].every(Number.isFinite)||Math.abs(y1-y2)>0.35)continue
-  const dx=m?Number(m[2]):0,dy=m?Number(m[3]):0
-  out.push({left:Math.min(x1,x2)+dx,right:Math.max(x1,x2)+dx,y:y1*(m?Number(m[1]):1)+dy,width})
+  const [sx,sy,dx,dy]=m?m.slice(1).map(Number):[1,1,0,0]
+  if(![x1,y1,x2,y2,sx,sy,dx,dy].every(Number.isFinite)||sx!<=0||sy===0||Math.abs(sx!-Math.abs(sy!))>0.000001||Math.abs((y1-y2)*sy!)>0.35)continue
+  out.push({left:Math.min(x1,x2)*sx!+dx!,right:Math.max(x1,x2)*sx!+dx!,y:y1*sy!+dy!,width:width*Math.abs(sy!)})
  }
  return out
 }
@@ -153,13 +153,16 @@ export function resolveCiliaVisualRevisions(layout:string,pages:ReturnType<typeo
    if(stacked){
     const cells=(line:string,number:string)=>[...line.matchAll(new RegExp('(?<!\\S)'+number+'(?![\\d.,/])','g'))]
     for(const [oldLine,value] of original.entries()){
-     const i=original.findIndex((v,j)=>j>oldLine&&j<=oldLine+3&&v.trim()!=='')
-     if(i<0)continue
-     const older=cells(value,old),newer=cells(original[i]!,now)
+     const older=cells(value,old)
      for(const prior of older){
-      const aligned=newer.filter(latest=>Math.abs(prior.index!+prior[0].length-latest.index!-latest[0].length)<=3||Math.abs(prior.index!-latest.index!)<=3)
+      const aligned=[] as {i:number;latest:RegExpMatchArray}[]
+      for(let i=oldLine+1;i<=oldLine+3&&i<original.length;i++){
+       for(const latest of cells(original[i]!,now))if((Math.abs(prior.index!+prior[0].length-latest.index!-latest[0].length)<=3||Math.abs(prior.index!-latest.index!)<=3)&&
+        !original.slice(oldLine+1,i).some(line=>[...line.matchAll(new RegExp(MONEY_SOURCE,'g'))].some(m=>
+         m.index!<prior.index!+prior[0].length&&m.index!+m[0].length>prior.index!)))aligned.push({i,latest})
+      }
       if(aligned.length!==1)continue
-      const latest=aligned[0]!
+      const {i,latest}=aligned[0]!
       hits.push({i,start:latest.index!,length:latest[0].length,continuations:0,oldLine,oldStart:prior.index!,oldLength:prior[0].length})
      }
     }
