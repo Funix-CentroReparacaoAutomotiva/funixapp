@@ -203,7 +203,7 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
     if (args.budgetIds!==undefined&&(!Array.isArray(args.budgetIds) || args.budgetIds.some(b=>!prior.budgets.some(item=>item.id===b&&['consented','authorized','executed'].includes(item.state??'')))))
       return conflict('Registre o consentimento específico antes de agendar a Experiência.')
     const {atendimentoId:_,...schedule}=args
-    const data=production.schedule(at,{...schedule,expectedExperienceRevision:null},true)
+    const data=production.schedule(at,{...schedule,deliveryDate:schedule.deliveryDate===undefined?null:schedule.deliveryDate,expectedExperienceRevision:null},true)
     return {id:data.experience!.id,data,change:{atendimentoId:at,revision:data.experience!.revision,entryPurpose:data.experience!.entryPurpose}}
   }
   const args=inputObject(input,operation==='orcamento.registrar_consentimento'
