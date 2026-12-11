@@ -128,7 +128,7 @@ test('pátio pela API recebe sem orçamento por lote supervisionado e libera OS 
     const id=randomUUID(), group='QA'
     const plan=await call(aiBatchPath,'lote.preparar',{id,actions:[
       {id:'experience',group,operation:'experiencia.criar',
-        arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,scheduledEntry:null,entryPurpose:'repair',deliveryDate:null}},
+        arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,scheduledEntry:null,entryPurpose:'repair'}},
       {id:'entry',group,operation:'experiencia.registrar_entrada',recordFrom:{experienceId:'experience'},
         arguments:{plate,revision:0,presenceConfirmed:true,note:'Presença atual conferida pelo operador QA'}},
       {id:'budget',group,operation:'orcamento.emitir',arguments:{atendimentoId:at,expectedAtendimentoRevision:current.revision,
@@ -159,6 +159,7 @@ test('pátio pela API recebe sem orçamento por lote supervisionado e libera OS 
     assert.equal(after.items[0].status,'presente')
     assert.equal(after.items[0].candidates[0].budgets[0].state,'authorized')
     assert.equal(after.items[0].candidates[0].entryPurpose,'repair')
+    assert.equal(after.items[0].candidates[0].deliveryDate,null)
     assert.equal(after.items[0].candidates[0].originalArrivalAt,null)
     assert.deepEqual(after.items[0].candidates[0].repairBlockers,[])
     assert.equal(db.prepare('SELECT count(*) AS n FROM work_orders').get()?.n,1)
