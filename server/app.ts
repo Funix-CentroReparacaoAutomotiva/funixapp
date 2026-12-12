@@ -76,12 +76,10 @@ import type{QuoteService}from'./component-quote-service.ts'
 import{readQuoteContext}from'./component-quote-context.ts'
 import{readSavedComponentQuoteContext}from'./component-quote-saved-context.ts'
 
-import {consultCiliaPreview,readCiliaPreviewUpload} from './cilia-preview.ts'
-import {CiliaDictionaryRepository,hasCiliaDictionarySchema} from './cilia-dictionary.ts'
-import {CiliaImportRepository,hasCiliaImportSchema,readCiliaApplyRequest} from './cilia-import.ts'
-import type {CiliaComparison,CiliaScopeReview} from '../shared/cilia-comparison.ts'
-import {projectCiliaValidation,readCiliaValidationRequest,ciliaValidationLearning,ciliaValidationLearningReview,ciliaScenarioBlockers} from './cilia-validation.ts'
-import {ciliaReviewContext,sameCiliaContext} from './cilia-comparison.ts'
+import {hasCiliaDictionarySchema} from './cilia-dictionary.ts'
+import {hasCiliaImportSchema} from './cilia-import.ts'
+import {readCiliaValidationRequest} from './cilia-validation.ts'
+import {checkCiliaOperation,createCiliaCentral} from './cilia-central.ts'
 import {CILIA_UPLOAD_MAX_BYTES} from '../shared/cilia-preview.ts'
 
 export interface AppOptions {
@@ -177,9 +175,10 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
     (options.ciliaPreviewEnabled??process.env.FUNIX_CILIA_PREVIEW_ENABLED==='true')
   const ciliaDictionaryAvailable=()=>ciliaPreviewEnabled&&(options.ciliaDictionaryEnabled??process.env.FUNIX_CILIA_DICTIONARY_ENABLED==='true')&&hasCiliaDictionarySchema(options.atendimentos.db)
   const ciliaDictionaryCanRemember=()=>ciliaDictionaryAvailable()&&(options.ciliaDictionaryRememberEnabled??process.env.FUNIX_CILIA_DICTIONARY_REMEMBER_ENABLED==='true')
-  const ciliaDictionary=new CiliaDictionaryRepository(options.atendimentos.db)
   const ciliaScenarioAvailable=()=>ciliaPreviewEnabled&&(options.ciliaScenarioEnabled??process.env.FUNIX_CILIA_SCENARIO_ENABLED==='true')&&hasCiliaImportSchema(options.atendimentos.db)
-  const ciliaImports=new CiliaImportRepository(options.atendimentos.db)
+  const ciliaCapabilities=()=>({enabled:ciliaPreviewEnabled,dictionaryAvailable:ciliaDictionaryAvailable(),
+    dictionaryCanRemember:ciliaDictionaryCanRemember(),scenarioAvailable:ciliaScenarioAvailable()})
+  const ciliaCentral=createCiliaCentral({atendimentos:options.atendimentos,commercial,pricing,capabilities:ciliaCapabilities})
   let ciliaPreviewBusy=false
   const secure = new URL(origin).protocol === 'https:'
   const cookieName = 'funix_session'
@@ -403,12 +402,11 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       if(url.pathname==='/api/central-validacao-cilia'||url.pathname==='/api/central-validacao-cilia/memorizar'||url.pathname==='/api/central-validacao-cilia/criar-cenario'){
         const create=url.pathname.endsWith('/criar-cenario')
         const remember=url.pathname.endsWith('/memorizar')
+        const operation=create?'create-scenario':remember?'remember':'review'
         if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
-        if(req.method==='GET'&&!remember&&!create)return send(200,{enabled:ciliaPreviewEnabled,maxBytes:CILIA_UPLOAD_MAX_BYTES,canWrite:false,dictionaryAvailable:ciliaDictionaryAvailable(),dictionaryCanRemember:ciliaDictionaryCanRemember(),scenarioAvailable:ciliaScenarioAvailable()})
+        if(req.method==='GET'&&!remember&&!create)return send(200,{...ciliaCapabilities(),maxBytes:CILIA_UPLOAD_MAX_BYTES,canWrite:false})
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Use GET ou POST.')
-        if(!ciliaPreviewEnabled)return fail(403,'CILIA_PREVIEW_DISABLED','A prévia Cilia não está habilitada.')
-        if(create&&!ciliaScenarioAvailable())return fail(403,'CILIA_APPLY_DISABLED','Criação de cenário Cilia desabilitada neste ambiente.')
-        if(remember&&!ciliaDictionaryCanRemember())return fail(403,'CILIA_DICTIONARY_DISABLED','Memorização Cilia desabilitada neste ambiente.')
+        checkCiliaOperation(ciliaCapabilities(),operation)
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(req.headers['content-type']?.split(';',1)[0]?.trim().toLowerCase()!=='application/json')return fail(415,'JSON_REQUIRED','Envie JSON.')
         if(ciliaPreviewBusy)return fail(429,'CILIA_PREVIEW_BUSY','Outra prévia Cilia está em andamento. Tente novamente.')
@@ -417,58 +415,11 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           const body=await readJson(req,4*Math.ceil(CILIA_UPLOAD_MAX_BYTES/3)+256*1024)
           if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
           const request=readCiliaValidationRequest(body)
-          if(create!==!!request.createConfirmed||create&&request.rememberIds)return fail(422,'CILIA_APPLY_INVALID','Confirme a criação do cenário em uma operação separada.')
-          if(remember!==!!request.rememberIds)return fail(422,'CILIA_DICTIONARY_INVALID','Confirme explicitamente as equivalências na rota de memorização.')
-          const attendance=request.attendanceId?options.atendimentos.get(request.attendanceId,true):undefined
-          if(attendance&&(attendance.closedAt||attendance.purpose==='non_commercial'))return fail(422,'CILIA_ATTENDANCE_INVALID','Selecione um Atendimento comercial aberto.')
-          const upload=readCiliaPreviewUpload(request.upload)
-          const intent=create?createHash('sha256').update(JSON.stringify([request.attendanceId,request.attendanceRevision,request.expected,upload.steering,request.dictionaryRevision,request.reviewSteering,request.corrections,request.dimensions])).digest('hex'):undefined
-          if(create&&attendance&&intent){
-            const evidence=createHash('sha256').update(upload.bytes).digest('hex')
-            if(request.expected?.evidenceSha256!==evidence)return fail(409,'CILIA_REVIEW_STALE','Arquivo alterado. Releia o PDF.')
-            const replay=ciliaImports.replayCentral(attendance.id,evidence,intent)
-            if(replay)return send(200,replay)
-          }
-          if(attendance&&request.expected&&request.attendanceRevision!==attendance.revision)return fail(409,'CILIA_REVIEW_STALE','Atendimento alterado. Releia o PDF.')
-          const attendanceState=attendance?pricing.settings(attendance.id):undefined
-          const catalog=commercial.catalogs().items,configuration=pricing.get()
-          const preview=await consultCiliaPreview(request.upload,catalog,attendance?{id:attendance.id,plate:attendance.plate,revision:attendance.revision}:{id:'cilia-validation',plate:'',revision:0})
-          if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
-          if(attendance){
-            const current=options.atendimentos.get(attendance.id,true)
-            if(current.revision!==attendance.revision||current.plate!==attendance.plate||current.closedAt||current.purpose==='non_commercial')
-              return fail(409,'CILIA_REVIEW_STALE','Atendimento alterado durante a leitura. Tente novamente.')
-            if(preview.plateComparison==='mismatch')return fail(422,'CILIA_PLATE_REVIEW','Placa do PDF diverge do Atendimento selecionado.')
-          }
-          if(!sameCiliaContext(ciliaReviewContext(catalog,configuration.revision,attendanceState?.revision??0),ciliaReviewContext(commercial.catalogs().items,pricing.get().revision,attendance?pricing.settings(attendance.id).revision:0)))
-            return fail(409,'CILIA_REVIEW_STALE','Catálogo ou preços alterados durante a consulta. Tente novamente.')
-          const enabled=ciliaDictionaryAvailable()
-          const steering=readCiliaPreviewUpload(request.upload).steering
-          let dictionary=enabled?ciliaDictionary.preview(preview,steering,catalog):{matches:[],learnableOperationIds:[],revision:0}
-          if(request.expected&&(enabled||request.dictionaryRevision!==undefined||request.reviewSteering!==undefined)&&
-            (request.dictionaryRevision!==dictionary.revision||request.reviewSteering!==steering))
-            return fail(409,'CILIA_REVIEW_STALE','Dicionário ou posição do volante mudou. Releia o PDF.')
-          let plan:{review:CiliaScopeReview;comparison:CiliaComparison|null}|undefined
-          const result=projectCiliaValidation(preview,catalog,configuration,dictionary,request.corrections,request.dimensions,request.expected,attendanceState,(review,comparison)=>{plan={review,comparison}})
-          const blockers=ciliaScenarioBlockers(preview,result,plan?.comparison??null)
-          if(create){
-            if(!attendance||!plan||!intent||!request.expected||request.dictionaryRevision!==dictionary.revision||request.reviewSteering!==steering||blockers.length)return fail(422,'CILIA_APPLY_INVALID',blockers.join(' ')||'Revise e confirme o Atendimento e a composição.')
-            const applied=ciliaImports.apply(preview,readCiliaApplyRequest({...request.upload,review:plan.review,confirmed:true,externalServicesReviewed:false,exclusions:[],negotiateLabor:true}),intent)
-            return send(applied.created?201:200,applied)
-          }
-          let candidates=ciliaValidationLearning(preview,result,request.corrections,dictionary),saved:number|undefined
-          if(remember&&request.rememberIds){
-            if(!ciliaDictionaryCanRemember()||steering==='unknown'||result.pricingErrors.length||!request.expected||request.dictionaryRevision!==dictionary.revision)
-              return fail(422,'CILIA_DICTIONARY_INVALID','Revise os vínculos elegíveis e a posição do volante antes de memorizar.')
-            const review=ciliaValidationLearningReview(preview,result,candidates,request.rememberIds)
-            const receipt=ciliaDictionary.remember(preview,steering,review,request.rememberIds,dictionary.revision,catalog)
-            saved=receipt.saved
-            // Only dictionary metadata changes. Do not reproject a newly learned mapping into another row of the same review.
-            dictionary=ciliaDictionary.preview(preview,steering,catalog)
-            candidates=ciliaValidationLearning(preview,result,request.corrections,dictionary)
-          }
-          const reused=dictionary.matches.filter(m=>m.entry.state==='active'&&result.pieces.some(p=>!p.residual&&p.pieceId===m.entry.pieceId&&p.services.some(s=>s.serviceId===m.entry.serviceId&&s.rows.some(r=>r.operations.some(o=>o.id===m.operationId))))).length
-          return send(200,{...result,scenario:{enabled:ciliaScenarioAvailable(),blockers,receipt:attendance&&ciliaScenarioAvailable()?ciliaImports.findByEvidence(attendance.id,preview.evidenceSha256):undefined},...(attendance?{attendance:{id:attendance.id,revision:attendance.revision,displayNumber:attendance.displayNumber,plate:attendance.plate,plateComparison:preview.plateComparison}}:{}),dictionary:{enabled,revision:dictionary.revision,steering,reused,canRemember:ciliaDictionaryCanRemember(),learnableOperationIds:ciliaDictionaryCanRemember()?candidates.map(c=>c.operationId).slice(0,100):[],saved},pricingAssumptions:[...(result.pricingAssumptions??[]),...(!enabled?['Dicionário persistente não habilitado neste ambiente.']:steering==='unknown'?['Volante não informado: equivalências persistentes não aplicadas.']:[])]})
+          const outcome=await ciliaCentral(operation,request,()=>{
+            if((sessions.get(cookie)??0)<=now())throw new ServiceError(401,'AUTH_REQUIRED','Sessão encerrada durante a consulta.')
+            return true
+          })
+          return send(outcome.operation==='create-scenario'&&outcome.result.created?201:200,outcome.result)
         }finally{ciliaPreviewBusy=false}
       }
       const experienceCopilotRoute=/^\/api\/erp\/experiences\/([a-zA-Z0-9-]{1,100})\/copiloto$/.exec(url.pathname)
