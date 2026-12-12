@@ -8,7 +8,7 @@ import {entityContactsFixture} from './fixtures/entity-contacts.ts'
 import {migrate} from '../migrations.ts'
 import {backupDatabase,openDatabase} from '../database.ts'
 import {inventoryV51Schema} from '../v51-schema-inventory.ts'
-import {planV51ContactPhones,applyV51ContactPhones} from '../recover-v51-contact-phones.ts'
+import {planV51ContactPhones,applyV51ContactPhones,planV51Recovery,recoveryDigest} from '../recover-v51-contact-phones.ts'
 import {loadConversationRuntime} from '../chat/conversation-runtime.ts'
 import {LocalConversationAssociations} from '../chat/local-associations.ts'
 import {registerCustomerPhoneFunction} from '../customer-identity-schema.ts'
@@ -42,6 +42,8 @@ test('V51 explicit recovery, V52 ownership consolidation and replay preserve ide
     assert.equal(inventory.integrityOk,true)
     assert.equal(inventory.foreignKeyViolations,0)
     assert.ok(inventory.foreignKeyEdges.some(e=>e.from==='contacts'&&e.fromColumn==='entity_id'&&e.to==='customer_records'))
+    const v51Plan=planV51Recovery(f.db)
+    assert.equal(v51Plan.schema,51)
     migrate(f.db,52)
     const keys=f.db.prepare('PRAGMA foreign_key_list(contacts)').all()
     assert.equal(keys.filter(k=>k.from==='owner_entity_id'&&k.table==='entity_registry'&&k.to==='id').length,1)
@@ -53,8 +55,16 @@ test('V51 explicit recovery, V52 ownership consolidation and replay preserve ide
     assert.deepEqual(f.db.prepare('SELECT * FROM contact_conversations ORDER BY id').all(),periods)
     assert.deepEqual(f.db.prepare('SELECT * FROM atendimento_conversation_links ORDER BY id').all(),links)
     assert.deepEqual(f.db.prepare('SELECT * FROM chat_messages ORDER BY sequence').all(),history)
-    assert.throws(()=>planV51ContactPhones(f.db),/V51/)
-    assert.throws(()=>applyV51ContactPhones(f.db,new Set()),/V51/)
+    const v52Plan=planV51Recovery(f.db)
+    assert.equal(v52Plan.schema,52)
+    assert.equal(planV51ContactPhones(f.db).some(c=>c.contactId===id),false)
+    const afterMigration=f.db.prepare('SELECT * FROM contacts ORDER BY id').all()
+    const v52Batch={digest:recoveryDigest(v52Plan),atendimentoIds:new Set<string>()}
+    assert.throws(()=>applyV51ContactPhones(f.db,new Set(),{...v52Batch,digest:recoveryDigest(v51Plan)}),/plano mudou/)
+    assert.throws(()=>applyV51ContactPhones(f.db,new Set([id]),v52Batch),/não elegíveis/)
+    assert.equal(applyV51ContactPhones(f.db,new Set(),v52Batch),0)
+    assert.deepEqual(f.db.prepare('SELECT * FROM contacts ORDER BY id').all(),afterMigration)
+    assert.equal(recoveryDigest(planV51Recovery(f.db)),v52Batch.digest)
     const authority=new LocalConversationAssociations(f.db,()=>new Date(Date.UTC(2026,0,1)).toISOString(),true)
     assert.equal(authority.canonicalChannelSendAllowed(pn),false)
     runtime.store.ingest(event)

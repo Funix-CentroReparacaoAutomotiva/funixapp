@@ -1,20 +1,27 @@
-# Issue #449 — primeira entrega da consolidação cadastral
+# Issue #449 — Recuperação de telefones V51/V52
 
-Base V51 4f1608993bf471e6844f71ddeb2298dfe38087da. Desenvolvimento isolado, sem alteração de runtime, produção ou HML.
+Base V51 4f1608993bf471e6844f71ddeb2298dfe38087da. Base da primeira entrega de desenvolvimento (#450).
 
-A V49 produtiva exigiu evidência cadastral adicional; o recuperador histórico consulta colunas removidas. O novo planejador usa apenas o schema V51, identifica PN/LID, titular, inbound, conflitos, histórico de titularidade e vínculos. Nunca cria pessoa, contato, Atendimento, alias ou associação.
+A V49 produtiva exigiu evidência cadastral adicional; o recuperador histórico consulta colunas removidas. O novo planejador aceita explicitamente V51 e V52, sem migração; V52 valida a linhagem física e usa exclusivamente owner_entity_id, identifica PN/LID, titular, inbound, conflitos, histórico de titularidade e vínculos. Nunca cria pessoa, contato, Atendimento, alias ou associação.
 
-## Ensaio
-- `node server/rehearse-v51-contact-phones.ts SNAPSHOT_V51`: leitura, relatório agregado.
-- `node server/rehearse-v51-contact-phones.ts SNAPSHOT_V51 --plan NOVO_ARQUIVO_PRIVADO`: grava IDs e motivos (sem números ou JIDs) em arquivo novo com permissão 0600 para revisão local. Não publicar o plano.
-- `node server/rehearse-v51-contact-phones.ts SNAPSHOT_V51 NOVA_COPIA APROVACAO_JSON`: cópia nova, lista privada explícita de IDs de Contatos revisados e ensaio transacional. Não utilizar a origem produtiva como destino. Não versionar snapshots, listas ou telefones.
-- `candidate` não equivale a autorização. Cruzar backups privados, plano de 27 adiados, recibos e titularidade antes de aprovar qualquer ID. `send_review` identifica o PN discável e exige a mesma aprovação explícita; a revisão subsequente habilita apenas a recuperação cadastral, nunca o envio. O marcador de política `channelVerificationRequired` é persistido no Contato, não contém telefone e reaproveita `contact_channel_checks` como única comprovação de disponibilidade. É preservado em edições e exige verificação atual da revisão também no caminho legado de envio. Nenhuma verificação antiga é reutilizada. Holds e vínculos revogados são deliberadamente excluídos. A classificação é por Contato sem telefone, não pelos 228 Atendimentos sem telefone principal.
-- Repetir o planejamento após cada ensaio. Nenhuma migração de schema, fallback visual ou envio real. CI inicial: 8 workflows verdes, 2 falharam no mesmo teste sintético por guarda de associação ativa. A correção introduz exceção transacional limitada ao ID, PN e revisão aprovados, sem alterar titular, canal ou tipo; restaura a definição original antes do commit e verifica que a associação continua canônica. O teste de rollback força falha após a escrita e exige restauração da guarda e dos dados. Nova execução CI necessária.
+## Ensaio privado
 
-## Próximas entregas (não implementadas)
-1. Inventário físico integral e análise de consumidores; ensaio em cópia recente, comparação HML/V37/V48, regressões dos casos 331/334/345.
-2. Validar a separação entre recuperação cadastral e autorização de envio implementada nesta PR; testar aliases tardios/replay no fluxo de recepção sem criar Atendimento duplicado (ainda não alterado).
-3. Consolidar FK de titularidade, retirar âncoras de customer_records, unificar identidade técnica e vínculos V20 por IDs; preservar histórico por titular.
-4. Arquivar resíduos Coda após prova de ausência de consumidores e restauração.
+Confirme a revisão instalada e o schema por acesso de leitura autorizado. Use uma cópia consistente e recente do schema instalado (V51 ou V52), protegida e isolada de integrações. V37, V48 e HML podem fornecer evidências históricas. Preserve a origem e mantenha plano, aprovação e cópias fora do Git.
 
-Não executar em produção, merge ou deploy sem aprovação específica. Esta PR é uma primeira unidade de desenvolvimento, não uma correção já homologada.
+```sh
+node server/rehearse-v51-contact-phones.ts origem.sqlite --plan plano-privado.json
+node server/rehearse-v51-contact-phones.ts origem.sqlite nova-copia.sqlite aprovacao-privada.json
+```
+
+O digest inclui o schema real. Aprovações V51 e V52 não são intercambiáveis. O plano privado contém telefones e IDs de candidatos: nunca enviar a logs, GitHub ou chat. O arquivo de aprovação contém `{"digest":"<sha256 do plano>","contactIds":[],"atendimentoIds":[]}`. Preencha apenas IDs revisados das categorias aplicáveis. Cruze os recibos, a titularidade e a lista dos 27 casos adiados antes de aprovar Contatos. O ensaio cria um destino novo, revalida o digest e os casos aprovados dentro de uma única transação e informa os totais antes e depois. Regere a prévia após o ensaio. Reenviar uma aprovação antiga falha sem escrever alterações. Uma aprovação nova com listas vazias aplica zero alterações.
+
+- **Contato sem telefone.** `candidate` e `send_review` exigem o PN exato, vínculo tipado e evidência local validada. O marcador `channelVerificationRequired` exige verificação atual do canal antes do envio, inclusive no caminho legado. Holds e vínculos revogados ficam em revisão.
+- **Projeção principal.** `restore_principal_entity` e `restore_contact_order` exigem entidade e contato determináveis pelas referências existentes. As escolhas explícitas e a ordem já existente têm precedência.
+- **Revisão.** Entidades sem contato ativo, lacunas tipadas, conflitos, casos de titularidade, canal ou evidência insuficiente ficam pendentes. Compare os IDs e períodos nas fontes históricas autorizadas. Havendo prova inequívoca, prepare a correção pelos serviços de domínio com aprovação própria. Nome, fragmento de número ou conversa isolada não comprovam titularidade.
+
+## Corte após autorização específica
+
+1. Ensaie a restauração do backup e valide amostras, FKs, integridade, escolhas, histórico, bloqueio de envio e hashes de documentos congelados.
+2. Em janela de manutenção, suspenda escritores e ingestão, obtenha um backup consistente e gere nova prévia da revisão e do schema instalados. Diferença no plano exige nova aprovação. Execute o mesmo ensaio para um arquivo candidato no mesmo volume.
+3. Valide o candidato e, após autorização de corte, faça a troca com o serviço parado. Preserve o banco anterior integralmente. Valide leitura de cadastro, projeções e documentos antes de liberar escritores. Se falhar nessa janela, restaure o arquivo anterior com o serviço parado. Após reabrir escritas, reconcilie entradas novas antes de qualquer retorno a uma cópia anterior.
+4. Se a origem for V51, qualquer evolução para V52 tem aprovação própria. Se já for V52, não rebaixar nem restaurar V51; ensaiar diretamente na cópia V52.
