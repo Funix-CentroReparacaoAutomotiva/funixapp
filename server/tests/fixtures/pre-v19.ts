@@ -12,5 +12,6 @@ export function removeV19FixtureSchema(db:DatabaseSync) {
  DROP TABLE IF EXISTS atendimento_references;DROP TABLE IF EXISTS customer_records;
  DROP TABLE IF EXISTS v20_association_receipts;DROP TABLE IF EXISTS v20_active_context;DROP TABLE IF EXISTS v20_associations;DROP TABLE IF EXISTS v20_conversations;
  DROP TABLE IF EXISTS chat_provider_alias_evidence;DROP TABLE IF EXISTS chat_provider_conversations;
+ ALTER TABLE atendimentos DROP COLUMN funnel_stage;
  ALTER TABLE atendimentos DROP COLUMN closed_at;DELETE FROM schema_migrations WHERE version=19;`)
 }

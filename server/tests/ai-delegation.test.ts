@@ -84,10 +84,12 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
     const plan=JSON.parse(execFileSync(process.execPath,['scripts/operador-n8n/catalogo-integrado.mjs','plan'],{input:JSON.stringify(discovery),encoding:'utf8'}))
     assert.ok(plan.directTools.some((t:{contract:{name:string}})=>t.contract.name==='atendimento.editar'))
     assert.ok(plan.directTools.some((t:{contract:{name:string}})=>t.contract.name==='tarefas.criar'))
+    const adapter=plan.directTools.find((t:{contract:{name:string}})=>t.contract.name==='atendimento.editar')
+    assert.deepEqual(adapter.contract.arguments,editContract.arguments)
     const note={id:at.id,revision:at.revision,appendNote:'Nota sintética delegada'},key=randomUUID()
     assert.equal((await call('atendimento.editar',{id:at.id,revision:at.revision,fields:{stage:'rejeitados'}},randomUUID())).status,400)
     assert.equal((await call('atendimento.editar',{...note,fields:{closed:true}},randomUUID())).status,403)
-    assert.equal((await call('atendimento.excluir',{id:at.id},randomUUID())).status,403)
+    assert.equal((await call('atendimento.excluir',{id:at.id},randomUUID())).status,404)
     assert.equal((await call('atendimento.editar',{...note,fields:{purpose:'non_commercial'}},key)).status,403)
     assert.equal((await call('atendimento.editar',note,key,'user-confirmed')).status,400)
     assert.equal((await call('financeiro.consultar',{})).status,403)
@@ -115,7 +117,7 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
     assert.equal(closed.data.explicitRefusal,false)
     assert.equal(closed.data.purpose,'unclassified')
     assert.ok(closed.data.closedAt)
-    assert.equal(repo.get(blank.id).stage,'novo-lead')
+    assert.equal(repo.get(blank.id).stage,'rejeitados')
     assert.equal((await (await call('atendimento.consultar',{id:blank.id})).json()).data.stage,'rejeitados')
     const rejected=await (await call('funil.listar',{stage:'rejeitados'})).json()
     assert.ok(rejected.data.items.some((r:{id:string;stage:string})=>r.id===blank.id&&r.stage==='rejeitados'))
@@ -144,6 +146,50 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
     assert.equal(reopenedRefusal.status,200)
     assert.equal((await reopenedRefusal.json()).data.explicitRefusal,false)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+    assert.deepEqual(db.prepare('SELECT change_json FROM ai_tool_mutations WHERE request_id=?').get(closed.mutationRequestId),closeAudit)
+    const events=db.prepare('SELECT previous_stage,stage FROM erp_sales_stage_events WHERE atendimento_id=? ORDER BY id').all(blank.id)
+    assert.deepEqual(events.map(e=>[e.previous_stage,e.stage]),[
+      ['novo-lead','rejeitados'],['rejeitados','em-negociacao'],['em-negociacao','rejeitados'],['rejeitados','morno']
+    ])
+    const history=db.prepare('SELECT actor,reason,explicit_refusal,occurred_at FROM erp_sales_stage_events WHERE atendimento_id=? ORDER BY id').all(blank.id)
+    assert.ok(history.every(row=>row.actor===entry.actor && Number.isFinite(Date.parse(String(row.occurred_at)))))
+    assert.equal(history[0]?.reason,closeArgs.fields.rejectionReason)
+    assert.deepEqual(history.map(row=>row.explicit_refusal),[0,0,1,0])
+    const stages=['novo-lead','aguardando-dados','em-negociacao','morno','frio','rejeitados']
+    const ids=new Set<string>()
+    let moves=0
+    for(const from of stages){
+      let record=repo.create({purpose:'commercial'})
+      ids.add(record.id)
+      for(const to of stages){
+        for(const stage of [from,to]){
+          if(record.stage===stage)continue
+          const fields=stage==='rejeitados'?{stage,rejectionReason:'QA administrativo',explicitRefusal:false}:{stage}
+          const move=await call('atendimento.editar',{id:record.id,revision:record.revision,fields},randomUUID())
+          assert.equal(move.status,200)
+          moves++
+          record=(await move.json()).data
+          assert.equal(record.stage,stage)
+          assert.equal(repo.get(record.id).stage,stage)
+          assert.equal(record.explicitRefusal,false)
+        }
+      }
+    }
+    const seen=new Set<string>()
+    let offset=0
+    do {
+      const page=(await (await call('funil.listar',{stage:'rejeitados',limit:2,offset})).json()).data
+      assert.equal(page.total,ids.size)
+      for(const item of page.items){
+        assert.equal(item.stage,'rejeitados')
+        assert.ok(!seen.has(item.id))
+        seen.add(item.id)
+      }
+      offset=page.nextOffset
+    }while(offset!==null)
+    assert.deepEqual(seen,ids)
+    const cards=(handleSales({db,now:Date.now,method:'GET',path:'/funnel',body:undefined,query:new URLSearchParams({stage:'rejeitados'})}) as typeof ui).cards
+    assert.deepEqual(new Set(cards.map(c=>c.record.id)),ids)
     const task={fields:{title:'Tarefa sintética delegada'}}
     const taskKey=randomUUID()
     const created=await call('tarefas.criar',task,taskKey)
@@ -167,7 +213,7 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
     assert.equal((await call('operacoes.listar',{})).status,401)
     save([legacy])
     assert.equal((await call('operacoes.listar',{})).status,401)
-    assert.equal(Number(db.prepare('SELECT count(*) n FROM ai_tool_mutations WHERE actor=?').get(entry.actor)?.n),2)
+    assert.equal(Number(db.prepare('SELECT count(*) n FROM ai_tool_mutations WHERE actor=?').get(entry.actor)?.n),6+moves)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{
     if(app.listening){app.close();await once(app,'close')}

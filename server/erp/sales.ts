@@ -1,4 +1,3 @@
-import {isAdministrativeClosure} from '../../shared/contracts.ts'
 import {funnelIdentities} from '../primary-contact.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { ATENDIMENTO_STAGES } from '../../shared/contracts.ts'
@@ -6,7 +5,7 @@ import type { Atendimento } from '../../shared/contracts.ts'
 import { money as asMoney } from '../../shared/format.ts'
 import { salesChannels } from '../../shared/sales.ts'
 import type { SalesActivity, SalesContext, SalesMetric, SalesStage, TrackingCard } from '../../shared/sales.ts'
-import { AtendimentoRepository } from '../atendimentos.ts'
+import { AtendimentoRepository, operationalAtendimentos } from '../atendimentos.ts'
 import { CustomerRepository } from '../customers.ts'
 import { ServiceError } from '../errors.ts'
 import { Q, ZERO, sum } from '../exact.ts'
@@ -154,15 +153,7 @@ function datesInOrder(a:string|null,b:string|null) {
 function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listRecords(db,query.get('q')??'')) {
   const stages=config(db), contexts=getContexts(db), clocks=activityClock(db)
   const vehicles=listWorkshopVehicles(db,now)
-  const withAcceptedBudget=new Set(db.prepare(`
-    SELECT DISTINCT t.atendimento_id FROM production_budget_transitions t
-    JOIN production_experiences e ON e.atendimento_id=t.atendimento_id
-    WHERE t.state IN ('consented','authorized','executed')
-      AND t.id=(SELECT max(latest.id) FROM production_budget_transitions latest
-        WHERE latest.atendimento_id=t.atendimento_id AND latest.budget_version_id=t.budget_version_id)
-      AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=t.budget_version_id)
-  `).all().map(row=>String(row.atendimento_id)))
-  const operationalOnly=new Set(vehicles.filter(v=>withAcceptedBudget.has(v.atendimentoId)||v.departedAt||v.commercialClosedAt).map(v=>v.atendimentoId))
+  const operationalOnly=new Set(db.prepare(operationalAtendimentos).all().map(row=>String(row.atendimento_id)))
   const openExperiences=new Set(vehicles.filter(v=>!v.commercialClosedAt).map(v=>v.experienceId))
   const pending=new Map<string,{experienceId:string;budgetIds:string[];totals:string[];issuedAt:string}>()
   // A complement is an immutable emitted document, never the original opportunity or a draft.
@@ -177,8 +168,8 @@ function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listReco
     const item=pending.get(at)??{experienceId,budgetIds:[],totals:[],issuedAt:String(row.created_at)}
     item.budgetIds.push(String(row.id));if(row.total!==null)item.totals.push(String(row.total));pending.set(at,item)
   }
-  const lane=(record:Atendimento)=>(isAdministrativeClosure(record)||record.stage==='rejeitados')?'rejeitados':pending.has(record.id)?'em-negociacao':record.purpose==='unclassified'?'triage':record.purpose==='non_commercial'?'non-commercial':record.stage
-  const available=source.filter(r=>operationalOnly.has(r.id)?pending.has(r.id):(!r.closedAt||r.stage==='rejeitados'||isAdministrativeClosure(r)))
+  const lane=(record:Atendimento)=>(record.stage==='rejeitados')?'rejeitados':pending.has(record.id)?'em-negociacao':record.purpose==='unclassified'?'triage':record.purpose==='non_commercial'?'non-commercial':record.stage
+  const available=source.filter(r=>!operationalOnly.has(r.id)||pending.has(r.id))
   const availableContexts=available.map(r=>contexts.get(r.id)??blankContext)
   const selected=available.filter((r,index)=>criteria(availableContexts[index]!,query)&&(!query.get('stage')||query.get('stage')===lane(r)))
   const records=funnelProjection(db,selected.filter(r=>!pending.has(r.id)))
@@ -188,7 +179,7 @@ function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listReco
     const complement=pending.get(record.id),context=contexts.get(record.id)??blankContext
     const lastActivityAt=[clocks.get(record.id)??record.createdAt,complement?.issuedAt??''].sort().at(-1)!
     const currentLane=lane(record)
-    const stage=stages.find(candidate=>candidate.id===(complement?'em-negociacao':isAdministrativeClosure(record)?'rejeitados':record.stage))!
+    const stage=stages.find(candidate=>candidate.id===(complement?'em-negociacao':record.stage))!
     const active=stage.minutes!==null&&currentLane!=='triage'&&currentLane!=='non-commercial'
     const complementaryLastContact=complement?db.prepare('SELECT max(occurred_at) AS at FROM atendimento_contact_events WHERE atendimento_id=?').get(record.id)?.at:null
     const totals=complement?.totals.sort((a,b)=>Q.from(a).cmp(Q.from(b)))??[]
@@ -274,7 +265,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
     min:total.min.add(Q.from(c.record.commercialValue!.min)),max:total.max.add(Q.from(c.record.commercialValue!.max)),
   }),{min:ZERO,max:ZERO})
   const closed=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&v.commercialClosedAt&&within(v.commercialClosedAt))
-  const scheduledIds=new Set(db.prepare('SELECT atendimento_id FROM production_experiences').all().map(row=>String(row.atendimento_id)))
+  const scheduledIds=new Set(db.prepare(operationalAtendimentos).all().map(row=>String(row.atendimento_id)))
   const rejected=source.filter(r=>r.stage==='rejeitados'&&r.explicitRefusal&&included(r.id)&&!scheduledIds.has(r.id))
   const exits=db.prepare(`SELECT atendimento_id,MAX(occurred_at) AS occurred_at FROM erp_sales_stage_events
     WHERE stage='rejeitados' GROUP BY atendimento_id`).all()
@@ -317,7 +308,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
 function activity(db:DatabaseSync,id:string):SalesActivity[] {
   const stages=config(db)
   return db.prepare(`
-    SELECT 'stage:'||id AS id,'stage' AS kind,occurred_at,NULL AS author,stage AS content
+    SELECT 'stage:'||id AS id,'stage' AS kind,occurred_at,actor AS author,stage AS content
       FROM erp_sales_stage_events WHERE atendimento_id=?
     UNION ALL
     SELECT 'message:'||message_id,'message',occurred_at,NULL,'Mensagem de WhatsApp enviada'
@@ -356,7 +347,7 @@ export function handleSales({db,method,path,query,body,now}:ErpRequest):unknown 
       const experience=db.prepare('SELECT id FROM production_experiences WHERE atendimento_id=?').get(id)
       const matching=experience?tracking(db,new URLSearchParams(),clock,new Set([id]),true)[0]:null
       const projected=funnelProjection(db,[repo.get(id,true)])[0]??repo.get(id,true)
-      return {record:projected,context,stages:config(db),experienceId:experience?String(experience.id):null,tracking:matching??null}
+      return {record:projected,context,stages:config(db),stageLocked:!!experience&&!!db.prepare(`SELECT 1 WHERE ? IN (${operationalAtendimentos})`).get(id),experienceId:experience?String(experience.id):null,tracking:matching??null}
     }
     if(method==='GET' && action==='activity')return {entries:activity(db,id)}
     if(method==='POST') {
@@ -372,7 +363,7 @@ export function handleSales({db,method,path,query,body,now}:ErpRequest):unknown 
         if(patch.revision!==record.revision)throw new ServiceError(409,'VERSION_CONFLICT','O Atendimento mudou. Reabra antes de salvar.')
         const nextContactAt=fields.nextContactAt===undefined?current.nextContactAt:dateTime(fields.nextContactAt)
         const scheduled=!!db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(id)
-        if(scheduled&&(patch.purpose==='non_commercial'||(patch.stage!==undefined&&patch.stage!==record.stage)||patch.closed!==undefined))
+        if(scheduled&&patch.purpose==='non_commercial')
           return invalid('Altere a situação de uma Experiência agendada na operação.')
         db.exec('BEGIN IMMEDIATE')
         try {
@@ -417,11 +408,11 @@ export function handleSales({db,method,path,query,body,now}:ErpRequest):unknown 
       }
       if(action==='stage') {
         const stage=ATENDIMENTO_STAGES.find(stage=>stage.id===fields.stage)?.id
-        if(!stage||record.closedAt||db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(id))return invalid('A etapa só pode ser alterada no Funil aberto.')
+        if(!stage)return invalid('Etapa inválida.')
         if(fields.revision!==record.revision)throw new ServiceError(409,'VERSION_CONFLICT','A etapa mudou. Reabra o registro antes de salvar.')
         if(stage===record.stage)return {record}
         const rejectionReason=stage==='rejeitados'?text(fields.reason,2000,true):''
-        return {record:repo.update(id,{stage,revision:record.revision,rejectionReason,explicitRefusal:stage==='rejeitados'})}
+        return {record:repo.update(id,{stage,revision:record.revision,rejectionReason,explicitRefusal:stage==='rejeitados'&&fields.explicitRefusal===true})}
       }
       if(action==='comment') {
         const comment=text(fields.comment,8000,true),author=fields.author===undefined?'funix_operator':text(fields.author,120,true)

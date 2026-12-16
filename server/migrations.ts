@@ -480,6 +480,27 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53|54=
     ensureEntryInspectionSchema(db)
     ensureEntryPurposeSchema(db)
     ensureVehiclePaintSchema(db)
+    // Additive extension for existing databases. The historical CHECK reserves
+    // raw stage='rejeitados' for refusals. Filter and audit the same SQL value.
+    const columns=db.prepare("PRAGMA table_xinfo(atendimentos)").all().map(c=>c.name)
+    if(columns.includes('closed_at')&&!columns.includes('funnel_stage')){
+      db.exec(`ALTER TABLE atendimentos ADD COLUMN funnel_stage TEXT GENERATED ALWAYS AS
+        (CASE WHEN closed_at IS NOT NULL THEN 'rejeitados' ELSE stage END) VIRTUAL`)
+    }
+    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_sales_stage_activity' AND sql NOT LIKE '%funnel_stage%'").get()){
+      db.exec(`ALTER TABLE erp_sales_stage_events ADD COLUMN actor TEXT;
+        ALTER TABLE erp_sales_stage_events ADD COLUMN record_revision INTEGER;
+        ALTER TABLE erp_sales_stage_events ADD COLUMN reason TEXT;
+        ALTER TABLE erp_sales_stage_events ADD COLUMN explicit_refusal INTEGER;
+        DROP TRIGGER erp_sales_stage_activity;
+        CREATE TRIGGER erp_sales_stage_activity AFTER UPDATE OF stage,closed_at,explicit_refusal ON atendimentos
+        WHEN OLD.funnel_stage IS NOT NEW.funnel_stage OR
+          (NEW.funnel_stage='rejeitados' AND (OLD.explicit_refusal IS NOT NEW.explicit_refusal OR OLD.rejection_reason IS NOT NEW.rejection_reason))
+        BEGIN
+          INSERT INTO erp_sales_stage_events(atendimento_id,previous_stage,stage,occurred_at,actor,record_revision,reason,explicit_refusal)
+          VALUES(NEW.id,OLD.funnel_stage,NEW.funnel_stage,NEW.updated_at,'ERP',NEW.revision,NULLIF(NEW.rejection_reason,''),NEW.explicit_refusal);
+        END;`)
+    }
     db.exec('COMMIT')
     return finalReport
   } catch (error) {

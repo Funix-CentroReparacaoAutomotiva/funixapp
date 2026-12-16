@@ -88,6 +88,7 @@ test('Consentimento qualifica aprovação e projeta veículo agendado sem presum
     assert.ok(experience)
     const funnel=request('/funnel') as {cards:FunnelCard[]}
     assert.ok(!funnel.cards.some(c=>c.record.id===at))
+    assert.throws(()=>repo.update(at,{revision:repo.get(at).revision,stage:'rejeitados',rejectionReason:'QA'}),{code:'AI_EXPERIENCE_PROTECTED'})
     const tracking=request('/tracking') as {cards:TrackingCard[]}
     const [card]=tracking.cards
     assert.equal(card?.commercialPhase,'Agendado')

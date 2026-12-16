@@ -22,9 +22,6 @@ export function isAdministrativeDuplicate(record: Pick<Atendimento,'closedAt'|'e
 export function isAdministrativeClosure(record: Pick<Atendimento,'closedAt'|'explicitRefusal'|'rejectionReason'>) {
   return !!record.closedAt && !record.explicitRefusal && !!record.rejectionReason.trim()
 }
-export function projectFunnelStage(record:Atendimento):Atendimento {
-  return isAdministrativeClosure(record)?{...record,stage:'rejeitados'}:record
-}
 
 export type AtendimentoStage = typeof ATENDIMENTO_STAGES[number]['id']
 

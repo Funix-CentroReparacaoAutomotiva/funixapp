@@ -159,7 +159,7 @@ export function commercialWrite(db:DatabaseSync,operation:string,raw:unknown,ide
     const a=inputObject(raw,['id','revision','references'])
     const repo=new AtendimentoRepository(db)
     const at=repo.get(identifier(a.id),true)
-    if(at.closedAt||at.stage==='rejeitados')return conflict('Atendimento encerrado exige tratamento humano.')
+    if(at.closedAt||at.stage==='rejeitados')return conflict('Reabra o Atendimento com atendimento.editar antes de continuar.')
     if(delegated&&(db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at.id)||db.prepare('SELECT 1 FROM work_orders WHERE atendimento_id=?').get(at.id)))
       return conflict('Vínculo operacional existente. Não altere a identidade da ficha sem conferir o caso.')
     if(a.revision!==at.revision)return conflict('Confira a revisão atual do Atendimento.')

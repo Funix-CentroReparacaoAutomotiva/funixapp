@@ -568,6 +568,12 @@ test('Experiência sem orçamento recebe e permite avaliação; orçamento poste
       assert.equal(production.schedule(at,schedule).experience?.id,exp.id)
       assert.equal(exp.scheduledEntry,schedule.scheduledEntry??'')
       assert.equal(exp.entryPurpose,entryPurpose)
+      const funnelRepo=new AtendimentoRepository(db)
+      assert.equal(funnelRepo.list({funnel:true}).total,1)
+      const closed=funnelRepo.update(at,{revision:funnelRepo.get(at).revision,stage:'rejeitados',rejectionReason:'QA'})
+      assert.equal(funnelRepo.list({funnel:true,stage:'rejeitados'}).total,1)
+      funnelRepo.update(at,{revision:closed.revision,stage:'frio'})
+      assert.deepEqual(production.get(at).experience,exp)
       const read=()=>listWorkshopVehicles(db,instant).find(v=>v.experienceId===exp.id)!
       assert.equal(read().present,false)
       assert.deepEqual(production.get(at).budgets,[])
