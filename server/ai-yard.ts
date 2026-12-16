@@ -29,7 +29,7 @@ export function reconcileAiYard(db: DatabaseSync, production: ProductionReposito
   for (const vehicle of yard) {
     const plate=normalizedPlate(vehicle.plate)
     if (!physical.has(plate) || casesByPlate.get(plate)?.some(item=>item.id===vehicle.atendimentoId)) continue
-    const row=db.prepare('SELECT revision,stage,closed_at FROM atendimentos WHERE id=?').get(vehicle.atendimentoId)!
+    const row=db.prepare('SELECT revision,funnel_stage AS stage,closed_at FROM atendimentos WHERE id=?').get(vehicle.atendimentoId)!
     const cases=casesByPlate.get(plate)??[]
     cases.push({id:vehicle.atendimentoId,revision:Number(row.revision),stage:String(row.stage),closed:row.closed_at!==null})
     casesByPlate.set(plate,cases)
@@ -90,7 +90,7 @@ const conflict = (message: string): never => {throw new ServiceError(409,'AI_YAR
 const id = (value:unknown) => typeof value==='string'&&/^[a-zA-Z0-9_:-]{1,100}$/.test(value) ? value : invalid('Informe o identificador do registro.')
 const plateOf = (value:unknown) => typeof value==='string'&&validPlateInput.test(value)&&plateFormat.test(normalizedPlate(value)) ? normalizedPlate(value) : invalid('Informe uma placa válida.')
 function yardCases(db:DatabaseSync) {
-  return db.prepare(`SELECT a.id,a.revision,a.stage,a.closed_at,
+  return db.prepare(`SELECT a.id,a.revision,a.funnel_stage AS stage,a.closed_at,
     coalesce(json_extract(v.data,'$.plate'),json_extract(r.data,'$.plate'),a.plate) AS plate
     FROM atendimentos a
     LEFT JOIN atendimento_references r ON r.atendimento_id=a.id AND r.kind='vehicle' AND r.position=0

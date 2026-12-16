@@ -30,7 +30,7 @@ Limites em caracteres: phone/plate 100; name/vehicle/model 250; brand 150; reaso
 
 Telefone original é preservado com limpeza das bordas; a versão E.164 só é preenchida para formato internacional inequívoco com `+` e quantidade plausível de dígitos. Um telefone nacional/ambíguo permanece válido sem normalização inventada. Não há consulta a provedor ou Coda.
 
-Fases: `novo-lead`, `aguardando-dados`, `em-negociacao`, `morno`, `frio`, `rejeitados`. A criação padrão é Novo lead. A navegação V18 agrupa recusa histórica e encerramento explícito na lane Encerrados; os IDs anteriores permanecem compatíveis. Mudanças são manuais. Rejeitados exige `explicitRefusal: true` e motivo preenchido; nenhum job avança fase por tempo.
+Fases: `novo-lead`, `aguardando-dados`, `em-negociacao`, `morno`, `frio`, `rejeitados`. A criação padrão é Novo lead. A navegação V18 agrupa recusa histórica e encerramento explícito na lane Encerrados; os IDs anteriores permanecem compatíveis. Operadores e agentes delegados podem mover em ambos os sentidos. Rejeitados exige motivo preenchido. Só registre `explicitRefusal: true` se a recusa foi confirmada. Outra etapa reabre e limpa os campos atuais de encerramento, preservando o histórico. Não há exclusão e nenhum job avança fase por tempo.
 
 A atualização é SQL condicional pela revisão técnica; se o registro mudou, retorna 409 `VERSION_CONFLICT` sem sobrescrever. Essa revisão não é versão A/B/C de orçamento. Emissões de orçamento têm sequência e imutabilidade próprias, descritas abaixo.
 

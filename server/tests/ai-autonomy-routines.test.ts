@@ -137,7 +137,7 @@ test('422: regularização delegada do duplicado em V51 libera Experiência do A
   assert.throws(()=>atendimentos.update(duplicate.id,{revision:duplicate.revision,stage:'rejeitados',
    rejectionReason:'Duplicidade administrativa. Atendimento principal: QA'}),{status:400})
   const key=randomUUID(),result=await call(operation,plan,200,key)
-  assert.equal(result.data.stage,duplicate.stage)
+  assert.equal(result.data.stage,'rejeitados')
   assert.ok(result.data.closedAt)
   assert.equal(result.data.explicitRefusal,false)
   assert.equal(result.data.notes,duplicate.notes)

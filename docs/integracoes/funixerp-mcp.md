@@ -163,3 +163,16 @@ publicação autorizada. Para saída supervisionada, recuse planos ainda em
 rascunho pelo ERP e confira recibos de planos já decididos. Preserve a revisão
 compatível com V51 na reversão de binário e trate dados gravados pelo fluxo
 operacional, com auditoria.
+
+## Movimentação reversível do Funil (AI-first)
+
+`atendimento.editar` aceita todas as seis etapas. Para `stage: rejeitados`, informe `rejectionReason` (ou `appendNote`) e somente use `explicitRefusal: true` se houver recusa expressa confirmada. Sem recusa expressa, o encerramento é administrativo, usa `closed_at` e não gera perda por recusa. A coluna virtual SQLite `funnel_stage` é a fonte da etapa pública, inclusive nos filtros antes de contar e paginar. A coluna histórica `stage` mantém o CHECK que reserva o valor bruto rejeitados para recusas. Consulte `funnel_stage` em relatórios comerciais. Não há exclusão, cancelamento de orçamento, aceite ou alteração de OS. Para reabrir, informe a revisão atual e outra etapa; motivo anterior e autoria continuam na auditoria. A proteção de Experiências, escopos e idempotência permanecem. A operação de duplicidade continua disponível para conciliação de identidades.
+
+O agendamento sem venda continua no funil. Experiências com orçamento vigente aceito, saída ou encerramento operacional ficam protegidas. Cartões de documentos complementares têm fluxo próprio. Edições de nota não reabrem o atendimento.
+
+### Publicação e verificação
+
+1. Confirmar CI e imagens da mesma revisão, guardar backup SQLite e manter a versão anterior para reversão. A extensão aditiva instala a coluna virtual e atualiza o gatilho de eventos no primeiro início. Validar integridade, chaves estrangeiras e histórico após reinício.
+2. Em HML, consultar `operacoes.listar` com o perfil delegado, gerar o catálogo pelo `scripts/operador-n8n/catalogo-integrado.mjs` e comparar o contrato de `funix_atendimento_editar` antes de atualizar o adaptador e o MCP. Manter OAuth, credenciais e destinos separados por ambiente.
+3. Usar apenas fichas sintéticas identificadas para o ensaio. Comparar consulta, cartão e lista paginada após encerrar e reabrir. Repetir a mesma chamada com a mesma chave UUID e conferir o recibo. Repetir com outra chave e revisão antiga deve dar conflito.
+4. Após homologação e autorização de produção, repetir a publicação oficial e conferir descoberta em leitura. Para uma limpeza posterior, fixar previamente os IDs elegíveis, excluir AT000003 e revalidar dados, orçamentos e revisão a cada chamada. Não avançar o offset de uma lista enquanto se removem itens dela.

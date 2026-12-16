@@ -25,7 +25,7 @@ export const routineWrites: readonly string[] = [
 ]
 // New direct identity operations must retain encrypted responses even in HML.
 export const protectedRoutineWrites: readonly string[] = ['patio.atendimento.criar','cadastro.salvar','cadastro.editar','cadastro.contato.vincular','cadastro.atendimento.completar','experiencia.criar','atendimento.rejeitar_duplicado','oficina.fase.registrar']
-export const delegatedAtendimentoFields = ['stage','purpose','reason','channel'] as const
+export const delegatedAtendimentoFields = ['stage','purpose','reason','channel','explicitRefusal','rejectionReason'] as const
 const plain=(value:unknown):value is Record<string,unknown> =>
   value!==null&&typeof value==='object'&&!Array.isArray(value)
 
@@ -39,12 +39,12 @@ export function validDelegation(value:unknown):value is Delegation {
 
 export function delegatedInputAllowed(operation:string,raw:unknown):boolean {
   if(!routineWrites.includes(operation)||!plain(raw))return false
-  // Ordinary funnel movement and notes are not consent, rejection or closure.
+  // Funnel movement, closure and reopening are delegated routine edits, never consent or deletion.
   // Domain handlers enforce all revisions, allowed fields and protected records.
   if(operation==='atendimento.editar'&&Object.hasOwn(raw,'fields')){
     const f=raw.fields
     if(!plain(f)||Object.keys(f).some(k=>!delegatedAtendimentoFields.some(field=>field===k))||
-       f.stage==='rejeitados'||f.purpose==='non_commercial')return false
+       f.purpose==='non_commercial')return false
   }
   if(operation==='cadastro.editar'){
     if(!plain(raw.fields)||Object.keys(raw.fields).length!==1||

@@ -33,7 +33,7 @@ function serviceFields(service: DiagnosisService) {
 function ensureDraft(db: DatabaseSync, at: string) {
   const record = new AtendimentoRepository(db).get(at)
   if (record.closedAt || record.stage === 'rejeitados')
-    throw new ServiceError(409, 'AI_RECORD_CLOSED', 'Atendimento encerrado exige tratamento humano.')
+    throw new ServiceError(409, 'AI_RECORD_CLOSED', 'Reabra o Atendimento com atendimento.editar antes de continuar.')
   // Do not let a draft edit silently alter an already accepted or operational scope.
   // Complementary budgets for experiences require a separate validated workflow.
   if (db.prepare(`SELECT 1 FROM production_experiences e WHERE e.atendimento_id=?

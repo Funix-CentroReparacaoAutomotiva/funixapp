@@ -91,7 +91,7 @@ function blocks(record:ReturnType<typeof row>,refs:ReturnType<typeof dependencie
 }
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 function impact(db:DatabaseSync,record:ReturnType<typeof row>){
-  const refs=db.prepare(`SELECT DISTINCT a.id,n.number,a.stage,a.closed_at,r.kind
+  const refs=db.prepare(`SELECT DISTINCT a.id,n.number,a.funnel_stage AS stage,a.closed_at,r.kind
     FROM atendimento_references r JOIN atendimentos a ON a.id=r.atendimento_id
     LEFT JOIN atendimento_numbers n ON n.atendimento_id=a.id
     WHERE r.record_id=? OR r.record_id IN (SELECT id FROM ${contactCatalog(db)} WHERE ${contactOwnerColumn(db)}=?)

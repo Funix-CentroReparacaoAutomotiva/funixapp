@@ -1,0 +1,66 @@
+"""Exercise the Sales workflow in Chromium with a synthetic SQLite database."""
+
+import asyncio
+import os
+from pathlib import Path
+
+from playwright.async_api import async_playwright, expect
+
+from m1_atendimentos import Harness, ORIGIN
+
+
+async def run():
+    harness = Harness()
+    try:
+        harness.check_ports()
+        await harness.start_api()
+        vite = harness.start(["node", "node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5173", "--strictPort"], "vite")
+        await harness.ready(ORIGIN, vite)
+        options = {"headless": True, "args": ["--no-sandbox"]}
+        if os.environ.get("FUNIX_CHROMIUM"):
+            options["executable_path"] = os.environ["FUNIX_CHROMIUM"]
+        elif Path("/usr/bin/chromium").exists():
+            options["executable_path"] = "/usr/bin/chromium"
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(**options)
+            context = await browser.new_context(viewport={"width": 390, "height": 844})
+            await harness.watch(context)
+            page = await context.new_page()
+            page.set_default_timeout(8000)
+            await harness.attach(page)
+            await page.goto(ORIGIN + "/vendas/funil")
+            await harness.login(page)
+            record = await context.request.post(ORIGIN + "/api/atendimentos",
+                                                 data={"name": "Vendas QA", "phone": "31999990109", "purpose": "commercial", "plate": "QAQ1A09", "brand": "Fiat", "model": "Punto"},
+                                                 headers={"Origin": ORIGIN})
+            assert record.ok, await record.text()
+            record_id = (await record.json())["id"]
+            await page.reload()
+            board = page.get_by_role("list", name="Fluxo comercial")
+            await board.locator(".erp-funnel-chip").click()
+            stage = page.get_by_label("Etapa comercial", exact=True)
+            await stage.select_option("rejeitados")
+            await page.get_by_label("Motivo do encerramento").fill("Encerramento administrativo QA")
+            await expect(page.get_by_role("form", name="Editar Atendimento")).to_have_attribute("data-save-state", "saved")
+            closed = await (await context.request.get(ORIGIN + "/api/atendimentos/" + record_id)).json()
+            assert closed["stage"] == "rejeitados" and closed["closedAt"] and not closed["explicitRefusal"]
+            await page.get_by_role("button", name="Voltar à visão anterior").click()
+            rejected = board.get_by_role("region", name="Rejeitados")
+            await rejected.locator(".erp-funnel-chip").click()
+            await expect(stage).to_have_value("rejeitados")
+            await stage.select_option("frio")
+            await expect(page.get_by_role("form", name="Editar Atendimento")).to_have_attribute("data-save-state", "saved")
+            reopened = await (await context.request.get(ORIGIN + "/api/atendimentos/" + record_id)).json()
+            assert reopened["stage"] == "frio" and not reopened.get("closedAt") and not reopened["rejectionReason"]
+            await page.get_by_role("button", name="Voltar à visão anterior").click()
+            await expect(board.get_by_role("region", name="Frio").locator(".erp-funnel-chip")).to_have_count(1)
+            await expect(rejected.locator(".erp-funnel-chip")).to_have_count(0)
+            assert not harness.external and not harness.page_errors, (harness.external, harness.page_errors)
+            await browser.close()
+            harness.mark("Encerramento administrativo e reabertura no funil")
+    finally:
+        harness.cleanup()
+
+
+if __name__ == "__main__":
+    asyncio.run(run())
