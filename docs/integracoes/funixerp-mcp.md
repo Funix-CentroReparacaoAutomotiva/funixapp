@@ -163,3 +163,7 @@ publicação autorizada. Para saída supervisionada, recuse planos ainda em
 rascunho pelo ERP e confira recibos de planos já decididos. Preserve a revisão
 compatível com V51 na reversão de binário e trate dados gravados pelo fluxo
 operacional, com auditoria.
+
+## Movimentação reversível do Funil (AI-first)
+
+`atendimento.editar` aceita todas as seis etapas. Para `stage: rejeitados`, informe `rejectionReason` (ou `appendNote`) e somente use `explicitRefusal: true` se houver recusa expressa confirmada. Sem recusa expressa, o encerramento é administrativo, usa `closed_at` e mantém a etapa anterior no armazenamento legado; a API comercial e o Funil projetam a etapa como `rejeitados`. Não há exclusão, cancelamento de orçamento, aceite ou alteração de OS. Para reabrir, informe a revisão atual e outra etapa; motivo anterior e autoria continuam na auditoria. A proteção de Experiências, escopos e idempotência permanecem. A operação de duplicidade continua disponível para conciliação de identidades.

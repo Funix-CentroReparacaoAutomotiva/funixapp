@@ -18,6 +18,14 @@ export function isAdministrativeDuplicate(record: Pick<Atendimento,'closedAt'|'e
   return !!record.closedAt && !record.explicitRefusal && record.rejectionReason.startsWith(administrativeDuplicatePrefix)
 }
 
+// Administrative closures reuse closed_at; raw rejeitados is reserved for actual refusal.
+export function isAdministrativeClosure(record: Pick<Atendimento,'closedAt'|'explicitRefusal'|'rejectionReason'>) {
+  return !!record.closedAt && !record.explicitRefusal && !!record.rejectionReason.trim()
+}
+export function projectFunnelStage(record:Atendimento):Atendimento {
+  return isAdministrativeClosure(record)?{...record,stage:'rejeitados'}:record
+}
+
 export type AtendimentoStage = typeof ATENDIMENTO_STAGES[number]['id']
 
 export const ATENDIMENTO_PURPOSES = {

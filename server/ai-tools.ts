@@ -15,7 +15,7 @@ import {CommercialRepository} from './commercial.ts'
 import {ComponentRepository} from './components.ts'
 import {BudgetRepository} from './budgets.ts'
 import {PricingConfigurationRepository} from './pricing-config.ts'
-import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
+import {ATENDIMENTO_STAGES, administrativeDuplicatePrefix, projectFunnelStage} from '../shared/contracts.ts'
 import {compositionWriteOps, executeCompositionWrite} from './ai-composition.ts'
 import {operationalReadOps, operationalWriteOps, executeOperationalRead, executeOperationalWrite} from './ai-operations.ts'
 import {managementReadOps, managementWriteOps, executeManagementRead, executeManagementWrite} from './ai-management.ts'
@@ -282,11 +282,12 @@ export function executeAiTool(
       const args = aiPilotCapabilities[operation].arguments
       const {q} = inputObject(raw, Object.keys(args))
       if (typeof q !== 'string' || !q.trim() || q.length > args.q.maxLength) return invalid('Informe um termo de busca de até 100 caracteres.')
-      return response(atendimentos.list({q, limit: 20, offset: 0}))
+      const result=atendimentos.list({q, limit: 20, offset: 0})
+      return response({...result,items:result.items.map(projectFunnelStage)})
     }
     case 'atendimento.consultar': {
       const id = identifier(inputObject(raw, Object.keys(aiPilotCapabilities[operation].arguments)).id)
-      return response(atendimentos.get(id, true), id)
+      return response(projectFunnelStage(atendimentos.get(id, true)), id)
     }
     case 'experiencia.consultar': {
       const data = production.get(identifier(inputObject(raw, Object.keys(aiPilotCapabilities[operation].arguments)).atendimentoId))
@@ -328,20 +329,39 @@ export function executeAiTool(
         const args = inputObject(raw, Object.keys(contract))
         const at = identifier(args.id)
         const old = atendimentos.get(at, true)
-        if (old.closedAt || old.stage === 'rejeitados') throw new ServiceError(409, 'AI_RECORD_CLOSED', 'Atendimento encerrado exige tratamento humano.')
         if (!Number.isSafeInteger(args.revision) || args.revision !== old.revision) throw new ServiceError(409, 'VERSION_CONFLICT', 'Consulte a revisão atual antes de editar.')
         const fields = inputObject(args.fields ?? {}, contract.fields.allowedFields)
         if (fields.stage !== undefined && !ATENDIMENTO_STAGES.some(s => s.id === fields.stage)) invalid('Etapa não autorizada para operação rotineira.')
-        // Única exceção ao bloqueio de encerramento: recusa explícita, com motivo, na transição para rejeitados.
-        if (fields.stage === 'rejeitados') {
-          if (fields.explicitRefusal !== true || typeof fields.rejectionReason !== 'string' || !fields.rejectionReason.trim() || fields.rejectionReason.length > contract.fields.properties.rejectionReason.maxLength)
-            invalid('Para marcar Rejeitados, confirme a recusa explícita e registre o motivo.')
-        } else if (Object.hasOwn(fields, 'explicitRefusal') || Object.hasOwn(fields, 'rejectionReason')) {
+        if ((old.closedAt || old.stage === 'rejeitados') && fields.stage === undefined)
+          throw new ServiceError(409, 'AI_RECORD_CLOSED', 'Informe a etapa de destino para editar um Atendimento encerrado.')
+        if (fields.stage !== 'rejeitados' && (Object.hasOwn(fields, 'explicitRefusal') || Object.hasOwn(fields, 'rejectionReason')))
           invalid('Campos de recusa são exclusivos da transição para Rejeitados.')
-        }
-        if ((fields.stage !== undefined && fields.stage !== old.stage || fields.purpose === 'non_commercial') && db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at))
+        if ((fields.stage !== undefined && (fields.stage !== old.stage || !!old.closedAt || fields.stage==='rejeitados') || fields.purpose === 'non_commercial') && db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at))
           throw new ServiceError(409, 'AI_EXPERIENCE_PROTECTED', 'Altere a situação de uma Experiência agendada na operação.')
         const patch = {...fields}
+        if (fields.stage === 'rejeitados') {
+          const reason=fields.rejectionReason ?? args.appendNote
+          if (typeof reason !== 'string' || !reason.trim() || reason.length > contract.fields.properties.rejectionReason.maxLength || reason.trim().startsWith(administrativeDuplicatePrefix))
+            return invalid('Informe um motivo de encerramento válido, de até 2000 caracteres.')
+          if (fields.explicitRefusal !== undefined && typeof fields.explicitRefusal !== 'boolean') invalid('Recusa explícita deve ser verdadeira ou falsa.')
+          patch.rejectionReason=reason.trim()
+          patch.explicitRefusal=fields.explicitRefusal===true
+          if (patch.explicitRefusal) {
+            patch.closed=false
+            if ((fields.purpose??old.purpose)!=='commercial') patch.purpose='commercial'
+          } else {
+            // Reuse the existing administrative closure representation.
+            patch.stage=old.stage==='rejeitados'?'novo-lead':old.stage
+            patch.closed=true
+          }
+        } else if (fields.stage !== undefined) {
+          if(old.closedAt || old.stage==='rejeitados') {
+            patch.closed=false
+            patch.explicitRefusal=false
+            patch.rejectionReason=''
+          }
+          if(fields.stage!=='novo-lead' && (fields.purpose??old.purpose)!=='commercial')patch.purpose='commercial'
+        }
         if (args.appendNote !== undefined) {
           if (typeof args.appendNote !== 'string' || !args.appendNote.trim() || args.appendNote.length > contract.appendNote.maxLength) invalid('Informe uma anotação de até 4000 caracteres.')
           patch.notes = [old.notes, String(args.appendNote).trim()].filter(Boolean).join('\n')
@@ -349,9 +369,10 @@ export function executeAiTool(
         if (!Object.keys(patch).length) invalid('Informe os campos ou uma anotação para editar.')
         const saved = atendimentos.update(at, {...patch, revision: args.revision}, true, true, true)
         id = at
-        data = saved
-        const fieldsChanged = ['stage','purpose','reason','channel','notes','explicitRefusal','rejectionReason'] as const
-        change = {beforeRevision: old.revision, afterRevision: saved.revision, fields: Object.fromEntries(fieldsChanged.filter(k => old[k] !== saved[k]).map(k => [k, {before: old[k] ?? null, after: saved[k] ?? null}]))}
+        const before=projectFunnelStage(old), after=projectFunnelStage(saved)
+        data = after
+        const fieldsChanged = ['stage','closedAt','purpose','reason','channel','notes','explicitRefusal','rejectionReason'] as const
+        change = {beforeRevision: old.revision, afterRevision: saved.revision, fields: Object.fromEntries(fieldsChanged.filter(k => before[k] !== after[k]).map(k => [k, {before: before[k] ?? null, after: after[k] ?? null}]))}
         break
       }
       default: {

@@ -1,4 +1,4 @@
-import {isAdministrativeDuplicate} from '../../shared/contracts.ts'
+import {isAdministrativeClosure} from '../../shared/contracts.ts'
 import {funnelIdentities} from '../primary-contact.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { ATENDIMENTO_STAGES } from '../../shared/contracts.ts'
@@ -177,8 +177,8 @@ function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listReco
     const item=pending.get(at)??{experienceId,budgetIds:[],totals:[],issuedAt:String(row.created_at)}
     item.budgetIds.push(String(row.id));if(row.total!==null)item.totals.push(String(row.total));pending.set(at,item)
   }
-  const lane=(record:Atendimento)=>isAdministrativeDuplicate(record)?'rejeitados':pending.has(record.id)?'em-negociacao':record.purpose==='unclassified'?'triage':record.purpose==='non_commercial'?'non-commercial':record.stage
-  const available=source.filter(r=>operationalOnly.has(r.id)?pending.has(r.id):(!r.closedAt||r.stage==='rejeitados'||isAdministrativeDuplicate(r)))
+  const lane=(record:Atendimento)=>(isAdministrativeClosure(record)||record.stage==='rejeitados')?'rejeitados':pending.has(record.id)?'em-negociacao':record.purpose==='unclassified'?'triage':record.purpose==='non_commercial'?'non-commercial':record.stage
+  const available=source.filter(r=>operationalOnly.has(r.id)?pending.has(r.id):(!r.closedAt||r.stage==='rejeitados'||isAdministrativeClosure(r)))
   const availableContexts=available.map(r=>contexts.get(r.id)??blankContext)
   const selected=available.filter((r,index)=>criteria(availableContexts[index]!,query)&&(!query.get('stage')||query.get('stage')===lane(r)))
   const records=funnelProjection(db,selected.filter(r=>!pending.has(r.id)))
@@ -188,7 +188,7 @@ function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listReco
     const complement=pending.get(record.id),context=contexts.get(record.id)??blankContext
     const lastActivityAt=[clocks.get(record.id)??record.createdAt,complement?.issuedAt??''].sort().at(-1)!
     const currentLane=lane(record)
-    const stage=stages.find(candidate=>candidate.id===(complement?'em-negociacao':isAdministrativeDuplicate(record)?'rejeitados':record.stage))!
+    const stage=stages.find(candidate=>candidate.id===(complement?'em-negociacao':isAdministrativeClosure(record)?'rejeitados':record.stage))!
     const active=stage.minutes!==null&&currentLane!=='triage'&&currentLane!=='non-commercial'
     const complementaryLastContact=complement?db.prepare('SELECT max(occurred_at) AS at FROM atendimento_contact_events WHERE atendimento_id=?').get(record.id)?.at:null
     const totals=complement?.totals.sort((a,b)=>Q.from(a).cmp(Q.from(b)))??[]

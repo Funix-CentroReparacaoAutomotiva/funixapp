@@ -12,7 +12,7 @@ import{initializeFinancialSettings}from'./financial-initialization.ts'
 import{initializeVehicleComposition}from'./default-vehicle-composition.ts'
 import {createHash,randomUUID} from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import { ATENDIMENTO_PURPOSES, ATENDIMENTO_STAGES, administrativeDuplicatePrefix, isAdministrativeDuplicate } from '../shared/contracts.ts'
+import { ATENDIMENTO_PURPOSES, ATENDIMENTO_STAGES, administrativeDuplicatePrefix, isAdministrativeDuplicate, isAdministrativeClosure, projectFunnelStage } from '../shared/contracts.ts'
 import type { Atendimento, AtendimentoList, AtendimentoStage, DuplicateAtendimento } from '../shared/contracts.ts'
 import { ServiceError } from './errors.ts'
 import {parseDeliveryDate,deliveryReason,writeDeliveryDate} from './delivery-date.ts'
@@ -116,11 +116,12 @@ export class AtendimentoRepository {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0) invalid('Parâmetros de busca inválidos.')
     const matched=this.searchCondition(q)
     if(stage!==undefined&&!ATENDIMENTO_STAGES.some(item=>item.id===stage))invalid('Etapa inválida.')
-    const where=(funnel ? 'NOT EXISTS (SELECT 1 FROM production_experiences WHERE atendimento_id=atendimentos.id) AND ' : '')+(stage===undefined?'':'stage=? AND ')+matched.where
+    const stageColumn=funnel ? "(CASE WHEN closed_at IS NOT NULL AND explicit_refusal=0 AND length(trim(rejection_reason))>0 THEN 'rejeitados' ELSE stage END)" : 'stage'
+    const where=(funnel ? 'NOT EXISTS (SELECT 1 FROM production_experiences WHERE atendimento_id=atendimentos.id) AND ' : '')+(stage===undefined?'':stageColumn+'=? AND ')+matched.where
     const values=stage===undefined?matched.values:[stage,...matched.values]
     const total = Number(this.db.prepare(`SELECT count(*) AS total FROM atendimentos WHERE ${where}`).get(...values)!.total)
     const items = this.db.prepare(`SELECT ${this.selectColumns()} FROM atendimentos WHERE ${where} ORDER BY updated_at DESC,id ASC LIMIT ? OFFSET ?`).all(...values, limit, offset).map(map)
-    return { items, total, nextOffset: offset + items.length < total ? offset + items.length : null, stages: ATENDIMENTO_STAGES }
+    return { items: funnel?items.map(projectFunnelStage):items, total, nextOffset: offset + items.length < total ? offset + items.length : null, stages: ATENDIMENTO_STAGES }
   }
 
   matchingIds(q: string) {
@@ -349,7 +350,7 @@ export class AtendimentoRepository {
     if(fields.rejectionReason?.toString().startsWith(administrativeDuplicatePrefix)&&
        (!isAdministrativeDuplicate(old)||fields.rejectionReason!==old.rejectionReason||closed===true))
       invalid('Motivo reservado à regularização de duplicidade.')
-    if(isAdministrativeDuplicate(old)&&closed===false&&record.rejectionReason===old.rejectionReason)record.rejectionReason=''
+    if(isAdministrativeClosure(old)&&closed===false&&record.rejectionReason===old.rejectionReason)record.rejectionReason=''
     checkRefusal(record)
     let result
     try {
