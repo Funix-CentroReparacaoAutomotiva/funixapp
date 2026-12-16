@@ -12,6 +12,7 @@ export function isWorkshopPhase(value: unknown): value is WorkshopPhase {
 export const workshopDay = (ms: number) => new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(ms)
+export const departureDay=(value:string)=>value.length===10?value:workshopDay(Date.parse(value))
 export const workshopError = (message: string, status = 422) => new ServiceError(status, 'WORKSHOP_VALIDATION', message)
 
 type YardVehicle = WorkshopVehicle & { revision: number; enteredAt: string|null; year: string|null; requiresClassification: boolean }

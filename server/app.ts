@@ -1,3 +1,4 @@
+import {changeCommercial} from './fixed-price.ts'
 import {hasPrincipalEntity} from './primary-entity-v51.ts'
 import {addEntityRole,listEntityRoles} from './entity-registry.ts'
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
@@ -529,6 +530,14 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       if (url.pathname === '/api/operacao') {
         if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
         return send(200, production.listInOperation(url.searchParams.get('agendados') === '1'))
+      }
+      const commercialRoute=/^\/api\/atendimentos\/([^/]{1,100})\/experiencia\/comercial$/.exec(url.pathname)
+      if(commercialRoute&&req.method==='POST'){
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
+        const body=await readJson(req,16384)
+        if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+        return send(200,changeCommercial(options.atendimentos.db,commercialRoute[1]!,body,'funix_operator',now()))
       }
       const experienceFinanceRoute = /^\/api\/atendimentos\/([^/]{1,100})\/experiencia\/financeiro$/.exec(url.pathname)
       if (experienceFinanceRoute) {
@@ -1545,6 +1554,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Este comando não está disponível neste incremento.')
       return fail(404, 'NOT_FOUND', 'Rota ou identificador não encontrado.')
     } catch (error) {
+      if(error instanceof Error&&error.message.includes('Valor fechado vigente.'))return fail(409,'COMMERCIAL_CONFLICT','Valor fechado vigente.')
       if(error instanceof PossibleDuplicateAtendimentoError)
         return send(409,{error:{code:error.code,message:error.message,requestId,
           candidates:error.candidates,confirmationToken:error.confirmationToken}})

@@ -26,6 +26,8 @@ export function assertBudgetFinanciallyClear(db:DatabaseSync,at:string,versionId
         OR EXISTS (SELECT 1 FROM financial_settlements s WHERE s.title_id=f.id AND s.reversed_at IS NULL)
       )
     LIMIT 1`).get(at,versionId)
-  if(active)throw new ServiceError(409,'BUDGET_FINANCIAL_RECONCILIATION_REQUIRED',
+  const billed=db.prepare(`SELECT 1 FROM financial_invoices i JOIN production_experiences e ON i.experience_id=e.id
+    WHERE e.atendimento_id=? AND EXISTS(SELECT 1 FROM production_budget_transitions t WHERE t.budget_version_id=? AND t.state IN ('authorized','executed'))`).get(at,versionId)
+  if(active||billed)throw new ServiceError(409,'BUDGET_FINANCIAL_RECONCILIATION_REQUIRED',
     'Este orçamento possui recebimentos, ajustes ou títulos financeiros vinculados à Experiência. Regularize as pendências financeiras antes de cancelar ou substituir o orçamento.')
 }

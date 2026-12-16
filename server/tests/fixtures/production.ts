@@ -60,6 +60,10 @@ export function removeV25FixtureSchema(db: DatabaseSync) {
 /** Synthetic downgrade for migration fixtures. */
 export function removeV24FixtureSchema(db: DatabaseSync) {
   removeV25FixtureSchema(db)
+  for(const {name} of db.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name GLOB 'fixed_*'").all()){
+    if(typeof name==='string'&&/^fixed_\w+$/.test(name))db.exec('DROP TRIGGER '+name)
+  }
+  db.exec('DROP TABLE IF EXISTS financial_invoices; DROP VIEW IF EXISTS current_commercial; DROP TABLE IF EXISTS experience_commercial_events')
   db.exec(`
     DROP TRIGGER production_budget_cancellation;
     DROP TRIGGER production_transition_guard;

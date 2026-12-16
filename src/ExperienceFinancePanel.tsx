@@ -108,20 +108,38 @@ export function ExperienceFinancePanel({at,experienceId,onBusy,onAuthRequired,re
     {finance&&<div className="production-form">
       <h2>Financeiro da Experiência</h2>
       <dl className="production-details">
-        <div><dt>Total autorizado</dt><dd>{currency(finance.totalCents)}</dd></div>
+        <div><dt>{finance.commercialMode?'Valor contratado':'Total autorizado'}</dt><dd>{currency(finance.totalCents)}</dd></div>
+        <div><dt>Faturamento registrado</dt><dd>{finance.billedCents?currency(finance.billedCents):'Não informado'}</dd></div>
         <div><dt>Já recebido</dt><dd>{currency(finance.paidCents)}</dd></div>
         {finance.discountCents>0&&<div><dt>Descontos</dt><dd>{currency(finance.discountCents)}</dd></div>}
         {finance.withheldIssCents>0&&<div><dt>ISS retido</dt><dd>{currency(finance.withheldIssCents)}</dd></div>}
         <div><dt>Saldo a receber</dt><dd>{currency(finance.balanceCents)}</dd></div>
         {finance.titledCents>0&&<div><dt>Em títulos a receber</dt><dd>{currency(finance.titledCents)}</dd></div>}
       </dl>
+      {finance.totalCents>0&&<details><summary>Notas fiscais emitidas</summary>
+       {finance.invoices?.map(i=><p key={i.number}>NF {i.number} · {deliveryDateLabel(i.date)} · {currency(i.amountCents)}</p>)}
+       {(finance.billedCents??0)<finance.totalCents&&<form className="production-form" onSubmit={e=>{
+        e.preventDefault()
+        const form=e.currentTarget,fields=new FormData(form)
+        void run(async()=>{
+         setFinance(await post<ExperienceFinance>('/experiencia/financeiro',{id:crypto.randomUUID(),action:'invoice',invoiceNumber:fields.get('number'),date:fields.get('date'),amountCents:inputCents(String(fields.get('value')))}))
+         form.reset()
+         setNotice('Nota registrada.')
+        })
+       }}>
+        <label>Número da nota emitida<input required name="number" maxLength={60}/></label>
+        <label>Data de emissão<input required type="date" name="date"/></label>
+        <label>Valor da nota (R$)<input required name="value" inputMode="decimal"/></label>
+        <button className="fh-filter" disabled={busy}>Registrar nota existente</button>
+       </form>}
+      </details>}
       {!financeForm&&<div className="production-actions">
         <button type="button" className="primary-btn" disabled={busy||!finance.untitledCents} onClick={()=>setFinanceForm({
           action:'receive',id:crypto.randomUUID(),date:todayInSaoPaulo(),amount:decimal(finance.untitledCents).replace('.',','),
         })}>Registrar recebimento</button>
         {finance.untitledCents>0&&<button type="button" className="fh-filter" disabled={busy} onClick={()=>setFinanceForm({
-          action:'title',id:crypto.randomUUID(),date:todayInSaoPaulo(),amount:decimal(finance.untitledCents),
-        })}>Gerar título do restante</button>}
+          action:'title',id:crypto.randomUUID(),date:finance.commercialMode?'':todayInSaoPaulo(),amount:decimal(finance.untitledCents),
+        })}>{finance.commercialMode?'Gerar título ou parcela':'Gerar título do restante'}</button>}
         {finance.openTitles.map(title=><button key={title.id} type="button" className="fh-filter" disabled={busy} onClick={()=>setFinanceForm({
           action:'receive',titleId:title.id,id:crypto.randomUUID(),date:todayInSaoPaulo(),amount:decimal(title.balanceCents).replace('.',','),
         })}>Receber título · {deliveryDateLabel(title.dueDate)} · {currency(title.balanceCents)}</button>)}
@@ -146,7 +164,7 @@ export function ExperienceFinancePanel({at,experienceId,onBusy,onAuthRequired,re
             {proposedSettlement<=receiptLimit?<div><dt>Saldo da Experiência após o lançamento</dt><dd>{currency(Math.max(0,finance.balanceCents-proposedSettlement))}</dd></div>
               :<div><dt>Valor acima do saldo disponível</dt><dd>{currency(proposedSettlement-receiptLimit)}</dd></div>}
           </dl>
-        </>:<p>Valor do título {currency(proposedPayment)}</p>}
+        </>:finance.commercialMode?<label>Valor do título (R$)<input required inputMode="decimal" value={financeForm.amount} onChange={e=>setFinanceForm({...financeForm,amount:e.target.value})}/></label>:<p>Valor do título {currency(proposedPayment)}</p>}
         <label>{financeForm.action==='receive'?'Data do recebimento':'Vencimento'}<input required type="date" value={financeForm.date} disabled={busy}
           onChange={event=>setFinanceForm({...financeForm,date:event.target.value})}/></label>
         <div className="production-actions">

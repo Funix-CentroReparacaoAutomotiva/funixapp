@@ -108,7 +108,7 @@ export const operationalAtendimentos=`
   SELECT e.atendimento_id FROM production_experiences e
   LEFT JOIN erp_workshop_events w ON w.sequence=(
     SELECT max(sequence) FROM erp_workshop_events WHERE experience_id=e.id)
-  WHERE w.departed_at IS NOT NULL OR w.commercial_closed_at IS NOT NULL OR EXISTS (
+  WHERE EXISTS (SELECT 1 FROM current_commercial c WHERE c.experience_id=e.id AND c.amount IS NOT NULL) OR w.departed_at IS NOT NULL OR w.commercial_closed_at IS NOT NULL OR EXISTS (
     SELECT 1 FROM production_budget_transitions t
     WHERE t.atendimento_id=e.atendimento_id AND t.state IN ('consented','authorized','executed')
       AND t.id=(SELECT max(latest.id) FROM production_budget_transitions latest

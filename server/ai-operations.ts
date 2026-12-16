@@ -123,7 +123,7 @@ export function executeOperationalWrite(db: DatabaseSync,production: ProductionR
       throw new ServiceError(409,'AI_EXPERIENCE_PROTECTED','Planejamento exige experiência aberta e classificada.')
     return {id:String(after.experience_id),data,change:{sourceId,before,after}}
   }
-  const keys=operation==='oficina.fase.registrar'?['experienceId','revision','phase','note']:
+  const keys=operation==='oficina.saida_historica'?['experienceId','revision','executedAndDeliveredOn']:operation==='oficina.fase.registrar'?['experienceId','revision','phase','note']:
     operation==='oficina.previsao.alterar'?['experienceId','revision','deliveryDate','expectedDate']:
     operation==='oficina.solicitar_comercial'?['experienceId','revision','description']:['experienceId','revision','note']
   const args=inputObject(raw,keys)
@@ -134,6 +134,14 @@ export function executeOperationalWrite(db: DatabaseSync,production: ProductionR
   if(before.revision!==integer(args.revision,0,Number.MAX_SAFE_INTEGER))return conflict()
   let data:unknown
   switch(operation){
+    case 'oficina.saida_historica': {
+      if(typeof args.executedAndDeliveredOn!=='string')return invalid('Informe a saída confirmada.')
+      data=handleWorkshop(request(db,now,'POST','/movement',undefined,{
+        experienceId:xp,revision:before.revision,action:'departure',executedAndDeliveredOn:args.executedAndDeliveredOn,
+        note:'Regularização de serviço executado e entregue.',operator,requestId:randomUUID()
+      }))
+      break
+    }
     case 'oficina.fase.registrar': {
       const phase=observableWorkshopPhases.find(value=>value===args.phase)
       if(!phase)return invalid('Informe a fase operacional observada.')

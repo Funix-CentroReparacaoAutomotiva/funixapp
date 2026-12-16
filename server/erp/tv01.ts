@@ -1,3 +1,4 @@
+import {departureDay} from './workshop-read.ts'
 import type {DatabaseSync} from 'node:sqlite'
 import {listWorkshopVehicles,workshopDay} from './workshop-read.ts'
 import {workshopPlanning} from './workshop-planning.ts'
@@ -33,7 +34,7 @@ export function projectTv01(today:string,yard:Yard,plan:{today:string;plans:Plan
     const group=released?'done':actualGroup!=='done'?actualGroup:tasks.length?groupFor(tasks[0]!.k):'done'
     return {name:v.model||'Veículo',plate:v.plate||'',due:v.deliveryDate?offset(v.deliveryDate,today):null,paused:v.blocked===true,released,inspection,tasks,group}
   })
-  return {vehicles,deliveredToday:yard.filter(v=>v.departedAt&&workshopDay(Date.parse(v.departedAt))===today).length,today}
+  return {vehicles,deliveredToday:yard.filter(v=>v.departedAt&&departureDay(v.departedAt)===today).length,today}
 }
 export function readTv01(db:DatabaseSync,ms:number){
   const today=workshopDay(ms),now=()=>ms

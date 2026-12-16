@@ -1,3 +1,4 @@
+import {requireDetailed} from './fixed-price.ts'
 import {CustomerRepository} from './customers.ts'
 import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {normalizeCustomerPhone} from './phone.ts'
@@ -47,6 +48,7 @@ export class BudgetRepository {
   return negotiation(input)
  }
  private build(at:string,scenarioId:string,input:NegotiationInput):BudgetPreview{
+  requireDetailed(this.db,at)
   assertNoArchivedEntityReference(this.db,at)
   const customers=new CustomerRepository(this.db)
   const atendimento=customers.present([new AtendimentoRepository(this.db).get(at)])[0]!

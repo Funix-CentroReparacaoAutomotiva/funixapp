@@ -1,3 +1,4 @@
+import {workshopDay} from './erp/workshop-read.ts'
 import type {DatabaseSync} from 'node:sqlite'
 import {validDeliveryDate} from '../shared/delivery-date.ts'
 import {paymentMethods, paymentCents, discountReasons, type DiscountReason, type PaymentMethod, type FinancialOverview, type FinancialSettlement, type FinancialTitle} from '../shared/finance.ts'
@@ -102,7 +103,7 @@ export class FinanceRepository {
     const state = new ProductionRepository(this.db).overview(at)
     if (!state.experience) throw new ServiceError(404, 'FINANCE_EXPERIENCE_NOT_FOUND', 'Experiência não encontrada.')
     const experience = state.experience
-    const total = state.budgets.filter(budget => budget.state === 'authorized' || budget.state === 'executed')
+    const total = state.commercial?.commercialMode==="fixed-price" ? BigInt(state.commercial.amountCents??0) : state.budgets.filter(budget => budget.state === 'authorized' || budget.state === 'executed')
       .reduce((sum, budget) => {
         const [whole, fraction = ''] = budget.total.split('.')
         const cents = BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2))
@@ -120,10 +121,38 @@ export class FinanceRepository {
     if (![totalCents,settledCents,titledCents].every(Number.isSafeInteger)) invalid('O total excede o limite financeiro.')
     const balanceCents = Math.max(0, totalCents - settledCents)
     const openTitles = titles.filter(title => title.balanceCents > 0).map(({id,dueDate,balanceCents}) => ({id,dueDate,balanceCents}))
-    return {totalCents, paidCents, discountCents, withheldIssCents, balanceCents, titledCents, untitledCents: Math.max(0, balanceCents - titledCents), openTitles, receipts}
+    const invoices=this.db.prepare('SELECT invoice_number,invoice_date,amount_cents FROM financial_invoices WHERE experience_id=? ORDER BY invoice_date,id').all(experience.id)
+      .map(row=>({number:String(row.invoice_number),date:String(row.invoice_date),amountCents:Number(row.amount_cents)}))
+    const billedCents=invoices.reduce((sum,r)=>sum+r.amountCents,0)
+    return {...(state.commercial?.commercialMode==='fixed-price'?{commercialMode:'fixed-price' as const}:{}),
+      ...(invoices.length?{invoices,billedCents}:{}),totalCents, paidCents, discountCents, withheldIssCents, balanceCents, titledCents, untitledCents: Math.max(0, balanceCents - titledCents), openTitles, receipts}
+  }
+
+  registerInvoice(at:string,input:unknown,actor:string,participate=false){
+    const data=inputObject(input,['id','date','amountCents','invoiceNumber'])
+    const id=identifier(data.id),number=text(data.invoiceNumber,60,'o número da nota'),cents=amount(data.amountCents)
+    const date=data.date
+    if(!validDeliveryDate(date)||date>workshopDay(this.now()))invalid('Confira a data de emissão da nota.')
+    return transaction(this.db,()=>{
+      const summary=this.experience(at)
+      const xp=String(this.db.prepare('SELECT id FROM production_experiences WHERE atendimento_id=?').get(at)!.id)
+      const old=this.db.prepare('SELECT * FROM financial_invoices WHERE id=? OR (experience_id=? AND invoice_number=?)').all(id,xp,number)
+      if(old.length){
+        const r=old[0]!
+        if(old.length!==1||r.experience_id!==xp||r.invoice_number!==number||r.invoice_date!==date||r.amount_cents!==cents)idempotencyConflict()
+        return summary
+      }
+      if(cents>summary.totalCents-(summary.billedCents??0))invalid('Nota acima do saldo a faturar.')
+      this.db.prepare('INSERT INTO financial_invoices VALUES(?,?,?,?,?,?,?)').run(id,xp,number,date,cents,actor,new Date(this.now()).toISOString())
+      return this.experience(at)
+    },participate)
   }
 
   experienceEntry(at: string, input: unknown) {
+    if((input as {action?:unknown}|null)?.action==='invoice'){
+      const {action,...invoice}=input as Record<string,unknown>
+      return this.registerInvoice(at,invoice,'funix_operator')
+    }
     const data = inputObject(input, ['id','date','amountCents','action','paymentMethod','installments',...adjustmentFields])
     const id = identifier(data.id)
     const {date, action} = data
@@ -143,10 +172,10 @@ export class FinanceRepository {
               !sameBreakdown(existing.settlements[0]!,breakdown))) idempotencyConflict()
         return summary
       }
-      if (amountCents > summary.untitledCents || (action === 'title' && amountCents !== summary.untitledCents))
+      if (amountCents > summary.untitledCents || (action === 'title' && !summary.commercialMode && amountCents !== summary.untitledCents))
         throw new ServiceError(409, 'FINANCE_EXPERIENCE_BALANCE', 'Confira o saldo sem título. Valores já lançados podem ser baixados pelo Financeiro.')
-      this.db.prepare(`INSERT INTO financial_titles (id,kind,counterparty,description,amount_cents,due_date,experience_id)
-        VALUES (?,'receivable',?,?,?,?,?)`).run(id,experience.payer.text.slice(0,150),action === 'receive' ? 'Recebimento da Experiência' : 'Saldo da Experiência',amountCents,date,experience.id)
+      this.db.prepare(`INSERT INTO financial_titles (id,kind,counterparty,description,amount_cents,due_date,experience_id,managerial_category)
+        VALUES (?,'receivable',?,?,?,?,?,?)`).run(id,experience.payer.text.slice(0,150),action === 'receive' ? 'Recebimento da Experiência' : 'Saldo da Experiência',amountCents,date,experience.id,summary.commercialMode?"Serviço sem detalhamento":null)
       // A direct receipt uses the same identifier for its document and settlement.
       // This keeps it in the existing cash history without creating an open balance on reversal.
       if (action === 'receive') this.recordSettlement(id,id,date,breakdown)
@@ -225,7 +254,8 @@ export class FinanceRepository {
     if (competenceDate != null && !validDeliveryDate(competenceDate)) invalid('Informe uma data de competência válida.')
     if (expectedPaymentMethod != null && (typeof expectedPaymentMethod !== 'string' || !Object.hasOwn(paymentMethods, expectedPaymentMethod)))
       invalid('Selecione uma forma de quitação válida.')
-    const category = data.category == null ? undefined : text(data.category, 100, 'a classificação gerencial')
+    const fixedPrice=experienceId&&kind==='receivable'&&this.db.prepare("SELECT 1 FROM current_commercial WHERE experience_id=? AND mode='fixed-price'").get(experienceId)
+    const category = fixedPrice?"Serviço sem detalhamento":data.category == null ? undefined : text(data.category, 100, 'a classificação gerencial')
 
     const write = () => {
       const [existing] = this.titles(id)
@@ -240,6 +270,10 @@ export class FinanceRepository {
       }
       if (experienceId && !this.db.prepare('SELECT 1 FROM production_experiences WHERE id = ?').get(experienceId)) {
         throw new ServiceError(404, 'FINANCE_EXPERIENCE_NOT_FOUND', 'Experiência não encontrada.')
+      }
+      if(experienceId&&data.kind==='receivable'){
+        const fixed=this.db.prepare("SELECT e.atendimento_id FROM current_commercial c JOIN production_experiences e ON e.id=c.experience_id WHERE c.mode='fixed-price' AND e.id=?").get(experienceId)
+        if(fixed&&amountCents>this.experience(String(fixed.atendimento_id)).untitledCents)invalid('Valor superior ao saldo sem título.')
       }
       this.db.prepare(`
         INSERT INTO financial_titles (id, kind, counterparty, description, amount_cents, due_date, experience_id,

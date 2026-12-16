@@ -53,7 +53,14 @@ export type ProductionBudget = {
   history: BudgetTransition[]
 }
 
+export type CommercialState = {
+ commercialMode:'detailed'|'fixed-price'
+ revision:number
+ amountCents:number|null
+ history:Array<{revision:number;commercialMode:'detailed'|'fixed-price';amountCents:number|null;effectiveDate:string|null;notes:string;actor:string;recordedAt:string}>
+}
 export type ProductionOverview = {
+  commercial?:CommercialState
   experience: Experience | null
   atendimentoRevision: number
   deliveryDate: string | null

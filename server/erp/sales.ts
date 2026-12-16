@@ -208,7 +208,7 @@ function tracking(db:DatabaseSync,query:URLSearchParams,now:number,matching?:Set
       const accepted=overview.budgets.filter(b=>approvedStates.has(b.state??''))
       return [{
         vehicle,commercialPhase:phase.commercial,tone:phase.tone,context,budgets:overview.budgets,
-        approvedValue:accepted.length?accepted.reduce((total,b)=>total.add(Q.from(b.total)),ZERO).toString():null,
+        approvedValue:overview.commercial?.amountCents?new Q(BigInt(overview.commercial.amountCents),100n).toString():accepted.length?accepted.reduce((total,b)=>total.add(Q.from(b.total)),ZERO).toString():null,
         lastContactAt:contacts.get(vehicle.atendimentoId)??null,
         receivables:experienceReceivables(db,vehicle.experienceId,localDay.format(now)),
       }]
@@ -244,7 +244,11 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
   const allApproved=db.prepare(`SELECT t.id AS transition_id,t.atendimento_id,t.occurred_at,json_extract(b.snapshot,'$.calculation.total') AS total
     FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id
     WHERE t.state='consented' AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=b.id)
-    AND NOT EXISTS (SELECT 1 FROM production_budget_transitions r WHERE r.budget_version_id=b.id AND r.state='rejected')`).all()
+    AND NOT EXISTS (SELECT 1 FROM production_budget_transitions r WHERE r.budget_version_id=b.id AND r.state='rejected')
+    UNION ALL SELECT -c.revision,e.atendimento_id,coalesce(c.effective_date||'T12:00:00-03:00',
+      (SELECT min(h.recorded_at) FROM experience_commercial_events h WHERE h.experience_id=e.id AND h.amount IS NOT NULL)),
+      printf('%d.%02d',c.amount/100,c.amount%100)
+    FROM current_commercial c JOIN production_experiences e ON e.id=c.experience_id WHERE c.amount IS NOT NULL`).all()
     .filter(row=>row.total!==null&&included(String(row.atendimento_id)))
     .sort((a,b)=>String(a.occurred_at).localeCompare(String(b.occurred_at))||Number(a.transition_id)-Number(b.transition_id))
   const approved=allApproved.filter(row=>within(String(row.occurred_at)))
@@ -280,18 +284,29 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
     JOIN production_experiences e ON e.id=t.experience_id
     WHERE t.kind='receivable' AND s.reversed_at IS NULL AND s.date BETWEEN ? AND ?
   `).all(from,to).filter(row=>included(String(row.atendimento_id)))
+  const invoiced=db.prepare(`SELECT e.atendimento_id,c.mode,i.amount_cents FROM financial_invoices i
+    JOIN production_experiences e ON e.id=i.experience_id LEFT JOIN current_commercial c ON c.experience_id=e.id
+    WHERE i.invoice_date BETWEEN ? AND ?`).all(from,to).filter(r=>included(String(r.atendimento_id)))
+  const fixed=invoiced.filter(r=>r.mode==='fixed-price')
+  const sumGross=(rows:typeof invoiced)=>rows.reduce((sum,r)=>sum+BigInt(Number(r.amount_cents)),0n)
+  const gross=sumGross(invoiced)
+  const fixedIds=unique(fixed.map(r=>String(r.atendimento_id)))
+  const delivered=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&v.departedAt&&(v.departedAt.length===10?v.departedAt>=from&&v.departedAt<=to:within(v.departedAt)))
   const receivedCents=received.reduce((total,row)=>total+BigInt(Number(row.amount_cents)-Number(row.discount_cents)-Number(row.withheld_iss_cents)),0n)
   return {
     owners,from,to,goal:goal===undefined?null:String(goal), today,daily,approvedTotal:approvedTotal.toString(),
     metrics:[
       {label:'Complementos recusados',value:String(db.prepare(`SELECT t.atendimento_id,t.occurred_at FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id
         WHERE t.state='rejected' AND t.origin='commercial' AND json_extract(b.snapshot,'$.complementaryExperienceId') IS NOT NULL`).all().filter(row=>included(String(row.atendimento_id))&&within(String(row.occurred_at))).length),definition:'Orçamentos complementares recusados pelo cliente no período; não representam perda da venda inicial.',records:unique(db.prepare(`SELECT t.atendimento_id,t.occurred_at FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id WHERE t.state='rejected' AND t.origin='commercial' AND json_extract(b.snapshot,'$.complementaryExperienceId') IS NOT NULL`).all().filter(row=>included(String(row.atendimento_id))&&within(String(row.occurred_at))).map(row=>String(row.atendimento_id)))},
-      {label:'Valor aprovado',value:asMoney(approvedTotal.toString()),definition:'Soma dos orçamentos consentidos no período, sem cancelamentos ou rejeições técnicas.',records:approvalIds},
+      {label:'Valor aprovado',value:asMoney(approvedTotal.toString()),definition:'Soma dos valores fechados (data efetiva ou primeiro registro) e orçamentos consentidos no período, sem cancelamentos ou rejeições técnicas.',records:approvalIds},
       {label:'Valor recebido',value:asMoney(new Q(receivedCents,100n).toString()),definition:'Entradas líquidas de clientes vinculadas a Experiências, pela data da liquidação. Exclui estornos, descontos e ISS retido.',records:unique(received.map(row=>String(row.atendimento_id)))},
-      {label:'Valor faturado',value:'—',definition:'A nota vinculada à liquidação não fornece uma data de faturamento independente.',records:[]},
+      {label:'Veículos entregues',value:String(delivered.length),definition:'Saídas físicas registradas no período.',records:delivered.map(v=>v.atendimentoId)},
+      {label:'Valor fechado com nota',value:String(fixedIds.length),definition:'Experiências sem detalhamento com faturamento registrado no período.',records:fixedIds},
+      {label:'Valor fechado no faturamento',value:gross?new Q((sumGross(fixed)*10000n+gross/2n)/gross,100n).toString()+'%':'—',definition:'Participação no valor das notas registradas pela data de emissão.',records:fixedIds},
+      {label:'Valor faturado',value:gross?asMoney(new Q(gross,100n).toString()):'—',definition:'Notas registradas com data de emissão. Referências apenas na liquidação não informam data nem valor da nota.',records:unique(invoiced.map(r=>String(r.atendimento_id)))},
       {label:'Vendas aprovadas',value:String(saleIds.length),definition:'Primeira aprovação com valor positivo por Atendimento; orçamentos complementares não duplicam a venda.',records:saleIds},
       {label:'Conversão',value:resolvedIds.length?(saleIds.length/resolvedIds.length).toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1}):'—',definition:'Primeiras vendas de valor positivo divididas por primeiras vendas e recusas de oportunidades iniciais no período; complementos não alteram a conversão.',records:resolvedIds},
-      {label:'Valor médio',value:mean===null?'—':asMoney(mean),definition:'Valor aprovado dividido pelo número de orçamentos consentidos no período.',records:approvalIds},
+      {label:'Valor médio',value:mean===null?'—':asMoney(mean),definition:'Valor aprovado dividido pelo número de contratações por valor fechado e orçamentos consentidos no período.',records:approvalIds},
       {label:'Em negociação',value:negotiating.length?(range.min.cmp(range.max)===0?asMoney(range.min.toString()):asMoney(range.min.toString())+' a '+asMoney(range.max.toString())):'—',definition:'Faixa de valor dos atendimentos atualmente Em negociação. Cenários alternativos não são somados.',records:negotiating.map(c=>c.record.id),href:'/vendas/funil?stage=em-negociacao'},
       {label:'Serviços adicionais',value:String(others.length),definition:'Atendimentos com orçamento adicional de valor positivo aprovado após a primeira venda.',records:others},
       {label:'Experiências encerradas',value:String(closed.length),definition:'Fechamentos comerciais registrados após a saída física no período.',records:closed.map(v=>v.atendimentoId)},

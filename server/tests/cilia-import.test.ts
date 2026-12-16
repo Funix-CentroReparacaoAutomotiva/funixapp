@@ -1,3 +1,4 @@
+import {changeCommercial} from '../fixed-price.ts'
 import {randomUUID} from 'node:crypto'
 import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
 import {ProductionRepository} from '../production.ts'
@@ -209,4 +210,18 @@ test('Integrated V53: existing Cilia receipt and issued OR survive Oficina exten
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok')
  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('Valor fechado impede importação Cilia e preserva os cenários',async()=>{
+ const db=openDatabase(':memory:')
+ try{
+  const f=setup(db),at=f.at.id
+  identifyForProduction(db,at)
+  new ProductionRepository(db).schedule(at,scheduleInput(db,at,[]))
+  const p=await prepared(f)
+  changeCommercial(db,at,{action:'switch',revision:0,commercialMode:'fixed-price',requestId:randomUUID()},'qa',Date.now())
+  const before=snapshot(db)
+  assert.throws(()=>f.imports.apply(p.preview,p.request()),/Valor fechado/)
+  assert.deepEqual(snapshot(db),before)
+ }finally{db.close()}
 })
