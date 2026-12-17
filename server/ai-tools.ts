@@ -1,3 +1,4 @@
+import {changeCommercial} from './fixed-price.ts'
 import {discoverAiDocuments} from './ai-documents.ts'
 import {describeAiInventory} from './ai-inventory.ts'
 import {validDelegation, delegatedInputAllowed, routineWrites, routineBatchWrites, delegatedDocumentOperations, type Delegation} from './ai-delegation.ts'
@@ -50,8 +51,8 @@ export const operationAllowed = (credential: Credential, operation: string) => {
     if(!delegation||!scopes.includes('operate-write'))return false
     if(environment==='production'){
       if(operation==='patio.atendimento.criar'||operation==='atendimento.rejeitar_duplicado'||registryWrites.some(op=>op===operation))return credential.productionRegistryEnabled===true
-      if(['peca.substituir','componente.editar','recomendacoes.aplicar','cenario.consolidar_orcamentos','orcamento.emitir'].includes(operation))return credential.productionCommercialEnabled===true
-      if(operation==='financeiro.recebimento.pendencia')return credential.productionReceiptsEnabled===true
+      if(['experiencia.comercial','oficina.saida_historica','peca.substituir','componente.editar','recomendacoes.aplicar','cenario.consolidar_orcamentos','orcamento.emitir'].includes(operation))return credential.productionCommercialEnabled===true
+      if(operation==='financeiro.faturamento.registrar'||operation==='financeiro.recebimento.pendencia')return credential.productionReceiptsEnabled===true
     }
     return true
   }
@@ -324,6 +325,21 @@ export function executeAiTool(
     let data: unknown
     let change: unknown
     switch (operation) {
+      case 'financeiro.faturamento.registrar': {
+        const {atendimentoId,...invoice}=inputObject(raw,['atendimentoId','date','invoiceNumber','amountCents'])
+        id=identifier(atendimentoId)
+        data=finance.registerInvoice(id,{...invoice,id:idempotencyKey},credential.actor,true)
+        change={invoice}
+        break
+      }
+      case 'experiencia.comercial': {
+        const {atendimentoId,...args}=inputObject(raw,['atendimentoId','revision','action','commercialMode','amountCents','effectiveDate','notes'])
+        id=identifier(atendimentoId)
+        const saved=changeCommercial(db,id,{...args,requestId:idempotencyKey},credential.actor,now(),true)
+        data=saved
+        change={revision:saved.revision,action:args.action}
+        break
+      }
       case 'atendimento.editar': {
         const contract = aiPilotCapabilities[operation].arguments
         const args = inputObject(raw, Object.keys(contract))
@@ -363,7 +379,7 @@ export function executeAiTool(
           : operation==='cenario.consolidar_orcamentos' ? executeCompositionWrite(db,operation,raw,!participate)
           : commercialBatchWrite ? commercialWrite(db,operation,raw,identifier,now,credential.actor,!participate)
           : compositionWriteOps.some(op => op === operation) ? executeCompositionWrite(db, operation, raw, !participate)
-          : (operation==='oficina.fase.registrar'||operationalWriteOps.some(op => op === operation)) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
+          : (operation==='oficina.saida_historica'||operation==='oficina.fase.registrar'||operationalWriteOps.some(op => op === operation)) ? executeOperationalWrite(db, production, operation, raw, credential.actor, now)
           : managementWriteOps.some(op => op === operation) ? executeManagementWrite(db, operation, raw, credential.actor, now)
           : (() => {throw new Error('Operação de escrita sem implementação.')})()
         id = result.id

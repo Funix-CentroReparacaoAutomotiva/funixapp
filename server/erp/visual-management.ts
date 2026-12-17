@@ -1,3 +1,4 @@
+import {departureDay} from './workshop-read.ts'
 import type {DatabaseSync} from 'node:sqlite'
 import type {WorkshopPhase} from '../../shared/erp.ts'
 import {addBoardDay,boardDeadline,boardPlannedCells,boardWindow,observeBoardPhase,type VisualBoard,type BoardVehicle} from '../../shared/visual-management.ts'
@@ -14,7 +15,7 @@ export function readVisualManagement(db:DatabaseSync,now:number):VisualBoard {
   const movements=db.prepare("SELECT happened_at,phase,action FROM erp_workshop_events WHERE experience_id=? AND action IN ('entry','observe','phase','departure') ORDER BY sequence")
   const rows:BoardVehicle[]=[]
   for(const v of listWorkshopVehicles(db,now)){
-    const departedDay=v.departedAt?workshopDay(Date.parse(v.departedAt)):null
+    const departedDay=v.departedAt?departureDay(v.departedAt):null
     if(departedDay&&departedDay!==today)continue
     if(!v.present&&!departedDay&&!v.requiresClassification&&(!v.scheduledEntry||v.scheduledEntry.slice(0,10)>end))continue
     const record=identity.get(v.atendimentoId)

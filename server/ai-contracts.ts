@@ -454,7 +454,7 @@ export const aiPilotCapabilities = {
     arguments:{atendimentoId:recordId}, requiredArguments:['atendimentoId'],
     purpose:'Consultar a Experiência, referências e histórico dos orçamentos do Atendimento.',
     effect:'read',
-    result:'data.experience é nulo quando ainda não há Experiência. experience.id é a chave experienceId do pátio. data.atendimentoRevision é a revisão do Atendimento, distinta da revisão da Experiência.',
+    result:'data.commercial contém commercialMode, revision, amountCents e history. data.experience é nulo quando ainda não há Experiência. experience.id é a chave experienceId do pátio. data.atendimentoRevision é a revisão do Atendimento, distinta da revisão da Experiência.',
     errors:['AI_INPUT_INVALID','INVALID_COMMERCIAL_DATA','NOT_FOUND'],
   },
   'oficina.patio': {
@@ -495,6 +495,21 @@ export function describeAiOperation(name:string,delegated=false) {
       plate:{type:'string',description:'Placa confirmada, sem inferir identidade a partir da foto.'}},
     requiredArguments:['id','revision','canonicalId','canonicalRevision','plate'],
     notes:'Move o duplicado para Rejeitados no Funil por motivo administrativo, sem registrar recusa. Preserva conversa e histórico. Releia ambos os registros e a conciliação antes de prosseguir.',
+  }
+  if(name==='financeiro.faturamento.registrar')return {
+    arguments:{atendimentoId:recordId,date:{type:'string'},invoiceNumber:{type:'string'},amountCents:{type:'integer',minimum:1}},
+    requiredArguments:['atendimentoId','date','invoiceNumber','amountCents'],
+    notes:'Registra nota já emitida, data de emissão AAAA-MM-DD e valor confirmado. Não emite documento, título ou baixa.'
+  }
+  if(name==='experiencia.comercial')return {
+    arguments:{atendimentoId:recordId,revision:{type:'integer',minimum:0},action:{type:'string',enum:['switch','formalize','rectify']},commercialMode:{type:'string',enum:['detailed','fixed-price']},amountCents:{type:'integer',minimum:1},effectiveDate:{type:'string'},notes:{type:'string',maxLength:2000}},
+    requiredArguments:['atendimentoId','revision','action'],
+    notes:'Use commercial.revision de experiencia.consultar. switch exige commercialMode. formalize e rectify exigem amountCents confirmado, effectiveDate opcional AAAA-MM-DD e notes opcionais. Não produz aceite, OS ou pagamento.'
+  }
+  if(name==='oficina.saida_historica')return {
+    arguments:{experienceId:recordId,revision:{type:'integer'},executedAndDeliveredOn:{type:'string'}},
+    requiredArguments:['experienceId','revision','executedAndDeliveredOn'],
+    notes:'Somente serviço por valor fechado executado e entregue, sem OS. Informe revisão da Oficina e data real confirmada AAAA-MM-DD.'
   }
   if(name==='oficina.fase.registrar')return {
     arguments:{experienceId:recordId,revision:{type:'integer',minimum:0},

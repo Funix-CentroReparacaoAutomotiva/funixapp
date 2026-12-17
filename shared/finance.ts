@@ -67,6 +67,9 @@ export interface FinancialOverview {
 }
 
 export interface ExperienceFinance {
+  commercialMode?:'fixed-price'
+  invoices?:Array<{number:string;date:string;amountCents:number}>
+  billedCents?:number
   totalCents: number
   paidCents: number
   discountCents: number

@@ -1,3 +1,4 @@
+import {commercialState} from './fixed-price.ts'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync, SQLOutputValue} from 'node:sqlite'
 import type {CustomerReference, ReferenceKind} from '../shared/customer.ts'
@@ -125,6 +126,7 @@ export class ProductionRepository {
       history.set(version,events)
     }
     return {
+      ...(row?{commercial:commercialState(this.db,String(row.id))}:{}),
       experience: row ? experienceFrom(row,deliveryDate) : null,
       atendimentoRevision: record.revision, deliveryDate, references: {person,vehicle,payer},
       budgets: this.budgets.list(at).map(item=>{

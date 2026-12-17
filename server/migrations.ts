@@ -1,3 +1,4 @@
+import {ensureCommercialSchema} from './fixed-price.ts'
 import {applyCiliaV53,assertCiliaV53Lineage} from './cilia-schema.ts'
 import {ensureVehiclePaintSchema} from './erp/vehicle-paint.ts'
 import {ensureEntryPurposeSchema} from './erp/entry-purpose.ts'
@@ -477,6 +478,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53|54=
         FOREIGN KEY(root_budget_id) REFERENCES budget_versions(id) ON DELETE RESTRICT
       );
     `)
+    ensureCommercialSchema(db)
     ensureEntryInspectionSchema(db)
     ensureEntryPurposeSchema(db)
     ensureVehiclePaintSchema(db)

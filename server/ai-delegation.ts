@@ -21,10 +21,10 @@ export const expandedRoutineWrites = [
   'experiencia.criar','financeiro.recebimento.pendencia','atendimento.rejeitar_duplicado','oficina.fase.registrar',
 ] as const
 export const routineWrites: readonly string[] = [
-  ...routineBatchWrites,'servico.editar','cenario.criar','cenario.editar',...expandedRoutineWrites,'orcamento.emitir',
+  'financeiro.faturamento.registrar','experiencia.comercial','oficina.saida_historica',...routineBatchWrites,'servico.editar','cenario.criar','cenario.editar',...expandedRoutineWrites,'orcamento.emitir',
 ]
 // New direct identity operations must retain encrypted responses even in HML.
-export const protectedRoutineWrites: readonly string[] = ['patio.atendimento.criar','cadastro.salvar','cadastro.editar','cadastro.contato.vincular','cadastro.atendimento.completar','experiencia.criar','atendimento.rejeitar_duplicado','oficina.fase.registrar']
+export const protectedRoutineWrites: readonly string[] = ['financeiro.faturamento.registrar','experiencia.comercial','oficina.saida_historica','patio.atendimento.criar','cadastro.salvar','cadastro.editar','cadastro.contato.vincular','cadastro.atendimento.completar','experiencia.criar','atendimento.rejeitar_duplicado','oficina.fase.registrar']
 export const delegatedAtendimentoFields = ['stage','purpose','reason','channel','explicitRefusal','rejectionReason'] as const
 const plain=(value:unknown):value is Record<string,unknown> =>
   value!==null&&typeof value==='object'&&!Array.isArray(value)

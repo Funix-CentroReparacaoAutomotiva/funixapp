@@ -4,6 +4,7 @@ import {workshopPhases,type DeliveryPlan,type WorkshopPhase} from '../../shared/
 import type {ProductionBudget,ProductionOverview} from '../../shared/production'
 import type {WorkOrder} from '../../shared/work-order'
 import {taskStatuses,type Task} from '../../shared/erp-tasks'
+import {currency,decimal,inputCents} from '../finance-format'
 import {api,type RequestFailure} from '../api'
 import AcquisitionComponents from './AcquisitionComponents'
 import {ExperienceFinancePanel} from '../ExperienceFinancePanel'
@@ -435,7 +436,48 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
   if(accept&&!window.confirm('Registrar o consentimento do cliente para este orçamento?'))return
   await run(async()=>{const result=await api<ProductionOverview>(base+'/orcamentos/'+encodeURIComponent(id)+(accept?'/consentimento-comercial':'/rejeicao-comercial'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(accept?{confirmed:true}:{reason:reason.trim()})});setData(result);setRefusal(null);setReason('');setVersion(v=>v+1);reload()})
  }
+ const commercial=data?.commercial
+ const last=commercial?.history.at(-1)
+ function saveCommercial(fields:Record<string,unknown>){
+  void run(async()=>{
+   const saved=await api<NonNullable<ProductionOverview['commercial']>>(base+'/experiencia/comercial',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...fields,revision:commercial?.revision,requestId:crypto.randomUUID()})})
+   setData(old=>old&&({...old,commercial:saved}))
+   setVersion(v=>v+1)
+   reload()
+  })
+ }
  return <section className="experience-section sales-experience-budgets" aria-label="Orçamentos da experiência">
+  {commercial&&!workshop&&<div role="group" aria-label="Modalidade comercial" className="commercial-modes">
+   {(['detailed','fixed-price'] as const).map(mode=><button key={mode} type="button" aria-pressed={mode===commercial.commercialMode}
+    disabled={busy||!!vehicle.commercialClosedAt||!!commercial.amountCents} onClick={()=>{if(mode!==commercial.commercialMode)saveCommercial({action:'switch',commercialMode:mode})}}>
+    {mode==='detailed'?'Orçamentos':'Valor fechado'}</button>)}
+  </div>}
+  {commercial?.commercialMode==='fixed-price'?<>
+   {error&&<p role="alert" className="experience-error">{error}</p>}
+   <h2>{commercial.amountCents?'Formalizado · '+currency(commercial.amountCents):'Valor a formalizar'}</h2>
+   <p>Pagador · {data?.experience?.payer.text}</p>
+   {!workshop&&!vehicle.commercialClosedAt&&<form key={commercial.revision} className="experience-form fixed-contract" onSubmit={event=>{
+    event.preventDefault()
+    const fields=new FormData(event.currentTarget)
+    const amountCents=inputCents(String(fields.get('amount')))
+    if(!amountCents){setError('Informe um valor positivo em reais.');return}
+    saveCommercial({action:commercial.amountCents?'rectify':'formalize',amountCents,effectiveDate:fields.get('date')||null,notes:fields.get('notes')})
+   }}>
+    <label>Valor contratado (R$)<input required name="amount" inputMode="decimal" placeholder="0,00" defaultValue={commercial.amountCents?decimal(commercial.amountCents).replace('.',','):''}/></label>
+    <label>Data da formalização, se conhecida<input name="date" type="date" defaultValue={last?.effectiveDate??''}/></label>
+    <label>Observações<textarea name="notes" maxLength={2000} defaultValue={last?.notes}/></label>
+    <button className="primary-btn" disabled={busy}>{commercial.amountCents?'Retificar valor':'Formalizar valor'}</button>
+   </form>}
+   {!!commercial.amountCents&&<details><summary>Histórico comercial</summary>{commercial.history.map(h=><p key={h.revision}>{h.recordedAt} · {h.actor} · {h.amountCents?currency(h.amountCents):h.commercialMode==='detailed'?'Orçamentos':'Valor fechado'} {h.effectiveDate} {h.notes}</p>)}</details>}
+   {!!commercial.amountCents&&vehicle.present&&!vehicle.blocked&&<form className="experience-form fixed-contract" onSubmit={e=>{
+    e.preventDefault()
+    const executedAndDeliveredOn=new FormData(e.currentTarget).get('departure')
+    void run(async()=>{await workshopApi('/movement',{action:'departure',operator:'funix_operator',requestId:crypto.randomUUID(),experienceId:vehicle.experienceId,revision:vehicle.revision,executedAndDeliveredOn,note:'Regularização de serviço executado e entregue.'});reload()})
+   }}>
+    <label>Saída já ocorrida sem OS<input type="date" required name="departure"/></label>
+    <button className="experience-secondary" disabled={busy}>Confirmar serviço executado e veículo entregue</button>
+   </form>}
+  </>:<>
   <div className="experience-section-heading"><h2>{workshop?'Diagnóstico e orçamentos':'Orçamentos'}</h2>{canChange&&<button type="button" className="primary-btn" disabled={busy||!data||!!error} onClick={()=>void newBudget()}>{workshop&&isAdditional?'+ Orçamento adicional':'+ Novo orçamento'}</button>}</div>
   {workshop&&isAdditional&&<small>Orçamentos emitidos são imutáveis. Para incluir serviços ou componentes, crie um orçamento adicional. Para retirar ou alterar itens contratados, cancele o orçamento afetado e emita outro, com novo consentimento.</small>}
   {workshop&&!vehicle.present&&!vehicle.commercialClosedAt&&<p>Registre a entrada do veículo para elaborar orçamentos pela Oficina.</p>}
@@ -453,6 +495,7 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
    {b.state==='negotiating'&&canChange&&<><button className="primary-btn" type="button" disabled={busy} onClick={()=>void decide(b.id,true)}>Registrar consentimento</button><button className="experience-secondary" type="button" disabled={busy} onClick={()=>{setRefusal(b.id);setReason('')}}>Registrar recusa</button></>}</div>
    {refusal===b.id&&<form className="experience-form" onSubmit={e=>{e.preventDefault();void decide(b.id,false)}}><p>A recusa encerra somente este orçamento. A Experiência e os demais orçamentos permanecem.</p><label>Motivo da recusa<textarea required minLength={5} maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label><div className="experience-actions"><button className="primary-btn" disabled={busy||reason.trim().length<5}>Confirmar recusa</button><button type="button" className="experience-secondary" disabled={busy} onClick={()=>setRefusal(null)}>Cancelar</button></div></form>}
   </article>)}
+  </>}
  </section>
 }
 

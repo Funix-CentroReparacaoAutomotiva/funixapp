@@ -18,7 +18,7 @@ test('Delegação: matriz de rotinas, escopos e gates existentes, sem lote ou he
     scopes:['read','operate-read','operate-write','delegate'],productionRegistryEnabled:true,productionCommercialEnabled:true,productionReceiptsEnabled:true,
     delegation:{id:'grant-qa',operations:[...routineWrites,'operacoes.listar','oficina.patio']}}
   assert.equal(routineBatchWrites.length,20)
-  assert.equal(routineWrites.length,37)
+  assert.equal(routineWrites.length,40)
   for(const op of ['cadastro.editar','cadastro.contato.vincular']){
     assert.ok(routineWrites.includes(op))
     assert.equal(operationAllowed({...base,productionRegistryEnabled:false},op),false)

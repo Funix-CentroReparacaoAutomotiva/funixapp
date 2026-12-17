@@ -1,3 +1,4 @@
+import {departureDay} from './workshop-read.ts'
 import {handleVehiclePaint} from './vehicle-paint.ts'
 import {ServiceError} from '../errors.ts'
 import {normalizedPlate} from '../atendimentos.ts'
@@ -57,7 +58,7 @@ export function migrateWorkshop(db: DatabaseSync) {
 }
 
 function movement({ db, body, now, participate }: ErpRequest) {
-  const data = inputObject(body, ['experienceId','requestId','revision','action','phase','note','operator','deliveryDate','expectedDeliveryDate','entryPurpose'])
+  const data = inputObject(body, ['experienceId','requestId','revision','action','phase','note','operator','deliveryDate','expectedDeliveryDate','entryPurpose','executedAndDeliveredOn'])
   const {experienceId, requestId, revision, action, phase} = data
   const note = typeof data.note === 'string' ? data.note.trim() : ''
   const operator = typeof data.operator === 'string' ? data.operator.trim() : ''
@@ -65,6 +66,8 @@ function movement({ db, body, now, participate }: ErpRequest) {
       !/^[a-z0-9-]{8,100}$/i.test(requestId) || typeof revision !== 'number' ||
       !Number.isSafeInteger(revision) || revision < 0 || note.length > 1000 ||
       !operator || operator.length > 120) throw workshopError('Informe uma movimentação válida e o responsável.')
+  const historical=data.executedAndDeliveredOn
+  if(historical!==undefined&&(action!=='departure'||!validDeliveryDate(historical)))throw workshopError('Confirme a data de saída.')
   const purpose=parseEntryPurpose(data.entryPurpose)
   if(purpose&&action!=='entry')throw workshopError('Informe a finalidade ao registrar a entrada.')
   const {deliveryDate,expectedDeliveryDate}=data
@@ -74,7 +77,7 @@ function movement({ db, body, now, participate }: ErpRequest) {
     throw workshopError('Informe uma previsão de entrega válida para a entrada.')
   if(!setsDeliveryDate&&expectedDeliveryDate!==undefined)
     throw workshopError('Informe a nova previsão de entrega.')
-  const payload = JSON.stringify([experienceId, revision, action, phase, note, operator,
+  const payload = JSON.stringify([experienceId, revision, action, phase, note, operator,...(historical?[historical]:[]),
     ...(setsDeliveryDate?[deliveryDate,expectedDeliveryDate]:[]),...(purpose?[purpose]:[])])
   return transaction(db, () => {
     const previousRequest = db.prepare('SELECT request_json FROM erp_workshop_events WHERE id=?').get(requestId)
@@ -157,6 +160,15 @@ function movement({ db, body, now, participate }: ErpRequest) {
         if (!current.present || note.length < 5) throw workshopError('Registre o problema de qualidade em um veículo presente.')
         break
       case 'departure':
+        if(historical){
+          if(!current.present||blocked||!enteredAt||historical<workshopDay(Date.parse(enteredAt))||historical>workshopDay(now())||
+            !db.prepare('SELECT 1 FROM current_commercial WHERE experience_id=? AND amount IS NOT NULL').get(experienceId)||
+            db.prepare('SELECT 1 FROM work_orders WHERE atendimento_id=?').get(current.atendimentoId))
+            throw workshopError('Confira a entrada, o valor formalizado e a saída efetivamente ocorrida.',409)
+          nextPhase='departed'
+          departedAt=historical
+          break
+        }
         if (!current.present || nextPhase !== 'finished' || blocked)
           throw workshopError('A entrega exige veículo presente, serviço concluído pela Oficina e ausência de impedimentos.')
         requireOperationalOrder()
@@ -164,6 +176,7 @@ function movement({ db, body, now, participate }: ErpRequest) {
         departedAt = timestamp
         break
       case 'return-without-work':
+        if(db.prepare('SELECT 1 FROM current_commercial WHERE experience_id=? AND amount IS NOT NULL').get(experienceId))throw workshopError('Confira a contratação vigente.')
         if(!current.present||current.requiresClassification||blocked||nextPhase!=='entry-inspection'||note.length<5||
            !canReturnWithoutWork(db,experienceId,current.atendimentoId))
           throw workshopError('A devolução sem execução exige vistoria de entrada, decisões comerciais/técnicas resolvidas, ausência de OS ou produção, justificativa e veículo sem impedimentos.',409)
@@ -240,7 +253,7 @@ export function handleWorkshop(request: ErpRequest): unknown {
   if (method === 'GET' && path === '/yard') {
     const today = workshopDay(now())
     const all = listWorkshopVehicles(db,now())
-    const vehicles = all.filter(vehicle => !vehicle.departedAt || workshopDay(Date.parse(vehicle.departedAt)) === today)
+    const vehicles = all.filter(vehicle => !vehicle.departedAt || departureDay(vehicle.departedAt) === today)
     const unlinked = db.prepare(`SELECT DISTINCT w.atendimento_id AS atendimentoId FROM work_orders w
       WHERE w.experience_id IS NULL AND NOT EXISTS (SELECT 1 FROM production_experiences e WHERE e.atendimento_id=w.atendimento_id)
       ORDER BY w.atendimento_id`).all()
