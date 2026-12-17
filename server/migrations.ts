@@ -500,7 +500,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53|54=
           ELSE coalesce(sales_extension,stage) END) VIRTUAL`)
       if(sales)db.exec(`
         INSERT OR IGNORE INTO erp_sales_stages VALUES('ultimo-contato','Último contato',2880);
-        UPDATE erp_sales_stages SET label='Finalizado' WHERE id='rejeitados' AND label='Rejeitados';
+        UPDATE erp_sales_stages SET label='Finalizado' WHERE id='rejeitados';
         CREATE TRIGGER erp_sales_stage_activity AFTER UPDATE OF stage,closed_at,explicit_refusal,sales_extension,rejection_reason ON atendimentos
         WHEN OLD.funnel_stage IS NOT NEW.funnel_stage OR
           (NEW.funnel_stage IN ('rejeitados','ultimo-contato') AND (OLD.explicit_refusal IS NOT NEW.explicit_refusal OR OLD.rejection_reason IS NOT NEW.rejection_reason))
