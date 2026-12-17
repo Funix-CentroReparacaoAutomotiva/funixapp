@@ -237,6 +237,7 @@ test('#487 migração repetível preserva recusa e classificação legadas sem i
         (CASE WHEN closed_at IS NOT NULL THEN 'rejeitados' ELSE stage END) VIRTUAL;
       CREATE TRIGGER erp_sales_stage_activity AFTER UPDATE OF stage ON atendimentos
         BEGIN SELECT NEW.funnel_stage; END;
+      UPDATE erp_sales_stages SET label='Orçamento rejeitado' WHERE id='rejeitados';
       DELETE FROM erp_sales_stages WHERE id='ultimo-contato';
       DROP TABLE erp_sales_followup;
       DROP INDEX erp_sales_one_step;
@@ -247,6 +248,7 @@ test('#487 migração repetível preserva recusa e classificação legadas sem i
     assert.deepEqual(db.prepare('SELECT * FROM erp_sales_stage_events').all(),before)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
     assert.equal(db.prepare('SELECT count(*) n FROM erp_sales_stages').get()?.n,7)
+    assert.equal(db.prepare("SELECT label FROM erp_sales_stages WHERE id='rejeitados'").get()?.label,'Finalizado')
   }finally{db.close()}
 })
 
