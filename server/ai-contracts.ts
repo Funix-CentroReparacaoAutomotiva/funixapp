@@ -1,3 +1,4 @@
+import {reasonGroups} from '../shared/closure.ts'
 import {workshopPhases} from '../shared/erp.ts'
 // Discovery metadata for the supervised connector. The operation handlers remain
 // authoritative; this metadata never grants scopes or replaces input validation.
@@ -432,7 +433,8 @@ const recordId = {type:'string', maxLength:100, pattern:'^[a-zA-Z0-9_:-]{1,100}$
 const atendimentoEditFields = {
   stage, purpose:{type:'string', enum:Object.keys(ATENDIMENTO_PURPOSES)},
   reason:{type:'string', maxLength:8000}, channel:{type:'string', maxLength:100, description:'Canal vazio ou válido no ERP.'},
-  explicitRefusal:{type:'boolean'}, rejectionReason:{type:'string', maxLength:2000},
+  explicitRefusal:{type:'boolean'}, rejectionReason:{type:'string', maxLength:2000,
+    description:reasonGroups.filter(group=>group.kind!=='conversation').map(group=>group.name+' — '+group.items.join(', ')).join(' | ')},
 }
 export const aiPilotCapabilities = {
   'atendimento.buscar': {

@@ -133,8 +133,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
     if (!record || inFlight.current || conflict || reauth || !dirty || phoneWarning || phoneRevisionRequired) return
     const snapshot=fieldsRef.current
     if (!validVehicleYear(snapshot.fabricationYear??'') ||
-        !validVehicleYear(snapshot.modelYear??'') ||
-        (snapshot.stage==='rejeitados' && !snapshot.rejectionReason?.trim())) return
+        !validVehicleYear(snapshot.modelYear??'')) return
     inFlight.current=true
     setBusy(true);onBusy(true);setFailure('')
     try {

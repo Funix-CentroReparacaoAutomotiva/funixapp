@@ -436,8 +436,8 @@ function SalesHistory({id,revision,refresh,onSave,optOut,step,paused}:{id:string
     <ol>{read.data?.entries.map(entry=><li key={entry.id}>
       <time>{dateLabel(entry.occurredAt)}</time> · {entry.author} {entry.content}
       {entry.kind==='message'&&step&&!optOut&&<button type="button" disabled={write.busy} onClick={()=>{
-        if(window.confirm('Confirmar que esta mensagem já enviada corresponde à etapa atual da régua?'))
-          void write.save(path+'/followup',{revision,step,messageId:entry.id.slice(8)})
+        if(window.confirm(paused?'Confirmar a retomada após resposta e vincular esta mensagem já enviada?':'Confirmar que esta mensagem já enviada corresponde à etapa atual da régua?'))
+          void write.save(path+'/followup',{revision,step,confirmed:true,messageId:entry.id.slice(8)})
       }}>Vincular à régua</button>}
     </li>)}</ol>
   </details>

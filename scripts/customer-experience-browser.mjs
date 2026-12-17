@@ -157,7 +157,8 @@ try{
    assert.equal(sends,1)
    await page.getByRole('button',{name:'Diagnóstico',exact:true}).click();await page.locator('.commercial-page').waitFor()
    await page.getByRole('button',{name:'Confirmação',exact:true}).click();await page.getByRole('region',{name:'Orçamentos emitidos'}).waitFor()
-   await page.goto(origin+'/funil');await page.locator('.fh-card').first().waitFor();assert.equal(await page.locator('[aria-label="Encerrados"]').count(),1)
+   await page.goto(origin+'/funil');await page.locator('.fh-card').first().waitFor();assert.deepEqual(await page.locator('.fh-lane').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),
+     ['Novo contato','Aguardando dados','Em negociação','Morno','Frio','Último contato'])
    await page.screenshot({path:artifacts+'/funil-'+width+'.png',fullPage:true})
    await page.getByRole('button',{name:/Novo Atendimento/}).click()
    const create=page.getByRole('dialog',{name:'Novo Atendimento',exact:true});await create.waitFor();await create.getByRole('button',{name:'Criar Atendimento',exact:true}).click()

@@ -18,15 +18,11 @@ import { listWorkshopPhases, listWorkshopVehicles } from './workshop.ts'
 import { experienceReceivables } from './finance.ts'
 import { appendExperienceDiary, recordOrigin } from './experiences.ts'
 
-const defaultStages: SalesStage[] = [
-  {id:'novo-lead', label:'Novo contato', minutes:30},
-  {id:'aguardando-dados', label:'Aguardando dados', minutes:24*60},
-  {id:'em-negociacao', label:'Em negociação', minutes:48*60},
-  {id:'morno', label:'Morno', minutes:3*24*60},
-  {id:'frio', label:'Frio', minutes:5*24*60},
-  {id:'ultimo-contato',label:'Último contato',minutes:2*24*60},
-  {id:'rejeitados', label:'Finalizado', minutes:null},
-]
+const stageMinutes:Record<SalesStage['id'],number|null>={
+  'novo-lead':30,'aguardando-dados':24*60,'em-negociacao':48*60,
+  morno:3*24*60,frio:5*24*60,'ultimo-contato':2*24*60,rejeitados:null,
+}
+const defaultStages:SalesStage[]=ATENDIMENTO_STAGES.map(({id,name})=>({id,label:name,minutes:stageMinutes[id]}))
 const blankContext: SalesContext = {owner:'', channel:'', origin:'', nextContactAt:null, nextAction:'', additionalService:'', revision:0}
 const approvedStates = new Set(['consented','authorized','executed'])
 const localDay = new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'})
@@ -153,7 +149,7 @@ export function deadline(base:string,minutes:number|null,scheduled:string|null,n
 function datesInOrder(a:string|null,b:string|null) {
   return (a??'9999').localeCompare(b??'9999')
 }
-export function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listRecords(db,query.get('q')??'')) {
+export function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=listRecords(db,query.get('q')??''),withValues=true) {
   const stages=config(db), contexts=getContexts(db), clocks=activityClock(db)
   const operationalOnly=new Set(db.prepare(operationalAtendimentos).all().map(row=>String(row.atendimento_id)))
   const pending=new Map<string,{experienceId:string;budgetIds:string[];totals:string[];issuedAt:string}>()
@@ -178,7 +174,8 @@ export function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=l
   })
   const availableContexts=available.map(r=>contexts.get(r.id)??blankContext)
   const selected=available.filter((r,index)=>criteria(availableContexts[index]!,query)&&(!query.get('stage')||query.get('stage')===lane(r)))
-  const records=funnelProjection(db,selected.filter(r=>!pending.has(r.id)))
+  const ordinary=selected.filter(r=>!pending.has(r.id))
+  const records=withValues?funnelProjection(db,ordinary):ordinary
   const identities=funnelIdentities(db,selected.map(r=>r.id))
   const cards=[...records,...selected.filter(r=>pending.has(r.id))].map(record=>{
     const identity=identities.get(record.id)
@@ -285,7 +282,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
   const rejectedInPeriod=new Set(exits.filter(row=>within(String(row.occurred_at))).map(row=>String(row.atendimento_id)))
   const losses=rejected.filter(r=>rejectedInPeriod.has(r.id))
   const unknown=losses.filter(r=>!confirmedLoss.has(r.id)||r.rejectionReason==='Motivo não informado')
-  const resolvedIds=unique([...saleIds,...rejected.filter(r=>rejectedInPeriod.has(r.id)).map(r=>r.id)])
+  const resolvedIds=unique([...saleIds,...losses.map(r=>r.id)])
   const others=[...new Set(approved.filter(row=>{const first=firstPositive.get(String(row.atendimento_id));return Q.from(String(row.total)).cmp(ZERO)>0&&first!==undefined&&Number(row.transition_id)!==first.id}).map(row=>String(row.atendimento_id)))]
   const mean=approved.length?new Q(approvedTotal.mul(new Q(100n)).div(new Q(BigInt(approved.length))).add(new Q(1n,2n)).floor(),100n).toString():null
   const goal=db.prepare('SELECT amount FROM erp_sales_goals WHERE owner=? AND start_day=? AND end_day=?').get(owner,from,to)?.amount
@@ -397,8 +394,8 @@ export function handleSales({db,method,path,query,body,now,supervisor=false}:Erp
         const state=followup(db,id)
         if(receipt?.cadence_step&&receipt.cadence_step===fields.step)return state
         if(!receipt||receipt.cadence_step||!state.step||fields.step!==state.step||state.step!==record.stage||
-          state.optOut||state.due&&String(receipt.occurred_at)<state.due||record.rejectionReason||
-          !funnel(db,new URLSearchParams(),clock,[record]).cards.length)return invalid('Confira a etapa, o prazo e a mensagem confirmada.')
+          state.optOut||state.paused&&fields.confirmed!==true||state.due&&String(receipt.occurred_at)<state.due||record.rejectionReason||
+          !funnel(db,new URLSearchParams(),clock,[record],false).cards.length)return invalid('Confira a etapa, o prazo e a mensagem confirmada.')
         db.prepare('UPDATE erp_sales_contacts SET cadence_step=? WHERE atendimento_id=? AND message_id=?').run(state.step,id,message)
         return followup(db,id)
       }

@@ -245,7 +245,7 @@ export function executeAiTool(
       const query=new URLSearchParams()
       if(typeof q==='string')query.set('q',q)
       if(typeof stage==='string')query.set('stage',stage)
-      const {cards}=funnel(atendimentos.db,query,now())
+      const {cards}=funnel(atendimentos.db,query,now(),undefined,false)
       const start=Number(offset??0),end=start+Number(limit??50)
       const items=cards.slice(start,end).map(({record,lane,complementary})=>({...atendimentos.get(record.id),stage:lane,complementary}))
       return response({items,total:cards.length,nextOffset:end<cards.length?end:null,stages:ATENDIMENTO_STAGES})
