@@ -509,6 +509,11 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53|54=
           VALUES(NEW.id,OLD.funnel_stage,NEW.funnel_stage,NEW.updated_at,'ERP',NEW.revision,NULLIF(NEW.rejection_reason,''),NEW.explicit_refusal);
         END;`)
     }
+    // Older events contain arbitrary free text, including words that now name a reason.
+    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_sales_stage_events'").get()&&
+       !db.prepare("SELECT 1 FROM pragma_table_info('erp_sales_stage_events') WHERE name='reason_version'").get()){
+      db.exec('ALTER TABLE erp_sales_stage_events ADD COLUMN reason_version INTEGER')
+    }
     if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_sales_contacts'").get()&&
        !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_sales_followup'").get()){
       db.exec(`ALTER TABLE erp_sales_contacts ADD COLUMN cadence_step TEXT REFERENCES erp_sales_stages(id);

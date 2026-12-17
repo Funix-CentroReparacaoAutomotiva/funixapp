@@ -265,3 +265,34 @@ test('#487 resposta posterior retoma fila uma vez e não perde o agendamento por
     assert.equal(card(id,38).context.revision,2)
   }finally{db.close()}
 })
+
+test('#487 finalização direta conta a oportunidade uma vez e não deduz perda de texto legado',()=>{
+  const {db,repo,request}=fixture()
+  try{
+    const create=()=>repo.create({purpose:'commercial'})
+    const close=(reason:string)=>{
+      const at=create()
+      request('/records/'+at.id+'/stage',{stage:'rejeitados',reason,revision:at.revision})
+      return at.id
+    }
+    const legacy=create()
+    repo.update(legacy.id,{revision:legacy.revision,stage:'rejeitados',rejectionReason:'Preço'})
+    close('Registro de teste')
+    close('Cobrança')
+    const known=close('Preço\nDistância'),unknown=close('Motivo não informado')
+    const metrics=()=> (handleSales({db,method:'GET',path:'/dashboard',query:new URLSearchParams(),body:undefined,now:Date.now}) as {metrics:SalesMetric[]}).metrics
+    const records=(label:string)=>metrics().find(m=>m.label===label)!.records
+    assert.deepEqual(new Set(records('Perdas comerciais')),new Set([known,unknown]))
+    assert.deepEqual(records('Perdas sem causa categorizada'),[unknown])
+    assert.equal(records('Conversão').length,2)
+    request('/records/'+known+'/stage',{stage:'ultimo-contato',revision:repo.get(known).revision})
+    assert.deepEqual(records('Perdas comerciais'),[unknown])
+    assert.equal(repo.get(known).rejectionReason,'')
+    // A previously recorded pair of decisions remains readable without assigning a role.
+    const prior=create()
+    repo.update(prior.id,{revision:1,stage:'ultimo-contato',rejectionReason:'Prazo de execução'})
+    assert.deepEqual(records('Perdas comerciais'),[unknown])
+    repo.update(prior.id,{revision:2,stage:'rejeitados',rejectionReason:'Prazo de execução'})
+    assert.deepEqual(new Set(records('Perdas comerciais')),new Set([unknown,prior.id]))
+  }finally{db.close()}
+})

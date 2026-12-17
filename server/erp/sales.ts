@@ -273,15 +273,21 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
   }),{min:ZERO,max:ZERO})
   const closed=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&v.commercialClosedAt&&within(v.commercialClosedAt))
   const scheduledIds=new Set(db.prepare(operationalAtendimentos).all().map(row=>String(row.atendimento_id)))
-  const confirmedLoss=new Set(db.prepare(`SELECT atendimento_id FROM erp_sales_stage_events
-    WHERE stage='rejeitados' AND actor='Supervisão' AND previous_stage='ultimo-contato'
-    AND id IN (SELECT max(id) FROM erp_sales_stage_events GROUP BY atendimento_id)`).all().map(row=>String(row.atendimento_id)))
-  const rejected=source.filter(r=>r.stage==='rejeitados'&&(r.explicitRefusal||confirmedLoss.has(r.id)&&closureKind(r.rejectionReason)==='loss')&&included(r.id)&&!scheduledIds.has(r.id))
-  const exits=db.prepare(`SELECT atendimento_id,MAX(occurred_at) AS occurred_at FROM erp_sales_stage_events
-    WHERE stage='rejeitados' GROUP BY atendimento_id`).all()
-  const rejectedInPeriod=new Set(exits.filter(row=>within(String(row.occurred_at))).map(row=>String(row.atendimento_id)))
-  const losses=rejected.filter(r=>rejectedInPeriod.has(r.id))
-  const unknown=losses.filter(r=>!confirmedLoss.has(r.id)||r.rejectionReason==='Motivo não informado')
+  // Before versioned reasons, the same selection was recorded at submission and confirmation.
+  const exits=new Map(db.prepare(`SELECT e.atendimento_id,e.occurred_at,e.reason,
+    e.reason_version=1 OR (e.reason_version IS NULL AND e.previous_stage='ultimo-contato' AND e.reason=(
+      SELECT prior.reason FROM erp_sales_stage_events prior
+      WHERE prior.atendimento_id=e.atendimento_id AND prior.id<e.id ORDER BY prior.id DESC LIMIT 1
+    )) AS categorized
+    FROM erp_sales_stage_events e WHERE e.stage='rejeitados'
+      AND e.id IN (SELECT max(id) FROM erp_sales_stage_events GROUP BY atendimento_id)`)
+    .all().map(row=>[String(row.atendimento_id),row]))
+  const losses=source.filter(r=>{
+    const exit=exits.get(r.id)
+    return r.stage==='rejeitados'&&exit&&included(r.id)&&!scheduledIds.has(r.id)&&within(String(exit.occurred_at))&&
+      (r.explicitRefusal||exit.categorized===1&&exit.reason===r.rejectionReason&&closureKind(r.rejectionReason)==='loss')
+  })
+  const unknown=losses.filter(r=>r.explicitRefusal||r.rejectionReason==='Motivo não informado')
   const resolvedIds=unique([...saleIds,...losses.map(r=>r.id)])
   const others=[...new Set(approved.filter(row=>{const first=firstPositive.get(String(row.atendimento_id));return Q.from(String(row.total)).cmp(ZERO)>0&&first!==undefined&&Number(row.transition_id)!==first.id}).map(row=>String(row.atendimento_id)))]
   const mean=approved.length?new Q(approvedTotal.mul(new Q(100n)).div(new Q(BigInt(approved.length))).add(new Q(1n,2n)).floor(),100n).toString():null
@@ -348,7 +354,7 @@ function activity(db:DatabaseSync,id:string):SalesActivity[] {
     content:row.kind==='stage'?('Etapa alterada para '+(stages.find(stage=>stage.id===row.content)?.label??row.content)+(row.reason?' — '+row.reason:'')):String(row.content),
   }))
 }
-export function handleSales({db,method,path,query,body,now,supervisor=false}:ErpRequest):unknown {
+export function handleSales({db,method,path,query,body,now}:ErpRequest):unknown {
   const clock=now()
   if(method==='GET' && path==='/funnel')return funnel(db,query,clock)
   if(method==='GET' && path==='/tracking') {
@@ -372,7 +378,7 @@ export function handleSales({db,method,path,query,body,now,supervisor=false}:Erp
       const experience=db.prepare('SELECT id FROM production_experiences WHERE atendimento_id=?').get(id)
       const matching=experience?tracking(db,new URLSearchParams(),clock,new Set([id]),true)[0]:null
       const projected=funnelProjection(db,[repo.get(id,true)])[0]??repo.get(id,true)
-      return {supervisor,followup:followup(db,id),record:projected,context,stages:config(db),stageLocked:!!experience&&!!db.prepare(`SELECT 1 WHERE ? IN (${operationalAtendimentos})`).get(id),experienceId:experience?String(experience.id):null,tracking:matching??null}
+      return {followup:followup(db,id),record:projected,context,stages:config(db),stageLocked:!!experience&&!!db.prepare(`SELECT 1 WHERE ? IN (${operationalAtendimentos})`).get(id),experienceId:experience?String(experience.id):null,tracking:matching??null}
     }
     if(method==='GET' && action==='activity')return {entries:activity(db,id)}
     if(method==='POST') {
@@ -417,7 +423,7 @@ export function handleSales({db,method,path,query,body,now,supervisor=false}:Erp
         db.exec('BEGIN IMMEDIATE')
         try {
           markSchedule(nextContactAt,current)
-          const updated=repo.update(id,patch,true,true,true,supervisor)
+          const updated=repo.update(id,patch,true,true,true)
           // saveChannel may increment the commercial revision; the upsert only
           // changes the next-contact value, leaving old ownership untouched.
           if(nextContactAt!==current.nextContactAt)db.prepare(`INSERT INTO erp_sales_context VALUES(?,?,?,?,?,1)
@@ -449,7 +455,7 @@ export function handleSales({db,method,path,query,body,now,supervisor=false}:Erp
             .run(id,owner,nextContactAt,nextAction,additionalService)
           markSchedule(nextContactAt,current)
           if(channel!==current.channel)recordOrigin(db,{atendimentoId:id,channel})
-          if(purpose!==undefined&&purpose!==record.purpose)repo.update(id,{revision:record.revision,purpose},false,true,true,supervisor)
+          if(purpose!==undefined&&purpose!==record.purpose)repo.update(id,{revision:record.revision,purpose},false,true,true)
           db.exec('COMMIT')
         } catch(error) {
           db.exec('ROLLBACK')
@@ -461,9 +467,10 @@ export function handleSales({db,method,path,query,body,now,supervisor=false}:Erp
         const stage=ATENDIMENTO_STAGES.find(stage=>stage.id===fields.stage)?.id
         if(!stage)return invalid('Etapa inválida.')
         if(fields.revision!==record.revision)throw new ServiceError(409,'VERSION_CONFLICT','A etapa mudou. Reabra o registro antes de salvar.')
-        if(stage===record.stage&&!fields.reason)return {record}
-        const rejectionReason=stage==='rejeitados'||stage==='ultimo-contato'&&fields.reason?text(fields.reason,2000,true):''
-        return {record:repo.update(id,{stage,revision:record.revision,rejectionReason,explicitRefusal:stage==='rejeitados'&&fields.explicitRefusal===true},false,true,false,supervisor)}
+        if(stage!=='rejeitados'&&(fields.reason||fields.explicitRefusal))return invalid('Informe os motivos somente ao finalizar.')
+        if(stage===record.stage)return {record}
+        const rejectionReason=stage==='rejeitados'?text(fields.reason,2000,true):''
+        return {record:repo.update(id,{stage,revision:record.revision,rejectionReason,explicitRefusal:stage==='rejeitados'&&fields.explicitRefusal===true},false,true)}
       }
       if(action==='comment') {
         const comment=text(fields.comment,8000,true),author=fields.author===undefined?'funix_operator':text(fields.author,120,true)

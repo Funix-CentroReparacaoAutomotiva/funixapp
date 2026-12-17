@@ -355,8 +355,8 @@ export function executeAiTool(
         if (!Number.isSafeInteger(args.revision) || args.revision !== old.revision) throw new ServiceError(409, 'VERSION_CONFLICT', 'Consulte a revisão atual antes de editar.')
         const fields = inputObject(args.fields ?? {}, contract.fields.allowedFields)
         if (fields.stage !== undefined && !ATENDIMENTO_STAGES.some(s => s.id === fields.stage)) invalid('Etapa não autorizada para operação rotineira.')
-        if (fields.stage !== 'rejeitados' && fields.stage!=='ultimo-contato' && (Object.hasOwn(fields, 'explicitRefusal') || Object.hasOwn(fields, 'rejectionReason')))
-          invalid('Campos de recusa são exclusivos da transição para Rejeitados.')
+        if (fields.stage !== 'rejeitados' && (Object.hasOwn(fields, 'explicitRefusal') || Object.hasOwn(fields, 'rejectionReason')))
+          invalid('Informe os motivos somente ao finalizar o atendimento.')
         if (fields.purpose==='non_commercial' && db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at))
           throw new ServiceError(409,'AI_EXPERIENCE_PROTECTED','A Experiência mantém sua classificação comercial.')
         const patch = {...fields}

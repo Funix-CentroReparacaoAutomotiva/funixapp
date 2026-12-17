@@ -14,7 +14,7 @@ import {validVehicleYear} from './vehicle-registration'
 import { salesChannels } from '../shared/sales'
 import type { SalesContext, SalesStage } from '../shared/sales'
 
-type InlineData = {context:SalesContext;stages:SalesStage[];scheduled:boolean;stageLocked?:boolean;supervisor?:boolean}
+type InlineData = {context:SalesContext;stages:SalesStage[];scheduled:boolean;stageLocked?:boolean}
 type Draft = AtendimentoInput & {nextContactAt?:string}
 const localDateTime = new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
 import './vehicle-registration.css'
@@ -80,7 +80,6 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
   const [detail,setDetail]=useState('')
   const [notice,setNotice]=useState('')
   const reason=[...causes,...(detail.trim()?['Outros: '+detail.trim()]:[])].join('\n')
-  const review=fields.stage==='ultimo-contato'&&closureKind(fields.rejectionReason??'')==='loss'
   async function transition(stage:Atendimento['stage'],rejectionReason=''){
     if(!record||inFlight.current||dirty||conflict)return
     inFlight.current=true
@@ -95,7 +94,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
         rejectionReason:saved.rejectionReason,explicitRefusal:saved.explicitRefusal}
       setFields(fresh);fieldsRef.current=fresh;setBaseline(fresh)
       setClosing(false);setCauses([]);setDetail('')
-      setNotice(stage==='rejeitados'?'Encerramento salvo.':stage==='ultimo-contato'&&rejectionReason?'Encaminhado para revisão.':'Etapa salva.')
+      setNotice(stage==='rejeitados'?'Encerramento salvo.':'Etapa salva.')
       onAutoSaved?.(saved,false)
     }catch(e){
       setFailure((e as Error).message);setConflict((e as RequestFailure).code==='VERSION_CONFLICT')
@@ -251,11 +250,10 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
         </select></div>
         {inline&&<div className="at-field"><label htmlFor="at-next-contact">Próximo contato</label><input id="at-next-contact" type="datetime-local" value={fields.nextContactAt??''} onChange={e=>update('nextContactAt',e.target.value)} /></div>}
         {record&&!inline?.stageLocked&&<fieldset disabled={busy||dirty||conflict}>
-          {review||fields.stage==='rejeitados'?<>
-            <strong>{review?'Revisão do supervisor':'Finalizado'}</strong>
+          {fields.stage==='rejeitados'?<>
+            <strong>Finalizado</strong>
             <p style={{whiteSpace:'pre-line'}}>{fields.rejectionReason}</p>
-            {review&&inline?.supervisor&&<button type="button" onClick={()=>void transition('rejeitados',fields.rejectionReason)}>Confirmar perda comercial</button>}
-            {(!review||inline?.supervisor)&&<button type="button" onClick={()=>void transition('em-negociacao')}>Retornar à negociação</button>}
+            <button type="button" onClick={()=>void transition('em-negociacao')}>Retornar à negociação</button>
           </>:<>
             <label htmlFor="at-stage">Etapa comercial</label>
             <select id="at-stage" value={fields.stage} onChange={event=>void transition(event.target.value as Atendimento['stage'])}>
@@ -269,8 +267,8 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
               </fieldset>)}
               <label>Outros<input value={detail} maxLength={1500} onChange={e=>setDetail(e.target.value)}/></label>
               {!closureKind(reason)&&<p>Selecione motivos compatíveis. Outros exige um motivo categorizado.</p>}
-              <button type="button" disabled={!closureKind(reason)} onClick={()=>void transition(closureKind(reason)==='loss'?'ultimo-contato':'rejeitados',reason)}>
-                {closureKind(reason)==='loss'?'Encaminhar para revisão':'Confirmar encerramento'}
+              <button type="button" disabled={!closureKind(reason)} onClick={()=>void transition('rejeitados',reason)}>
+                Confirmar encerramento
               </button>
             </>}
           </>}

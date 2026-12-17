@@ -275,9 +275,9 @@ export class AtendimentoRepository {
     }catch(error){if (!inTransaction) this.db.exec('ROLLBACK');throw error}
   }
 
-  update(id: string, input: unknown, includeReferences = false, manual = false, inTransaction = false, supervisor=false): Atendimento {
+  update(id: string, input: unknown, includeReferences = false, manual = false, inTransaction = false): Atendimento {
     if(!inTransaction)this.db.exec('BEGIN IMMEDIATE')
-    try {const saved=this.updateRecord(id,input,manual,supervisor);const result=includeReferences?this.get(id,true):saved;if(!inTransaction)this.db.exec('COMMIT');return result}
+    try {const saved=this.updateRecord(id,input,manual);const result=includeReferences?this.get(id,true):saved;if(!inTransaction)this.db.exec('COMMIT');return result}
     catch(error){if(!inTransaction)this.db.exec('ROLLBACK');throw error}
   }
   private identityFields(customers:CustomerRepository,refs:CustomerReferences) {
@@ -340,33 +340,25 @@ export class AtendimentoRepository {
     return this.get(duplicate.id,true)
   }
 
-  private updateRecord(id: string, input: unknown, manual:boolean, supervisor:boolean): Atendimento {
+  private updateRecord(id: string, input: unknown, manual:boolean): Atendimento {
     const { fields, confirmation, channel, revision, references, closed: requestedClosed, dateReason } = validate(input, true)
     let closed=requestedClosed
     const customers=new CustomerRepository(this.db)
     const old=this.get(id)
     if(old.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Este Atendimento mudou em outra edição. Reabra o registro antes de salvar novamente; seus campos não foram gravados.')
-    const pending=old.stage==='ultimo-contato'&&closureKind(old.rejectionReason)==='loss'
     const kind=closureKind(String(fields.rejectionReason??''))
     if(manual){
-      if(pending&&supervisor&&closed!==undefined&&fields.stage===undefined)invalid('Confirme a perda ou retorne à negociação.')
-      if(pending&&supervisor&&fields.stage!==undefined&&!['rejeitados','em-negociacao'].includes(String(fields.stage)))invalid('Confirme a perda ou retorne à negociação.')
-      if(pending&&!supervisor&&(fields.stage!==undefined&&fields.stage!==old.stage||closed!==undefined||
-        fields.rejectionReason!==undefined&&fields.rejectionReason!==old.rejectionReason||fields.purpose!==undefined&&fields.purpose!==old.purpose))
-        throw new ServiceError(403,'REVIEW_REQUIRED','A revisão exige supervisão.')
       if(fields.stage===undefined&&(fields.explicitRefusal!==undefined||fields.rejectionReason!==undefined))invalid('Informe a etapa da decisão.')
       if(fields.purpose!==undefined&&fields.purpose!==old.purpose&&fields.purpose!=='commercial')invalid('Selecione os motivos não comerciais ao encerrar.')
       if(closed===true&&fields.stage!=='rejeitados')invalid('Use Encerrar atendimento.')
       if(fields.stage==='rejeitados'){
         if(old.stage==='rejeitados')invalid('Reabra o atendimento antes de outra decisão.')
-        if(!kind||fields.explicitRefusal||pending&&kind!=='loss')invalid('Selecione motivos compatíveis para o encerramento.')
-        if(kind==='loss'&&(!supervisor||!pending||old.rejectionReason!==fields.rejectionReason))
-          throw new ServiceError(403,'REVIEW_REQUIRED','Encaminhe a perda para revisão em Último contato.')
+        if(!kind||fields.explicitRefusal)invalid('Selecione motivos compatíveis para o encerramento.')
         if(kind==='conversation'){
           if(this.db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(id))invalid('A Experiência exige vínculo comercial.')
           fields.purpose='non_commercial'
         }
-      }else if(fields.rejectionReason&&!(fields.stage==='ultimo-contato'&&kind==='loss'))invalid('Motivos comerciais exigem revisão.')
+      }else if(fields.rejectionReason)invalid('Informe os motivos somente ao finalizar o atendimento.')
       if(fields.stage!==undefined&&fields.stage!==old.stage&&old.stage==='ultimo-contato'&&fields.stage!=='rejeitados')fields.rejectionReason=''
     }
     const previous=customers.available()?customers.references(id):undefined
@@ -431,7 +423,10 @@ export class AtendimentoRepository {
       result = this.db.prepare(`UPDATE atendimentos SET ${closure}phone=?,phone_normalized=?,name=?,vehicle=?,brand=?,model=?,plate=?,reason=?,notes=?,search_text=?,${stageAssignment},rejection_reason=?,explicit_refusal=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?`).run(...closureValues,record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.plate, record.reason, record.notes, searchText(record,!customers.storesKnownPhones()), legacyStage, record.rejectionReason, record.explicitRefusal ? 1 : 0, record.updatedAt, id, revision)
     }
     if (!result.changes) throw new ServiceError(409, 'VERSION_CONFLICT', 'Este Atendimento mudou em outra edição. Reabra o registro antes de salvar novamente; seus campos não foram gravados.')
-    if(supervisor)this.db.prepare("UPDATE erp_sales_stage_events SET actor='Supervisão' WHERE atendimento_id=? AND record_revision=?").run(id,record.revision)
+    if(manual&&fields.stage==='rejeitados'&&useExtension){
+      this.db.prepare(`UPDATE erp_sales_stage_events SET reason_version=1
+        WHERE atendimento_id=? AND record_revision=? AND stage='rejeitados'`).run(id,record.revision)
+    }
     if(fields.purpose!==undefined)this.db.prepare('UPDATE atendimentos SET purpose=? WHERE id=?').run(record.purpose!,id)
     if(fields.deliveryDate!==undefined)writeDeliveryDate(this.db,id,old.deliveryDate??null,record.deliveryDate??null,dateReason,record.updatedAt,false)
     this.saveChannel(id,channel)

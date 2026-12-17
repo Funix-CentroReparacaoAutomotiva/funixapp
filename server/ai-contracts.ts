@@ -430,6 +430,7 @@ const specific:Record<string, {arguments:Record<string,Parameter>;requiredArgume
 }
 const recordId = {type:'string', maxLength:100, pattern:'^[a-zA-Z0-9_:-]{1,100}$',
   description:'Use o ID técnico do Atendimento devolvido pela consulta, nunca o número de exibição.'}
+const closureInstruction='Somente com instrução explícita de encerramento, envie stage rejeitados e rejectionReason com os motivos informados, um por linha. Não deduza perda, recusa ou motivo de uma nota, do prazo ou da etapa. Último contato é uma etapa normal.'
 const atendimentoEditFields = {
   stage, purpose:{type:'string', enum:Object.keys(ATENDIMENTO_PURPOSES)},
   reason:{type:'string', maxLength:8000}, channel:{type:'string', maxLength:100, description:'Canal vazio ou válido no ERP.'},
@@ -470,7 +471,7 @@ export const aiPilotCapabilities = {
     arguments:{
       id:recordId, revision:{type:'integer', minimum:1, description:'Revisão atual do Atendimento.'},
       fields:{type:'object', allowedFields:Object.keys(atendimentoEditFields), properties:atendimentoEditFields,
-        description:'Campos opcionais. Envie ao menos um campo ou appendNote. Perdas exigem ultimo-contato e rejectionReason com motivos separados por quebra de linha. Confirmação exclusiva da supervisão. Outra etapa reabre o Atendimento.'},
+        description:closureInstruction+' Outra etapa reabre o Atendimento.'},
       appendNote:{type:'string', maxLength:4000, pattern:'\\S', description:'Acrescenta texto à nota interna; o total de notes é limitado a 8000 caracteres.'},
     },
     requiredArguments:['id','revision'],
@@ -530,7 +531,7 @@ export function describeAiOperation(name:string,delegated=false) {
       purpose:{...atendimentoEditFields.purpose,enum:Object.keys(ATENDIMENTO_PURPOSES).filter(s=>s!=='non_commercial')},
       reason:atendimentoEditFields.reason,channel:atendimentoEditFields.channel,explicitRefusal:atendimentoEditFields.explicitRefusal,rejectionReason:atendimentoEditFields.rejectionReason}
     return {contractVersion:1,...edit,arguments:{...edit.arguments,fields:{type:'object',allowedFields:[...delegatedAtendimentoFields],properties,
-      description:'Para revisão comercial use ultimo-contato com rejectionReason (motivos exatos separados por quebra de linha). Finalização direta apenas cadastral. Sem exclusão ou confirmação de perda.'}},
+      description:closureInstruction+' Sem exclusão ou classificação não comercial.'}},
       notes:'Competência delegada para movimentação, encerramento e reabertura, preservando histórico. Sem exclusão. Respeite revisão e regras de Experiência.'}
   }
   const pilot=pilotCapability(name)

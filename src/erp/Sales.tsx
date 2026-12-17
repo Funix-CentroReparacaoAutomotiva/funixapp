@@ -112,7 +112,6 @@ function FunnelPreview({card,onClick}:{card:FunnelCard;onClick:()=>void}) {
     <FunnelPhone card={card}/>
     {vehicle&&<span className="erp-funnel-vehicle">{vehicle}</span>}
     {card.complementary&&<span className="erp-sales-classification-badge">Complementar</span>}
-    {record.stage==='ultimo-contato'&&record.rejectionReason&&<strong>Revisão do supervisor</strong>}
     <span>Última atividade · {dateLabel(card.lastActivityAt)}</span>
     <span className={card.overdue?'erp-sales-alert':''}>{card.overdue?'Retorno vencido':'Próximo contato'} · {dateLabel(card.nextContactAt)}</span>
     {(context.channel||context.origin)&&<span>{[context.channel,context.origin].filter(Boolean).join(' · ')}</span>}
@@ -214,7 +213,7 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
               const vehicle=recordVehicle(record)
               return <button type="button" key={record.id} className={'erp-funnel-chip urgency-'+urgency} aria-label={[name,card.identity?.phone,vehicle,card.identity?.needsPrimaryContact&&!card.identity?.needsPrimaryEntity?'Definir contato':null,card.complementary?'Complementar':null].filter(Boolean).join(' · ')}
                 aria-description={urgencyLabels[urgency]} title={urgencyLabels[urgency]} onClick={()=>card.complementary?openComplement(card.complementary.experienceId):openRecord(record.id)}>
-                <strong className="erp-funnel-name" title={name}>{name}</strong><FunnelPhone card={card}/>{vehicle&&<span className="erp-funnel-vehicle">{vehicle}</span>}{card.complementary&&<span>Complementar</span>}{record.stage==='ultimo-contato'&&record.rejectionReason&&<span>Revisão do supervisor</span>}
+                <strong className="erp-funnel-name" title={name}>{name}</strong><FunnelPhone card={card}/>{vehicle&&<span className="erp-funnel-vehicle">{vehicle}</span>}{card.complementary&&<span>Complementar</span>}
               </button>
             })}</div>}
         </section>
@@ -447,7 +446,7 @@ export function SalesRecord({id,openExperience,scrollNotes,onDirty,onBusy,onOpen
   const [refresh,setRefresh]=useState(0)
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[moving,setMoving]=useState(false)
   const update=useAutoRefresh(!editing&&!saving&&!moving)
-  const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;followup:{step:string|null;paused:boolean;optOut:boolean};supervisor:boolean;stageLocked:boolean;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
+  const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;followup:{step:string|null;paused:boolean;optOut:boolean};stageLocked:boolean;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
   const data=read.data, invalidate=()=>setRefresh(count=>count+1)
   useEffect(()=>{if(scrollNotes&&data)document.querySelector('.sales-comments')?.scrollIntoView({block:'start'})},[scrollNotes,Boolean(data)])
   useTaskRecord(id)
@@ -460,7 +459,7 @@ export function SalesRecord({id,openExperience,scrollNotes,onDirty,onBusy,onOpen
     {data.tracking&&<div inert={editing||saving}>
       <CommercialHandoff card={data.tracking} refreshing={read.loading} onSave={invalidate} onBusy={value=>{setMoving(value);onBusy(value)}} onAuthRequired={onAuthRequired}/>
     </div>}
-    <div inert={moving}><AtendimentoForm key={id} record={data.record} inline={{supervisor:data.supervisor,context:data.context,stages:data.stages,scheduled:!!data.experienceId,stageLocked:data.stageLocked}} onSaved={record=>{onAutoSaved(record,false);invalidate()}}
+    <div inert={moving}><AtendimentoForm key={id} record={data.record} inline={{context:data.context,stages:data.stages,scheduled:!!data.experienceId,stageLocked:data.stageLocked}} onSaved={record=>{onAutoSaved(record,false);invalidate()}}
       onAutoSaved={(record,contactsChanged)=>{onAutoSaved(record,contactsChanged);invalidate()}}
       onDirty={editDirty} onBusy={editBusy} onMessage={onMessage} onAuthRequired={onAuthRequired}/></div>
     <div className="sales-record-secondary" inert={editing||saving||moving}>

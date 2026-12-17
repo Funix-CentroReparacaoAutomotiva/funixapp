@@ -40,7 +40,8 @@ async def run():
             await board.locator(".erp-funnel-chip").click()
             stage = page.get_by_label("Etapa comercial", exact=True)
             await page.get_by_role("button", name="Encerrar atendimento").click()
-            await page.get_by_label("Registro de teste", exact=True).check()
+            await page.get_by_label("Preço", exact=True).check()
+            await page.get_by_label("Distância", exact=True).check()
             await page.wait_for_timeout(900)
             before = await (await context.request.get(ORIGIN + "/api/atendimentos/" + record_id)).json()
             assert before["stage"] == "novo-lead" and not before.get("closedAt")
@@ -48,6 +49,7 @@ async def run():
             await expect(page.get_by_text("Encerramento salvo.", exact=True)).to_be_visible()
             closed = await (await context.request.get(ORIGIN + "/api/atendimentos/" + record_id)).json()
             assert closed["stage"] == "rejeitados" and closed["closedAt"] and not closed["explicitRefusal"]
+            assert closed["rejectionReason"] == "Preço\nDistância"
             await page.get_by_role("button", name="Voltar à visão anterior").click()
             await expect(board.get_by_role("button", name="Vendas QA")).to_have_count(0)
             await page.get_by_role("button", name="Filtros", exact=True).click()
@@ -65,7 +67,7 @@ async def run():
             await expect(rejected.locator(".erp-funnel-chip")).to_have_count(0)
             assert not harness.external and not harness.page_errors, (harness.external, harness.page_errors)
             await browser.close()
-            harness.mark("Encerramento administrativo e reabertura no funil")
+            harness.mark("Encerramento comercial direto e reabertura no funil")
     finally:
         harness.cleanup()
 

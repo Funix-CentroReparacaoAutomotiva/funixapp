@@ -109,7 +109,10 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
     assert.equal(current.data.revision,at.revision+1)
     assert.equal((await call('atendimento.editar',{...note,appendNote:'Outra nota'},key)).status,409)
     const blank=repo.create({purpose:'unclassified'})
-    const closeArgs={id:blank.id,revision:blank.revision,fields:{stage:'rejeitados',rejectionReason:'Cadastro incompleto'}}
+    for(const fields of [{stage:'ultimo-contato',rejectionReason:'Preço'},{stage:'rejeitados'},{rejectionReason:'Preço'}]){
+      assert.equal((await call('atendimento.editar',{id:blank.id,revision:blank.revision,fields,appendNote:'Preço'},randomUUID())).status,400)
+    }
+    const closeArgs={id:blank.id,revision:blank.revision,fields:{stage:'rejeitados',rejectionReason:'Preço\nDistância'}}
     const closeKey=randomUUID(), closedResponse=await call('atendimento.editar',closeArgs,closeKey)
     assert.equal(closedResponse.status,200)
     const closed=await closedResponse.json()

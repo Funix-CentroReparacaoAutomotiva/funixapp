@@ -8,6 +8,5 @@ export type ErpRequest = {
   body: unknown
   now: () => number
   // Internal callers only; never derived from the HTTP request body.
-  supervisor?: boolean
   participate?: boolean
 }

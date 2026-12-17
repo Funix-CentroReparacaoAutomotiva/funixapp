@@ -13,10 +13,10 @@ import {commercialFixture} from './fixtures/commercial.ts'
 const origin = 'http://localhost:5173'
 const password = 'test-only-password-123'
 
-function start(secret: string | undefined = password, now?: () => number, appOrigin = origin, revision?: string, supervisorPassword?:string) {
+function start(secret: string | undefined = password, now?: () => number, appOrigin = origin, revision?: string) {
   const db = openDatabase(':memory:')
   const repository = new AtendimentoRepository(db)
-  const makeHandler=()=>createRequestHandler({supervisorPassword,budgetRenderer:syntheticRenderer, atendimentos: repository, password: secret, origin: appOrigin, now, revision })
+  const makeHandler=()=>createRequestHandler({budgetRenderer:syntheticRenderer, atendimentos: repository, password: secret, origin: appOrigin, now, revision })
   let handler=makeHandler()
   const request = async (path: string, init?: RequestInit): Promise<Response> => {
     const req = Object.assign(Readable.from(init?.body ? [String(init.body)] : []), {
@@ -704,29 +704,28 @@ test('TV01: authorization is independent, single-use, persistent, limited and re
   }finally{app.close()}
 })
 
-test('#487 revisão com sessão distinta, autosave e reabertura auditável',async()=>{
-  const secret='supervisao-sintetica'
-  const app=start(password,undefined,origin,undefined,secret)
+test('#487 sessão normal finaliza diretamente, preserva autosave e permite reabertura auditável',async()=>{
+  const app=start()
   try{
-    const operator=await authenticate(app)
-    const login=await app.write('/api/session','POST',{password:secret},'')
-    const supervisor=login.headers.get('set-cookie')!.split(';')[0]!
+    const cookie=await authenticate(app)
     const at=app.repository.create({purpose:'unclassified'})
     const path='/api/atendimentos/'+at.id
     const loss={stage:'rejeitados',rejectionReason:'Preço\nDistância'}
-    const patch=(revision:number,fields:object,cookie=operator)=>app.write(path,'PATCH',{revision,...fields},cookie)
-    assert.equal((await patch(1,loss)).status,403)
-    assert.equal((await patch(1,{...loss,stage:'ultimo-contato'})).status,200)
-    assert.equal((await patch(2,{notes:'Outra edição'})).status,200)
-    assert.equal((await patch(3,{stage:'em-negociacao'})).status,403)
-    assert.equal((await patch(3,loss)).status,403)
-    assert.equal((await patch(3,loss,supervisor)).status,200)
+    const patch=(revision:number,fields:object)=>app.write(path,'PATCH',{revision,...fields},cookie)
+    assert.equal((await app.write(path,'PATCH',{revision:1,...loss},'')).status,401)
+    assert.equal((await app.write('/api/erp/sales/records/'+at.id+'/data','POST',
+      {record:{revision:1,...loss},contextRevision:0},cookie)).status,422)
+    assert.equal((await patch(1,{...loss,stage:'ultimo-contato'})).status,400)
+    assert.equal((await patch(1,{notes:'Outra edição'})).status,200)
+    assert.equal((await patch(2,loss)).status,200)
     assert.equal(app.repository.get(at.id).explicitRefusal,false)
-    assert.equal((await patch(3,loss,supervisor)).status,409)
-    assert.equal((await patch(4,{stage:'em-negociacao'})).status,200)
+    assert.equal((await patch(2,loss)).status,409)
+    assert.equal((await patch(3,{stage:'ultimo-contato'})).status,200)
+    assert.equal(app.repository.get(at.id).rejectionReason,'')
+    assert.equal((await patch(4,{stage:'frio'})).status,200)
     const rows=app.db.prepare('SELECT stage,actor,reason FROM erp_sales_stage_events WHERE atendimento_id=? ORDER BY id').all(at.id)
-    assert.deepEqual(rows.map(r=>r.stage),['ultimo-contato','rejeitados','em-negociacao'])
-    assert.equal(rows[1]?.actor,'Supervisão')
-    assert.equal(rows[1]?.reason,loss.rejectionReason)
+    assert.deepEqual(rows.map(r=>r.stage),['rejeitados','ultimo-contato','frio'])
+    assert.ok(rows.every(row=>row.actor==='ERP'))
+    assert.equal(rows[0]?.reason,loss.rejectionReason)
   }finally{app.close()}
 })
