@@ -107,9 +107,7 @@ function movement({ db, body, now, participate }: ErpRequest) {
     switch (action) {
       case 'entry': {
         if (nextPhase !== 'scheduled' || enteredAt || !current.plate) throw workshopError('Confira a situação da Experiência e a placa antes de confirmar a entrada.')
-        const atendimento=db.prepare('SELECT closed_at,stage FROM atendimentos WHERE id=?').get(current.atendimentoId)
-        if(atendimento?.closed_at||atendimento?.stage==='rejeitados')
-          throw workshopError('Confirme que o Atendimento está aberto.',409)
+        // An existing Experience has its own entry and inspection lifecycle.
         if(yard.some(vehicle=>vehicle.experienceId!==experienceId&&vehicle.present&&normalizedPlate(vehicle.plate)===normalizedPlate(current.plate)))
           throw workshopError('Já existe um veículo presente com esta placa em outra Experiência.',409)
         if(!purpose&&!current.entryPurpose)

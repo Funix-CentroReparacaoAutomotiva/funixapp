@@ -136,7 +136,7 @@ async def device_case(browser,device,viewport):
   await page.get_by_role('button',name='Confirmação',exact=True).click();await expect(history.locator('.budget-history-row')).to_have_count(total_count)
   await expect(history.locator('.confirmation-heading button')).to_have_count(0)
   await expect(history.locator('.confirmation-actions').get_by_role('button',name='Agendar',exact=True)).to_be_visible()
-  await expect(history.locator('.confirmation-actions').get_by_role('button',name='Encerrar atendimento',exact=True)).to_be_visible()
+  await expect(history.locator('.confirmation-actions').get_by_role('button',name='Encerrar atendimento',exact=True)).to_have_count(0)
   assert await history.locator('.confirmation-actions').evaluate("(el)=>!!(el.previousElementSibling||el.closest('.confirmation-close').previousElementSibling)")
   assert await history.locator('.budget-history-group h2').all_text_contents()==['Cenário 1','Cenário 2']
   assert await history.locator('.budget-history-group').nth(0).locator('.budget-history-letter').all_text_contents()==['A','B','C','D','E']

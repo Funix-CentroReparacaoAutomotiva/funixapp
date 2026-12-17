@@ -105,6 +105,7 @@ export interface AppOptions {
   cancelledPdfRenderer?:(pdf:Buffer)=>Promise<Buffer>
   osPdfRenderer?:(order:import('../shared/work-order.ts').WorkOrder)=>Promise<Buffer> // synthetic QA only
   atendimentos: AtendimentoRepository
+  supervisorPassword?: string
   password?: string
   origin?: string
   revision?: string
@@ -187,6 +188,10 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const configured = Boolean(options.password && options.password.length >= 12 && options.password.length <= 256)
   const salt = randomBytes(16)
   const expected = scryptSync(configured ? options.password! : randomBytes(32).toString('hex'), salt, 32)
+  const supervisorKey=options.supervisorPassword && options.supervisorPassword.length>=12 &&
+    options.supervisorPassword.length<=256 && options.supervisorPassword!==options.password
+    ? scryptSync(options.supervisorPassword,salt,32):null
+  const supervisors=new Set<string>()
   const sessions = new Map<string, number>()
   const attempts = new Map<string, { count: number; expires: number }>()
   const trustedLoginProxies = options.trustedLoginProxies ?? parseTrustedLoginProxies(process.env.FUNIX_LOGIN_TRUSTED_PROXY_IPS)
@@ -287,7 +292,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       const cookie = req.headers.cookie?.split(';').map(item => item.trim()).find(item => item.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1) ?? ''
       const authenticated = (sessions.get(cookie) ?? 0) > now()
-      if (cookie && !authenticated) sessions.delete(cookie)
+      if (cookie && !authenticated) {sessions.delete(cookie);supervisors.delete(cookie)}
 
       // TV credentials never participate in the general ERP session gate.
       if(url.pathname==='/api/tv/1/data'||url.pathname==='/api/tv/1/activate'){
@@ -370,7 +375,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if (!['POST', 'DELETE'].includes(req.method ?? '')) return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
         if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem da solicitação não autorizada.')
         if (req.method === 'DELETE') {
-          sessions.delete(cookie)
+          {sessions.delete(cookie);supervisors.delete(cookie)}
           res.setHeader('Set-Cookie', `${cookieName}=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0${secure ? '; Secure' : ''}`)
           return send(200, { authenticated: false, configured })
         }
@@ -390,12 +395,15 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         attempts.set(address, attempt)
         const body = await readJson(req, 1024)
         const password = body && typeof body === 'object' && 'password' in body ? body.password : null
-        if (typeof password !== 'string' || password.length > 256 || !timingSafeEqual(scryptSync(password, salt, 32), expected)) return fail(401, 'INVALID_CREDENTIALS', 'Senha incorreta.')
+        const key=typeof password==='string'&&password.length<=256?scryptSync(password,salt,32):null
+        const supervisor=key&&supervisorKey&&timingSafeEqual(key,supervisorKey)
+        if (!key||(!timingSafeEqual(key,expected)&&!supervisor)) return fail(401, 'INVALID_CREDENTIALS', 'Senha incorreta.')
         attempts.delete(address)
-        for (const [id, expires] of sessions) if (expires <= now()) sessions.delete(id)
+        for (const [id, expires] of sessions) if (expires <= now()) {sessions.delete(id);supervisors.delete(id)}
         if (sessions.size >= 100) return fail(503, 'SESSION_LIMIT', 'Limite de sessões atingido.')
         const token = randomBytes(32).toString('hex')
         sessions.set(token, now() + duration)
+        if(supervisor)supervisors.add(token)
         res.setHeader('Set-Cookie', `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=${duration / 1000}${secure ? '; Secure' : ''}`)
         return send(200, { authenticated: true, configured })
       }
@@ -506,7 +514,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a solicitação.')
         }
         return send(200, handler({
-          db: options.atendimentos.db, method, path: '/' + segments.join('/'), query: url.searchParams, body, now,
+          db: options.atendimentos.db, supervisor:supervisors.has(cookie), method, path: '/' + segments.join('/'), query: url.searchParams, body, now,
         }))
       }
 
@@ -1549,7 +1557,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if (!req.headers['content-type']?.startsWith('application/json')) return fail(415, 'JSON_REQUIRED', 'Envie um corpo JSON.')
         const body = await readJson(req, 64 * 1024)
         if (collection) return send(201, options.atendimentos.create(body,false,true))
-        return send(200, withChatIdentity(options.atendimentos.update(record![1]!, body,true,true)))
+        return send(200, withChatIdentity(options.atendimentos.update(record![1]!, body,true,true,false,supervisors.has(cookie))))
       }
       if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Este comando não está disponível neste incremento.')
       return fail(404, 'NOT_FOUND', 'Rota ou identificador não encontrado.')

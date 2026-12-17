@@ -468,7 +468,7 @@ export const aiPilotCapabilities = {
     arguments:{
       id:recordId, revision:{type:'integer', minimum:1, description:'Revisão atual do Atendimento.'},
       fields:{type:'object', allowedFields:Object.keys(atendimentoEditFields), properties:atendimentoEditFields,
-        description:'Campos opcionais. Envie ao menos um campo ou appendNote. Rejeitados exige motivo (rejectionReason ou appendNote); explicitRefusal é verdadeiro somente para recusa confirmada. Outra etapa reabre o Atendimento.'},
+        description:'Campos opcionais. Envie ao menos um campo ou appendNote. Perdas exigem ultimo-contato e rejectionReason com motivos separados por quebra de linha. Confirmação exclusiva da supervisão. Outra etapa reabre o Atendimento.'},
       appendNote:{type:'string', maxLength:4000, pattern:'\\S', description:'Acrescenta texto à nota interna; o total de notes é limitado a 8000 caracteres.'},
     },
     requiredArguments:['id','revision'],
@@ -528,7 +528,7 @@ export function describeAiOperation(name:string,delegated=false) {
       purpose:{...atendimentoEditFields.purpose,enum:Object.keys(ATENDIMENTO_PURPOSES).filter(s=>s!=='non_commercial')},
       reason:atendimentoEditFields.reason,channel:atendimentoEditFields.channel,explicitRefusal:atendimentoEditFields.explicitRefusal,rejectionReason:atendimentoEditFields.rejectionReason}
     return {contractVersion:1,...edit,arguments:{...edit.arguments,fields:{type:'object',allowedFields:[...delegatedAtendimentoFields],properties,
-      description:'Todas as etapas do funil, inclusive Rejeitados e reabertura. Para Rejeitados informe rejectionReason ou appendNote; explicitRefusal somente se confirmado. Não autoriza exclusão nem classificação não comercial.'}},
+      description:'Para revisão comercial use ultimo-contato com rejectionReason (motivos exatos separados por quebra de linha). Finalização direta apenas cadastral. Sem exclusão ou confirmação de perda.'}},
       notes:'Competência delegada para movimentação, encerramento e reabertura, preservando histórico. Sem exclusão. Respeite revisão e regras de Experiência.'}
   }
   const pilot=pilotCapability(name)

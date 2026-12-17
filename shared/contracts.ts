@@ -4,12 +4,13 @@ export interface ApiError {
 }
 
 export const ATENDIMENTO_STAGES = [
-  { id: 'novo-lead', name: 'Novo lead' },
+  { id: 'novo-lead', name: 'Novo contato' },
   { id: 'aguardando-dados', name: 'Aguardando dados' },
   { id: 'em-negociacao', name: 'Em negociação' },
   { id: 'morno', name: 'Morno' },
   { id: 'frio', name: 'Frio' },
-  { id: 'rejeitados', name: 'Encerrados' },
+  { id: 'ultimo-contato', name: 'Último contato' },
+  { id: 'rejeitados', name: 'Finalizado' },
 ] as const
 
 export const administrativeDuplicatePrefix = 'Duplicidade administrativa. Atendimento principal: '
