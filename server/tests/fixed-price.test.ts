@@ -11,7 +11,8 @@ import {scheduleInput,identifyForProduction,enterForProduction} from './fixtures
 import {AtendimentoRepository} from '../atendimentos.ts'
 import {ProductionRepository} from '../production.ts'
 import {FinanceRepository} from '../finance.ts'
-import {changeCommercial} from '../fixed-price.ts'
+import {ComponentRepository} from '../components.ts'
+import {ensureCommercialSchema,changeCommercial} from '../fixed-price.ts'
 import {executeAiTool,type Credential} from '../ai-tools.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {listWorkshopVehicles} from '../erp/workshop.ts'
@@ -19,14 +20,15 @@ import {listWorkshopVehicles} from '../erp/workshop.ts'
 const now=()=>Date.parse('2026-11-22T15:00:00Z')
 function fixture(){
  const db=openDatabase(':memory:')
- const {at:{id:at},scenario}=commercialFixture(db)
+ const {at:{id:at},scenario,item,commercial,service,dimension}=commercialFixture(db)
  const production=new ProductionRepository(db,now),finance=new FinanceRepository(db,now),atendimentos=new AtendimentoRepository(db)
  identifyForProduction(db,at)
  const state=production.schedule(at,scheduleInput(db,at,[]))
  const change=(revision:number,args:object)=>changeCommercial(db,at,{revision,requestId:randomUUID(),...args},'qa',now())
- return {db,at,scenario,production,finance,atendimentos,state,change}
+ return {db,at,scenario,item,commercial,service,dimension,production,finance,atendimentos,state,change}
 }
 const fixed={action:'switch',commercialMode:'fixed-price'}
+const detailed={action:'switch',commercialMode:'detailed',confirmed:true}
 const price={action:'formalize',amountCents:12003}
 test('Exclusividade, histórico, títulos, saldo, concorrência e funil',()=>{
  const {db,at,scenario,production,finance,atendimentos,state,change}=fixture()
@@ -35,9 +37,9 @@ test('Exclusividade, histórico, títulos, saldo, concorrência e funil',()=>{
   assert.throws(()=>change(0,price))
   change(0,fixed)
   assert.throws(()=>change(0,price))
-  assert.throws(()=>db.prepare('UPDATE scenarios SET name=? WHERE id=?').run('Outro',scenario.id),/Valor fechado/)
+  db.prepare('UPDATE scenarios SET name=? WHERE id=?').run('Outro',scenario.id)
   change(1,{action:'switch',commercialMode:'detailed'})
-  assert.equal(db.prepare('SELECT name FROM scenarios WHERE id=?').get(scenario.id)?.name,scenario.name)
+  assert.equal(db.prepare('SELECT name FROM scenarios WHERE id=?').get(scenario.id)?.name,'Outro')
   change(2,fixed)
   assert.ok(atendimentos.list({funnel:true}).items.some(i=>i.id===at))
   change(3,price)
@@ -47,6 +49,7 @@ test('Exclusividade, histórico, títulos, saldo, concorrência e funil',()=>{
   const invoice={action:'invoice',id:randomUUID(),invoiceNumber:'QA-102',amountCents:6000,date:'2026-11-21'}
   assert.equal(finance.experienceEntry(at,invoice).billedCents,6000)
   assert.equal(finance.experienceEntry(at,invoice).invoices?.length,1)
+  assert.throws(()=>change(4,detailed),/faturamento registrado/)
   assert.equal(finance.experience(at).paidCents,0)
   assert.throws(()=>finance.experienceEntry(at,{...invoice,id:randomUUID(),invoiceNumber:'QA-103',amountCents:6004}))
   const receipt={id:randomUUID(),action:'receive',amountCents:3000,date:'2026-11-21',paymentMethod:'pix'}
@@ -60,6 +63,7 @@ test('Exclusividade, histórico, títulos, saldo, concorrência e funil',()=>{
   assert.equal(finance.experienceEntry(at,title).openTitles.length,1)
   assert.throws(()=>finance.experienceEntry(at,{...title,id:randomUUID()}))
   assert.throws(()=>change(5,{action:'rectify',amountCents:13000}))
+  assert.throws(()=>change(5,detailed),/recebimentos ativos.*títulos a receber/)
   finance.settle(title.id,{id:randomUUID(),amountCents:11000,date:'2026-11-22',paymentMethod:'pix'})
   assert.equal(finance.experience(at).balanceCents,0)
  }finally{db.close()}
@@ -98,23 +102,75 @@ test('Delegação explícita, replay e saída histórica sem OS ou evento técni
   for(const t of ['production_budget_transitions','work_orders','financial_titles'])assert.equal(db.prepare('SELECT * FROM '+t).get(),undefined)
  }finally{db.close()}
 })
-test('Emissão e prévia bloqueadas mesmo com token obtido antes da troca',async()=>{
- const {db,at,scenario,change}=fixture()
+test('Migração remove bloqueios antigos sem perder histórico, diagnóstico e componentes',()=>{
+ const {db,at,change,commercial,item,service,dimension,production}=fixture()
  try{
-  const budgets=new BudgetRepository(db),input={scenarioId:scenario.id,negotiation:{mode:'none'} as const}
-  const previewToken=budgets.preview(at,input).token
   change(0,fixed)
-  assert.throws(()=>budgets.preview(at,input),/Valor fechado/)
-  await assert.rejects(budgets.emit(at,{...input,previewToken,idempotencyKey:randomUUID()}),/Valor fechado/)
-  assert.equal(budgets.list(at).length,0)
+  change(1,price)
+  db.exec("CREATE TRIGGER fixed_component_items_INSERT BEFORE INSERT ON component_items BEGIN SELECT RAISE(ABORT,'legado'); END; CREATE TRIGGER fixed_diagnosis_services_DELETE BEFORE DELETE ON diagnosis_services BEGIN SELECT RAISE(ABORT,'legado'); END;")
+  ensureCommercialSchema(db)
+  ensureCommercialSchema(db)
+  commercial.updateDiagnosis(at,item.id,{revision:item.revision,services:[{serviceId:service.id,dimensionId:dimension.id,quantity:'4'}]})
+  new ComponentRepository(db).save(at,{pieceId:item.id,name:'Presilha QA',quantity:'2',manualPrice:'10',notes:''})
+  assert.equal(production.get(at).commercial?.amountCents,12003)
+  assert.throws(()=>db.exec('DELETE FROM experience_commercial_events'),/immutable/)
  }finally{db.close()}
 })
-test('Documento emitido impede a troca',async()=>{
- const {db,at,scenario,change}=fixture()
+test('OS técnica, troca confirmada e nova formalização sem cobrança duplicada',async()=>{
+ const {db,at,scenario,change,production,finance}=fixture()
  try{
   const budgets=new BudgetRepository(db),input={scenarioId:scenario.id,negotiation:{mode:'none'} as const}
-  await budgets.emit(at,{...input,previewToken:budgets.preview(at,input).token,idempotencyKey:randomUUID()})
-  assert.throws(()=>change(0,fixed),/documentos/)
+  const emit=(previewToken=budgets.preview(at,input).token)=>budgets.emit(at,{...input,previewToken,idempotencyKey:randomUUID()})
+  const old=budgets.preview(at,input).token
+  change(0,fixed)
+  await assert.rejects(emit(old))
+  await assert.rejects(emit(),/Formalize/)
+  change(1,{...price,effectiveDate:'2026-11-20'})
+  const version=await emit()
+  assert.equal(version.snapshot.fixedPriceRevision,2)
+  production.confirmCommercialConsent(at,version.id,{confirmed:true})
+  enterForProduction(db,at,now)
+  production.authorize(at,version.id,{confirmed:true,operator:'QA'})
+  assert.equal(finance.experience(at).balanceCents,12003)
+  const request={...detailed,requestId:randomUUID()}
+  const result=change(2,request)
+  assert.deepEqual(change(2,request),result)
+  assert.equal(result.history[1]?.amountCents,12003)
+  assert.equal(result.history[2]?.effectiveDate,null)
+  assert.equal(finance.experience(at).balanceCents,0)
+  assert.equal(production.get(at).budgets[0]?.state,'authorized')
+  assert.equal(budgets.preview(at,input).snapshot.complementaryExperienceId,undefined)
+  assert.equal(change(3,fixed).amountCents,null)
+  change(4,{...price,amountCents:150000})
+  assert.equal(finance.experience(at).balanceCents,150000)
+ }finally{db.close()}
+})
+test('Proposta preservada exige modalidade compatível e aceite ativo impede a troca',async()=>{
+ const {db,at,scenario,change,production}=fixture()
+ try{
+  const budgets=new BudgetRepository(db),input={scenarioId:scenario.id,negotiation:{mode:'none'} as const}
+  const v=await budgets.emit(at,{...input,previewToken:budgets.preview(at,input).token,idempotencyKey:randomUUID()})
+  change(0,fixed)
+  const accept=()=>production.confirmCommercialConsent(at,v.id,{confirmed:true})
+  assert.throws(accept,/Emita outro/)
+  change(1,detailed)
+  accept()
+  assert.throws(()=>change(2,fixed),/orçamento aprovado/)
   assert.equal(budgets.list(at).length,1)
+ }finally{db.close()}
+})
+test('Custo a pagar não impede troca e estorno explícito libera recebimento direto',()=>{
+ const {db,state,at,change,finance}=fixture()
+ try{
+  finance.create({id:randomUUID(),experienceId:state.experience!.id,kind:'payable',counterparty:'Fornecedor QA',description:'Componente',amountCents:800,dueDate:'2026-11-30'})
+  change(0,fixed)
+  change(1,price)
+  const id=randomUUID()
+  finance.experienceEntry(at,{id,action:'receive',amountCents:500,date:'2026-11-21',paymentMethod:'pix'})
+  assert.throws(()=>change(2,detailed),/recebimentos ativos/)
+  finance.reverse(id,id)
+  change(2,detailed)
+  assert.equal(finance.experience(at).balanceCents,0)
+  assert.equal(db.prepare("SELECT count(*) n FROM financial_titles WHERE kind='payable'").get()?.n,1)
  }finally{db.close()}
 })

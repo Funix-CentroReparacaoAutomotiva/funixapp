@@ -1,5 +1,5 @@
 import {customerCatalog,contactCatalog,contactChannelCatalog,contactOwnerColumn} from '../customer-catalog.ts'
-import { recordConfirmedSalesContact } from '../erp/sales-events.ts'
+import { recordConfirmedSalesContact,recordSalesReply } from '../erp/sales-events.ts'
 import {atendimentoDisplayPhone} from './conversation-phones.ts'
 import { randomUUID, createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
@@ -466,6 +466,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
     if(e.type!=='message.upsert'||e.selfChat||!newMessage||!members||this.contextHeld(jid))return
     const plan=this.interaction(jid), id=this.rememberProviderConversation(jid)
     const timestamp=new Date(e.message.timestamp!*1000).toISOString()
+    if(plan.at&&e.message.fromMe===false)recordSalesReply(this.db,plan.at,timestamp)
     if(e.message.fromMe!==false&&(!allowOutgoingStart||plan.at)){
       if(plan.at&&this.canonicalChannelSendAllowed(jid)){
         this.db.prepare('INSERT OR IGNORE INTO atendimento_contact_events VALUES(?,?,?,?)').run(plan.at,id,e.message.messageId,timestamp)
@@ -578,6 +579,7 @@ export class LocalConversationAssociations extends ConversationIdentities implem
       }
       at=this.ensureInteraction(jid,target,contactId,phone,initial.name,e.message.fromMe?'authenticated_outbound':'authenticated_inbound')
       this.db.prepare('INSERT OR IGNORE INTO atendimento_contact_events VALUES(?,?,?,?)').run(at,id,e.message.messageId,timestamp)
+      if(e.message.fromMe===false&&at!==plan.at)recordSalesReply(this.db,at,timestamp)
       if(e.message.fromMe===true)recordConfirmedSalesContact(this.db,at,e.message.messageId,timestamp)
     }
     if(!prior)this.db.prepare('INSERT INTO conversation_initialization VALUES(?,?,?,?,?,?)')

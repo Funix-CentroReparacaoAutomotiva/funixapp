@@ -1,3 +1,4 @@
+import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
 import {changeCommercial} from './fixed-price.ts'
 import {hasPrincipalEntity} from './primary-entity-v51.ts'
 import {addEntityRole,listEntityRoles} from './entity-registry.ts'
@@ -20,6 +21,7 @@ import {SharedConversationIdentity} from './chat/shared-identity.ts'
 import {ShortNumberReview,reviewedNumber} from './chat/short-number-review.ts'
 import {ContactChannels} from './chat/contact-channels.ts'
 import { CustomerRepository,pendingShortNumber } from './customers.ts'
+import { funnel } from './erp/sales.ts'
 import { funnelProjection } from './funnel.ts'
 import { identifier as chatIdentifier } from './chat/events.ts'
 import type { ConversationRuntime } from './chat/conversation-runtime.ts'
@@ -1516,7 +1518,14 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const limit = url.searchParams.get('limit') ?? '50'
         const offset = url.searchParams.get('offset') ?? '0'
         if (!/^\d+$/.test(limit) || !/^\d+$/.test(offset)) return fail(400, 'INVALID_QUERY', 'Parâmetros de busca inválidos.')
-        const result=options.atendimentos.list({ q, limit: Number(limit), offset: Number(offset), funnel: url.searchParams.get('funil') === '1' })
+        if(url.searchParams.get('funil')==='1'){
+          const start=Number(offset),size=Number(limit)
+          if(!Number.isSafeInteger(start)||size<1||size>100)return fail(400,'INVALID_QUERY','Página inválida.')
+          const {cards}=funnel(options.atendimentos.db,new URLSearchParams({q}),now())
+          const items=cards.slice(start,start+size).map(({record,lane})=>({...record,stage:lane}))
+          return send(200,{items,total:cards.length,nextOffset:start+size<cards.length?start+size:null,stages:ATENDIMENTO_STAGES})
+        }
+        const result=options.atendimentos.list({ q, limit: Number(limit), offset: Number(offset) })
         return send(200,{...result,items:funnelProjection(options.atendimentos.db,new CustomerRepository(options.atendimentos.db).present(result.items))})
       }
       const withChatIdentity=(atendimento:ReturnType<AtendimentoRepository['get']>)=>{
@@ -1554,7 +1563,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Este comando não está disponível neste incremento.')
       return fail(404, 'NOT_FOUND', 'Rota ou identificador não encontrado.')
     } catch (error) {
-      if(error instanceof Error&&error.message.includes('Valor fechado vigente.'))return fail(409,'COMMERCIAL_CONFLICT','Valor fechado vigente.')
+      if(error instanceof Error&&error.message.startsWith('Atualize a prévia e confira'))return fail(409,'COMMERCIAL_CONFLICT',error.message)
       if(error instanceof PossibleDuplicateAtendimentoError)
         return send(409,{error:{code:error.code,message:error.message,requestId,
           candidates:error.candidates,confirmationToken:error.confirmationToken}})

@@ -224,7 +224,7 @@ test('Pagador histórico encerrado mantém referência, orçamento e PDF; rascun
     const input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'}}
     const p=budgets.preview(historical.id,input),key=randomUUID()
     const issued=await budgets.emit(historical.id,{...input,previewToken:p.token,idempotencyKey:key})
-    const closed=at.update(historical.id,{revision:at.get(historical.id).revision,closed:true},true,true)
+    const closed=at.update(historical.id,{revision:at.get(historical.id).revision,stage:"rejeitados",rejectionReason:"Registro de teste"},true,true)
     production.reject(historical.id,issued.id,'commercial',{reason:'Recusa sintética do orçamento'})
     archiveFixture(db,duplicate.id,canonical.id)
     const frozen=()=>({

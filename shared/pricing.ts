@@ -50,6 +50,7 @@ export interface BudgetSnapshot {
  replacement?:import('./commercial.ts').BudgetReplacement
  commercialRecipient?: {entityId:string;contactId:string}
  /** Immutable provenance of a quote emitted after an Experience exists. */
+  fixedPriceRevision?:number
  complementaryExperienceId?:string
  pdfPresentation?:{version:"technical-stage-v1";errors:string[]}
  installments?:import('./budget-terms.ts').InstallmentSnapshot;executionDeadline?:import('./budget-terms.ts').ExecutionDeadline;document?:{template:string;data:import('./budget-terms.ts').JsreportDocument}

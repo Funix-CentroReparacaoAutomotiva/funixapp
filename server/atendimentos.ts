@@ -19,6 +19,7 @@ import {parseDeliveryDate,deliveryReason,writeDeliveryDate} from './delivery-dat
 
 import {canonicalizeCustomerInputPhone} from './phone.ts'
 
+import {closureKind} from '../shared/closure.ts'
 const textLimits = { phone: 250, name: 250, vehicle: 250, brand: 150, model: 250, plate: 100, reason: 8000, notes: 8000, rejectionReason: 2000 } as const
 const writable = new Set([...Object.keys(textLimits), 'fabricationYear', 'modelYear', 'stage', 'purpose', 'explicitRefusal', 'references', 'confirmedPhones', 'closed', 'deliveryDate', 'deliveryDateReason', 'channel'])
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -96,7 +97,7 @@ function map(row: Record<string, SQLOutputValue>): Atendimento {
 }
 
 function checkRefusal(record: Atendimento) {
-  if (record.purpose && record.purpose!=='commercial' && record.stage!=='novo-lead' && record.stage!=='rejeitados')
+  if (record.purpose==='non_commercial' && record.stage!=='novo-lead' && record.stage!=='rejeitados')
     invalid('Classifique o Atendimento como comercial antes de alterar a fase comercial.')
   if(record.stage!=='rejeitados' && record.explicitRefusal)invalid('Recusa exige a etapa Rejeitados.')
   if (record.stage === 'rejeitados' && !record.rejectionReason.trim()) invalid('Registre o motivo do encerramento.')
@@ -108,9 +109,9 @@ export const operationalAtendimentos=`
   SELECT e.atendimento_id FROM production_experiences e
   LEFT JOIN erp_workshop_events w ON w.sequence=(
     SELECT max(sequence) FROM erp_workshop_events WHERE experience_id=e.id)
-  WHERE EXISTS (SELECT 1 FROM current_commercial c WHERE c.experience_id=e.id AND c.amount IS NOT NULL) OR w.departed_at IS NOT NULL OR w.commercial_closed_at IS NOT NULL OR EXISTS (
-    SELECT 1 FROM production_budget_transitions t
-    WHERE t.atendimento_id=e.atendimento_id AND t.state IN ('consented','authorized','executed')
+  WHERE EXISTS (SELECT 1 FROM current_commercial c WHERE c.experience_id=e.id AND c.amount IS NOT NULL) OR w.commercial_closed_at IS NOT NULL OR EXISTS (
+    SELECT 1 FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id
+    WHERE json_extract(b.snapshot,'$.fixedPriceRevision') IS NULL AND t.atendimento_id=e.atendimento_id AND t.state IN ('consented','authorized','executed')
       AND t.id=(SELECT max(latest.id) FROM production_budget_transitions latest
         WHERE latest.atendimento_id=t.atendimento_id AND latest.budget_version_id=t.budget_version_id)
       AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=t.budget_version_id)
@@ -251,6 +252,7 @@ export class AtendimentoRepository {
       if(record.rejectionReason.startsWith(administrativeDuplicatePrefix))invalid('Motivo reservado à regularização de duplicidade.')
       checkRefusal(record)
       const administrative=record.stage==='rejeitados'&&!record.explicitRefusal
+      if(record.stage==='ultimo-contato'||manual&&(administrative||record.explicitRefusal||closed||record.purpose==='non_commercial'||record.rejectionReason))invalid('Crie o contato antes de encaminhar ou encerrar.')
       const storedStage=administrative?'novo-lead':record.stage
       try {
         const legacy=!customers.storesKnownPhones()
@@ -344,6 +346,21 @@ export class AtendimentoRepository {
     const customers=new CustomerRepository(this.db)
     const old=this.get(id)
     if(old.revision!==revision)throw new ServiceError(409,'VERSION_CONFLICT','Este Atendimento mudou em outra edição. Reabra o registro antes de salvar novamente; seus campos não foram gravados.')
+    const kind=closureKind(String(fields.rejectionReason??''))
+    if(manual){
+      if(fields.stage===undefined&&(fields.explicitRefusal!==undefined||fields.rejectionReason!==undefined))invalid('Informe a etapa da decisão.')
+      if(fields.purpose!==undefined&&fields.purpose!==old.purpose&&fields.purpose!=='commercial')invalid('Selecione os motivos não comerciais ao encerrar.')
+      if(closed===true&&fields.stage!=='rejeitados')invalid('Use Encerrar atendimento.')
+      if(fields.stage==='rejeitados'){
+        if(old.stage==='rejeitados')invalid('Reabra o atendimento antes de outra decisão.')
+        if(!kind||fields.explicitRefusal)invalid('Selecione motivos compatíveis para o encerramento.')
+        if(kind==='conversation'){
+          if(this.db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(id))invalid('A Experiência exige vínculo comercial.')
+          fields.purpose='non_commercial'
+        }
+      }else if(fields.rejectionReason)invalid('Informe os motivos somente ao finalizar o atendimento.')
+      if(fields.stage!==undefined&&fields.stage!==old.stage&&old.stage==='ultimo-contato'&&fields.stage!=='rejeitados')fields.rejectionReason=''
+    }
     const previous=customers.available()?customers.references(id):undefined
     const previousContacts=previous?.contact??[]
     // Keep the closed historical case readable and allow a notes-only update.
@@ -370,7 +387,7 @@ export class AtendimentoRepository {
       invalid('Motivo reservado à regularização de duplicidade.')
     if(fields.stage==='rejeitados'){
       record.explicitRefusal=fields.explicitRefusal===true
-      closed=true
+      closed=!(manual&&kind==='conversation')
     }else if(closed===false || (fields.stage!==undefined && closed!==true && (old.closedAt||old.stage==='rejeitados'))){
       closed=false
       if(record.stage==='rejeitados')record.stage='novo-lead'
@@ -387,11 +404,15 @@ export class AtendimentoRepository {
       throw new ServiceError(409,'AI_EXPERIENCE_PROTECTED','A etapa de uma Experiência é controlada na operação.')
     // NULL keeps the last active legacy stage on administrative closure.
     // Converting a historical refusal must also satisfy the original CHECK.
-    const legacyStage=record.stage==='rejeitados'&&!record.explicitRefusal?null:record.stage
+    const legacyStage=record.stage==='ultimo-contato'||record.stage==='rejeitados'&&!record.explicitRefusal?null:record.stage
+    const extension=record.stage==='ultimo-contato'?'ultimo-contato':record.stage==='rejeitados'&&!record.explicitRefusal&&closed===false?'conversation':null
     const stageAssignment="stage=coalesce(?,CASE WHEN stage='rejeitados' THEN 'novo-lead' ELSE stage END)"
     if(!customers.available())closed=undefined // pre-V19 databases have no closed_at
-    const closure=closed===undefined?'':'closed_at=?,'
+    const extensionChanged=fields.stage!==undefined||closed!==undefined||record.stage!==old.stage
+    const useExtension=extensionChanged&&customers.available()&&this.db.prepare("SELECT 1 FROM pragma_table_xinfo('atendimentos') WHERE name='sales_extension'").get()
+    const closure=(useExtension?'sales_extension=?,':'')+(closed===undefined?'':'closed_at=?,')
     const closureValues=closed===undefined?[]:[closed?old.closedAt??record.updatedAt:null]
+    if(useExtension)closureValues.unshift(extension)
     let result
     try {
       const legacy=!customers.storesKnownPhones()
@@ -402,6 +423,10 @@ export class AtendimentoRepository {
       result = this.db.prepare(`UPDATE atendimentos SET ${closure}phone=?,phone_normalized=?,name=?,vehicle=?,brand=?,model=?,plate=?,reason=?,notes=?,search_text=?,${stageAssignment},rejection_reason=?,explicit_refusal=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?`).run(...closureValues,record.phone, record.phoneNormalized, record.name, record.vehicle, record.brand, record.model, record.plate, record.reason, record.notes, searchText(record,!customers.storesKnownPhones()), legacyStage, record.rejectionReason, record.explicitRefusal ? 1 : 0, record.updatedAt, id, revision)
     }
     if (!result.changes) throw new ServiceError(409, 'VERSION_CONFLICT', 'Este Atendimento mudou em outra edição. Reabra o registro antes de salvar novamente; seus campos não foram gravados.')
+    if(manual&&fields.stage==='rejeitados'&&useExtension){
+      this.db.prepare(`UPDATE erp_sales_stage_events SET reason_version=1
+        WHERE atendimento_id=? AND record_revision=? AND stage='rejeitados'`).run(id,record.revision)
+    }
     if(fields.purpose!==undefined)this.db.prepare('UPDATE atendimentos SET purpose=? WHERE id=?').run(record.purpose!,id)
     if(fields.deliveryDate!==undefined)writeDeliveryDate(this.db,id,old.deliveryDate??null,record.deliveryDate??null,dateReason,record.updatedAt,false)
     this.saveChannel(id,channel)

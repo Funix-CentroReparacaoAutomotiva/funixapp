@@ -1,4 +1,3 @@
-import {requireDetailed} from './fixed-price.ts'
 import {ciliaOriginNote} from '../shared/cilia-validation.ts'
 import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
@@ -77,7 +76,6 @@ export class CiliaImportRepository{
   return row?this.receipt(row):undefined
  }
  apply(preview:CiliaPreview,request:ApplyRequest,centralIntent?:string):CiliaApplyResult{
-  requireDetailed(this.db,preview.attendance.id)
   const at=preview.attendance.id,{format,bytes,steering}=readCiliaPreviewUpload(request.upload)
   const evidence=createHash('sha256').update(bytes).digest('hex')
   if(format!==preview.format||evidence!==preview.evidenceSha256||evidence!==request.review.evidenceSha256)return invalid('Arquivo não corresponde à revisão.')

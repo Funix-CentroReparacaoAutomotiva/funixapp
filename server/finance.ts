@@ -103,7 +103,7 @@ export class FinanceRepository {
     const state = new ProductionRepository(this.db).overview(at)
     if (!state.experience) throw new ServiceError(404, 'FINANCE_EXPERIENCE_NOT_FOUND', 'Experiência não encontrada.')
     const experience = state.experience
-    const total = state.commercial?.commercialMode==="fixed-price" ? BigInt(state.commercial.amountCents??0) : state.budgets.filter(budget => budget.state === 'authorized' || budget.state === 'executed')
+    const total = state.commercial?.commercialMode==="fixed-price" ? BigInt(state.commercial.amountCents??0) : state.budgets.filter(budget => !budget.fixedPriceRevision && (budget.state === 'authorized' || budget.state === 'executed'))
       .reduce((sum, budget) => {
         const [whole, fraction = ''] = budget.total.split('.')
         const cents = BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2))

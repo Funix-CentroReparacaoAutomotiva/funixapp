@@ -1,3 +1,4 @@
+import {reasonGroups} from '../shared/closure.ts'
 import {workshopPhases} from '../shared/erp.ts'
 // Discovery metadata for the supervised connector. The operation handlers remain
 // authoritative; this metadata never grants scopes or replaces input validation.
@@ -429,10 +430,12 @@ const specific:Record<string, {arguments:Record<string,Parameter>;requiredArgume
 }
 const recordId = {type:'string', maxLength:100, pattern:'^[a-zA-Z0-9_:-]{1,100}$',
   description:'Use o ID técnico do Atendimento devolvido pela consulta, nunca o número de exibição.'}
+const closureInstruction='Somente com instrução explícita de encerramento, envie stage rejeitados e rejectionReason com os motivos informados, um por linha. Não deduza perda, recusa ou motivo de uma nota, do prazo ou da etapa. Último contato é uma etapa normal.'
 const atendimentoEditFields = {
   stage, purpose:{type:'string', enum:Object.keys(ATENDIMENTO_PURPOSES)},
   reason:{type:'string', maxLength:8000}, channel:{type:'string', maxLength:100, description:'Canal vazio ou válido no ERP.'},
-  explicitRefusal:{type:'boolean'}, rejectionReason:{type:'string', maxLength:2000},
+  explicitRefusal:{type:'boolean'}, rejectionReason:{type:'string', maxLength:2000,
+    description:reasonGroups.filter(group=>group.kind!=='conversation').map(group=>group.name+' — '+group.items.join(', ')).join(' | ')},
 }
 export const aiPilotCapabilities = {
   'atendimento.buscar': {
@@ -468,7 +471,7 @@ export const aiPilotCapabilities = {
     arguments:{
       id:recordId, revision:{type:'integer', minimum:1, description:'Revisão atual do Atendimento.'},
       fields:{type:'object', allowedFields:Object.keys(atendimentoEditFields), properties:atendimentoEditFields,
-        description:'Campos opcionais. Envie ao menos um campo ou appendNote. Rejeitados exige motivo (rejectionReason ou appendNote); explicitRefusal é verdadeiro somente para recusa confirmada. Outra etapa reabre o Atendimento.'},
+        description:closureInstruction+' Outra etapa reabre o Atendimento.'},
       appendNote:{type:'string', maxLength:4000, pattern:'\\S', description:'Acrescenta texto à nota interna; o total de notes é limitado a 8000 caracteres.'},
     },
     requiredArguments:['id','revision'],
@@ -502,9 +505,9 @@ export function describeAiOperation(name:string,delegated=false) {
     notes:'Registra nota já emitida, data de emissão AAAA-MM-DD e valor confirmado. Não emite documento, título ou baixa.'
   }
   if(name==='experiencia.comercial')return {
-    arguments:{atendimentoId:recordId,revision:{type:'integer',minimum:0},action:{type:'string',enum:['switch','formalize','rectify']},commercialMode:{type:'string',enum:['detailed','fixed-price']},amountCents:{type:'integer',minimum:1},effectiveDate:{type:'string'},notes:{type:'string',maxLength:2000}},
+    arguments:{atendimentoId:recordId,revision:{type:'integer',minimum:0},action:{type:'string',enum:['switch','formalize','rectify']},confirmed:{type:'boolean'},commercialMode:{type:'string',enum:['detailed','fixed-price']},amountCents:{type:'integer',minimum:1},effectiveDate:{type:'string'},notes:{type:'string',maxLength:2000}},
     requiredArguments:['atendimentoId','revision','action'],
-    notes:'Use commercial.revision de experiencia.consultar. switch exige commercialMode. formalize e rectify exigem amountCents confirmado, effectiveDate opcional AAAA-MM-DD e notes opcionais. Não produz aceite, OS ou pagamento.'
+    notes:'Use commercial.revision de experiencia.consultar. switch exige commercialMode e, após formalização, confirmed=true com confirmação explícita. Orçamentos em valor fechado são escopo técnico sem cobrança adicional. formalize e rectify exigem amountCents confirmado, effectiveDate opcional AAAA-MM-DD e notes opcionais. Não produz aceite, OS ou pagamento.'
   }
   if(name==='oficina.saida_historica')return {
     arguments:{experienceId:recordId,revision:{type:'integer'},executedAndDeliveredOn:{type:'string'}},
@@ -528,7 +531,7 @@ export function describeAiOperation(name:string,delegated=false) {
       purpose:{...atendimentoEditFields.purpose,enum:Object.keys(ATENDIMENTO_PURPOSES).filter(s=>s!=='non_commercial')},
       reason:atendimentoEditFields.reason,channel:atendimentoEditFields.channel,explicitRefusal:atendimentoEditFields.explicitRefusal,rejectionReason:atendimentoEditFields.rejectionReason}
     return {contractVersion:1,...edit,arguments:{...edit.arguments,fields:{type:'object',allowedFields:[...delegatedAtendimentoFields],properties,
-      description:'Todas as etapas do funil, inclusive Rejeitados e reabertura. Para Rejeitados informe rejectionReason ou appendNote; explicitRefusal somente se confirmado. Não autoriza exclusão nem classificação não comercial.'}},
+      description:closureInstruction+' Sem exclusão ou classificação não comercial.'}},
       notes:'Competência delegada para movimentação, encerramento e reabertura, preservando histórico. Sem exclusão. Respeite revisão e regras de Experiência.'}
   }
   const pilot=pilotCapability(name)

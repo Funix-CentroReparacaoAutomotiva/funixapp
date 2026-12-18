@@ -5,7 +5,7 @@ import { useTaskRecord } from './task-record'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, FormEvent, ReactNode } from 'react'
 import { AtendimentoForm } from '../AtendimentoForm'
-import type { FunnelCard, SalesContext, SalesMetric, SalesStage, TrackingCard } from '../../shared/sales'
+import type { SalesActivity,FunnelCard, SalesContext, SalesMetric, SalesStage, TrackingCard } from '../../shared/sales'
 import type { Atendimento } from '../../shared/contracts'
 import { workshopPhases } from '../../shared/erp'
 import { api, type RequestFailure } from '../api'
@@ -103,7 +103,6 @@ function chipUrgency(card:FunnelCard) {
   const urgency=contactUrgency(hoursSinceContact(card.record.lastContactAt))
   return card.overdue&&(urgency==='unknown'||urgency==='current')?'overdue':urgency
 }
-const cardStage=(card:FunnelCard)=>card.lane==='triage'?'novo-lead':card.lane
 function FunnelPreview({card,onClick}:{card:FunnelCard;onClick:()=>void}) {
   const {record,context}=card,amount=record.commercialValue
   const name=funnelHeading(card),vehicle=recordVehicle(record)
@@ -113,7 +112,6 @@ function FunnelPreview({card,onClick}:{card:FunnelCard;onClick:()=>void}) {
     <FunnelPhone card={card}/>
     {vehicle&&<span className="erp-funnel-vehicle">{vehicle}</span>}
     {card.complementary&&<span className="erp-sales-classification-badge">Complementar</span>}
-    {card.lane==='triage'&&<span className="erp-sales-classification-badge">A classificar</span>}
     <span>Última atividade · {dateLabel(card.lastActivityAt)}</span>
     <span className={card.overdue?'erp-sales-alert':''}>{card.overdue?'Retorno vencido':'Próximo contato'} · {dateLabel(card.nextContactAt)}</span>
     {(context.channel||context.origin)&&<span>{[context.channel,context.origin].filter(Boolean).join(' · ')}</span>}
@@ -125,7 +123,6 @@ function FunnelPhone({card}:{card:FunnelCard}) {
     :card.identity?.needsPrimaryContact&&!card.identity?.needsPrimaryEntity?<span>Definir contato</span>:null
 }
 
-const extraLanes=[{id:'triage',label:'A classificar'},{id:'non-commercial',label:'Não comercial'}]
 function filteredSearch(filters:string,term:string) {
   const query=new URLSearchParams(filters)
   if(term)query.set('q',term)
@@ -140,13 +137,15 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
   const sort=sortKey&&Object.hasOwn(funnelSorts,sortKey)?sortKey as FunnelSort:null
   const reverse=query.get('sentido')==='inverso'
   const apiQuery=new URLSearchParams([...query].filter(([key,value])=>['q','owner','channel','origin'].includes(key)&&value))
+  if(stage==='rejeitados')apiQuery.set('stage',stage)
+  if(stage==='scheduled')apiQuery.set('view','scheduled')
   apiQuery.sort()
-  const read=useRead<{cards:FunnelCard[];stages:SalesStage[];owners:string[];channels:string[];origins:string[]}>(endpoint+'/funnel?'+apiQuery)
+  const update=useAutoRefresh()
+  const read=useRead<{cards:FunnelCard[];stages:SalesStage[];owners:string[];channels:string[];origins:string[]}>(endpoint+'/funnel?'+apiQuery,update)
   const stages=read.data?.stages??[]
-  const extra=extraLanes.find(lane=>lane.id===stage)
   const filtered=Boolean(apiQuery.size||stage)
-  const lanes=(extra?[extra]:stages.filter(lane=>!stage||lane.id===stage)).map(lane=>({
-    ...lane,cards:sortFunnelCards((read.data?.cards??[]).filter(card=>extra?card.lane===extra.id:cardStage(card)===lane.id),sort,reverse),
+  const lanes=stages.filter(lane=>stage&&stage!=='scheduled'?lane.id===stage:lane.id!=='rejeitados').map(lane=>({
+    ...lane,cards:sortFunnelCards((read.data?.cards??[]).filter(card=>card.lane===lane.id),sort,reverse),
   })).filter(lane=>!filtered||lane.cards.length)
   const quickStages=[{id:'',label:'Todas'},...stages.filter(lane=>lane.id!=='rejeitados')]
   const filterFields=[
@@ -154,7 +153,7 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
     {key:'channel',label:'Canal',options:read.data?.channels},
     {key:'origin',label:'Origem',options:read.data?.origins},
   ]
-  const otherStages=[...stages.filter(lane=>lane.id==='rejeitados'),...extraLanes]
+  const otherStages=[...stages.filter(lane=>lane.id==='rejeitados'),{id:'scheduled',label:'Retornos futuros'}]
   const otherStage=otherStages.find(lane=>lane.id===stage)
   const appliedFilters=filterFields.filter(({key})=>query.get(key)).length
   return <>
@@ -195,7 +194,7 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
         return <label key={key}>{label}<select aria-label={label} name={key} key={selected} defaultValue={selected}><option value="">Todos</option>
           {choices.map(option=><option key={option}>{option}</option>)}</select></label>
       })}
-      <label>Outras etapas<select aria-label="Outras etapas" name="stage" key={stage} defaultValue={otherStage?.id??''}>
+      <label>Histórico comercial<select aria-label="Histórico comercial" name="stage" key={stage} defaultValue={otherStage?.id??''}>
         <option value="">Manter etapa atual</option>
         {otherStages.map(lane=><option key={lane.id} value={lane.id}>{lane.label}</option>)}</select></label>
       <button type="submit">Aplicar filtros</button>
@@ -246,7 +245,7 @@ export function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}
     </dl>
     <div className="erp-sales-actions"><a href={'/financeiro/contas-a-receber?experiencia='+encodeURIComponent(vehicle.experienceId)}>Contas a receber</a></div>
     <h3>Orçamentos e autorizações</h3>
-    <ul>{card.budgets.map(b=><li key={b.id}><a href={recordLink(id,'?comercial=1&aba=diagnosticos&tela=orcamentos&versao='+encodeURIComponent(b.id))}>{b.documentNumber??b.label} · {money(b.total)}</a>{b.state?' · '+budgetLabels[b.state]:''}{b.history.at(-1)?.origin==='technical'&&b.history.at(-1)?.reason?' · '+b.history.at(-1)?.reason:''}{b.workOrderNumber?' · '+b.workOrderNumber+(b.workOrderStatus==='superseded'?' (histórica)':b.workOrderStatus==='review-required'?' (requer consolidação)':b.workOrderStatus==='current'?' (vigente)':''):''}</li>)}</ul>
+    <ul>{card.budgets.map(b=><li key={b.id}><a href={recordLink(id,'?comercial=1&aba=diagnosticos&tela=orcamentos&versao='+encodeURIComponent(b.id))}>{b.documentNumber??b.label} · {money(b.total)}{b.fixedPriceRevision?' · Escopo técnico sem cobrança adicional':''}</a>{b.state?' · '+budgetLabels[b.state]:''}{b.history.at(-1)?.origin==='technical'&&b.history.at(-1)?.reason?' · '+b.history.at(-1)?.reason:''}{b.workOrderNumber?' · '+b.workOrderNumber+(b.workOrderStatus==='superseded'?' (histórica)':b.workOrderStatus==='review-required'?' (requer consolidação)':b.workOrderStatus==='current'?' (vigente)':''):''}</li>)}</ul>
     {vehicle.departedAt&&!vehicle.commercialClosedAt&&<form className="erp-sales-form" onSubmit={event=>{
       event.preventDefault()
       void write.save('/api/erp/workshop/movement',{experienceId:vehicle.experienceId,requestId:closureRequestId,revision:vehicle.revision,action:'commercial-close',operator:field(formData(event),'operator')})
@@ -420,11 +419,34 @@ function LinkExistingAtendimento({record,onSave}:{record:Atendimento;onSave:()=>
     </form>:read.data?<p>Nenhuma experiência anterior localizada para a placa deste veículo.</p>:null}
   </details>
 }
-export function SalesRecord({id,scrollNotes,onDirty,onBusy,onOpen,onAutoSaved,onMessage,onAuthRequired}:{id:string;scrollNotes?:boolean;onOpen:(id:string)=>void;onAutoSaved:(record:Atendimento,contactsChanged:boolean)=>void;onMessage:(conversationId:string)=>void;onAuthRequired:()=>void}&RecordEditCallbacks) {
+function SalesHistory({id,revision,refresh,onSave,optOut,step,paused}:{id:string;revision:number;refresh:number;onSave:()=>void;optOut:boolean;step:string|null;paused:boolean}){
+  const [open,setOpen]=useState(false)
+  const path=endpoint+'/records/'+id
+  const read=useRead<{entries:SalesActivity[]}>(open?path+'/activity':null,refresh)
+  const write=useWrite(onSave)
+  return <details className="erp-sales-detail" onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>Histórico comercial</summary>
+    <p>Envio automático desabilitado. {paused?'Régua pausada.':''}</p>
+    <button type="button" disabled={write.busy} onClick={()=>{
+      if(window.confirm(optOut?'O cliente autorizou expressamente a retomada?':'Registrar que o cliente não deseja receber contatos?'))
+        void write.save(path+'/followup',{revision,optOut:!optOut,confirmed:true})
+    }}>{optOut?'Registrar nova autorização':'Registrar opt-out'}</button>
+    <WriteStatus write={write}/><ReadStatus read={read}/>
+    <ol>{read.data?.entries.map(entry=><li key={entry.id}>
+      <time>{dateLabel(entry.occurredAt)}</time> · {entry.author} {entry.content}
+      {entry.kind==='message'&&step&&!optOut&&<button type="button" disabled={write.busy} onClick={()=>{
+        if(window.confirm(paused?'Confirmar a retomada após resposta e vincular esta mensagem já enviada?':'Confirmar que esta mensagem já enviada corresponde à etapa atual da régua?'))
+          void write.save(path+'/followup',{revision,step,confirmed:true,messageId:entry.id.slice(8)})
+      }}>Vincular à régua</button>}
+    </li>)}</ol>
+  </details>
+}
+
+export function SalesRecord({id,openExperience,scrollNotes,onDirty,onBusy,onOpen,onAutoSaved,onMessage,onAuthRequired}:{id:string;openExperience:(id:string,tab:'dados'|'financeiro')=>void;scrollNotes?:boolean;onOpen:(id:string)=>void;onAutoSaved:(record:Atendimento,contactsChanged:boolean)=>void;onMessage:(conversationId:string)=>void;onAuthRequired:()=>void}&RecordEditCallbacks) {
   const [refresh,setRefresh]=useState(0)
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[moving,setMoving]=useState(false)
   const update=useAutoRefresh(!editing&&!saving&&!moving)
-  const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;stageLocked:boolean;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
+  const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;followup:{step:string|null;paused:boolean;optOut:boolean};stageLocked:boolean;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
   const data=read.data, invalidate=()=>setRefresh(count=>count+1)
   useEffect(()=>{if(scrollNotes&&data)document.querySelector('.sales-comments')?.scrollIntoView({block:'start'})},[scrollNotes,Boolean(data)])
   useTaskRecord(id)
@@ -441,8 +463,14 @@ export function SalesRecord({id,scrollNotes,onDirty,onBusy,onOpen,onAutoSaved,on
       onAutoSaved={(record,contactsChanged)=>{onAutoSaved(record,contactsChanged);invalidate()}}
       onDirty={editDirty} onBusy={editBusy} onMessage={onMessage} onAuthRequired={onAuthRequired}/></div>
     <div className="sales-record-secondary" inert={editing||saving||moving}>
+      {data.experienceId&&<div className="experience-actions">
+        <button type="button" onClick={()=>openExperience(data.experienceId!,'dados')}>Experiência</button>
+        <button type="button" onClick={()=>openExperience(data.experienceId!,'financeiro')}>Financeiro</button>
+      </div>}
+      <SalesHistory id={id} revision={data.record.revision} refresh={refresh} onSave={invalidate} optOut={data.followup.optOut} paused={data.followup.paused}
+        step={!data.stageLocked&&!data.record.rejectionReason&&data.followup.step===data.record.stage?data.record.stage:null}/>
       {data.tracking&&<details className="erp-sales-detail"><summary>Acompanhamento · {data.tracking.commercialPhase}</summary><TrackingDetail card={data.tracking} onSave={invalidate}/></details>}
-      {!data.experienceId&&!data.record.closedAt&&data.record.purpose!=='non_commercial'&&data.record.origin!=='rework'&&data.record.origin!=='recurrence'&&<LinkExistingAtendimento record={data.record} onSave={invalidate}/>}
+      {!data.experienceId&&!data.record.closedAt&&data.record.stage!=='rejeitados'&&data.record.origin!=='rework'&&data.record.origin!=='recurrence'&&<LinkExistingAtendimento record={data.record} onSave={invalidate}/>}
       {data.experienceId&&<LinkedAtendimento experienceId={data.experienceId} onOpen={onOpen}/>}
     </div>
     <Comments id={id} refresh={refresh} onSave={invalidate}/>

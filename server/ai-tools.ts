@@ -26,7 +26,8 @@ import {aiPilotCapabilities, describeAiOperation, pilotCapability} from './ai-co
 import {commercialReads,commercialWrites,commercialRead,commercialWrite} from './ai-commercial.ts'
 import {registryWrites,registryLifecycleBatchWrites,productionCommercialBatchWrites,productionReceiptBatchWrites} from '../shared/ai-commercial-contract.ts'
 import type {ConversationRuntime} from './chat/conversation-runtime.ts'
-import type {AtendimentoStage} from '../shared/contracts.ts'
+import {funnel} from './erp/sales.ts'
+import {closureKind} from '../shared/closure.ts'
 
 export const aiToolsTokenHeader = 'x-funix-ai-token'
 export const aiToolsPath = '/api/integrations/ai-tools/v1'
@@ -241,7 +242,13 @@ export function executeAiTool(
       if(stage!==undefined&&!ATENDIMENTO_STAGES.some(item=>item.id===stage))return invalid('Etapa inválida.')
       if(offset!==undefined&&(typeof offset!=='number'||!Number.isSafeInteger(offset)||offset<0||offset>1000000))return invalid('Página inválida.')
       if(limit!==undefined&&(typeof limit!=='number'||!Number.isSafeInteger(limit)||limit<1||limit>50))return invalid('Limite de 1 a 50.')
-      return response(atendimentos.list({q:typeof q==='string'?q:'',stage:stage as AtendimentoStage|undefined,offset:typeof offset==='number'?offset:0,limit:typeof limit==='number'?limit:50,funnel:true}))
+      const query=new URLSearchParams()
+      if(typeof q==='string')query.set('q',q)
+      if(typeof stage==='string')query.set('stage',stage)
+      const {cards}=funnel(atendimentos.db,query,now(),undefined,false)
+      const start=Number(offset??0),end=start+Number(limit??50)
+      const items=cards.slice(start,end).map(({record,lane,complementary})=>({...atendimentos.get(record.id),stage:lane,complementary}))
+      return response({items,total:cards.length,nextOffset:end<cards.length?end:null,stages:ATENDIMENTO_STAGES})
     }
     case 'catalogo.consultar': {
       const {kind,q,offset=0,limit=50}=inputObject(raw,['kind','q','offset','limit'])
@@ -333,7 +340,7 @@ export function executeAiTool(
         break
       }
       case 'experiencia.comercial': {
-        const {atendimentoId,...args}=inputObject(raw,['atendimentoId','revision','action','commercialMode','amountCents','effectiveDate','notes'])
+        const {atendimentoId,...args}=inputObject(raw,['atendimentoId','revision','action','commercialMode','confirmed','amountCents','effectiveDate','notes'])
         id=identifier(atendimentoId)
         const saved=changeCommercial(db,id,{...args,requestId:idempotencyKey},credential.actor,now(),true)
         data=saved
@@ -349,15 +356,16 @@ export function executeAiTool(
         const fields = inputObject(args.fields ?? {}, contract.fields.allowedFields)
         if (fields.stage !== undefined && !ATENDIMENTO_STAGES.some(s => s.id === fields.stage)) invalid('Etapa não autorizada para operação rotineira.')
         if (fields.stage !== 'rejeitados' && (Object.hasOwn(fields, 'explicitRefusal') || Object.hasOwn(fields, 'rejectionReason')))
-          invalid('Campos de recusa são exclusivos da transição para Rejeitados.')
+          invalid('Informe os motivos somente ao finalizar o atendimento.')
         if (fields.purpose==='non_commercial' && db.prepare('SELECT 1 FROM production_experiences WHERE atendimento_id=?').get(at))
           throw new ServiceError(409,'AI_EXPERIENCE_PROTECTED','A Experiência mantém sua classificação comercial.')
         const patch = {...fields}
         if (fields.stage === 'rejeitados') {
-          const reason=fields.rejectionReason ?? args.appendNote
+          const reason=fields.rejectionReason
           if (typeof reason !== 'string' || !reason.trim() || reason.length > contract.fields.properties.rejectionReason.maxLength || reason.trim().startsWith(administrativeDuplicatePrefix))
             return invalid('Informe um motivo de encerramento válido, de até 2000 caracteres.')
           if (fields.explicitRefusal !== undefined && typeof fields.explicitRefusal !== 'boolean') invalid('Recusa explícita deve ser verdadeira ou falsa.')
+          if(closureKind(reason)==='conversation')throw new ServiceError(403,'FORBIDDEN','Classificação não comercial requer operador.')
           patch.rejectionReason=reason.trim()
           patch.explicitRefusal=fields.explicitRefusal===true
         }

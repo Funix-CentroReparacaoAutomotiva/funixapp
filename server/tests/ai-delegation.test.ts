@@ -109,7 +109,10 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
     assert.equal(current.data.revision,at.revision+1)
     assert.equal((await call('atendimento.editar',{...note,appendNote:'Outra nota'},key)).status,409)
     const blank=repo.create({purpose:'unclassified'})
-    const closeArgs={id:blank.id,revision:blank.revision,fields:{stage:'rejeitados',rejectionReason:'Sem identificação e sem orçamento'}}
+    for(const fields of [{stage:'ultimo-contato',rejectionReason:'Preço'},{stage:'rejeitados'},{rejectionReason:'Preço'}]){
+      assert.equal((await call('atendimento.editar',{id:blank.id,revision:blank.revision,fields,appendNote:'Preço'},randomUUID())).status,400)
+    }
+    const closeArgs={id:blank.id,revision:blank.revision,fields:{stage:'rejeitados',rejectionReason:'Preço\nDistância'}}
     const closeKey=randomUUID(), closedResponse=await call('atendimento.editar',closeArgs,closeKey)
     assert.equal(closedResponse.status,200)
     const closed=await closedResponse.json()
@@ -138,9 +141,11 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
     assert.equal(reopened.data.purpose,'commercial')
     assert.equal((await call('atendimento.editar',{id:blank.id,revision:closed.data.revision,fields:{stage:'frio'}},randomUUID())).status,409)
     const refusalResponse=await call('atendimento.editar',{id:blank.id,revision:reopened.data.revision,fields:{stage:'rejeitados',rejectionReason:'Recusa QA confirmada',explicitRefusal:true}},randomUUID())
-    assert.equal(refusalResponse.status,200)
-    const refusal=await refusalResponse.json()
-    assert.equal(refusal.data.explicitRefusal,true)
+    assert.equal(refusalResponse.status,400)
+    const correction=await call('atendimento.editar',{id:blank.id,revision:reopened.data.revision,fields:{stage:'rejeitados',rejectionReason:'Duplicidade'}},randomUUID())
+    assert.equal(correction.status,200)
+    const refusal=await correction.json()
+    assert.equal(refusal.data.explicitRefusal,false)
     assert.equal(repo.get(blank.id).stage,'rejeitados')
     const reopenedRefusal=await call('atendimento.editar',{id:blank.id,revision:refusal.data.revision,fields:{stage:'morno'}},randomUUID())
     assert.equal(reopenedRefusal.status,200)
@@ -154,8 +159,8 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
     const history=db.prepare('SELECT actor,reason,explicit_refusal,occurred_at FROM erp_sales_stage_events WHERE atendimento_id=? ORDER BY id').all(blank.id)
     assert.ok(history.every(row=>row.actor===entry.actor && Number.isFinite(Date.parse(String(row.occurred_at)))))
     assert.equal(history[0]?.reason,closeArgs.fields.rejectionReason)
-    assert.deepEqual(history.map(row=>row.explicit_refusal),[0,0,1,0])
-    const stages=['novo-lead','aguardando-dados','em-negociacao','morno','frio','rejeitados']
+    assert.deepEqual(history.map(row=>row.explicit_refusal),[0,0,0,0])
+    const stages=['novo-lead','aguardando-dados','em-negociacao','morno','frio','ultimo-contato','rejeitados']
     const ids=new Set<string>()
     let moves=0
     for(const from of stages){
@@ -164,7 +169,7 @@ for(const environment of ['hml','production'] as const) test('Delegação HTTP '
       for(const to of stages){
         for(const stage of [from,to]){
           if(record.stage===stage)continue
-          const fields=stage==='rejeitados'?{stage,rejectionReason:'QA administrativo',explicitRefusal:false}:{stage}
+          const fields=stage==='rejeitados'?{stage,rejectionReason:'Registro de teste',explicitRefusal:false}:{stage}
           const move=await call('atendimento.editar',{id:record.id,revision:record.revision,fields},randomUUID())
           assert.equal(move.status,200)
           moves++

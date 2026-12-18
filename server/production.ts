@@ -1,4 +1,4 @@
-import {commercialState} from './fixed-price.ts'
+import {commercialState,consentConflict} from './fixed-price.ts'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync, SQLOutputValue} from 'node:sqlite'
 import type {CustomerReference, ReferenceKind} from '../shared/customer.ts'
@@ -94,9 +94,14 @@ export class ProductionRepository {
   private append(at: string, version: string, from: BudgetLifecycleState, to: BudgetLifecycleState,
     origin: BudgetTransition['origin'], occurredAt: string, reason: string | null = null, operator: string|null=null) {
     if(to==='consented'||to==='authorized')this.assertReplacementAvailable(at,version)
-    this.db.prepare(`INSERT INTO production_budget_transitions
+    try{
+      this.db.prepare(`INSERT INTO production_budget_transitions
       (atendimento_id,budget_version_id,previous_state,state,origin,occurred_at,reason,operator_id) VALUES(?,?,?,?,?,?,?,?)`)
-      .run(at,version,from,to,origin,occurredAt,reason,operator)
+        .run(at,version,from,to,origin,occurredAt,reason,operator)
+    }catch(error){
+      if(error instanceof Error&&error.message===consentConflict)throw new ServiceError(409,'COMMERCIAL_CONFLICT',consentConflict)
+      throw error
+    }
   }
 
   private current(at: string, version: string): BudgetLifecycleState | null {
@@ -135,6 +140,7 @@ export class ProductionRepository {
           id, label:String(item.label), total:String(item.total),
           ...(typeof item.scenarioId==='string'?{scenarioId:item.scenarioId}:{}),
           ...(typeof item.replacementOf==='string'?{replacementOf:item.replacementOf}:{}),
+          ...(item.fixedPriceRevision!=null?{fixedPriceRevision:Number(item.fixedPriceRevision)}:{}),
           ...(row&&item.complementaryExperienceId===row.id?{complementary:true}:{}),
           ...(item.documentNumber ? {documentNumber:item.documentNumber} : {}),
           ...(item.workOrderNumber ? {workOrderNumber:item.workOrderNumber,

@@ -485,23 +485,43 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53|54=
     // Additive extension for existing databases. The historical CHECK reserves
     // raw stage='rejeitados' for refusals. Filter and audit the same SQL value.
     const columns=db.prepare("PRAGMA table_xinfo(atendimentos)").all().map(c=>c.name)
-    if(columns.includes('closed_at')&&!columns.includes('funnel_stage')){
-      db.exec(`ALTER TABLE atendimentos ADD COLUMN funnel_stage TEXT GENERATED ALWAYS AS
-        (CASE WHEN closed_at IS NOT NULL THEN 'rejeitados' ELSE stage END) VIRTUAL`)
-    }
-    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_sales_stage_activity' AND sql NOT LIKE '%funnel_stage%'").get()){
-      db.exec(`ALTER TABLE erp_sales_stage_events ADD COLUMN actor TEXT;
+    if(columns.includes('closed_at')&&!columns.includes('sales_extension')){
+      const sales=db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_sales_stage_activity'").get()
+      if(sales&&!columns.includes('funnel_stage'))db.exec(`ALTER TABLE erp_sales_stage_events ADD COLUMN actor TEXT;
         ALTER TABLE erp_sales_stage_events ADD COLUMN record_revision INTEGER;
         ALTER TABLE erp_sales_stage_events ADD COLUMN reason TEXT;
         ALTER TABLE erp_sales_stage_events ADD COLUMN explicit_refusal INTEGER;
-        DROP TRIGGER erp_sales_stage_activity;
-        CREATE TRIGGER erp_sales_stage_activity AFTER UPDATE OF stage,closed_at,explicit_refusal ON atendimentos
+`)
+      if(sales)db.exec('DROP TRIGGER erp_sales_stage_activity')
+      if(columns.includes('funnel_stage'))db.exec('ALTER TABLE atendimentos DROP COLUMN funnel_stage')
+      db.exec(`ALTER TABLE atendimentos ADD COLUMN sales_extension TEXT CHECK(sales_extension IN ('ultimo-contato','conversation'));
+        ALTER TABLE atendimentos ADD COLUMN funnel_stage TEXT GENERATED ALWAYS AS
+        (CASE WHEN closed_at IS NOT NULL OR sales_extension='conversation' THEN 'rejeitados'
+          ELSE coalesce(sales_extension,stage) END) VIRTUAL`)
+      if(sales)db.exec(`
+        INSERT OR IGNORE INTO erp_sales_stages VALUES('ultimo-contato','Último contato',2880);
+        UPDATE erp_sales_stages SET label='Finalizado' WHERE id='rejeitados';
+        CREATE TRIGGER erp_sales_stage_activity AFTER UPDATE OF stage,closed_at,explicit_refusal,sales_extension,rejection_reason ON atendimentos
         WHEN OLD.funnel_stage IS NOT NEW.funnel_stage OR
-          (NEW.funnel_stage='rejeitados' AND (OLD.explicit_refusal IS NOT NEW.explicit_refusal OR OLD.rejection_reason IS NOT NEW.rejection_reason))
+          (NEW.funnel_stage IN ('rejeitados','ultimo-contato') AND (OLD.explicit_refusal IS NOT NEW.explicit_refusal OR OLD.rejection_reason IS NOT NEW.rejection_reason))
         BEGIN
           INSERT INTO erp_sales_stage_events(atendimento_id,previous_stage,stage,occurred_at,actor,record_revision,reason,explicit_refusal)
           VALUES(NEW.id,OLD.funnel_stage,NEW.funnel_stage,NEW.updated_at,'ERP',NEW.revision,NULLIF(NEW.rejection_reason,''),NEW.explicit_refusal);
         END;`)
+    }
+    // Older events contain arbitrary free text, including words that now name a reason.
+    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_sales_stage_events'").get()&&
+       !db.prepare("SELECT 1 FROM pragma_table_info('erp_sales_stage_events') WHERE name='reason_version'").get()){
+      db.exec('ALTER TABLE erp_sales_stage_events ADD COLUMN reason_version INTEGER')
+    }
+    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_sales_contacts'").get()&&
+       !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_sales_followup'").get()){
+      db.exec(`ALTER TABLE erp_sales_contacts ADD COLUMN cadence_step TEXT REFERENCES erp_sales_stages(id);
+        CREATE UNIQUE INDEX erp_sales_one_step ON erp_sales_contacts(atendimento_id,cadence_step) WHERE cadence_step IS NOT NULL;
+        CREATE TABLE erp_sales_followup(
+          atendimento_id TEXT PRIMARY KEY REFERENCES atendimentos(id),
+          scheduled_at TEXT, reply_at TEXT, opt_out INTEGER NOT NULL DEFAULT 0 CHECK(opt_out IN (0,1))
+        );`)
     }
     db.exec('COMMIT')
     return finalReport

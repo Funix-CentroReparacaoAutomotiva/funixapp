@@ -1,10 +1,11 @@
+import {closureKind,reasonGroups} from '../shared/closure'
 import {PhoneWarning} from './PhoneWarning'
 import {CustomerLines} from './CustomerLines'
 import type {CustomerReferences} from '../shared/customer'
 import {participantGroups,contactSelectionKey} from '../shared/customer'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ATENDIMENTO_STAGES, isAdministrativeClosure } from '../shared/contracts'
+import { ATENDIMENTO_STAGES } from '../shared/contracts'
 import type { Atendimento, AtendimentoInput, DuplicateAtendimento } from '../shared/contracts'
 import { api } from './api'
 import {Login} from './ui'
@@ -22,7 +23,7 @@ function initialFields(record?: Atendimento, inline?:InlineData): Draft {
   return {
     ...(inline?{nextContactAt:inline.context.nextContactAt?localDateTime.format(new Date(inline.context.nextContactAt)).replace(' ','T'):''}:{}),
     closed:!!record?.closedAt,
-    purpose:record ? record.purpose : 'commercial',
+    ...(!record?{purpose:'commercial' as const}:{}),
     channel:record?.channel??(record?'':'Balcão'),
     references:record?.references??{person:[{id:null,text:record?.name??''}],contact:[{id:null,text:record?.phone??''}],vehicle:[{id:null,text:record?.vehicle??'',plate:record?.plate??'',fabricationYear:record?.fabricationYear??'',modelYear:record?.modelYear??''}],payer:[]},
     phone: record?.phone ?? '', name: record?.name ?? '', vehicle: record?.vehicle ?? '',
@@ -74,6 +75,31 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
   const fieldsRef=useRef(fields)
   const inFlight=useRef(false)
   const dirty = JSON.stringify(fields) !== JSON.stringify(baseline)
+  const [closing,setClosing]=useState(false)
+  const [causes,setCauses]=useState<string[]>([])
+  const [detail,setDetail]=useState('')
+  const [notice,setNotice]=useState('')
+  const reason=[...causes,...(detail.trim()?['Outros: '+detail.trim()]:[])].join('\n')
+  async function transition(stage:Atendimento['stage'],rejectionReason=''){
+    if(!record||inFlight.current||dirty||conflict)return
+    inFlight.current=true
+    setBusy(true);onBusy(true);setFailure('');setNotice('')
+    try{
+      const saved=await api<Atendimento>('/api/atendimentos/'+record.id,{
+        method:'PATCH',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({revision:revisionRef.current,stage,rejectionReason})
+      })
+      revisionRef.current=saved.revision
+      const fresh={...fieldsRef.current,stage:saved.stage,closed:!!saved.closedAt,
+        rejectionReason:saved.rejectionReason,explicitRefusal:saved.explicitRefusal}
+      setFields(fresh);fieldsRef.current=fresh;setBaseline(fresh)
+      setClosing(false);setCauses([]);setDetail('')
+      setNotice(stage==='rejeitados'?'Encerramento salvo.':'Etapa salva.')
+      onAutoSaved?.(saved,false)
+    }catch(e){
+      setFailure((e as Error).message);setConflict((e as RequestFailure).code==='VERSION_CONFLICT')
+    }finally{inFlight.current=false;setBusy(false);onBusy(false)}
+  }
   fieldsRef.current=fields
   useEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   useEffect(() => () => onDirty(false), [onDirty])
@@ -106,13 +132,12 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
     if (!record || inFlight.current || conflict || reauth || !dirty || phoneWarning || phoneRevisionRequired) return
     const snapshot=fieldsRef.current
     if (!validVehicleYear(snapshot.fabricationYear??'') ||
-        !validVehicleYear(snapshot.modelYear??'') ||
-        (snapshot.stage==='rejeitados' && !snapshot.rejectionReason?.trim())) return
+        !validVehicleYear(snapshot.modelYear??'')) return
     inFlight.current=true
     setBusy(true);onBusy(true);setFailure('')
     try {
       const {nextContactAt,...identityFields}=snapshot
-      const patch={...identityFields,...(acceptedPhones.current.length?{confirmedPhones:acceptedPhones.current}:{}),channel:snapshot.channel!==baseline.channel?snapshot.channel:undefined,
+      const patch={...identityFields,stage:undefined,rejectionReason:undefined,explicitRefusal:undefined,...(acceptedPhones.current.length?{confirmedPhones:acceptedPhones.current}:{}),channel:snapshot.channel!==baseline.channel?snapshot.channel:undefined,
         closed:snapshot.closed!==baseline.closed?snapshot.closed:undefined,revision:revisionRef.current}
       let saved:Atendimento
       if(inline){
@@ -220,22 +245,36 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
       <CustomerLines principal={principal} onDiscard={discardIdentityDraft} committed={record?baseline.references:undefined} saveState={failure||conflict||phoneRevisionRequired?'error':busy?'saving':dirty?'pending':'saved'} saveError={failure} editableVehicleId={record?baseline.references?.vehicle[0]?.id:undefined} value={fields.references!} disabled={busy&&!record} onMessage={record?async(cid,index)=>{if(dirty||busy){setFailure('Aguarde o salvamento antes de abrir a conversa.');return}void cid;try{const result=await api<{conversationId:string}>(`/api/atendimentos/${record.id}/prepare-conversation`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contactIndex:index,revision:revisionRef.current})});onMessage?.(result.conversationId)}catch(e){setFailure((e as Error).message)}}:undefined} onChange={(references:CustomerReferences)=>setDraft(previous=>({...previous,references,name:references.person[0]?.text??'',phone:participantGroups(references).groups[0]?.contacts[0]?.contact.text??'',vehicle:references.vehicle[0]?.text??'',brand:references.vehicle[0]?.brand??'',model:references.vehicle[0]?.model??'',plate:references.vehicle[0]?.plate??'',fabricationYear:references.vehicle[0]?.fabricationYear??'',modelYear:references.vehicle[0]?.modelYear??''}))}/>
       <section className="at-customer-context" aria-label="Dados comerciais">
         <h3>Dados comerciais</h3>
-        <div className="at-field"><label htmlFor="at-channel">Canal de aquisição</label><select id="at-channel" value={inline&&fields.purpose==='non_commercial'?'non_commercial':fields.channel??''} disabled={busy&&!record} onChange={event=>{
-          const value=event.target.value
-          if(inline)setDraft(previous=>value==='non_commercial'?{...previous,purpose:'non_commercial',stage:'novo-lead',explicitRefusal:false,rejectionReason:''}:{...previous,channel:value,purpose:'commercial'})
-          else update('channel',value)
-        }}>
+        <div className="at-field"><label htmlFor="at-channel">Canal de aquisição</label><select id="at-channel" value={fields.channel??''} disabled={busy} onChange={event=>update('channel',event.target.value)}>
           <option value="">A definir</option>{[...new Set([...salesChannels.filter(channel=>channel!=='Recorrência'),fields.channel??''])].filter(Boolean).map(channel=><option key={channel}>{channel}</option>)}
-          {inline&&!inline.scheduled&&<option value="non_commercial">Não comercial</option>}
         </select></div>
-        {inline&&fields.purpose==='non_commercial'&&<p className="at-form-hint">Canal de entrada preservado: {fields.channel||'não informado'}</p>}
-        {inline&&fields.purpose==='unclassified'&&<button type="button" className="at-inline-classify" onClick={()=>update('purpose','commercial')}>Confirmar atendimento comercial</button>}
         {inline&&<div className="at-field"><label htmlFor="at-next-contact">Próximo contato</label><input id="at-next-contact" type="datetime-local" value={fields.nextContactAt??''} onChange={e=>update('nextContactAt',e.target.value)} /></div>}
-        {record && (!fields.purpose||fields.purpose==='commercial'||fields.stage==='rejeitados') && (!inline?.stageLocked) && <><div className="at-field"><label htmlFor="at-stage">{inline?'Etapa comercial':'Fase comercial'}</label><select id="at-stage" value={fields.stage} onChange={event=>setDraft(previous=>({...previous,stage:event.target.value as Atendimento['stage'],closed:false,...(event.target.value!=='rejeitados'?{purpose:'commercial' as const}:{}),...(event.target.value!=='rejeitados'?{explicitRefusal:false,rejectionReason:''}:{})}))} disabled={busy}>{(inline?.stages??ATENDIMENTO_STAGES.map(s=>({id:s.id,label:s.name}))).map(stage=><option key={stage.id} value={stage.id}>{stage.label}</option>)}</select></div>{!inline&&<p className="at-form-hint">Movimentação manual. Os prazos dos nomes não mudam a fase automaticamente.</p>}</>}
+        {record&&!inline?.stageLocked&&<fieldset disabled={busy||dirty||conflict}>
+          {fields.stage==='rejeitados'?<>
+            <strong>Finalizado</strong>
+            <p style={{whiteSpace:'pre-line'}}>{fields.rejectionReason}</p>
+            <button type="button" onClick={()=>void transition('em-negociacao')}>Retornar à negociação</button>
+          </>:<>
+            <label htmlFor="at-stage">Etapa comercial</label>
+            <select id="at-stage" value={fields.stage} onChange={event=>void transition(event.target.value as Atendimento['stage'])}>
+              {(inline?.stages??ATENDIMENTO_STAGES.map(s=>({id:s.id,label:s.name}))).filter(s=>s.id!=='rejeitados').map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
+            </select>
+            <button type="button" onClick={()=>setClosing(!closing)}>{closing?'Cancelar':'Encerrar atendimento'}</button>
+            {closing&&<>
+              {reasonGroups.map(group=><fieldset key={group.kind+group.name}><legend>{group.name}</legend>
+                {group.items.map(item=><label key={item}><input type="checkbox" checked={causes.includes(item)}
+                  onChange={e=>setCauses(e.target.checked?[...causes,item]:causes.filter(c=>c!==item))}/>{item}</label>)}
+              </fieldset>)}
+              <label>Outros<input value={detail} maxLength={1500} onChange={e=>setDetail(e.target.value)}/></label>
+              {!closureKind(reason)&&<p>Selecione motivos compatíveis. Outros exige um motivo categorizado.</p>}
+              <button type="button" disabled={!closureKind(reason)} onClick={()=>void transition('rejeitados',reason)}>
+                Confirmar encerramento
+              </button>
+            </>}
+          </>}
+        </fieldset>}
+        {notice&&<p role="status">{notice}</p>}
         {!inline&&<div className="at-field"><label htmlFor="at-notes">Anotações</label><textarea id="at-notes" value={fields.notes} onChange={event => update('notes', event.target.value)} maxLength={8000} rows={3} disabled={busy && !record} /></div>}
-      {record && isAdministrativeClosure(record) && fields.closed
-        ? <p className="at-form-hint">{record.rejectionReason}</p>
-        : fields.stage === 'rejeitados' && <div className="at-refusal"><label><input type="checkbox" checked={fields.explicitRefusal} onChange={event => update('explicitRefusal', event.target.checked)} disabled={busy} /> Houve recusa explícita do cliente.</label><div className="at-field"><label htmlFor="at-rejection-reason">Motivo do encerramento</label><textarea id="at-rejection-reason" required value={fields.rejectionReason} onChange={event => update('rejectionReason', event.target.value)} maxLength={2000} rows={2} disabled={busy} /></div></div>}
       </section>
       {record && !inline && <p className="at-technical-id">ID técnico: {record.id}</p>}
       {failure && <p className="form-error" role="alert">{failure}</p>}

@@ -15,7 +15,7 @@ export function funnelProjection(db:DatabaseSync,items:Atendimento[]):Atendiment
   const config=pricing.get().config,catalog=commercial.catalogs().items
   return items.map(item=>{
     const last=db.prepare('SELECT MAX(occurred_at) AS at FROM atendimento_contact_events WHERE atendimento_id=?').get(item.id)?.at
-    if(item.purpose==='unclassified'||item.purpose==='non_commercial')
+    if(item.purpose==='non_commercial')
       return {...item,lastContactAt:last?String(last):null,commercialValue:null}
     const scenarios=new ScenarioRepository(db).list(item.id),values:string[]=[]
     let incomplete=false
@@ -41,7 +41,7 @@ export function funnelProjection(db:DatabaseSync,items:Atendimento[]):Atendiment
       for(const row of db.prepare(`WITH ranked AS (
         SELECT json_extract(snapshot,'$.calculation.total') AS total,
         ROW_NUMBER() OVER(PARTITION BY json_extract(snapshot,'$.scenarioId') ORDER BY sequence DESC) AS rank
-        FROM budget_versions WHERE atendimento_id=?) SELECT total FROM ranked WHERE rank=1 AND total IS NOT NULL`).all(item.id))values.push(String(row.total))
+        FROM budget_versions WHERE atendimento_id=? AND json_extract(snapshot,'$.fixedPriceRevision') IS NULL) SELECT total FROM ranked WHERE rank=1 AND total IS NOT NULL`).all(item.id))values.push(String(row.total))
     }
     values.sort((a,b)=>Q.from(a).cmp(Q.from(b)))
     return {...item,lastContactAt:last?String(last):null,commercialValue:values.length&&!incomplete?{min:values[0]!,max:values.at(-1)!}:null}

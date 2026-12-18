@@ -76,18 +76,14 @@ try{
    const interaction=f.at.list().items[0]
    await page.goto(origin+'/vendas/funil')
    await page.getByRole('button',{name:/Pessoa Sintética Alfa/}).click()
-   await page.getByLabel('Canal de aquisição',{exact:true}).selectOption('non_commercial')
-   await page.locator('form[aria-label="Editar Atendimento"][data-save-state="saved"]').waitFor({timeout:10000})
-   assert.equal(f.at.get(interaction.id,true).channel,'WhatsApp')
-   await page.goto(origin+'/atendimentos/'+interaction.id)
-   await page.getByRole('button',{name:'Dados',exact:true}).click()
-   await page.getByRole('button',{name:'Confirmação',exact:true}).click()
    await page.getByRole('button',{name:'Encerrar atendimento',exact:true}).click()
-   await page.getByLabel('Motivo do encerramento').fill('Contato não comercial')
+   await page.getByLabel('Contato pessoal',{exact:true}).check()
    await page.getByRole('button',{name:'Confirmar encerramento',exact:true}).click()
-   await page.getByRole('button',{name:'Reabrir atendimento',exact:true}).waitFor()
+   await page.getByRole('button',{name:'Retornar à negociação',exact:true}).waitFor()
+   assert.equal(f.at.get(interaction.id,true).channel,'WhatsApp')
    assert.equal(f.at.get(interaction.id).purpose,'non_commercial')
-   assert.ok(f.at.get(interaction.id).closedAt)
+   assert.equal(f.at.get(interaction.id).stage,'rejeitados')
+   assert.equal(f.at.get(interaction.id).closedAt,undefined)
    assert.equal(f.at.get(interaction.id).explicitRefusal,false)
    // Selecting an entity alone neither pulls in its phones nor links channels.
    // Explicit contact references maintain each phone under the selected owner.

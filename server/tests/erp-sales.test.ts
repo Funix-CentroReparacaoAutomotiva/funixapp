@@ -1,10 +1,11 @@
+import {migrate} from '../migrations.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { AtendimentoRepository } from '../atendimentos.ts'
 import { openDatabase } from '../database.ts'
 import { handleSales, deadline } from '../erp/sales.ts'
-import { recordConfirmedSalesContact } from '../erp/sales-events.ts'
+import { recordConfirmedSalesContact,recordSalesReply } from '../erp/sales-events.ts'
 import { FinanceRepository } from '../finance.ts'
 import { handleWorkshop } from '../erp/workshop.ts'
 import { ProductionRepository } from '../production.ts'
@@ -49,10 +50,10 @@ test('Regras do Funil só usam atividade relevante e respeitam retorno programad
     assert.equal(card(record.id,60).lastActivityAt,stamp(55))
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM erp_experience_diary').get()!.n,1)
     request(route+'/context',{owner:'Vendedor teste',channel:'WhatsApp',origin:'Indicação',nextContactAt:stamp(1440),nextAction:'Enviar atualização',additionalService:'',revision:0},60)
-    assert.equal(card(record.id,90).nextContactAt,stamp(1440))
+    assert.equal(card(record.id,90),undefined)
     assert.equal(card(record.id,1441).overdue,true)
     assert.equal((request('/funnel',undefined,90,'owner=Outra') as {cards:FunnelCard[]}).cards.length,0)
-    assert.equal((request('/funnel',undefined,90,'owner=Vendedor+teste&channel=WhatsApp') as {cards:FunnelCard[]}).cards.length,1)
+    assert.equal((request('/funnel',undefined,1441,'owner=Vendedor+teste&channel=WhatsApp') as {cards:FunnelCard[]}).cards.length,1)
     assert.equal(deadline(stamp(0),null,null,start).nextContactAt,null)
   } finally {db.close()}
 })
@@ -186,4 +187,112 @@ test('Edição inline preserva campos legados, valida as duas revisões e grava 
     assert.equal(updated.context.nextContactAt,stamp(500))
     assert.equal(updated.record.notes,'Outra observação')
   } finally {db.close()}
+})
+
+test('#487 contato não comercial conserva conversa e canal, sem perda ou duplicação',()=>{
+  const {db,repo,request,card}=fixture()
+  try{
+    const at=repo.create({purpose:'unclassified',channel:'WhatsApp'})
+    assert.equal(card(at.id).lane,'novo-lead')
+    const edit=(reason:string)=>repo.update(at.id,{revision:1,stage:'rejeitados',rejectionReason:reason},true,true)
+    for(const reason of ['Outros: dúvida','Preço\nCobrança','Preço\nMotivo não informado','Duplicidade\nBusca de emprego'])assert.throws(()=>edit(reason))
+    const saved=edit('Cobrança\nAssunto administrativo')
+    assert.equal(saved.closedAt,undefined)
+    assert.equal(saved.stage,'rejeitados')
+    assert.equal(saved.channel,'WhatsApp')
+    assert.equal(card(at.id),undefined)
+    const history=request('/funnel',undefined,0,'stage=rejeitados') as {cards:FunnelCard[]}
+    assert.equal(history.cards.length,1)
+    assert.equal(repo.update(at.id,{revision:2,stage:'em-negociacao'},true,true).stage,'em-negociacao')
+  }finally{db.close()}
+})
+
+test('#487 régua requer recibo, ignora replay e suspende em retorno e opt-out',()=>{
+  const {db,repo,request}=fixture()
+  try{
+    const at=repo.create({stage:'em-negociacao',purpose:'commercial'})
+    const path='/records/'+at.id+'/followup'
+    const step={messageId:'m1',revision:1,step:'em-negociacao'}
+    assert.throws(()=>request(path,step))
+    recordConfirmedSalesContact(db,at.id,'m1',stamp(0))
+    const receipt=request(path,step) as {due:string;automatic:boolean}
+    assert.equal(receipt.automatic,false)
+    assert.equal(receipt.due,stamp(2880))
+    assert.deepEqual(request(path,step),receipt)
+    assert.throws(()=>request(path,{...step,step:'morno'}))
+    assert.ok((request(path,{revision:1,optOut:true}) as {paused:boolean}).paused)
+  }finally{db.close()}
+})
+
+test('#487 migração repetível preserva recusa e classificação legadas sem inventar eventos',()=>{
+  const {db,repo}=fixture()
+  try{
+    const record=repo.create({stage:'rejeitados',explicitRefusal:true,rejectionReason:'Relato livre de 2025',purpose:'unclassified'})
+    const before=db.prepare('SELECT * FROM erp_sales_stage_events').all()
+    // Simulate the generated column and audit contract shipped in #485.
+    db.exec(`DROP TRIGGER erp_sales_stage_activity;
+      ALTER TABLE atendimentos DROP COLUMN funnel_stage;
+      ALTER TABLE atendimentos DROP COLUMN sales_extension;
+      ALTER TABLE atendimentos ADD COLUMN funnel_stage TEXT GENERATED ALWAYS AS
+        (CASE WHEN closed_at IS NOT NULL THEN 'rejeitados' ELSE stage END) VIRTUAL;
+      CREATE TRIGGER erp_sales_stage_activity AFTER UPDATE OF stage ON atendimentos
+        BEGIN SELECT NEW.funnel_stage; END;
+      UPDATE erp_sales_stages SET label='Orçamento rejeitado' WHERE id='rejeitados';
+      DELETE FROM erp_sales_stages WHERE id='ultimo-contato';
+      DROP TABLE erp_sales_followup;
+      DROP INDEX erp_sales_one_step;
+      ALTER TABLE erp_sales_contacts DROP COLUMN cadence_step;`)
+    migrate(db)
+    migrate(db)
+    assert.deepEqual(repo.get(record.id),record)
+    assert.deepEqual(db.prepare('SELECT * FROM erp_sales_stage_events').all(),before)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+    assert.equal(db.prepare('SELECT count(*) n FROM erp_sales_stages').get()?.n,7)
+    assert.equal(db.prepare("SELECT label FROM erp_sales_stages WHERE id='rejeitados'").get()?.label,'Finalizado')
+  }finally{db.close()}
+})
+
+test('#487 resposta posterior retoma fila uma vez e não perde o agendamento por replay antigo',()=>{
+  const {db,repo,request,card}=fixture()
+  try{
+    const {id}=repo.create({purpose:'commercial'})
+    request('/records/'+id+'/data',{record:{revision:1,notes:'Contato futuro'},contextRevision:0,nextContactAt:stamp(600)},30)
+    recordSalesReply(db,id,stamp(25))
+    assert.equal(card(id,35),undefined)
+    recordSalesReply(db,id,stamp(36))
+    recordSalesReply(db,id,stamp(36))
+    assert.equal(card(id,38).context.nextContactAt,null)
+    assert.equal(card(id,38).context.revision,2)
+  }finally{db.close()}
+})
+
+test('#487 finalização direta conta a oportunidade uma vez e não deduz perda de texto legado',()=>{
+  const {db,repo,request}=fixture()
+  try{
+    const create=()=>repo.create({purpose:'commercial'})
+    const close=(reason:string)=>{
+      const at=create()
+      request('/records/'+at.id+'/stage',{stage:'rejeitados',reason,revision:at.revision})
+      return at.id
+    }
+    const legacy=create()
+    repo.update(legacy.id,{revision:legacy.revision,stage:'rejeitados',rejectionReason:'Preço'})
+    close('Registro de teste')
+    close('Cobrança')
+    const known=close('Preço\nDistância'),unknown=close('Motivo não informado')
+    const metrics=()=> (handleSales({db,method:'GET',path:'/dashboard',query:new URLSearchParams(),body:undefined,now:Date.now}) as {metrics:SalesMetric[]}).metrics
+    const records=(label:string)=>metrics().find(m=>m.label===label)!.records
+    assert.deepEqual(new Set(records('Perdas comerciais')),new Set([known,unknown]))
+    assert.deepEqual(records('Perdas sem causa categorizada'),[unknown])
+    assert.equal(records('Conversão').length,2)
+    request('/records/'+known+'/stage',{stage:'ultimo-contato',revision:repo.get(known).revision})
+    assert.deepEqual(records('Perdas comerciais'),[unknown])
+    assert.equal(repo.get(known).rejectionReason,'')
+    // A previously recorded pair of decisions remains readable without assigning a role.
+    const prior=create()
+    repo.update(prior.id,{revision:1,stage:'ultimo-contato',rejectionReason:'Prazo de execução'})
+    assert.deepEqual(records('Perdas comerciais'),[unknown])
+    repo.update(prior.id,{revision:2,stage:'rejeitados',rejectionReason:'Prazo de execução'})
+    assert.deepEqual(new Set(records('Perdas comerciais')),new Set([unknown,prior.id]))
+  }finally{db.close()}
 })

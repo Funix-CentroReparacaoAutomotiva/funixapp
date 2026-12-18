@@ -212,7 +212,7 @@ test('Integrated V53: existing Cilia receipt and issued OR survive Oficina exten
  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 })
 
-test('Valor fechado impede importação Cilia e preserva os cenários',async()=>{
+test('Valor fechado permite importação técnica Cilia',async()=>{
  const db=openDatabase(':memory:')
  try{
   const f=setup(db),at=f.at.id
@@ -221,7 +221,7 @@ test('Valor fechado impede importação Cilia e preserva os cenários',async()=>
   const p=await prepared(f)
   changeCommercial(db,at,{action:'switch',revision:0,commercialMode:'fixed-price',requestId:randomUUID()},'qa',Date.now())
   const before=snapshot(db)
-  assert.throws(()=>f.imports.apply(p.preview,p.request()),/Valor fechado/)
-  assert.deepEqual(snapshot(db),before)
+  f.imports.apply(p.preview,p.request())
+  assert.notDeepEqual(snapshot(db),before)
  }finally{db.close()}
 })
