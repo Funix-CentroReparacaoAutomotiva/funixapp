@@ -119,7 +119,7 @@ export function executeOperationalWrite(db: DatabaseSync,production: ProductionR
     const data=handleWorkshop(request(db,now,'POST','/planning/segment',undefined,{...args,sourceId}))
     const after=db.prepare('SELECT * FROM erp_workshop_plan WHERE source_id=?').get(sourceId)!
     const vehicle=getVehicle(db,String(after.experience_id),now)
-    if(vehicle.departedAt||vehicle.commercialClosedAt||vehicle.requiresClassification)
+    if(vehicle.departedAt||vehicle.yardExitRecordedAt||vehicle.commercialClosedAt||vehicle.requiresClassification)
       throw new ServiceError(409,'AI_EXPERIENCE_PROTECTED','Planejamento exige experiência aberta e classificada.')
     return {id:String(after.experience_id),data,change:{sourceId,before,after}}
   }
