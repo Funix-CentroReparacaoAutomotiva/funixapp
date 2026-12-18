@@ -1,3 +1,4 @@
+import {reviewAiYardExit} from './ai-yard.ts'
 import type {DatabaseSync} from 'node:sqlite'
 import {normalizedPlate,AtendimentoRepository} from './atendimentos.ts'
 import {listWorkshopVehicles} from './erp/workshop.ts'
@@ -24,6 +25,7 @@ const titles:Record<string,string>={
   'os.autorizar_tecnicamente':'Autorizar tecnicamente a ordem de serviço',
   'experiencia.criar':'Criar experiência / agendamento',
   'experiencia.registrar_entrada':'Registrar entrada física',
+  'experiencia.registrar_saida_patio':'Registrar saída do pátio',
   'experiencia.registrar_saida':'Registrar saída física',
   'financeiro.recebimento.registrar':'Registrar recebimento',
   'financeiro.recebimento.pendencia':'Registrar pendência de recebimento',
@@ -72,6 +74,15 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
     }
     if((action.operation==='experiencia.criar'||action.operation==='experiencia.registrar_entrada')&&isEntryPurpose(args.entryPurpose))
       result.facts.push('Finalidade da entrada: '+entryPurposeLabels[args.entryPurpose])
+    if(action.operation==='experiencia.registrar_saida_patio'&&!result.warning){
+      const vehicle=reviewAiYardExit(db,args,now)
+      const record=new AtendimentoRepository(db).get(vehicle.atendimentoId,true)
+      result.target=[record.displayNumber,vehicle.plate,record.vehicle].filter(Boolean).join(' · ')
+      result.facts.push('Saída física confirmada','Data da saída: '+(text(args.departedOn)||'desconhecida'))
+      if(text(args.reason))result.facts.push('Motivo: '+text(args.reason))
+      if(text(args.note))result.facts.push('Observação: '+text(args.note))
+      return {...result,complete:true}
+    }
     if(action.operation==='experiencia.registrar_saida'&&!result.warning){
       const vehicle=listWorkshopVehicles(db,now).find(v=>v.experienceId===args.experienceId)
       if(!vehicle)return {...result,warning:'Experiência não encontrada. Confira a movimentação no ERP.'}

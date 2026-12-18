@@ -1,3 +1,4 @@
+import {workshopExperiencePath} from './navigation'
 import {EntityDirectory} from '../EntityEditor'
 import { useTaskRecord } from './task-record'
 import { useEffect, useRef, useState } from 'react'
@@ -156,6 +157,7 @@ function ExperienceDetail({item}:{item:Item}) {
     <div className="erp-experiences-actions">
       <a href={ficha(item.atendimentoId)}>Abrir Atendimento</a>
       <a href={ficha(item.atendimentoId)+'?tela=experiencia'}>Abrir Experiência e OS</a>
+      {item.status==='departed'&&<a href={workshopExperiencePath(item.id)+'?aba=dados'}>Abrir ficha na Oficina</a>}
       <a href={'/gestao/sac?'+new URLSearchParams({experienceId:item.id})}>Abrir SAC</a>
       <button type="button" onClick={()=>setOpenDiary(!openDiary)} aria-expanded={openDiary}>Diário e etapas</button>
     </div>

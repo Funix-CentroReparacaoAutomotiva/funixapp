@@ -246,7 +246,7 @@ export function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}
     <div className="erp-sales-actions"><a href={'/financeiro/contas-a-receber?experiencia='+encodeURIComponent(vehicle.experienceId)}>Contas a receber</a></div>
     <h3>Orçamentos e autorizações</h3>
     <ul>{card.budgets.map(b=><li key={b.id}><a href={recordLink(id,'?comercial=1&aba=diagnosticos&tela=orcamentos&versao='+encodeURIComponent(b.id))}>{b.documentNumber??b.label} · {money(b.total)}{b.fixedPriceRevision?' · Escopo técnico sem cobrança adicional':''}</a>{b.state?' · '+budgetLabels[b.state]:''}{b.history.at(-1)?.origin==='technical'&&b.history.at(-1)?.reason?' · '+b.history.at(-1)?.reason:''}{b.workOrderNumber?' · '+b.workOrderNumber+(b.workOrderStatus==='superseded'?' (histórica)':b.workOrderStatus==='review-required'?' (requer consolidação)':b.workOrderStatus==='current'?' (vigente)':''):''}</li>)}</ul>
-    {vehicle.departedAt&&!vehicle.commercialClosedAt&&<form className="erp-sales-form" onSubmit={event=>{
+    {vehicle.departedAt&&!vehicle.yardExitRecordedAt&&!vehicle.commercialClosedAt&&<form className="erp-sales-form" onSubmit={event=>{
       event.preventDefault()
       void write.save('/api/erp/workshop/movement',{experienceId:vehicle.experienceId,requestId:closureRequestId,revision:vehicle.revision,action:'commercial-close',operator:field(formData(event),'operator')})
     }}>
@@ -309,7 +309,8 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
     {vehicle.enteredAt?<p>Entrada registrada em {dateLabel(vehicle.enteredAt)}.</p>:<p>Aguardando entrada do veículo</p>}
     {vehicle.entryPurpose&&<p>Finalidade da entrada · {entryPurposeLabels[vehicle.entryPurpose]}</p>}
     {ready&&<p>Pronto para entrega</p>}
-    {vehicle.departedAt&&<p>{vehicle.returnedWithoutWork?'Devolvido sem execução':'Entregue ao cliente'} em {dateLabel(vehicle.departedAt)}.</p>}
+    {vehicle.yardExitRecordedAt&&<p>Saída do pátio · {vehicle.departedAt?calendarDay(vehicle.departedAt):'Data desconhecida'}</p>}
+    {vehicle.departedAt&&!vehicle.yardExitRecordedAt&&<p>{vehicle.returnedWithoutWork?'Devolvido sem execução':'Entregue ao cliente'} em {dateLabel(vehicle.departedAt)}.</p>}
     {vehicle.deliveryRequiresReview&&<p className="erp-sales-alert">Confira a OS vigente antes de registrar a entrega.</p>}
     {vehicle.deliveryDate&&<p>Entrega prevista para {calendarDay(vehicle.deliveryDate)}.</p>}
     {scheduled&&!vehicle.plate&&<p className="erp-sales-alert">Informe a placa do veículo em Dados para registrar a entrada.</p>}

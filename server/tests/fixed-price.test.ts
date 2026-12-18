@@ -15,7 +15,7 @@ import {ComponentRepository} from '../components.ts'
 import {ensureCommercialSchema,changeCommercial} from '../fixed-price.ts'
 import {executeAiTool,type Credential} from '../ai-tools.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
-import {listWorkshopVehicles} from '../erp/workshop.ts'
+import {handleWorkshop,listWorkshopVehicles} from '../erp/workshop.ts'
 
 const now=()=>Date.parse('2026-11-22T15:00:00Z')
 function fixture(){
@@ -172,5 +172,31 @@ test('Custo a pagar não impede troca e estorno explícito libera recebimento di
   change(2,detailed)
   assert.equal(finance.experience(at).balanceCents,0)
   assert.equal(db.prepare("SELECT count(*) n FROM financial_titles WHERE kind='payable'").get()?.n,1)
+ }finally{db.close()}
+})
+
+test('Saída do pátio com data desconhecida mantém valor fechado a receber e dispensa OS',()=>{
+ const {db,at,production,finance,atendimentos,change}=fixture()
+ try{
+  const entered=enterForProduction(db,at,()=>now()-86400000)
+  change(0,fixed)
+  change(1,price)
+  finance.experienceEntry(at,{id:randomUUID(),action:'title',amountCents:12003,date:'2026-11-30'})
+  const before=finance.experience(at),commercial=production.get(at).commercial,record=atendimentos.get(at)
+  const current=listWorkshopVehicles(db,now()).find(v=>v.experienceId===entered.experienceId)!
+  const request={db,now,method:'POST',path:'/movement',query:new URLSearchParams()} as const
+  const body={experienceId:entered.experienceId,revision:current.revision,requestId:randomUUID(),action:'yard-exit',departedOn:null}
+  assert.throws(()=>handleWorkshop({...request,body:{...body,operator:'Nome declarado'}}),{code:'WORKSHOP_VALIDATION'})
+  assert.throws(()=>handleWorkshop({...request,actor:'QA',body:{...body,departedOn:'2026-11-23'}}),{code:'WORKSHOP_VALIDATION'})
+  const after=handleWorkshop({...request,actor:'QA',body}) as typeof current
+  assert.equal(after.present,false)
+  assert.equal(after.departedAt,null)
+  assert.equal(after.yardExitRecordedAt,new Date(now()).toISOString())
+  assert.equal(production.get(at).experience?.inOperation,false)
+  assert.deepEqual(finance.experience(at),before)
+  assert.deepEqual(production.get(at).commercial,commercial)
+  assert.deepEqual(atendimentos.get(at),record)
+  assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()?.n,0)
+  assert.equal(db.prepare('SELECT count(*) n FROM budget_versions').get()?.n,0)
  }finally{db.close()}
 })

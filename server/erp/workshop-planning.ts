@@ -242,7 +242,7 @@ export function workshopPlanning(request: ErpRequest): unknown {
   }
   const end = days.at(-1)!.day, source = sources(db), resources = readResources(db), plans = readPlans(db)
   const bySource = new Map(source.map(item => [item.id,item]))
-  const vehicles = listWorkshopVehicles(db,now()).filter(vehicle => !vehicle.departedAt ||
+  const vehicles = listWorkshopVehicles(db,now()).filter(vehicle => (!vehicle.departedAt && !vehicle.yardExitRecordedAt) ||
     plans.some(plan => plan.experienceId === vehicle.experienceId && plan.end >= start && plan.start <= end))
   const priorities = new Map<string,number>()
   for (const plan of plans) {

@@ -361,3 +361,50 @@ test('Devolução sem execução exige decisão resolvida, preserva presença e 
     assert.ok(move('commercial-close',returned.revision).commercialClosedAt)
   }finally{db.close()}
 })
+
+test('Saída física com OS e impedimento preserva a produção e permite nova entrada', async () => {
+  const db=openDatabase(':memory:')
+  try {
+    const call=context(db)
+    const {experienceId,authorize}=await scheduledOrderFixture(db)
+    const move=(action:string,revision:number,extra:Record<string,unknown>={})=>
+      handleWorkshop({db,method:'POST',path:'/movement',query:new URLSearchParams(),now:()=>instant,
+        actor:'Sessão Web sintética',body:{experienceId,action,revision,operator:'Nome enviado no corpo',
+          requestId:randomUUID(),...extra}}) as Yard['vehicles'][number]
+    move('entry',0)
+    const order=authorize()
+    const current=()=>listWorkshopVehicles(db,instant).find(v=>v.experienceId===experienceId)!
+    const blocked=move('block',current().revision,{note:'Serviço pendente'})
+    const before=db.prepare('SELECT * FROM work_orders WHERE id=?').get(order.id)
+    assert.throws(()=>move('departure',blocked.revision),code(422))
+
+    const requestId=randomUUID(), fields={requestId,departedOn:'2026-11-26',reason:'Retirada temporária',note:'Retorno combinado'}
+    const exited=move('yard-exit',blocked.revision,fields)
+    assert.equal(exited.present,false)
+    assert.equal(exited.phase,'entry-inspection')
+    assert.equal(exited.blocked,true)
+    assert.equal(exited.departedAt,fields.departedOn)
+    assert.equal(exited.yardExitRecordedAt,new Date(instant).toISOString())
+    assert.equal(exited.commercialClosedAt,null)
+    assert.equal(call<Yard>('/yard').vehicles.some(v=>v.experienceId===experienceId),false)
+    assert.deepEqual(move('yard-exit',blocked.revision,fields),exited)
+    assert.throws(()=>move('yard-exit',blocked.revision,{...fields,reason:'Conteúdo diferente'}),code(409))
+    assert.throws(()=>move('yard-exit',blocked.revision,{departedOn:null}),code(409))
+    assert.throws(()=>move('yard-exit',exited.revision,{departedOn:null}),code(409))
+    assert.throws(()=>move('commercial-close',exited.revision),code(422))
+    const history=()=>call<{events:Record<string,unknown>[]}>('/history?experienceId='+experienceId).events
+    assert.deepEqual(history().filter(e=>e.action==='yard-exit').map(e=>({...e})),[{id:requestId,happenedAt:exited.yardExitRecordedAt,
+      action:'yard-exit',note:fields.note,operator:'Sessão Web sintética',phase:'entry-inspection',
+      departedOn:fields.departedOn,reason:fields.reason}])
+
+    const reentered=move('reentry',exited.revision)
+    assert.equal(reentered.present,true)
+    assert.equal(reentered.blocked,true)
+    assert.equal(reentered.departedAt,null)
+    assert.equal(reentered.yardExitRecordedAt,undefined)
+    assert.equal(db.prepare('SELECT in_operation FROM production_experiences WHERE id=?').get(experienceId)?.in_operation,1)
+    assert.equal(history()[0]?.action,'reentry')
+    assert.equal(history().filter(e=>e.action==='yard-exit').length,1)
+    assert.deepEqual(db.prepare('SELECT * FROM work_orders WHERE id=?').get(order.id),before)
+  } finally {db.close()}
+})

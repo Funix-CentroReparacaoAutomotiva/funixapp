@@ -509,6 +509,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         }
         return send(200, handler({
           db: options.atendimentos.db, method, path: '/' + segments.join('/'), query: url.searchParams, body, now,
+          actor: method === 'POST' ? 'Sessão Web '+createHash('sha256').update('yard-session:').update(cookie).digest('hex') : undefined,
         }))
       }
 

@@ -15,6 +15,7 @@ export function readVisualManagement(db:DatabaseSync,now:number):VisualBoard {
   const movements=db.prepare("SELECT happened_at,phase,action FROM erp_workshop_events WHERE experience_id=? AND action IN ('entry','observe','phase','departure') ORDER BY sequence")
   const rows:BoardVehicle[]=[]
   for(const v of listWorkshopVehicles(db,now)){
+    if(v.yardExitRecordedAt)continue
     const departedDay=v.departedAt?departureDay(v.departedAt):null
     if(departedDay&&departedDay!==today)continue
     if(!v.present&&!departedDay&&!v.requiresClassification&&(!v.scheduledEntry||v.scheduledEntry.slice(0,10)>end))continue

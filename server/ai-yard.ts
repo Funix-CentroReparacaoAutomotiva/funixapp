@@ -1,7 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository, normalizedPlate} from './atendimentos.ts'
 import {customerCatalog} from './customer-catalog.ts'
-import {handleWorkshop, listWorkshopVehicles} from './erp/workshop.ts'
+import {handleWorkshop, listWorkshopVehicles, parseYardExit} from './erp/workshop.ts'
 import {currentOrder} from './erp/current-order.ts'
 import {ServiceError} from './errors.ts'
 import type {ProductionRepository} from './production.ts'
@@ -52,8 +52,9 @@ export function reconcileAiYard(db: DatabaseSync, production: ProductionReposito
         return {...item, displayNumber:record.displayNumber,brand:record.brand,model:record.model||record.vehicle,
           fabricationYear:record.fabricationYear,modelYear:record.modelYear,purpose:record.purpose,
           originalArrivalAt:arrival?.originalArrivalAt??null,presenceConfirmedAt:arrival?.presenceConfirmedAt??null,
-          entryRecordedAt:arrival?.recordedAt??v?.enteredAt??null,experienceId:overview.experience?.id??null,experienceRevision:overview.experience?.revision??null,
-          originalDepartureAt:exit?.originalDepartureAt??null,departureRecordedAt:exit?.recordedAt??v?.departedAt??null,
+          entryRecordedAt:v?.enteredAt??arrival?.recordedAt??null,experienceId:overview.experience?.id??null,experienceRevision:overview.experience?.revision??null,
+          originalDepartureAt:v?.yardExitRecordedAt?v.departedAt:v?.departedAt?exit?.originalDepartureAt??null:null,
+          departureRecordedAt:v?.yardExitRecordedAt??(v?.departedAt?exit?.recordedAt??v.departedAt:null),
           movementRevision:v?.revision??null,present:v?.present??false,enteredAt:v?.enteredAt??null,departedAt:v?.departedAt??null,
           phase:v?.phase??null,blocked:v?.blocked??false,deliveryDate:overview.deliveryDate,
           entryPurpose:v?.entryPurpose??null,
@@ -66,7 +67,7 @@ export function reconcileAiYard(db: DatabaseSync, production: ProductionReposito
       })
       const first=matches[0]
       const status=candidates.length>1?'duplicado':!first?'sem-atendimento':first.closed||first.stage==='rejeitados'?'atendimento-encerrado':
-        !first.experienceId?'sem-experiencia':first.present?'presente':first.departedAt?'saida-registrada':'entrada-pendente'
+        !first.experienceId?'sem-experiencia':first.present?'presente':(first.departedAt||first.departureRecordedAt)?'saida-registrada':'entrada-pendente'
       const nextAction={duplicado:'conferir-vinculos','sem-atendimento':'cadastrar-atendimento','atendimento-encerrado':'revisar-comercialmente',
         'sem-experiencia':'criar-experiencia',presente:'conferir-os','saida-registrada':'verificar-movimentacao','entrada-pendente':'confirmar-presenca-e-entrada'}[status]
       const authorizedWithoutOrder=matches.flatMap(item=>item.budgets
@@ -82,7 +83,7 @@ export const yardBudgetEmission = 'orcamento.emitir'
 
 export const yardBatchOperations = [
   'patio.atendimento.criar','orcamento.registrar_consentimento','experiencia.criar',
-  'experiencia.registrar_entrada','experiencia.registrar_saida','os.autorizar_tecnicamente',
+  'experiencia.registrar_entrada','experiencia.registrar_saida','experiencia.registrar_saida_patio','os.autorizar_tecnicamente',
 ] as const
 
 const invalid = (message: string): never => {throw new ServiceError(400,'AI_INPUT_INVALID',message)}
@@ -100,6 +101,18 @@ function yardCases(db:DatabaseSync) {
 
 function activeCases(db:DatabaseSync,plate:string) {
   return yardCases(db).filter(row=>row.closed_at===null&&row.stage!=='rejeitados'&&normalizedPlate(String(row.plate))===plate)
+}
+
+export function reviewAiYardExit(db:DatabaseSync,args:Record<string,unknown>,now:number) {
+  const experienceId=id(args.experienceId),plate=plateOf(args.plate)
+  if (args.departureConfirmed!==true) return invalid('Confirme que o veículo saiu fisicamente.')
+  parseYardExit(args,now)
+  const yard=listWorkshopVehicles(db,now)
+  const vehicle=yard.find(item=>item.experienceId===experienceId)
+  if (!vehicle?.present || vehicle.revision!==args.revision || normalizedPlate(vehicle.plate)!==plate ||
+      yard.some(item=>item.experienceId!==experienceId&&item.present&&normalizedPlate(item.plate)===plate))
+    return conflict('Confira a presença, a placa e a revisão atual da Experiência.')
+  return vehicle
 }
 
 export function executeAiYardWrite(db:DatabaseSync,production:ProductionRepository,operation:string,input:unknown,actor:string,now:()=>number,requestId:string) {
@@ -140,6 +153,16 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
     const record=atendimentos.create({...args,plate,purpose:'commercial'},true,true)
     if (normalizedPlate(record.plate)!==plate) return conflict('A placa cadastrada diverge da placa confirmada no plano.')
     return {id:record.id,data:record,change:{revision:record.revision,plate}}
+  }
+  if (operation==='experiencia.registrar_saida_patio') {
+    const args=inputObject(input,['experienceId','revision','plate','departureConfirmed','departedOn','reason','note'])
+    const vehicle=reviewAiYardExit(db,args,now())
+    const {experienceId,revision}=vehicle
+    const data=handleWorkshop({db,now,method:'POST',path:'/movement',query:new URLSearchParams(),participate:true,
+      actor:'IA:'+actor,body:{experienceId,revision,requestId,action:'yard-exit',
+        departedOn:args.departedOn,reason:args.reason,note:args.note}}) as typeof vehicle
+    return {id:experienceId,data,change:{before:{present:true,revision},after:{present:false,revision:data.revision},
+      departedOn:data.departedAt,recordedAt:data.yardExitRecordedAt,reason:args.reason??null,note:args.note??null}}
   }
   if (operation==='experiencia.registrar_saida') {
     const args=inputObject(input,['experienceId','revision','plate','departureEvidence','originalDepartureAt','departureMode'])
@@ -185,9 +208,11 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
         yard.some(item=>item.experienceId!==experienceId&&item.present&&normalizedPlate(item.plate)===plate))
       return conflict('O veículo tem vínculo conflitante ou classificação pendente.')
     const at=atendimentos.get(v.atendimentoId)
-    if (at.closedAt || at.stage==='rejeitados') return conflict('O Atendimento está encerrado.')
+    if (v.yardExitRecordedAt && args.entryPurpose!==undefined && args.entryPurpose!==v.entryPurpose)
+      return conflict('A nova entrada mantém a finalidade já registrada na Experiência.')
+    if (!v.yardExitRecordedAt && (at.closedAt || at.stage==='rejeitados')) return conflict('O Atendimento está encerrado.')
     const data=handleWorkshop({db,now,method:'POST',path:'/movement',query:new URLSearchParams(),participate:true,
-      body:{experienceId,requestId,revision:args.revision,action:'entry',operator:'IA:'+actor,note:args.note,entryPurpose:args.entryPurpose}})
+      actor:'IA:'+actor,body:{experienceId,requestId,revision:args.revision,action:v.yardExitRecordedAt?'reentry':'entry',operator:'IA:'+actor,note:args.note,...(!v.yardExitRecordedAt?{entryPurpose:args.entryPurpose}:{})}})
     return {id:experienceId,data,change:{experienceId,presenceConfirmedAt,originalArrivalAt,recordedAt,entryPurpose:args.entryPurpose??v.entryPurpose}}
   }
   if (operation==='experiencia.criar') {

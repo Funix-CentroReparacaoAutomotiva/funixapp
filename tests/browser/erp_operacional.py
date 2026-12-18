@@ -204,6 +204,31 @@ db.close()
             await expect(page.get_by_role("button", name="Financeiro", exact=True)).to_have_count(0)
             harness.mark("Financeiro da Experiência: adiantamento, persistência e abas de Vendas/Oficina")
 
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await page.get_by_role("button", name="Registrar saída do pátio", exact=True).click()
+            exit_form = page.get_by_role("form", name="Saída do pátio")
+            await exit_form.get_by_label("Data desconhecida").check()
+            await exit_form.get_by_label("Motivo (opcional)").fill("Retirada temporária")
+            await exit_form.get_by_label("Observação (opcional)").fill("Veículo sintético")
+            if evidence:
+                await page.screenshot(path=str(evidence / "saida-do-patio-390.png"))
+            await exit_form.get_by_role("button", name="Confirmar saída").click()
+            await expect(page.get_by_text("Desconhecida", exact=True)).to_be_visible()
+            present = await (await context.request.get(yard_url)).json()
+            assert not any(v["experienceId"] == xp for v in present["vehicles"])
+            assert await (await context.request.get(endpoint)).json() == titled
+
+            await page.goto(ORIGIN + "/biblioteca/historico")
+            await page.get_by_role("button", name=finance_vehicle["plate"], exact=False).click()
+            await page.get_by_role("link", name="Abrir ficha na Oficina").click()
+            await page.get_by_role("button", name="Registrar nova entrada", exact=True).click()
+            await page.get_by_role("button", name="Confirmar nova entrada").click()
+            await expect(page.get_by_text("Na oficina", exact=True)).to_be_visible()
+            returned = await (await context.request.get(yard_url)).json()
+            assert any(v["experienceId"] == xp and v["present"] for v in returned["vehicles"])
+            assert await (await context.request.get(endpoint)).json() == titled
+            harness.mark("Saída física sem data, reentrada pelo Histórico e financeiro preservado", width=390)
+
             await page.goto(ORIGIN + "/atendimentos/" + vehicle["atendimentoId"])
             await page.get_by_role("button", name="Dados", exact=True).click()
             await expect(page.get_by_role("heading", name="Anotações", exact=True)).to_be_visible()

@@ -175,8 +175,8 @@ export class AiBatches {
               throw new ServiceError(409,'AI_BUDGET_REVIEW_REQUIRED','A prévia do orçamento está desatualizada ou incompleta. Solicite um novo plano antes de aprovar.')
           }
         }
-        if(operations.some(row=>row.operation==='experiencia.registrar_saida')){
-          const exits=this.db.prepare("SELECT action_json FROM ai_batch_actions WHERE batch_id=? AND operation='experiencia.registrar_saida'").all(id)
+        if(operations.some(row=>['experiencia.registrar_saida','experiencia.registrar_saida_patio'].includes(String(row.operation)))){
+          const exits=this.db.prepare("SELECT action_json FROM ai_batch_actions WHERE batch_id=? AND operation IN ('experiencia.registrar_saida','experiencia.registrar_saida_patio')").all(id)
           if(exits.some(row=>!businessReview(this.db,JSON.parse(String(row.action_json)) as Action,this.now()).complete))
             throw new ServiceError(409,'AI_YARD_REVIEW_REQUIRED','Confira a evidência de saída e a situação atual dos veículos antes de aprovar.')
         }

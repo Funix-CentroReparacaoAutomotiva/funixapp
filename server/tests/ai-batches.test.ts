@@ -241,6 +241,53 @@ test('pátio pela API recebe sem orçamento por lote supervisionado e libera OS 
     assert.equal(end.counts.applied,1)
     assert.ok(db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='return-without-work'").get(reread.experienceId))
 
+    const simplePlate='QAZ1B29'
+    const added=f.atendimentos.create({name:'Cliente sintético',plate:simplePlate,vehicle:'Veículo sintético',purpose:'commercial'})
+    const record=identifyForProduction(db,added.id)
+    const experienceId=production.schedule(record.id,scheduleInput(db,record.id,[])).experience!.id
+    const {revision}=handleWorkshop({db,now:()=>instant,method:'POST',path:'/movement',query:new URLSearchParams(),
+      body:{experienceId,action:'entry',revision:0,operator:'Recepção QA',requestId:randomUUID()}}) as {revision:number}
+    const operation='experiencia.registrar_saida_patio'
+    const discovery=await call(aiToolsPath,'operacoes.listar',{})
+    assert.ok(discovery.batch.writes.includes(operation))
+    assert.ok(!discovery.operations.includes(operation))
+    const args={experienceId,revision,plate:simplePlate,departureConfirmed:true,departedOn:null}
+    const invalidPlan=await call(aiBatchPath,'lote.preparar',{id:randomUUID(),actions:[
+      {id:'simple-invalid',group:'vehicle',operation,arguments:{...args,departureConfirmed:false}},
+    ]})
+    assert.equal((await approve(invalidPlan)).status,409)
+    const simplePlan=await call(aiBatchPath,'lote.preparar',{id:randomUUID(),actions:[
+      {id:'simple',group:'vehicle',operation,arguments:args},
+    ]})
+    assert.equal((await approve(simplePlan)).status,200)
+    for(let i=0;i<80;i++){
+      end=await call(aiBatchPath,'lote.consultar',{id:simplePlan.id})
+      if(end.state==='complete')break
+      await new Promise(resolve=>setTimeout(resolve,30))
+    }
+    assert.equal(end.counts.applied,1,JSON.stringify(end))
+    assert.equal(db.prepare("SELECT actor FROM ai_tool_mutations WHERE operation=? AND record_id=?").get(operation,experienceId)?.actor,actor.actor)
+    const physical=await call(aiToolsPath,'oficina.conciliar_patio',{plates:[simplePlate]})
+    assert.equal(physical.items[0].status,'saida-registrada')
+    assert.equal(physical.items[0].candidates[0].departedAt,null)
+    assert.equal(physical.items[0].candidates[0].departureRecordedAt,new Date(instant).toISOString())
+
+    const webMove=(body:object)=>fetch(base+'/api/erp/workshop/movement',{method:'POST',
+      headers:{origin,cookie,'content-type':'application/json'},
+      body:JSON.stringify({experienceId,requestId:randomUUID(),...body})})
+    const reentry=await webMove({action:'reentry',revision:physical.items[0].candidates[0].movementRevision})
+    assert.equal(reentry.status,200)
+    const fresh=await reentry.json()
+    const competing={action:'yard-exit',revision:fresh.revision,departedOn:null,operator:'Identidade falsificada'}
+    const attempts=await Promise.all([webMove(competing),webMove(competing)])
+    assert.deepEqual(attempts.map(result=>result.status).sort(),[200,409])
+    const events=db.prepare("SELECT operator FROM erp_workshop_events WHERE experience_id=? AND action='yard-exit' ORDER BY sequence").all(experienceId)
+    assert.equal(events.length,2)
+    assert.equal(events[0]?.operator,'IA:'+actor.actor)
+    assert.match(String(events[1]?.operator),/^Sessão Web [a-f0-9]{64}$/)
+
+
+
   }finally{app.close();await once(app,'close');db.close();rmSync(dir,{recursive:true,force:true})}
 })
 

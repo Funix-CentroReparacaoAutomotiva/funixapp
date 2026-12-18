@@ -305,7 +305,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
   const sumGross=(rows:typeof invoiced)=>rows.reduce((sum,r)=>sum+BigInt(Number(r.amount_cents)),0n)
   const gross=sumGross(invoiced)
   const fixedIds=unique(fixed.map(r=>String(r.atendimento_id)))
-  const delivered=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&v.departedAt&&(v.departedAt.length===10?v.departedAt>=from&&v.departedAt<=to:within(v.departedAt)))
+  const delivered=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&!v.yardExitRecordedAt&&v.departedAt&&(v.departedAt.length===10?v.departedAt>=from&&v.departedAt<=to:within(v.departedAt)))
   const receivedCents=received.reduce((total,row)=>total+BigInt(Number(row.amount_cents)-Number(row.discount_cents)-Number(row.withheld_iss_cents)),0n)
   return {
     owners,from,to,goal:goal===undefined?null:String(goal), today,daily,approvedTotal:approvedTotal.toString(),
@@ -331,7 +331,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
       {label:'Novos contatos',records:cards.filter(c=>c.lane==='novo-lead').map(c=>c.record.id)},
       {label:'Retornos vencidos',records:cards.filter(c=>c.overdue).map(c=>c.record.id)},
       {label:'Clientes a atualizar',records:tracking(db,query,now,matching).filter(c=>c.context.nextContactAt&&Date.parse(c.context.nextContactAt)<=now).map(c=>c.vehicle.atendimentoId)},
-      {label:'Entregas previstas hoje',records:listWorkshopVehicles(db,now).filter(v=>v.deliveryDate===today&&!v.departedAt&&included(v.atendimentoId)).map(v=>v.atendimentoId)},
+      {label:'Entregas previstas hoje',records:listWorkshopVehicles(db,now).filter(v=>v.deliveryDate===today&&!v.departedAt&&!v.yardExitRecordedAt&&included(v.atendimentoId)).map(v=>v.atendimentoId)},
     ],
   }
 }

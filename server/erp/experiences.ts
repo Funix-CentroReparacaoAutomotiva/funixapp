@@ -223,7 +223,7 @@ function library(db: DatabaseSync,query: URLSearchParams) {
   if (!Number.isSafeInteger(offset) || offset < 0) return invalid('Confira a página de resultados.')
   const vehicles = table(db,'erp_workshop_events') ? listWorkshopVehicles(db) : []
   const statusById = new Map(vehicles.map(vehicle => [
-    vehicle.experienceId,vehicle.requiresClassification ? 'unknown' : vehicle.commercialClosedAt ? 'closed' : vehicle.departedAt ? 'departed' : vehicle.present ? 'present' : 'scheduled',
+    vehicle.experienceId,vehicle.requiresClassification ? 'unknown' : vehicle.commercialClosedAt ? 'closed' : (vehicle.departedAt || vehicle.yardExitRecordedAt) ? 'departed' : vehicle.present ? 'present' : 'scheduled',
   ]))
   const rows = experienceRows(db).map(row => ({
     id:String(row.id),atendimentoId:String(row.atendimento_id),createdAt:String(row.created_at),
