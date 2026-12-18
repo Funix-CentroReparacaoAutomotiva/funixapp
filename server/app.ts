@@ -1563,7 +1563,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Este comando não está disponível neste incremento.')
       return fail(404, 'NOT_FOUND', 'Rota ou identificador não encontrado.')
     } catch (error) {
-      if(error instanceof Error&&error.message.includes('Valor fechado vigente.'))return fail(409,'COMMERCIAL_CONFLICT','Valor fechado vigente.')
+      if(error instanceof Error&&error.message.startsWith('Atualize a prévia e confira'))return fail(409,'COMMERCIAL_CONFLICT',error.message)
       if(error instanceof PossibleDuplicateAtendimentoError)
         return send(409,{error:{code:error.code,message:error.message,requestId,
           candidates:error.candidates,confirmationToken:error.confirmationToken}})

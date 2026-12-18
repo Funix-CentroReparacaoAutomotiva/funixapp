@@ -110,8 +110,8 @@ export const operationalAtendimentos=`
   LEFT JOIN erp_workshop_events w ON w.sequence=(
     SELECT max(sequence) FROM erp_workshop_events WHERE experience_id=e.id)
   WHERE EXISTS (SELECT 1 FROM current_commercial c WHERE c.experience_id=e.id AND c.amount IS NOT NULL) OR w.commercial_closed_at IS NOT NULL OR EXISTS (
-    SELECT 1 FROM production_budget_transitions t
-    WHERE t.atendimento_id=e.atendimento_id AND t.state IN ('consented','authorized','executed')
+    SELECT 1 FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id
+    WHERE json_extract(b.snapshot,'$.fixedPriceRevision') IS NULL AND t.atendimento_id=e.atendimento_id AND t.state IN ('consented','authorized','executed')
       AND t.id=(SELECT max(latest.id) FROM production_budget_transitions latest
         WHERE latest.atendimento_id=t.atendimento_id AND latest.budget_version_id=t.budget_version_id)
       AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=t.budget_version_id)

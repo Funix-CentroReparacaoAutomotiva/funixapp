@@ -505,9 +505,9 @@ export function describeAiOperation(name:string,delegated=false) {
     notes:'Registra nota já emitida, data de emissão AAAA-MM-DD e valor confirmado. Não emite documento, título ou baixa.'
   }
   if(name==='experiencia.comercial')return {
-    arguments:{atendimentoId:recordId,revision:{type:'integer',minimum:0},action:{type:'string',enum:['switch','formalize','rectify']},commercialMode:{type:'string',enum:['detailed','fixed-price']},amountCents:{type:'integer',minimum:1},effectiveDate:{type:'string'},notes:{type:'string',maxLength:2000}},
+    arguments:{atendimentoId:recordId,revision:{type:'integer',minimum:0},action:{type:'string',enum:['switch','formalize','rectify']},confirmed:{type:'boolean'},commercialMode:{type:'string',enum:['detailed','fixed-price']},amountCents:{type:'integer',minimum:1},effectiveDate:{type:'string'},notes:{type:'string',maxLength:2000}},
     requiredArguments:['atendimentoId','revision','action'],
-    notes:'Use commercial.revision de experiencia.consultar. switch exige commercialMode. formalize e rectify exigem amountCents confirmado, effectiveDate opcional AAAA-MM-DD e notes opcionais. Não produz aceite, OS ou pagamento.'
+    notes:'Use commercial.revision de experiencia.consultar. switch exige commercialMode e, após formalização, confirmed=true com confirmação explícita. Orçamentos em valor fechado são escopo técnico sem cobrança adicional. formalize e rectify exigem amountCents confirmado, effectiveDate opcional AAAA-MM-DD e notes opcionais. Não produz aceite, OS ou pagamento.'
   }
   if(name==='oficina.saida_historica')return {
     arguments:{experienceId:recordId,revision:{type:'integer'},executedAndDeliveredOn:{type:'string'}},

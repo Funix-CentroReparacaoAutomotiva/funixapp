@@ -41,7 +41,7 @@ export function funnelProjection(db:DatabaseSync,items:Atendimento[]):Atendiment
       for(const row of db.prepare(`WITH ranked AS (
         SELECT json_extract(snapshot,'$.calculation.total') AS total,
         ROW_NUMBER() OVER(PARTITION BY json_extract(snapshot,'$.scenarioId') ORDER BY sequence DESC) AS rank
-        FROM budget_versions WHERE atendimento_id=?) SELECT total FROM ranked WHERE rank=1 AND total IS NOT NULL`).all(item.id))values.push(String(row.total))
+        FROM budget_versions WHERE atendimento_id=? AND json_extract(snapshot,'$.fixedPriceRevision') IS NULL) SELECT total FROM ranked WHERE rank=1 AND total IS NOT NULL`).all(item.id))values.push(String(row.total))
     }
     values.sort((a,b)=>Q.from(a).cmp(Q.from(b)))
     return {...item,lastContactAt:last?String(last):null,commercialValue:values.length&&!incomplete?{min:values[0]!,max:values.at(-1)!}:null}

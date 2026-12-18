@@ -45,7 +45,7 @@ export function toJsreportData(version:BudgetVersion,terms:JsreportTerms=frozenT
   return{nome:pdfExpression(rows[0]!.pieceName),resumo,totalServicos:services.some(l=>l.billing!=='not_billed')?money(sumLines(services)):'',totalComponentes:components.length?money(sumLines(components)):'',clusters}
  })
  return{
-  meta:{id:version.documentNumber,dataCriacao:new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date(version.createdAt))},
+  meta:{id:s.fixedPriceRevision?version.documentNumber+" · ESCOPO TÉCNICO SEM COBRANÇA ADICIONAL":version.documentNumber,dataCriacao:new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date(version.createdAt))},
   cliente:{nome:s.atendimento.name,contato:formatPhoneDisplay(s.atendimento.phone)},
   veiculo:{modelo:s.atendimento.vehicle||[s.atendimento.brand,s.atendimento.model].filter(Boolean).join(' '),placa:s.atendimento.plate},
   diagnosticos:diagnostics,condicoes:{prazo:terms.prazoDiasUteis},parcelamento:structuredClone(terms.parcelamento),

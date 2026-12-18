@@ -1,4 +1,3 @@
-import {requireDetailed} from './fixed-price.ts'
 import {CustomerRepository} from './customers.ts'
 import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {normalizeCustomerPhone} from './phone.ts'
@@ -48,7 +47,6 @@ export class BudgetRepository {
   return negotiation(input)
  }
  private build(at:string,scenarioId:string,input:NegotiationInput):BudgetPreview{
-  requireDetailed(this.db,at)
   assertNoArchivedEntityReference(this.db,at)
   const customers=new CustomerRepository(this.db)
   const atendimento=customers.present([new AtendimentoRepository(this.db).get(at)])[0]!
@@ -75,9 +73,12 @@ export class BudgetRepository {
   const calculation=calculate(items,components,catalog,scenario,configuration.config,state.settings,deal)
   const referenced=new Set(items.flatMap(item=>[item.pieceId,item.diagnosisId,...item.services.flatMap(l=>[l.serviceId,l.dimensionId,l.diagnosisId])]).filter((v):v is string=>typeof v==='string'))
   const snapshot:BudgetSnapshot={schema:1,...(scenario.replacement?{replacement:scenario.replacement}:{}),...(recipient?{commercialRecipient:{entityId:recipient.entityId,contactId:recipient.contactId}}:{}),...(scenario.serviceConfirmations?{serviceConfirmations:structuredClone(scenario.serviceConfirmations)}:{}),commercialCuration:{...CURATION_STAMP},...(requestedTotal!==undefined?{requestedTotal}:{}),atendimento,composition:{items,components,catalog:catalog.filter(item=>referenced.has(item.id))},scenarioId:scenario.id,scenarioName:scenarioLabel(scenario),compositionRevision:state.revision,scenarioRevision:scenario.revision,configuration,settings:state.settings,calculation,conditions:configuration.config.conditions}
+  const fixed=this.db.prepare(`SELECT c.revision FROM current_commercial c JOIN production_experiences e ON e.id=c.experience_id
+    WHERE e.atendimento_id=? AND c.mode='fixed-price'`).get(at)
   const experience=this.db.prepare(`SELECT e.id FROM production_experiences e WHERE e.atendimento_id=?
-    AND EXISTS(SELECT 1 FROM production_budget_transitions t WHERE t.atendimento_id=e.atendimento_id AND t.state='consented')`).get(at)
-  if(experience)snapshot.complementaryExperienceId=String(experience.id)
+    AND EXISTS(SELECT 1 FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id WHERE json_extract(b.snapshot,'$.fixedPriceRevision') IS NULL AND t.atendimento_id=e.atendimento_id AND t.state='consented')`).get(at)
+  if(fixed)snapshot.fixedPriceRevision=Number(fixed.revision)
+  else if(experience)snapshot.complementaryExperienceId=String(experience.id)
   snapshot.pdfPresentation={version:"technical-stage-v1",errors:technicalGroups(snapshot).errors}
   snapshot.executionDeadline=executionDeadline(scenario.deadline,calculation.days,hasIncludedPainting(items,scenario,calculation))
   if(calculation.total!==null)snapshot.installments=installmentSnapshot(calculation.total,new InstallmentRepository(this.db).get())
@@ -112,6 +113,8 @@ export class BudgetRepository {
   const checkedPreview=()=>{
    const preview=this.build(at,scenarioId,deal)
    if(preview.token!==token)conflict()
+   if(preview.snapshot.fixedPriceRevision&&!this.db.prepare('SELECT 1 FROM current_commercial c JOIN production_experiences e ON e.id=c.experience_id WHERE e.atendimento_id=? AND c.amount IS NOT NULL').get(at))
+    throw new ServiceError(409,'COMMERCIAL_CONFLICT','Formalize o valor fechado antes de emitir o escopo técnico.')
    if(!preview.canEmit)throw new ServiceError(422,'BUDGET_INCOMPLETE',[...budgetBlockingErrors(preview.snapshot),...(preview.snapshot.executionDeadline?.effectiveDays===null?['Prazo de execução pendente: configure a estimativa técnica ou informe prazo manual válido.']:[])].join(' '))
    return preview
   }
@@ -162,7 +165,7 @@ export class BudgetRepository {
   }
  }
 
- list(at:string){new AtendimentoRepository(this.db).get(at);return this.db.prepare("SELECT b.id,b.atendimento_id AS atendimentoId,b.sequence,b.label,b.created_at AS createdAt,json_extract(b.snapshot,'$.calculation.total') AS total,i.serial,i.filename,json_extract(b.snapshot,'$.scenarioName') AS scenarioName,json_extract(b.snapshot,'$.scenarioId') AS scenarioId,json_extract(b.snapshot,'$.replacement.originalBudgetId') AS replacementOf,json_extract(b.snapshot,'$.complementaryExperienceId') AS complementaryExperienceId,o.serial AS work_order_serial,o.experience_id AS experienceId,json_extract(o.scope_json,'$.sourceBudgetIds') AS newOrderModel,COALESCE(r.revision,1) AS workOrderRevision,json_extract(COALESCE(r.scope_json,o.scope_json),'$.deliveryDate') AS workOrderDeliveryDate,a.delivery_date AS deliveryDate,c.cancelled_at AS cancelledAt,c.reason AS cancelReason FROM budget_versions b LEFT JOIN budget_document_identity i ON i.budget_version_id=b.id LEFT JOIN work_orders o ON o.budget_version_id=b.id LEFT JOIN atendimentos a ON a.id=b.atendimento_id LEFT JOIN work_order_revisions r ON r.work_order_id=o.id AND r.revision=(SELECT MAX(revision) FROM work_order_revisions WHERE work_order_id=o.id) LEFT JOIN budget_cancellations c ON c.budget_version_id=b.id WHERE b.atendimento_id=? ORDER BY b.sequence DESC").all(at).map((row):Record<string,SQLOutputValue|boolean|undefined>&{documentNumber?:string;workOrderNumber?:string}=>({...row,...(row.serial==null?{}:{documentNumber:commercialNumber(Number(row.serial))}),...(row.work_order_serial==null?{}:{workOrderNumber:'OS-'+String(row.work_order_serial).padStart(6,'0'),workOrderNeedsReissue:row.newOrderModel==null&&row.cancelledAt==null&&(row.workOrderDeliveryDate??null)!==(row.deliveryDate??null)})}))}
+ list(at:string){new AtendimentoRepository(this.db).get(at);return this.db.prepare("SELECT b.id,b.atendimento_id AS atendimentoId,b.sequence,b.label,b.created_at AS createdAt,json_extract(b.snapshot,'$.calculation.total') AS total,i.serial,i.filename,json_extract(b.snapshot,'$.scenarioName') AS scenarioName,json_extract(b.snapshot,'$.scenarioId') AS scenarioId,json_extract(b.snapshot,'$.replacement.originalBudgetId') AS replacementOf,json_extract(b.snapshot,'$.complementaryExperienceId') AS complementaryExperienceId,json_extract(b.snapshot,'$.fixedPriceRevision') AS fixedPriceRevision,o.serial AS work_order_serial,o.experience_id AS experienceId,json_extract(o.scope_json,'$.sourceBudgetIds') AS newOrderModel,COALESCE(r.revision,1) AS workOrderRevision,json_extract(COALESCE(r.scope_json,o.scope_json),'$.deliveryDate') AS workOrderDeliveryDate,a.delivery_date AS deliveryDate,c.cancelled_at AS cancelledAt,c.reason AS cancelReason FROM budget_versions b LEFT JOIN budget_document_identity i ON i.budget_version_id=b.id LEFT JOIN work_orders o ON o.budget_version_id=b.id LEFT JOIN atendimentos a ON a.id=b.atendimento_id LEFT JOIN work_order_revisions r ON r.work_order_id=o.id AND r.revision=(SELECT MAX(revision) FROM work_order_revisions WHERE work_order_id=o.id) LEFT JOIN budget_cancellations c ON c.budget_version_id=b.id WHERE b.atendimento_id=? ORDER BY b.sequence DESC").all(at).map((row):Record<string,SQLOutputValue|boolean|undefined>&{documentNumber?:string;workOrderNumber?:string}=>({...row,...(row.serial==null?{}:{documentNumber:commercialNumber(Number(row.serial))}),...(row.work_order_serial==null?{}:{workOrderNumber:'OS-'+String(row.work_order_serial).padStart(6,'0'),workOrderNeedsReissue:row.newOrderModel==null&&row.cancelledAt==null&&(row.workOrderDeliveryDate??null)!==(row.deliveryDate??null)})}))}
  get(at:string,id:string):BudgetVersion{const row=this.db.prepare('SELECT b.id,b.atendimento_id,b.sequence,b.label,b.created_at,b.snapshot,i.serial,i.filename,c.cancelled_at,c.reason AS cancellation_reason FROM budget_versions b LEFT JOIN budget_document_identity i ON i.budget_version_id=b.id LEFT JOIN budget_cancellations c ON c.budget_version_id=b.id WHERE b.atendimento_id=? AND b.id=?').get(at,id);if(!row)throw new ServiceError(404,'NOT_FOUND','Versão não encontrada neste Atendimento.');return record(row)}
  pdf(at:string,id:string):Buffer{const row=this.db.prepare('SELECT pdf FROM budget_versions WHERE atendimento_id=? AND id=?').get(at,id);if(!row)throw new ServiceError(404,'NOT_FOUND','Versão não encontrada neste Atendimento.');return Buffer.from(row.pdf as Uint8Array)}
 }

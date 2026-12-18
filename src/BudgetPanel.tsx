@@ -116,7 +116,12 @@ export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,ex
    await load();onScheduleSaved()
   })
  }
- const consentButton=(v:VersionMeta)=>inConfirmation&&stateOf(v)==='negotiating'&&<button type="button" className="budget-consent" disabled={busy} onClick={()=>void commercialAction(v.id,'consentimento-comercial','Registrar que o cliente aprovou este orçamento?')}>Registrar consentimento</button>
+ const consentButton=(v:VersionMeta)=>{
+  if(!inConfirmation||stateOf(v)!=='negotiating')return null
+  const revision=status?.budgets.find(b=>b.id===v.id)?.fixedPriceRevision
+  if(revision!==(status?.commercial?.commercialMode==='fixed-price'?status.commercial.revision:undefined))return <p>Emita outro orçamento na modalidade e revisão vigentes para registrar consentimento.</p>
+  return <button type="button" className="budget-consent" disabled={busy} onClick={()=>void commercialAction(v.id,'consentimento-comercial',revision?'Confirmar escopo técnico sem cobrança adicional?':'Registrar que o cliente aprovou este orçamento?')}>Registrar consentimento</button>
+ }
  const unavailableOrder=()=> <DocumentButton kind="os" state="unavailable" disabled title="OS ainda não emitida"/>
  const lifecycle=(v:VersionMeta)=>{
   const state=stateOf(v)

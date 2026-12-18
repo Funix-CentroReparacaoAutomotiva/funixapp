@@ -46,6 +46,7 @@ export type ProductionBudget = {
   state: BudgetLifecycleState | null
   legacyOrder: boolean
   scenarioId?:string
+  fixedPriceRevision?:number
   complementary?:boolean
   replacementOf?:string
   workOrderNumber?: string

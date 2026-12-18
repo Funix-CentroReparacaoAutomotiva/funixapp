@@ -21,3 +21,7 @@ Retornos futuros têm filtro próprio. Resposta posterior ao agendamento libera 
 - Decidir a natureza de Outros isolado. Até lá, a interface não permite confirmar a opção sozinha.
 - Alinhar a PR aberta #438 sobre ordenação, contato principal e apresentação do funil. Revisar #482 para complementos Cilia e valores revisados. Não recalcular snapshots. Para preço fechado, preservar a fonte da #486 e validar trocas de modo e cancelamentos na homologação.
 - Conferir na HML com dados sintéticos o encerramento direto, os atalhos de operação e financeiro, a continuidade no WhatsApp e os retornos agendados. A HML não foi alterada. Não executar migração real ou publicação como parte desta revisão.
+
+## Reversibilidade na PR #488
+
+A [decisão da direção](https://github.com/Funix-CentroReparacaoAutomotiva/funixapp/pull/488#issuecomment-7827411000) permite trocar a modalidade na mesma Experiência. Consulte [Valor fechado](entregas/VALOR_FECHADO.md) para os contratos HTTP e MCP, a migração dos gatilhos e as regras de cobrança e regularização.

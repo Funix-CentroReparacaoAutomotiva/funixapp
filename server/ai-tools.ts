@@ -340,7 +340,7 @@ export function executeAiTool(
         break
       }
       case 'experiencia.comercial': {
-        const {atendimentoId,...args}=inputObject(raw,['atendimentoId','revision','action','commercialMode','amountCents','effectiveDate','notes'])
+        const {atendimentoId,...args}=inputObject(raw,['atendimentoId','revision','action','commercialMode','confirmed','amountCents','effectiveDate','notes'])
         id=identifier(atendimentoId)
         const saved=changeCommercial(db,id,{...args,requestId:idempotencyKey},credential.actor,now(),true)
         data=saved

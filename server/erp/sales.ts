@@ -208,7 +208,7 @@ function tracking(db:DatabaseSync,query:URLSearchParams,now:number,matching?:Set
       if(!criteria(context,query))return []
       const phase=workshopPhases.get(vehicle.phase)!
       const overview=production.get(vehicle.atendimentoId)
-      const accepted=overview.budgets.filter(b=>approvedStates.has(b.state??''))
+      const accepted=overview.budgets.filter(b=>!b.fixedPriceRevision&&approvedStates.has(b.state??''))
       return [{
         vehicle,commercialPhase:phase.commercial,tone:phase.tone,context,budgets:overview.budgets,
         approvedValue:overview.commercial?.amountCents?new Q(BigInt(overview.commercial.amountCents),100n).toString():accepted.length?accepted.reduce((total,b)=>total.add(Q.from(b.total)),ZERO).toString():null,
@@ -246,10 +246,10 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
   }
   const allApproved=db.prepare(`SELECT t.id AS transition_id,t.atendimento_id,t.occurred_at,json_extract(b.snapshot,'$.calculation.total') AS total
     FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id
-    WHERE t.state='consented' AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=b.id)
+    WHERE t.state='consented' AND json_extract(b.snapshot,'$.fixedPriceRevision') IS NULL AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=b.id)
     AND NOT EXISTS (SELECT 1 FROM production_budget_transitions r WHERE r.budget_version_id=b.id AND r.state='rejected')
     UNION ALL SELECT -c.revision,e.atendimento_id,coalesce(c.effective_date||'T12:00:00-03:00',
-      (SELECT min(h.recorded_at) FROM experience_commercial_events h WHERE h.experience_id=e.id AND h.amount IS NOT NULL)),
+      (SELECT min(h.recorded_at) FROM experience_commercial_events h WHERE h.experience_id=e.id AND h.amount IS NOT NULL AND h.revision>coalesce((SELECT max(x.revision) FROM experience_commercial_events x WHERE x.experience_id=e.id AND x.amount IS NULL),0))),
       printf('%d.%02d',c.amount/100,c.amount%100)
     FROM current_commercial c JOIN production_experiences e ON e.id=c.experience_id WHERE c.amount IS NOT NULL`).all()
     .filter(row=>row.total!==null&&included(String(row.atendimento_id)))
