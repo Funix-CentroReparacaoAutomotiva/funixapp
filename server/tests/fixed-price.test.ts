@@ -193,6 +193,10 @@ test('Dois ciclos de pátio mantêm histórico, valor fechado a receber e ausên
   assert.equal(after.departedAt,null)
   assert.equal(after.yardExitRecordedAt,new Date(now()).toISOString())
   assert.equal(production.get(at).experience?.inOperation,false)
+  const confirmHistorical=(revision:number,day:string)=>handleWorkshop({...request,body:{
+    experienceId:current.experienceId,revision,requestId:randomUUID(),action:'departure',
+    executedAndDeliveredOn:day,operator:'Comercial QA'}}) as typeof current
+  assert.throws(()=>confirmHistorical(after.revision,'2026-11-21'),{code:'WORKSHOP_VALIDATION'})
   assert.equal(production.listInOperation(true).find(v=>v.id===current.experienceId)?.outsideWorkshop,true)
   const reentered=handleWorkshop({...request,actor:'QA',body:{experienceId:current.experienceId,revision:after.revision,
     requestId:randomUUID(),action:'reentry'}}) as typeof current
@@ -207,6 +211,12 @@ test('Dois ciclos de pátio mantêm histórico, valor fechado a receber e ausên
   assert.deepEqual(history.events.map(e=>[e.action,e.departedOn]),[
     ['yard-exit','2026-11-22'],['reentry',undefined],['yard-exit',null],['entry',undefined],
   ])
+  assert.throws(()=>confirmHistorical(second.revision,'2026-11-21'),{code:'WORKSHOP_VALIDATION'})
+  const delivered=confirmHistorical(second.revision,'2026-11-22')
+  assert.equal(delivered.yardDeliveryConfirmed,true)
+  assert.equal(delivered.departedAt,'2026-11-22')
+  assert.equal(delivered.present,false)
+  assert.equal(delivered.commercialClosedAt,null)
   assert.deepEqual(finance.experience(at),before)
   assert.deepEqual(production.get(at).commercial,commercial)
   assert.deepEqual(atendimentos.get(at),record)

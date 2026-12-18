@@ -506,12 +506,13 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
     <label>Observações<textarea name="notes" maxLength={2000} defaultValue={last?.notes}/></label>
     <button className="primary-btn" disabled={busy}>{commercial.amountCents?'Retificar valor':'Formalizar valor'}</button>
    </form>}
-   {!!commercial.amountCents&&!data?.budgets.some(b=>b.workOrderNumber)&&vehicle.present&&!vehicle.blocked&&<form className="experience-form fixed-contract" onSubmit={e=>{
+   {!!commercial.amountCents&&!data?.budgets.some(b=>b.workOrderNumber)&&!vehicle.blocked&&
+    (vehicle.present||vehicle.yardExitRecordedAt&&vehicle.departedAt&&!vehicle.yardDeliveryConfirmed)&&<form className="experience-form fixed-contract" onSubmit={e=>{
     e.preventDefault()
     const executedAndDeliveredOn=new FormData(e.currentTarget).get('departure')
     void run(async()=>{await workshopApi('/movement',{action:'departure',operator:'funix_operator',requestId:crypto.randomUUID(),experienceId:vehicle.experienceId,revision:vehicle.revision,executedAndDeliveredOn,note:'Regularização de serviço executado e entregue.'});reload()})
    }}>
-    <label>Saída já ocorrida sem OS<input type="date" required name="departure"/></label>
+    <label>Saída já ocorrida sem OS<input type="date" required name="departure" key={vehicle.revision} defaultValue={vehicle.yardExitRecordedAt?vehicle.departedAt??'':''} readOnly={!!vehicle.yardExitRecordedAt}/></label>
     <button className="experience-secondary" disabled={busy}>Confirmar serviço executado e veículo entregue</button>
    </form>}
   </>}

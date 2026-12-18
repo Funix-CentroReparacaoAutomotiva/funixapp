@@ -107,6 +107,7 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
     const timestamp = new Date(now()).toISOString()
     let {phase: nextPhase, blocked, enteredAt, commercialClosedAt} = current
     let departedAt = current.yardExitRecordedAt ?? current.departedAt
+    let eventAction = String(action)
     // Never persist the projected phase as an actual phase on unrelated events.
     const actual=db.prepare('SELECT phase FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(experienceId)
     if(current.phaseProjected&&actual)nextPhase=actual.phase as typeof nextPhase
@@ -189,12 +190,14 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
         break
       case 'departure':
         if(historical){
-          if(!current.present||blocked||!enteredAt||historical<workshopDay(Date.parse(enteredAt))||historical>workshopDay(now())||
+          const matchesYardExit=!!current.yardExitRecordedAt&&!current.yardDeliveryConfirmed&&current.departedAt===historical
+          if((!current.present&&!matchesYardExit)||blocked||!enteredAt||historical<workshopDay(Date.parse(enteredAt))||historical>workshopDay(now())||
             !db.prepare('SELECT 1 FROM current_commercial WHERE experience_id=? AND amount IS NOT NULL').get(experienceId)||
             db.prepare('SELECT 1 FROM work_orders WHERE atendimento_id=?').get(current.atendimentoId))
             throw workshopError('Confira a entrada, o valor formalizado e a saída efetivamente ocorrida.',409)
           nextPhase='departed'
-          departedAt=historical
+          if(matchesYardExit)eventAction='confirm-yard-delivery'
+          else departedAt=historical
           break
         }
         if (!current.present || nextPhase !== 'finished' || blocked)
@@ -228,7 +231,7 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
     }
     db.prepare(`INSERT INTO erp_workshop_events
       (id,experience_id,happened_at,action,note,operator,phase,blocked,entered_at,departed_at,commercial_closed_at,request_json)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(requestId, experienceId, timestamp, String(action), note || null, operator,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(requestId, experienceId, timestamp, eventAction, note || null, operator,
       nextPhase, Number(blocked), enteredAt, departedAt, commercialClosedAt, payload)
     if (['entry','reentry','yard-exit','departure','return-without-work'].includes(String(action)))
       db.prepare('UPDATE production_experiences SET in_operation=?,updated_at=? WHERE id=?')
