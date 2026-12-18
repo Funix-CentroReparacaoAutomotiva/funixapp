@@ -9,4 +9,5 @@ export type ErpRequest = {
   now: () => number
   // Internal callers only; never derived from the HTTP request body.
   participate?: boolean
+  actor?: string
 }

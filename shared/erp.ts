@@ -41,5 +41,8 @@ export type WorkshopVehicle = {
   present: boolean
   blocked: boolean
   departedAt: string | null
+  yardExitRecordedAt?: string
+  yardDeliveryConfirmed?: boolean
+  yardDeliveryEligible?: boolean
   commercialClosedAt: string | null
 }

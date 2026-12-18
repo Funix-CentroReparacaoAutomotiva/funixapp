@@ -35,6 +35,7 @@ export type Experience = ExperienceParties & {
 }
 
 export type ExperienceInOperation = Pick<Experience, 'id' | 'customer' | 'vehicle' | 'scheduledEntry' | 'inOperation'> & {
+  outsideWorkshop?: boolean
   atendimentoId: string
 }
 

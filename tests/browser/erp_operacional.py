@@ -204,6 +204,64 @@ db.close()
             await expect(page.get_by_role("button", name="Financeiro", exact=True)).to_have_count(0)
             harness.mark("Financeiro da Experiência: adiantamento, persistência e abas de Vendas/Oficina")
 
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await page.get_by_role("button", name="Registrar saída do pátio", exact=True).click()
+            exit_form = page.get_by_role("form", name="Saída do pátio")
+            await exit_form.get_by_label("Data desconhecida").check()
+            await exit_form.get_by_label("Motivo (opcional)").fill("Retirada temporária")
+            await exit_form.get_by_label("Observação (opcional)").fill("Veículo sintético")
+            if evidence:
+                await page.screenshot(path=str(evidence / "saida-do-patio-390.png"))
+            await exit_form.get_by_role("button", name="Confirmar saída").click()
+            await expect(page.get_by_text("Desconhecida", exact=True)).to_be_visible()
+            present = await (await context.request.get(yard_url)).json()
+            assert not any(v["experienceId"] == xp for v in present["vehicles"])
+            assert await (await context.request.get(endpoint)).json() == titled
+
+            await page.goto(ORIGIN + "/biblioteca/historico")
+            await page.get_by_role("button", name=finance_vehicle["plate"], exact=False).click()
+            await page.get_by_role("link", name="Abrir ficha na Oficina").click()
+            await page.get_by_role("button", name="Registrar nova entrada", exact=True).click()
+            await page.get_by_role("button", name="Confirmar nova entrada").click()
+            await expect(page.get_by_text("Na oficina", exact=True)).to_be_visible()
+            returned = await (await context.request.get(yard_url)).json()
+            assert any(v["experienceId"] == xp and v["present"] for v in returned["vehicles"])
+            assert await (await context.request.get(endpoint)).json() == titled
+            harness.mark("Saída física sem data, reentrada pelo Histórico e financeiro preservado", width=390)
+
+            resumed = next(v for v in returned["vehicles"] if v["experienceId"] == xp)
+            finish = await context.request.post(ORIGIN + "/api/erp/workshop/movement",
+                headers={"Origin": ORIGIN}, data={"experienceId": xp, "revision": resumed["revision"],
+                "requestId": str(uuid4()), "action": "phase", "phase": "finished",
+                "note": "Conclusão conferida no cenário sintético", "operator": "Oficina QA"})
+            assert finish.ok, await finish.text()
+            await page.reload()
+            await page.get_by_role("button", name="Registrar saída do pátio", exact=True).click()
+            await exit_form.get_by_label("Data desconhecida").check()
+            await exit_form.get_by_role("button", name="Confirmar saída").click()
+            await page.get_by_role("link", name="Confirmar entrega já realizada em Vendas").click()
+            await page.get_by_role("button", name="Confirmar entrega já realizada", exact=True).click()
+            handoff = page.get_by_role("form", name="Entrega ao cliente")
+            await handoff.get_by_label("Responsável do Comercial").fill("Comercial QA")
+            await handoff.get_by_role("button", name="Confirmar entrega", exact=True).click()
+            await expect(page.get_by_text("Entrega ao cliente confirmada.", exact=True)).to_be_visible()
+            read_vehicle = ORIGIN + "/api/erp/workshop/vehicle?experienceId=" + xp
+            confirmed = (await (await context.request.get(read_vehicle)).json())["vehicle"]
+            assert confirmed["yardDeliveryConfirmed"] and not confirmed["present"]
+            assert confirmed["departedAt"] is None and confirmed["commercialClosedAt"] is None
+            if evidence:
+                await page.screenshot(path=str(evidence / "confirmacao-apos-saida-390.png"))
+            await page.get_by_label("Responsável pelo fechamento").fill("Comercial QA")
+            await page.get_by_role("button", name="Registrar fechamento").click()
+            await expect(page.get_by_role("button", name="Registrar fechamento")).to_have_count(0)
+            closed = await (await context.request.get(read_vehicle)).json()
+            assert closed["vehicle"]["commercialClosedAt"] and closed["vehicle"]["departedAt"] is None
+            assert sum(event["action"] == "reentry" for event in closed["events"]) == 1
+            assert sum(event["action"] == "yard-exit" for event in closed["events"]) == 2
+            assert await (await context.request.get(endpoint)).json() == titled
+            harness.mark("Entrega após a segunda saída, fechamento separado e saldo preservado", width=390)
+
+
             await page.goto(ORIGIN + "/atendimentos/" + vehicle["atendimentoId"])
             await page.get_by_role("button", name="Dados", exact=True).click()
             await expect(page.get_by_role("heading", name="Anotações", exact=True)).to_be_visible()

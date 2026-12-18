@@ -57,15 +57,29 @@ export function migrateWorkshop(db: DatabaseSync) {
   migrateWorkshopPlanning(db)
 }
 
-function movement({ db, body, now, participate }: ErpRequest) {
-  const data = inputObject(body, ['experienceId','requestId','revision','action','phase','note','operator','deliveryDate','expectedDeliveryDate','entryPurpose','executedAndDeliveredOn'])
+export function parseYardExit(data:Record<string,unknown>, now:number) {
+  const {departedOn,reason,note}=data
+  if (departedOn !== null && (!validDeliveryDate(departedOn) || departedOn > workshopDay(now)))
+    throw workshopError('Informe a data da saída ou indique que ela é desconhecida.')
+  if ((reason !== undefined && (typeof reason !== 'string' || reason.length > 200)) ||
+      (note !== undefined && (typeof note !== 'string' || note.length > 1000)))
+    throw workshopError('Confira os limites do motivo e da observação.')
+  return {departedOn,reason:typeof reason === 'string' ? reason.trim() || null : null}
+}
+
+function movement({ db, body, now, participate, actor }: ErpRequest) {
+  const data = inputObject(body, ['experienceId','requestId','revision','action','phase','note','operator','deliveryDate','expectedDeliveryDate','entryPurpose','executedAndDeliveredOn','departedOn','reason'])
   const {experienceId, requestId, revision, action, phase} = data
+  const physicalExit = action === 'yard-exit'
   const note = typeof data.note === 'string' ? data.note.trim() : ''
-  const operator = typeof data.operator === 'string' ? data.operator.trim() : ''
+  const operator = physicalExit || action === 'reentry' ? actor ?? '' : typeof data.operator === 'string' ? data.operator.trim() : ''
   if (typeof experienceId !== 'string' || !experienceId || typeof requestId !== 'string' ||
       !/^[a-z0-9-]{8,100}$/i.test(requestId) || typeof revision !== 'number' ||
       !Number.isSafeInteger(revision) || revision < 0 || note.length > 1000 ||
       !operator || operator.length > 120) throw workshopError('Informe uma movimentação válida e o responsável.')
+  const exitDetails = physicalExit ? parseYardExit(data, now()) : null
+  if (!physicalExit && (data.departedOn !== undefined || data.reason !== undefined))
+    throw workshopError('Informe os dados de saída na movimentação física.')
   const historical=data.executedAndDeliveredOn
   if(historical!==undefined&&(action!=='departure'||!validDeliveryDate(historical)))throw workshopError('Confirme a data de saída.')
   const purpose=parseEntryPurpose(data.entryPurpose)
@@ -78,7 +92,7 @@ function movement({ db, body, now, participate }: ErpRequest) {
   if(!setsDeliveryDate&&expectedDeliveryDate!==undefined)
     throw workshopError('Informe a nova previsão de entrega.')
   const payload = JSON.stringify([experienceId, revision, action, phase, note, operator,...(historical?[historical]:[]),
-    ...(setsDeliveryDate?[deliveryDate,expectedDeliveryDate]:[]),...(purpose?[purpose]:[])])
+    ...(setsDeliveryDate?[deliveryDate,expectedDeliveryDate]:[]),...(purpose?[purpose]:[]), ...(exitDetails?[exitDetails]:[])])
   return transaction(db, () => {
     const previousRequest = db.prepare('SELECT request_json FROM erp_workshop_events WHERE id=?').get(requestId)
     const yard = listWorkshopVehicles(db,now())
@@ -91,7 +105,9 @@ function movement({ db, body, now, participate }: ErpRequest) {
     assertNoArchivedEntityReference(db,current.atendimentoId)
     if (current.revision !== revision) throw workshopError('O veículo foi atualizado. Confira os dados antes de tentar novamente.', 409)
     const timestamp = new Date(now()).toISOString()
-    let {phase: nextPhase, blocked, enteredAt, departedAt, commercialClosedAt} = current
+    let {phase: nextPhase, blocked, enteredAt, commercialClosedAt} = current
+    let departedAt = current.yardExitRecordedAt ?? current.departedAt
+    let eventAction = String(action)
     // Never persist the projected phase as an actual phase on unrelated events.
     const actual=db.prepare('SELECT phase FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(experienceId)
     if(current.phaseProjected&&actual)nextPhase=actual.phase as typeof nextPhase
@@ -105,11 +121,20 @@ function movement({ db, body, now, participate }: ErpRequest) {
     if (action==='observe'||action==='awaiting-start'||(action==='phase'&&phase!=='finished'))
       captureDeliveryPlan(db,experienceId,timestamp,operator,'antes da atualização de fase')
     switch (action) {
+      case 'reentry':
       case 'entry': {
-        if (nextPhase !== 'scheduled' || enteredAt || !current.plate) throw workshopError('Confira a situação da Experiência e a placa antes de confirmar a entrada.')
+        if (action === 'reentry' && (!current.yardExitRecordedAt || current.yardDeliveryConfirmed))
+          throw workshopError('A nova entrada exige uma saída do pátio registrada.',409)
+        if (!current.plate || (action === 'entry' && (nextPhase !== 'scheduled' || enteredAt)))
+          throw workshopError('Confira a situação da Experiência e a placa antes de confirmar a entrada.')
         // An existing Experience has its own entry and inspection lifecycle.
         if(yard.some(vehicle=>vehicle.experienceId!==experienceId&&vehicle.present&&normalizedPlate(vehicle.plate)===normalizedPlate(current.plate)))
           throw workshopError('Já existe um veículo presente com esta placa em outra Experiência.',409)
+        if (action === 'reentry') {
+          enteredAt = timestamp
+          departedAt = null
+          break
+        }
         if(!purpose&&!current.entryPurpose)
           throw new ServiceError(422,'ENTRY_PURPOSE_REQUIRED','Informe a finalidade antes de confirmar a entrada.')
         if(purpose&&current.entryPurpose&&purpose!==current.entryPurpose)
@@ -157,14 +182,22 @@ function movement({ db, body, now, participate }: ErpRequest) {
       case 'quality':
         if (!current.present || note.length < 5) throw workshopError('Registre o problema de qualidade em um veículo presente.')
         break
+      case 'yard-exit':
+        if (!current.present) throw workshopError('A saída exige um veículo presente no pátio.',409)
+        // Existing presence queries use departed_at. For this event it is a
+        // recording marker only. The actual date is stored separately in request_json.
+        departedAt = timestamp
+        break
       case 'departure':
         if(historical){
-          if(!current.present||blocked||!enteredAt||historical<workshopDay(Date.parse(enteredAt))||historical>workshopDay(now())||
+          const matchesYardExit=!!current.yardExitRecordedAt&&!current.yardDeliveryConfirmed&&current.departedAt===historical
+          if((!current.present&&!matchesYardExit)||blocked||!enteredAt||historical<workshopDay(Date.parse(enteredAt))||historical>workshopDay(now())||
             !db.prepare('SELECT 1 FROM current_commercial WHERE experience_id=? AND amount IS NOT NULL').get(experienceId)||
             db.prepare('SELECT 1 FROM work_orders WHERE atendimento_id=?').get(current.atendimentoId))
             throw workshopError('Confira a entrada, o valor formalizado e a saída efetivamente ocorrida.',409)
           nextPhase='departed'
-          departedAt=historical
+          if(matchesYardExit)eventAction='confirm-yard-delivery'
+          else departedAt=historical
           break
         }
         if (!current.present || nextPhase !== 'finished' || blocked)
@@ -181,8 +214,16 @@ function movement({ db, body, now, participate }: ErpRequest) {
         nextPhase='departed'
         departedAt=timestamp
         break
+      case 'confirm-yard-delivery':
+        if (!current.yardExitRecordedAt || current.yardDeliveryConfirmed ||
+            nextPhase !== 'finished' || blocked || current.requiresClassification)
+          throw workshopError('A confirmação exige saída do pátio registrada, serviço concluído pela Oficina e ausência de impedimentos.')
+        requireOperationalOrder()
+        nextPhase = 'departed'
+        break
       case 'commercial-close':
-        if (!departedAt || commercialClosedAt) throw workshopError('Confirme a saída física antes de encerrar comercialmente.')
+        if (!departedAt || (current.yardExitRecordedAt && !current.yardDeliveryConfirmed) || commercialClosedAt)
+          throw workshopError('Confirme a entrega ou devolução antes de encerrar comercialmente.')
         commercialClosedAt = timestamp
         break
       default:
@@ -190,11 +231,11 @@ function movement({ db, body, now, participate }: ErpRequest) {
     }
     db.prepare(`INSERT INTO erp_workshop_events
       (id,experience_id,happened_at,action,note,operator,phase,blocked,entered_at,departed_at,commercial_closed_at,request_json)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(requestId, experienceId, timestamp, String(action), note || null, operator,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(requestId, experienceId, timestamp, eventAction, note || null, operator,
       nextPhase, Number(blocked), enteredAt, departedAt, commercialClosedAt, payload)
-    if (action === 'entry' || action === 'departure' || action==='return-without-work')
+    if (['entry','reentry','yard-exit','departure','return-without-work'].includes(String(action)))
       db.prepare('UPDATE production_experiences SET in_operation=?,updated_at=? WHERE id=?')
-        .run(Number(action === 'entry'),timestamp,experienceId)
+        .run(Number(action === 'entry' || action === 'reentry'),timestamp,experienceId)
     if (['entry','observe','awaiting-start','phase'].includes(String(action)))
       captureDeliveryPlan(db,experienceId,timestamp,operator,String(action))
     if(action==='commercial-close')capturePlanningClosure(db,experienceId,timestamp,operator)
@@ -233,8 +274,12 @@ function savePhaseSettings({db,body}: ErpRequest) {
 }
 
 function workshopHistory(db: DatabaseSync,id: string) {
-  return db.prepare(`SELECT id, happened_at AS happenedAt, action, note, operator, phase FROM erp_workshop_events
+  return db.prepare(`SELECT id, happened_at AS happenedAt, action, note, operator, phase,
+    CASE WHEN action='yard-exit' THEN json_extract(request_json,'$[#-1].departedOn') END AS departedOn,
+    CASE WHEN action='yard-exit' THEN json_extract(request_json,'$[#-1].reason') END AS reason
+    FROM erp_workshop_events
     WHERE experience_id=? AND action NOT IN ('plan-snapshot','planning-close') ORDER BY sequence DESC`).all(id)
+    .map(({departedOn,reason,...event})=>event.action==='yard-exit'?{...event,departedOn,reason}:event)
 }
 
 export function handleWorkshop(request: ErpRequest): unknown {
@@ -251,7 +296,7 @@ export function handleWorkshop(request: ErpRequest): unknown {
   if (method === 'GET' && path === '/yard') {
     const today = workshopDay(now())
     const all = listWorkshopVehicles(db,now())
-    const vehicles = all.filter(vehicle => !vehicle.departedAt || departureDay(vehicle.departedAt) === today)
+    const vehicles = all.filter(vehicle => !vehicle.yardExitRecordedAt && (!vehicle.departedAt || departureDay(vehicle.departedAt) === today))
     const unlinked = db.prepare(`SELECT DISTINCT w.atendimento_id AS atendimentoId FROM work_orders w
       WHERE w.experience_id IS NULL AND NOT EXISTS (SELECT 1 FROM production_experiences e WHERE e.atendimento_id=w.atendimento_id)
       ORDER BY w.atendimento_id`).all()

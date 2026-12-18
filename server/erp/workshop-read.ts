@@ -25,12 +25,18 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
       json_extract(e.payer_json,'$.text') AS payer,
       json_extract(e.vehicle_json,'$.modelYear') AS year,
       w.sequence,w.phase,w.blocked,w.entered_at,w.departed_at,w.commercial_closed_at,
+      CASE WHEN physical.action='yard-exit' THEN physical.happened_at END AS yard_exit_recorded_at,
+      CASE WHEN physical.action='yard-exit' THEN json_extract(physical.request_json,'$[#-1].departedOn') END AS yard_departed_on,
       EXISTS(SELECT 1 FROM erp_workshop_events x WHERE x.experience_id=e.id AND x.action='return-without-work') AS returned_without_work,
       EXISTS(SELECT 1 FROM work_orders legacy WHERE legacy.atendimento_id=e.atendimento_id AND legacy.experience_id IS NULL) AS legacy_order
     FROM production_experiences e JOIN atendimentos a ON a.id=e.atendimento_id
     LEFT JOIN erp_entry_purpose p ON p.experience_id=e.id
     LEFT JOIN erp_workshop_events w ON w.sequence=(
       SELECT sequence FROM erp_workshop_events WHERE experience_id=e.id ORDER BY sequence DESC LIMIT 1
+    )
+    LEFT JOIN erp_workshop_events physical ON w.departed_at IS NOT NULL AND physical.sequence=(
+      SELECT sequence FROM erp_workshop_events WHERE experience_id=e.id
+      AND action IN ('departure','return-without-work','yard-exit') ORDER BY sequence DESC LIMIT 1
     )
     ORDER BY e.scheduled_entry, e.id
   `).all().map(row => ({
@@ -40,12 +46,22 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
     model: String(row.model ?? ''), plate: String(row.plate ?? ''), customer: String(row.customer ?? ''),
     payer: String(row.payer ?? ''), phase: (row.phase ?? 'scheduled') as WorkshopPhase,
     present: row.entered_at !== null && row.departed_at === null, blocked: row.blocked === 1,
-    departedAt: row.departed_at as string|null, enteredAt: row.entered_at as string|null,
+    departedAt: (row.yard_exit_recorded_at ? row.yard_departed_on : row.departed_at) as string|null,
+    ...(row.yard_exit_recorded_at ? {yardExitRecordedAt:String(row.yard_exit_recorded_at)} : {}), enteredAt: row.entered_at as string|null,
     commercialClosedAt: row.commercial_closed_at as string|null,
     revision: Number(row.sequence ?? 0), year: row.year === null ? null : String(row.year),
     requiresClassification: !row.plate || ((row.legacy_order === 1 || row.in_operation === 1) && row.sequence === null),
     ...(row.returned_without_work===1?{returnedWithoutWork:true}:{}),
   })).map(vehicle=>{
+    if(vehicle.yardExitRecordedAt){
+      if(vehicle.phase==='departed')return {...vehicle,yardDeliveryConfirmed:true}
+      if(vehicle.phase==='finished'&&!vehicle.blocked&&!vehicle.requiresClassification){
+        return canDeliverExecutedWork(db,vehicle.experienceId)
+          ? {...vehicle,yardDeliveryEligible:true}
+          : {...vehicle,deliveryRequiresReview:true}
+      }
+      return vehicle
+    }
     if(!vehicle.present)return vehicle
     if(vehicle.phase==='finished')return canDeliverExecutedWork(db,vehicle.experienceId)?vehicle:{...vehicle,deliveryRequiresReview:true}
     if(vehicle.phase==='entry-inspection'&&!vehicle.blocked&&!vehicle.requiresClassification&&canReturnWithoutWork(db,vehicle.experienceId,vehicle.atendimentoId))

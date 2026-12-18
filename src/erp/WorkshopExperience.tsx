@@ -41,13 +41,13 @@ const salesTabs = [
 export type ExperienceTab=typeof experienceTabs[number]['id']|typeof salesTabs[number]['id']
 export function experienceTab(value:string|null,sales=false):ExperienceTab{return (sales?salesTabs:experienceTabs).find(tab=>tab.id===value)?.id??'dados'}
 
-type Movement={id:string;happenedAt:string;action:string;note:string|null;operator:string;phase:WorkshopPhase}
+type Movement={id:string;happenedAt:string;action:string;note:string|null;operator:string;phase:WorkshopPhase;departedOn?:string|null;reason?:string|null}
 type ExperienceIdentity={number:string|null;brand:string;model:string;fabricationYear:string|null;modelYear:string|null;commercialOwner:string;supervisor:string}
 type SavedPlan={recordedAt:string;operator:string;origin:string;deliveryDate:string|null;plan:DeliveryPlan}
 type PlanningHistory={original:SavedPlan|null;revisions:SavedPlan[];closure:{recordedAt:string;status:string;observedPhases:WorkshopPhase[]}|null}
 const planningStatus:Record<string,string>={unplanned:'Encerrado sem planejamento registrado','unplanned-with-observations':'Sem planejamento registrado · com acompanhamento','planned-untracked':'Encerrado sem acompanhamento',partial:'Acompanhamento parcial',complete:'Acompanhamento completo (fases registradas)'}
 type VehicleDetails={planning?:PlanningHistory;vehicle:YardVehicle;identity:ExperienceIdentity;phases:PhasePresentation[];events:Movement[];plan:DeliveryPlan;holidays?:{day:string;name:string}[]}
-const actions={entry:'Registrar entrada',phase:'Alterar fase',observe:'Etapa informada','awaiting-start':'Aguardando início',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','return-without-work':'Devolução sem execução','commercial-close':'Encerrar comercialmente'}
+const actions={entry:'Registrar entrada',reentry:'Registrar nova entrada','yard-exit':'Saída do pátio','confirm-yard-delivery':'Entrega confirmada após saída do pátio',phase:'Alterar fase',observe:'Etapa informada','awaiting-start':'Aguardando início',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','return-without-work':'Devolução sem execução','commercial-close':'Encerrar comercialmente'}
 type Action=keyof typeof actions
 const stamp=(iso:string)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(iso))
 const pendingTask=(task:Task)=>task.status!=='done'&&task.status!=='approved'
@@ -133,7 +133,7 @@ function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
   if(start)place(start,vehicle.enteredAt?'entry-inspection':'scheduled',vehicle.enteredAt?'Entrada registrada':'Entrada agendada')
   for(const stage of plan.phases)place(stage.due,stage.phase)
   if(end)place(end,'finished','Entrega prevista')
-  if(vehicle.departedAt)place(localWorkshopDay(vehicle.departedAt),'departed','Saída registrada')
+  if(vehicle.departedAt&&(!vehicle.yardExitRecordedAt||vehicle.yardDeliveryConfirmed))place(localWorkshopDay(vehicle.departedAt),'departed','Saída registrada')
   return <div className="experience-calendar" aria-label="Calendário operacional">
     <div className="experience-section-heading"><h3>Planejamento semanal</h3>{end&&<small>Entrega: {displayDay(end)}</small>}</div>
     {!end?<p>Informe a data de entrega para visualizar o calendário.</p>:!weeks.length?<p>Período de planejamento inválido.</p>:<>
@@ -165,6 +165,9 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
   const [action,setAction]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState('')
   const [date,setDate]=useState<string|null>(null),[expectedDate,setExpectedDate]=useState<string|null>(null)
   const key=useRef(crypto.randomUUID()),locked=useRef(false)
+  const [yardDraft,setYardDraft]=useState<{action:'yard-exit'|'reentry';revision:number}|null>(null)
+  const [unknownExitDate,setUnknownExitDate]=useState(false)
+  const yardKey=useRef(crypto.randomUUID())
   async function run(work:()=>Promise<unknown>,after:()=>void){
     if(locked.current)return
     locked.current=true;setPending(true);onBusy(true);setError('')
@@ -211,17 +214,48 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
         <div><dt>Cliente</dt><dd>{vehicle.customer||'—'}</dd></div>
         <div><dt>Pagador</dt><dd>{vehicle.payer||'—'}</dd></div>
         <div><dt>Ano</dt><dd>{vehicle.year||'—'}</dd></div>
-        <div><dt>Situação física</dt><dd>{vehicle.present?'Na oficina':vehicle.departedAt?'Saiu':'Aguardando entrada'}</dd></div>
+        <div><dt>Situação física</dt><dd>{vehicle.present?'Na oficina':(vehicle.departedAt||vehicle.yardExitRecordedAt)?'Saiu':'Aguardando entrada'}</dd></div>
         <div><dt>Entrada prevista</dt><dd>{vehicle.scheduledEntry?displayDay(vehicle.scheduledEntry)+' '+vehicle.scheduledEntry.slice(11,16):'Sem agendamento'}</dd></div>
         <div><dt>Entrega prevista</dt><dd>{vehicle.deliveryDate?displayDay(vehicle.deliveryDate):'—'}</dd></div>
         {vehicle.enteredAt&&<div><dt>Entrada registrada</dt><dd>{stamp(vehicle.enteredAt)}</dd></div>}
-        {vehicle.departedAt&&<div><dt>Saída registrada</dt><dd>{stamp(vehicle.departedAt)}</dd></div>}
+        {vehicle.yardExitRecordedAt
+          ? <div><dt>Data da saída do pátio</dt><dd>{vehicle.departedAt?displayDay(vehicle.departedAt):'Desconhecida'}</dd></div>
+          : vehicle.departedAt&&<div><dt>Saída registrada</dt><dd>{stamp(vehicle.departedAt)}</dd></div>}
       </dl>
       {!sales&&vehicle.present&&<form className="experience-form experience-delivery-form" onSubmit={event=>{event.preventDefault();if(date)void run(()=>workshopApi('/delivery-date',{experienceId:vehicle.experienceId,deliveryDate:date,expectedDate}),()=>setDate(null))}}>
         <label>Data prevista de entrega<input aria-label="Data prevista de entrega" type="date" value={date??vehicle.deliveryDate??''} onChange={event=>{if(date===null)setExpectedDate(vehicle.deliveryDate);setDate(event.target.value)}} required disabled={pending}/></label>
         {date!==null&&<div className="experience-actions"><button className="primary-btn" disabled={pending||!date}>Salvar previsão</button><button type="button" className="experience-secondary" onClick={()=>setDate(null)}>Cancelar</button></div>}
       </form>}
+      {!yardDraft&&(vehicle.present||vehicle.yardExitRecordedAt&&!vehicle.yardDeliveryConfirmed)&&
+        <button type="button" className="experience-secondary" disabled={pending} onClick={()=>{
+          yardKey.current=crypto.randomUUID();setUnknownExitDate(false)
+          setYardDraft({action:vehicle.present?'yard-exit':'reentry',revision:vehicle.revision});setError('')
+        }}>{vehicle.present?'Registrar saída do pátio':'Registrar nova entrada'}</button>}
+      {yardDraft&&<form className="experience-form" aria-label={yardDraft.action==='yard-exit'?'Saída do pátio':'Nova entrada'}
+        onChange={()=>{yardKey.current=crypto.randomUUID()}} onSubmit={event=>{
+          event.preventDefault()
+          const form=new FormData(event.currentTarget)
+          void run(()=>workshopApi('/movement',{
+            experienceId:vehicle.experienceId,revision:yardDraft.revision,requestId:yardKey.current,
+            action:yardDraft.action,note:form.get('yardNote'),
+            ...(yardDraft.action==='yard-exit'?{departedOn:unknownExitDate?null:form.get('departedOn'),reason:form.get('yardReason')}:{})
+          }),()=>setYardDraft(null))
+        }}>
+        {yardDraft.action==='yard-exit'&&<>
+          <label>Data da saída<input name="departedOn" type="date" max={localWorkshopDay(new Date().toISOString())} required={!unknownExitDate} disabled={pending||unknownExitDate}/></label>
+          <label className="experience-date-unknown"><input type="checkbox" checked={unknownExitDate} disabled={pending} onChange={event=>setUnknownExitDate(event.target.checked)}/> Data desconhecida</label>
+          <label>Motivo (opcional)<input name="yardReason" maxLength={200} disabled={pending}/></label>
+        </>}
+        <label>Observação (opcional)<textarea name="yardNote" maxLength={1000} disabled={pending}/></label>
+        <div className="experience-actions">
+          <button className="primary-btn" disabled={pending}>{pending?'Salvando…':yardDraft.action==='yard-exit'?'Confirmar saída':'Confirmar nova entrada'}</button>
+          <button type="button" className="experience-secondary" disabled={pending} onClick={()=>{setYardDraft(null);setError('')}}>Cancelar</button>
+        </div>
+      </form>}
       {vehicle.requiresClassification&&<p className="experience-warning" role="status">Cadastro ou vínculo de OS pendente.</p>}
+      {!sales&&vehicle.yardDeliveryEligible&&<a className="experience-secondary" href={'/vendas/experiencias/'+encodeURIComponent(vehicle.experienceId)+'?aba=dados'}>
+        Confirmar entrega já realizada em Vendas
+      </a>}
       {!sales&&(vehicle.phase==='scheduled'||vehicle.returnWithoutWorkEligible||vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected&&!vehicle.deliveryRequiresReview)&&
         <a className="experience-secondary" href={'/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)+'?comercial=1&aba=resumo'}>
           {vehicle.phase==='scheduled'?'Registrar entrada em Vendas':vehicle.returnWithoutWorkEligible?'Registrar devolução em Vendas':'Registrar entrega em Vendas'}
@@ -239,7 +273,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
     {sales?<>{overview}{progress}{commercialActions}</>:<>{progress}{overview}</>}
     <Comments id={vehicle.atendimentoId} experienceId={sales?undefined:vehicle.experienceId} refresh={notesVersion} onSave={()=>setNotesVersion(v=>v+1)}/>
     <details className="experience-section experience-legacy-control"><summary>Histórico de movimentações</summary>
-      {!events.length?<p>Nenhuma movimentação registrada.</p>:<ul className="experience-history">{events.map(item=><li key={item.id}><strong>{actions[item.action as Action]??item.action}{item.action==='observe'?' · '+(details.phases.find(phase=>phase.id===item.phase)?.label??item.phase):''}</strong><small>{item.operator} · {stamp(item.happenedAt)}</small>{item.note&&<p>{item.note}</p>}</li>)}</ul>}
+      {!events.length?<p>Nenhuma movimentação registrada.</p>:<ul className="experience-history">{events.map(item=><li key={item.id}><strong>{actions[item.action as Action]??item.action}{item.action==='observe'?' · '+(details.phases.find(phase=>phase.id===item.phase)?.label??item.phase):''}</strong><small>{item.operator} · {stamp(item.happenedAt)}</small>{item.action==='yard-exit'&&<small>Data da saída · {item.departedOn?displayDay(item.departedOn):'Desconhecida'}</small>}{item.reason&&<p>Motivo · {item.reason}</p>}{item.note&&<p>{item.note}</p>}</li>)}</ul>}
     </details>
   </div>
 }
@@ -398,7 +432,7 @@ function SalesExperienceControls({vehicle,reload,onBusy,onAuthRequired}:{vehicle
  const invalidate=()=>{setRefresh(v=>v+1);reload()}
  return <section className="experience-section erp-sales" aria-label="Ações comerciais da experiência">
    {error&&<p role="alert">{error}</p>}
-   {card&&<><CommercialHandoff card={card} refreshing={false} onSave={invalidate} onBusy={v=>{setBusy(v);onBusy(v)}} onAuthRequired={onAuthRequired}/>{card.vehicle.departedAt&&<TrackingDetail card={card} onSave={invalidate}/>}</>}
+   {card&&<><CommercialHandoff card={card} refreshing={false} onSave={invalidate} onBusy={v=>{setBusy(v);onBusy(v)}} onAuthRequired={onAuthRequired}/>{(card.vehicle.yardDeliveryConfirmed||card.vehicle.departedAt&&!card.vehicle.yardExitRecordedAt)&&<TrackingDetail card={card} onSave={invalidate}/>}</>}
  </section>
 }
 function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload,workshop=false}:{vehicle:YardVehicle;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openAtendimento:OpenAtendimento;reload:()=>void;workshop?:boolean}){
@@ -472,12 +506,13 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
     <label>Observações<textarea name="notes" maxLength={2000} defaultValue={last?.notes}/></label>
     <button className="primary-btn" disabled={busy}>{commercial.amountCents?'Retificar valor':'Formalizar valor'}</button>
    </form>}
-   {!!commercial.amountCents&&!data?.budgets.some(b=>b.workOrderNumber)&&vehicle.present&&!vehicle.blocked&&<form className="experience-form fixed-contract" onSubmit={e=>{
+   {!!commercial.amountCents&&!data?.budgets.some(b=>b.workOrderNumber)&&!vehicle.blocked&&
+    (vehicle.present||vehicle.yardExitRecordedAt&&vehicle.departedAt&&!vehicle.yardDeliveryConfirmed)&&<form className="experience-form fixed-contract" onSubmit={e=>{
     e.preventDefault()
     const executedAndDeliveredOn=new FormData(e.currentTarget).get('departure')
     void run(async()=>{await workshopApi('/movement',{action:'departure',operator:'funix_operator',requestId:crypto.randomUUID(),experienceId:vehicle.experienceId,revision:vehicle.revision,executedAndDeliveredOn,note:'Regularização de serviço executado e entregue.'});reload()})
    }}>
-    <label>Saída já ocorrida sem OS<input type="date" required name="departure"/></label>
+    <label>Saída já ocorrida sem OS<input type="date" required name="departure" key={vehicle.revision} defaultValue={vehicle.yardExitRecordedAt?vehicle.departedAt??'':''} readOnly={!!vehicle.yardExitRecordedAt}/></label>
     <button className="experience-secondary" disabled={busy}>Confirmar serviço executado e veículo entregue</button>
    </form>}
   </>}

@@ -260,6 +260,7 @@ const additionalArguments:Record<string,string[]> = {
   'orcamento.registrar_consentimento':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource'],
   'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','budgetIds','parties','scheduledEntry','deliveryDate','entryPurpose'],
   'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence','originalDepartureAt','departureMode'],
+  'experiencia.registrar_saida_patio':['experienceId','revision','plate','departureConfirmed','departedOn','reason','note'],
   'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note','entryPurpose'],
   'os.autorizar_tecnicamente':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','reason','technicalConfirmed'],
 }
@@ -340,7 +341,7 @@ const editFields: Record<string, string[]> = {
     "description"
   ]
 }
-type Parameter = {type?:string; enum?:string[]; minimum?:number; maximum?:number; maxLength?:number; properties?:Record<string,Parameter>; allowedFields?:string[]; description?:string}
+type Parameter = {type?:string|string[]; enum?:string[]; minimum?:number; maximum?:number; maxLength?:number; properties?:Record<string,Parameter>; allowedFields?:string[]; description?:string}
 const stage:Parameter={type:'string',enum:ATENDIMENTO_STAGES.map(s=>s.id)}
 // Only requirements established by the actual handlers are declared here.
 const requiredArguments:Record<string,string[]> = {
@@ -386,6 +387,7 @@ const requiredArguments:Record<string,string[]> = {
   'orcamento.registrar_consentimento':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource'],
   'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','scheduledEntry','entryPurpose'],
   'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence'],
+  'experiencia.registrar_saida_patio':['experienceId','revision','plate','departureConfirmed','departedOn'],
   'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed'],
   'os.autorizar_tecnicamente':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','operator','technicalConfirmed'],
   'cadastro.editar':['id','revision','fields','reason'],
@@ -421,6 +423,7 @@ const specific:Record<string, {arguments:Record<string,Parameter>;requiredArgume
     notes:'Informe entryPurpose ao criar a Experiência. A presença física é confirmada em operação própria. Informe somente versões consentidas em budgetIds.',
   },
   'experiencia.registrar_entrada': {arguments:{entryPurpose}},
+  'experiencia.registrar_saida_patio':{arguments:{departureConfirmed:{type:'boolean'},departedOn:{type:['string','null'],description:'Data AAAA-MM-DD ou null quando desconhecida.'},reason:{type:'string',maxLength:200},note:{type:'string',maxLength:1000}},notes:'Saída física confirmada. Operação supervisionada, independente da OS, da fase e do financeiro.'},
   'experiencia.registrar_saida':{arguments:{departureMode:{type:'string',enum:['executed','without-work']} }},
   'orcamento.previa':{arguments:{negotiation:{type:'object',allowedFields:['mode','value','acknowledgeResidual','valueIncludesComponents'],properties:{mode:{enum:['none','discount','discount_percent','adjust']},value:{type:'string'},valueIncludesComponents:{type:'boolean'},acknowledgeResidual:{type:'boolean'}}}},requiredArguments:['atendimentoId','scenarioId'],notes:'Para valor final incluindo componentes, use adjust com valueIncludesComponents=true e confira o total efetivo da prévia.'},
   'funil.listar': {arguments:{q:{type:'string',maxLength:150},stage,offset:{type:'integer',minimum:0,maximum:1000000},limit:{type:'integer',minimum:1,maximum:50}},notes:'Paginação por nextOffset; inclui agendamentos ainda comerciais. Exclui registros exclusivamente operacionais.'},

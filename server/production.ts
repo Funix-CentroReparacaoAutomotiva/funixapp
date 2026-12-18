@@ -162,12 +162,14 @@ export class ProductionRepository {
   }
 
   listInOperation(includeScheduled = false): ExperienceInOperation[] {
-    return this.db.prepare(`SELECT id,atendimento_id,customer_json,vehicle_json,scheduled_entry,in_operation
-      FROM production_experiences WHERE (? OR in_operation=1) ORDER BY scheduled_entry,id`).all(Number(includeScheduled)).map(row=>({
+    return this.db.prepare(`SELECT e.id,e.atendimento_id,e.customer_json,e.vehicle_json,e.scheduled_entry,e.in_operation,
+      EXISTS(SELECT 1 FROM erp_workshop_events w WHERE w.experience_id=e.id AND w.action='entry') AS entered
+      FROM production_experiences e WHERE (? OR e.in_operation=1) ORDER BY e.scheduled_entry,e.id`).all(Number(includeScheduled)).map(row=>({
       id:String(row.id), atendimentoId:String(row.atendimento_id),
       customer:JSON.parse(String(row.customer_json)) as CustomerReference,
       vehicle:JSON.parse(String(row.vehicle_json)) as CustomerReference,
       scheduledEntry:String(row.scheduled_entry), inOperation:row.in_operation===1,
+      ...(row.entered===1&&row.in_operation===0?{outsideWorkshop:true}:{}),
     }))
   }
 
