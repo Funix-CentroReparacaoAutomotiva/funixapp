@@ -55,6 +55,7 @@ export function reconcileAiYard(db: DatabaseSync, production: ProductionReposito
           entryRecordedAt:v?.enteredAt??arrival?.recordedAt??null,experienceId:overview.experience?.id??null,experienceRevision:overview.experience?.revision??null,
           originalDepartureAt:v?.yardExitRecordedAt?v.departedAt:v?.departedAt?exit?.originalDepartureAt??null:null,
           departureRecordedAt:v?.yardExitRecordedAt??(v?.departedAt?exit?.recordedAt??v.departedAt:null),
+          yardExitRecordedAt:v?.yardExitRecordedAt??null,yardDeliveryConfirmed:!!v?.yardDeliveryConfirmed,
           movementRevision:v?.revision??null,present:v?.present??false,enteredAt:v?.enteredAt??null,departedAt:v?.departedAt??null,
           phase:v?.phase??null,blocked:v?.blocked??false,deliveryDate:overview.deliveryDate,
           entryPurpose:v?.entryPurpose??null,

@@ -175,7 +175,7 @@ test('Custo a pagar não impede troca e estorno explícito libera recebimento di
  }finally{db.close()}
 })
 
-test('Saída do pátio com data desconhecida mantém valor fechado a receber e dispensa OS',()=>{
+test('Dois ciclos de pátio mantêm histórico, valor fechado a receber e ausência de OS',()=>{
  const {db,at,production,finance,atendimentos,change}=fixture()
  try{
   const entered=enterForProduction(db,at,()=>now()-86400000)
@@ -193,6 +193,20 @@ test('Saída do pátio com data desconhecida mantém valor fechado a receber e d
   assert.equal(after.departedAt,null)
   assert.equal(after.yardExitRecordedAt,new Date(now()).toISOString())
   assert.equal(production.get(at).experience?.inOperation,false)
+  assert.equal(production.listInOperation(true).find(v=>v.id===current.experienceId)?.outsideWorkshop,true)
+  const reentered=handleWorkshop({...request,actor:'QA',body:{experienceId:current.experienceId,revision:after.revision,
+    requestId:randomUUID(),action:'reentry'}}) as typeof current
+  assert.equal(reentered.present,true)
+  assert.equal(production.listInOperation()[0]?.id,current.experienceId)
+  const second=handleWorkshop({...request,actor:'QA',body:{...body,revision:reentered.revision,
+    requestId:randomUUID(),departedOn:'2026-11-22'}}) as typeof current
+  assert.equal(second.present,false)
+  assert.equal(second.departedAt,'2026-11-22')
+  const history=handleWorkshop({...request,method:'GET',path:'/history',
+    query:new URLSearchParams({experienceId:current.experienceId}),body:undefined}) as {events:{action:string;departedOn?:string|null}[]}
+  assert.deepEqual(history.events.map(e=>[e.action,e.departedOn]),[
+    ['yard-exit','2026-11-22'],['reentry',undefined],['yard-exit',null],['entry',undefined],
+  ])
   assert.deepEqual(finance.experience(at),before)
   assert.deepEqual(production.get(at).commercial,commercial)
   assert.deepEqual(atendimentos.get(at),record)

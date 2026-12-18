@@ -47,7 +47,7 @@ export async function executeDelegatedBudgetEmission(budgets:BudgetRepository,cr
   if(record.revision!==args.expectedAtendimentoRevision||record.closedAt||record.stage==='rejeitados')return conflict('Confira a revisão e o Atendimento aberto.')
   if(db.prepare(`SELECT 1 FROM production_experiences e WHERE e.atendimento_id=?
       AND (NOT EXISTS(SELECT 1 FROM erp_entry_purpose p WHERE p.experience_id=e.id)
-        OR EXISTS(SELECT 1 FROM erp_workshop_events w WHERE w.experience_id=e.id AND w.action IN ('departure','return-without-work')))`).get(at)||
+        OR EXISTS(SELECT 1 FROM erp_workshop_events w WHERE w.experience_id=e.id AND w.action IN ('departure','return-without-work','confirm-yard-delivery')))`).get(at)||
      db.prepare('SELECT 1 FROM work_orders WHERE atendimento_id=?').get(at)||
      db.prepare("SELECT 1 FROM production_budget_transitions WHERE atendimento_id=? AND state IN ('consented','authorized','executed')").get(at))
     throw new ServiceError(409,'AI_COMPOSITION_PROTECTED','Composição protegida exige fluxo comercial específico.')

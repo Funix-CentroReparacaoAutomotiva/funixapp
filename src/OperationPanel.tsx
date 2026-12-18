@@ -28,9 +28,9 @@ export function OperationPanel({onAuthRequired}: {onAuthRequired: () => void}) {
     </div>}
     {!experiences&&!error&&<p role="status">Carregando experiências…</p>}
     {experiences?.length===0&&<p>Nenhuma experiência agendada.</p>}
-    {experiences&&[true,false].map(inOperation=>{
-      const group=experiences.filter(item=>item.inOperation===inOperation)
-      return group.length>0&&<section key={String(inOperation)}><h2>{inOperation?'Em operação':'Agendados'}</h2><ul className="operation-list">
+    {experiences&&['Em operação','Agendados','Fora da Oficina'].map(label=>{
+      const group=experiences.filter(item=>label===(item.inOperation?'Em operação':item.outsideWorkshop?'Fora da Oficina':'Agendados'))
+      return group.length>0&&<section key={label}><h2>{label}</h2><ul className="operation-list">
       {group.map(experience=><li className="diagnosis-card" key={experience.id}>
         <a href={'/atendimentos/'+encodeURIComponent(experience.atendimentoId)+'?aba=diagnosticos&tela=experiencia'}>
           <strong>{[experience.vehicle.text,experience.vehicle.plate].filter(Boolean).join(' · ')}</strong>

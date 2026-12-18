@@ -53,6 +53,15 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
     requiresClassification: !row.plate || ((row.legacy_order === 1 || row.in_operation === 1) && row.sequence === null),
     ...(row.returned_without_work===1?{returnedWithoutWork:true}:{}),
   })).map(vehicle=>{
+    if(vehicle.yardExitRecordedAt){
+      if(vehicle.phase==='departed')return {...vehicle,yardDeliveryConfirmed:true}
+      if(vehicle.phase==='finished'&&!vehicle.blocked&&!vehicle.requiresClassification){
+        return canDeliverExecutedWork(db,vehicle.experienceId)
+          ? {...vehicle,yardDeliveryEligible:true}
+          : {...vehicle,deliveryRequiresReview:true}
+      }
+      return vehicle
+    }
     if(!vehicle.present)return vehicle
     if(vehicle.phase==='finished')return canDeliverExecutedWork(db,vehicle.experienceId)?vehicle:{...vehicle,deliveryRequiresReview:true}
     if(vehicle.phase==='entry-inspection'&&!vehicle.blocked&&!vehicle.requiresClassification&&canReturnWithoutWork(db,vehicle.experienceId,vehicle.atendimentoId))

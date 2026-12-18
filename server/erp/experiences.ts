@@ -136,6 +136,7 @@ function event(source: string,key: string,relatedId: string,body: string,occurre
 }
 
 const workshopActions: Record<string,string> = {
+  reentry:'Nova entrada registrada','yard-exit':'Saída do pátio registrada','confirm-yard-delivery':'Entrega confirmada após saída do pátio',
   entry:'Entrada registrada',phase:'Fase da oficina atualizada',observe:'Etapa observada','awaiting-start':'Aguardando início','plan-snapshot':'Previsão operacional registrada','planning-close':'Acompanhamento classificado no fechamento',block:'Impedimento registrado',
   unblock:'Impedimento removido',quality:'Qualidade registrada',departure:'Saída registrada','commercial-close':'Fechamento registrado',
 }

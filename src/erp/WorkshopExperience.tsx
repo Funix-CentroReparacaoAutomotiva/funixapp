@@ -47,7 +47,7 @@ type SavedPlan={recordedAt:string;operator:string;origin:string;deliveryDate:str
 type PlanningHistory={original:SavedPlan|null;revisions:SavedPlan[];closure:{recordedAt:string;status:string;observedPhases:WorkshopPhase[]}|null}
 const planningStatus:Record<string,string>={unplanned:'Encerrado sem planejamento registrado','unplanned-with-observations':'Sem planejamento registrado · com acompanhamento','planned-untracked':'Encerrado sem acompanhamento',partial:'Acompanhamento parcial',complete:'Acompanhamento completo (fases registradas)'}
 type VehicleDetails={planning?:PlanningHistory;vehicle:YardVehicle;identity:ExperienceIdentity;phases:PhasePresentation[];events:Movement[];plan:DeliveryPlan;holidays?:{day:string;name:string}[]}
-const actions={entry:'Registrar entrada',reentry:'Registrar nova entrada','yard-exit':'Saída do pátio',phase:'Alterar fase',observe:'Etapa informada','awaiting-start':'Aguardando início',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','return-without-work':'Devolução sem execução','commercial-close':'Encerrar comercialmente'}
+const actions={entry:'Registrar entrada',reentry:'Registrar nova entrada','yard-exit':'Saída do pátio','confirm-yard-delivery':'Entrega confirmada após saída do pátio',phase:'Alterar fase',observe:'Etapa informada','awaiting-start':'Aguardando início',block:'Marcar impedimento',unblock:'Liberar impedimento',quality:'Registrar problema de qualidade',departure:'Registrar saída','return-without-work':'Devolução sem execução','commercial-close':'Encerrar comercialmente'}
 type Action=keyof typeof actions
 const stamp=(iso:string)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(iso))
 const pendingTask=(task:Task)=>task.status!=='done'&&task.status!=='approved'
@@ -133,7 +133,7 @@ function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
   if(start)place(start,vehicle.enteredAt?'entry-inspection':'scheduled',vehicle.enteredAt?'Entrada registrada':'Entrada agendada')
   for(const stage of plan.phases)place(stage.due,stage.phase)
   if(end)place(end,'finished','Entrega prevista')
-  if(vehicle.departedAt&&!vehicle.yardExitRecordedAt)place(localWorkshopDay(vehicle.departedAt),'departed','Saída registrada')
+  if(vehicle.departedAt&&(!vehicle.yardExitRecordedAt||vehicle.yardDeliveryConfirmed))place(localWorkshopDay(vehicle.departedAt),'departed','Saída registrada')
   return <div className="experience-calendar" aria-label="Calendário operacional">
     <div className="experience-section-heading"><h3>Planejamento semanal</h3>{end&&<small>Entrega: {displayDay(end)}</small>}</div>
     {!end?<p>Informe a data de entrega para visualizar o calendário.</p>:!weeks.length?<p>Período de planejamento inválido.</p>:<>
@@ -226,7 +226,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
         <label>Data prevista de entrega<input aria-label="Data prevista de entrega" type="date" value={date??vehicle.deliveryDate??''} onChange={event=>{if(date===null)setExpectedDate(vehicle.deliveryDate);setDate(event.target.value)}} required disabled={pending}/></label>
         {date!==null&&<div className="experience-actions"><button className="primary-btn" disabled={pending||!date}>Salvar previsão</button><button type="button" className="experience-secondary" onClick={()=>setDate(null)}>Cancelar</button></div>}
       </form>}
-      {!yardDraft&&(vehicle.present||vehicle.yardExitRecordedAt)&&
+      {!yardDraft&&(vehicle.present||vehicle.yardExitRecordedAt&&!vehicle.yardDeliveryConfirmed)&&
         <button type="button" className="experience-secondary" disabled={pending} onClick={()=>{
           yardKey.current=crypto.randomUUID();setUnknownExitDate(false)
           setYardDraft({action:vehicle.present?'yard-exit':'reentry',revision:vehicle.revision});setError('')
@@ -253,6 +253,9 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
         </div>
       </form>}
       {vehicle.requiresClassification&&<p className="experience-warning" role="status">Cadastro ou vínculo de OS pendente.</p>}
+      {!sales&&vehicle.yardDeliveryEligible&&<a className="experience-secondary" href={'/vendas/experiencias/'+encodeURIComponent(vehicle.experienceId)+'?aba=dados'}>
+        Confirmar entrega já realizada em Vendas
+      </a>}
       {!sales&&(vehicle.phase==='scheduled'||vehicle.returnWithoutWorkEligible||vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected&&!vehicle.deliveryRequiresReview)&&
         <a className="experience-secondary" href={'/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)+'?comercial=1&aba=resumo'}>
           {vehicle.phase==='scheduled'?'Registrar entrada em Vendas':vehicle.returnWithoutWorkEligible?'Registrar devolução em Vendas':'Registrar entrega em Vendas'}
@@ -429,7 +432,7 @@ function SalesExperienceControls({vehicle,reload,onBusy,onAuthRequired}:{vehicle
  const invalidate=()=>{setRefresh(v=>v+1);reload()}
  return <section className="experience-section erp-sales" aria-label="Ações comerciais da experiência">
    {error&&<p role="alert">{error}</p>}
-   {card&&<><CommercialHandoff card={card} refreshing={false} onSave={invalidate} onBusy={v=>{setBusy(v);onBusy(v)}} onAuthRequired={onAuthRequired}/>{card.vehicle.departedAt&&!card.vehicle.yardExitRecordedAt&&<TrackingDetail card={card} onSave={invalidate}/>}</>}
+   {card&&<><CommercialHandoff card={card} refreshing={false} onSave={invalidate} onBusy={v=>{setBusy(v);onBusy(v)}} onAuthRequired={onAuthRequired}/>{(card.vehicle.yardDeliveryConfirmed||card.vehicle.departedAt&&!card.vehicle.yardExitRecordedAt)&&<TrackingDetail card={card} onSave={invalidate}/>}</>}
  </section>
 }
 function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload,workshop=false}:{vehicle:YardVehicle;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;openAtendimento:OpenAtendimento;reload:()=>void;workshop?:boolean}){

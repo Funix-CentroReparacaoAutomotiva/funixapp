@@ -122,7 +122,7 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
     switch (action) {
       case 'reentry':
       case 'entry': {
-        if (action === 'reentry' && !current.yardExitRecordedAt)
+        if (action === 'reentry' && (!current.yardExitRecordedAt || current.yardDeliveryConfirmed))
           throw workshopError('A nova entrada exige uma saída do pátio registrada.',409)
         if (!current.plate || (action === 'entry' && (nextPhase !== 'scheduled' || enteredAt)))
           throw workshopError('Confira a situação da Experiência e a placa antes de confirmar a entrada.')
@@ -211,8 +211,16 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
         nextPhase='departed'
         departedAt=timestamp
         break
+      case 'confirm-yard-delivery':
+        if (!current.yardExitRecordedAt || current.yardDeliveryConfirmed ||
+            nextPhase !== 'finished' || blocked || current.requiresClassification)
+          throw workshopError('A confirmação exige saída do pátio registrada, serviço concluído pela Oficina e ausência de impedimentos.')
+        requireOperationalOrder()
+        nextPhase = 'departed'
+        break
       case 'commercial-close':
-        if (!departedAt || current.yardExitRecordedAt || commercialClosedAt) throw workshopError('Confirme a saída física antes de encerrar comercialmente.')
+        if (!departedAt || (current.yardExitRecordedAt && !current.yardDeliveryConfirmed) || commercialClosedAt)
+          throw workshopError('Confirme a entrega ou devolução antes de encerrar comercialmente.')
         commercialClosedAt = timestamp
         break
       default:

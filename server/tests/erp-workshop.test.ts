@@ -392,6 +392,7 @@ test('Saída física com OS e impedimento preserva a produção e permite nova e
     assert.throws(()=>move('yard-exit',blocked.revision,{departedOn:null}),code(409))
     assert.throws(()=>move('yard-exit',exited.revision,{departedOn:null}),code(409))
     assert.throws(()=>move('commercial-close',exited.revision),code(422))
+    assert.throws(()=>move('confirm-yard-delivery',exited.revision),code(422))
     const history=()=>call<{events:Record<string,unknown>[]}>('/history?experienceId='+experienceId).events
     assert.deepEqual(history().filter(e=>e.action==='yard-exit').map(e=>({...e})),[{id:requestId,happenedAt:exited.yardExitRecordedAt,
       action:'yard-exit',note:fields.note,operator:'Sessão Web sintética',phase:'entry-inspection',
@@ -407,4 +408,56 @@ test('Saída física com OS e impedimento preserva a produção e permite nova e
     assert.equal(history().filter(e=>e.action==='yard-exit').length,1)
     assert.deepEqual(db.prepare('SELECT * FROM work_orders WHERE id=?').get(order.id),before)
   } finally {db.close()}
+})
+
+test('Entrega após saída física é explícita e permite fechamento separado mesmo sem data conhecida', async () => {
+  for (const {departedOn,cancelOrder} of [{departedOn:null},{departedOn:'2026-11-27'},{departedOn:null,cancelOrder:true}]) {
+    const db=openDatabase(':memory:')
+    try {
+      const call=context(db), {experienceId,authorize}=await scheduledOrderFixture(db)
+      const move=(action:string,revision:number,extra:Record<string,unknown>={})=>
+        handleWorkshop({db,method:'POST',path:'/movement',query:new URLSearchParams(),now:()=>instant,
+          actor:'Sessão QA',body:{experienceId,action,revision,operator:'Comercial QA',requestId:randomUUID(),...extra}}) as Yard['vehicles'][number]
+      move('entry',0)
+      const order=authorize()
+      const current=listWorkshopVehicles(db,instant).find(v=>v.experienceId===experienceId)!
+      const finished=move('phase',current.revision,{phase:'finished',note:'Conferência de conclusão'})
+      const delivered=()=> (handleSales({db,method:'GET',path:'/dashboard',query:new URLSearchParams(),
+        body:undefined,now:()=>instant}) as {metrics:{label:string;records:string[]}[]})
+        .metrics.find(metric=>metric.label==='Veículos entregues')!.records
+      const exited=move('yard-exit',finished.revision,{departedOn})
+      assert.deepEqual(delivered(),[])
+      assert.equal(exited.yardDeliveryEligible,true)
+      assert.equal(exited.yardDeliveryConfirmed,undefined)
+      assert.throws(()=>move('departure',exited.revision),code(422))
+      assert.throws(()=>move('commercial-close',exited.revision),code(422))
+      if(cancelOrder){
+        new BudgetCancellationRepository(db,()=>instant).cancel(current.atendimentoId,order.budgetVersionId,{reason:'Cancelamento sintético'})
+        const afterCancellation=listWorkshopVehicles(db,instant).find(v=>v.experienceId===experienceId)!
+        assert.equal(afterCancellation.yardDeliveryEligible,undefined)
+        assert.equal(afterCancellation.deliveryRequiresReview,true)
+        assert.throws(()=>move('confirm-yard-delivery',afterCancellation.revision),code(409))
+        continue
+      }
+      const confirmation={requestId:randomUUID()}
+      const confirmed=move('confirm-yard-delivery',exited.revision,confirmation)
+      assert.equal(confirmed.present,false)
+      assert.equal(confirmed.yardDeliveryConfirmed,true)
+      assert.equal(confirmed.departedAt,departedOn)
+      assert.equal(confirmed.yardExitRecordedAt,exited.yardExitRecordedAt)
+      assert.equal(confirmed.commercialClosedAt,null)
+      assert.deepEqual(delivered(),departedOn?[current.atendimentoId]:[])
+      assert.deepEqual(move('confirm-yard-delivery',exited.revision,confirmation),confirmed)
+      assert.throws(()=>move('reentry',confirmed.revision),code(409))
+      assert.throws(()=>move('confirm-yard-delivery',confirmed.revision),code(422))
+      const closed=move('commercial-close',confirmed.revision)
+      assert.equal(closed.yardDeliveryConfirmed,true)
+      assert.equal(closed.departedAt,departedOn)
+      assert.ok(closed.commercialClosedAt)
+      const history=call<{events:{action:string}[]}>('/history?experienceId='+experienceId)
+      assert.deepEqual(history.events.map(e=>e.action),['commercial-close','confirm-yard-delivery','yard-exit','phase','entry'])
+      assert.equal(db.prepare('SELECT in_operation FROM production_experiences WHERE id=?').get(experienceId)?.in_operation,0)
+      assert.equal(db.prepare('SELECT count(*) AS n FROM work_orders WHERE id=?').get(order.id)?.n,1)
+    } finally {db.close()}
+  }
 })

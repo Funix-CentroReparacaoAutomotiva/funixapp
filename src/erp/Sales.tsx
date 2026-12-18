@@ -246,17 +246,19 @@ export function TrackingDetail({card,onSave}:{card:TrackingCard;onSave:()=>void}
     <div className="erp-sales-actions"><a href={'/financeiro/contas-a-receber?experiencia='+encodeURIComponent(vehicle.experienceId)}>Contas a receber</a></div>
     <h3>Orçamentos e autorizações</h3>
     <ul>{card.budgets.map(b=><li key={b.id}><a href={recordLink(id,'?comercial=1&aba=diagnosticos&tela=orcamentos&versao='+encodeURIComponent(b.id))}>{b.documentNumber??b.label} · {money(b.total)}{b.fixedPriceRevision?' · Escopo técnico sem cobrança adicional':''}</a>{b.state?' · '+budgetLabels[b.state]:''}{b.history.at(-1)?.origin==='technical'&&b.history.at(-1)?.reason?' · '+b.history.at(-1)?.reason:''}{b.workOrderNumber?' · '+b.workOrderNumber+(b.workOrderStatus==='superseded'?' (histórica)':b.workOrderStatus==='review-required'?' (requer consolidação)':b.workOrderStatus==='current'?' (vigente)':''):''}</li>)}</ul>
-    {vehicle.departedAt&&!vehicle.yardExitRecordedAt&&!vehicle.commercialClosedAt&&<form className="erp-sales-form" onSubmit={event=>{
+    {(vehicle.yardDeliveryConfirmed||vehicle.departedAt&&!vehicle.yardExitRecordedAt)&&!vehicle.commercialClosedAt&&<form className="erp-sales-form" onSubmit={event=>{
       event.preventDefault()
       void write.save('/api/erp/workshop/movement',{experienceId:vehicle.experienceId,requestId:closureRequestId,revision:vehicle.revision,action:'commercial-close',operator:field(formData(event),'operator')})
     }}>
-      <h3>Fechamento comercial</h3><p>Entrega confirmada em {dateLabel(vehicle.departedAt)}.</p>
+      <h3>Fechamento comercial</h3><p>{vehicle.departedAt
+        ? 'Entrega confirmada em '+(vehicle.yardDeliveryConfirmed?calendarDay(vehicle.departedAt):dateLabel(vehicle.departedAt))+'.'
+        : 'Entrega confirmada · data desconhecida.'}</p>
       <label>Responsável pelo fechamento<input name="operator" required maxLength={120}/></label>
       <button disabled={write.busy}>Registrar fechamento</button><WriteStatus write={write}/>
     </form>}
   </section>
 }
-type HandoffAction='entry'|'departure'|'return-without-work'|'forecast'
+type HandoffAction='entry'|'departure'|'confirm-yard-delivery'|'return-without-work'|'forecast'
 
 export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}:{card:TrackingCard;refreshing:boolean;onSave:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void}){
   const {vehicle,context}=card
@@ -311,6 +313,7 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
     {ready&&<p>Pronto para entrega</p>}
     {vehicle.yardExitRecordedAt&&<p>Saída do pátio · {vehicle.departedAt?calendarDay(vehicle.departedAt):'Data desconhecida'}</p>}
     {vehicle.departedAt&&!vehicle.yardExitRecordedAt&&<p>{vehicle.returnedWithoutWork?'Devolvido sem execução':'Entregue ao cliente'} em {dateLabel(vehicle.departedAt)}.</p>}
+    {vehicle.yardDeliveryConfirmed&&<p>Entrega ao cliente confirmada.</p>}
     {vehicle.deliveryRequiresReview&&<p className="erp-sales-alert">Confira a OS vigente antes de registrar a entrega.</p>}
     {vehicle.deliveryDate&&<p>Entrega prevista para {calendarDay(vehicle.deliveryDate)}.</p>}
     {scheduled&&!vehicle.plate&&<p className="erp-sales-alert">Informe a placa do veículo em Dados para registrar a entrada.</p>}
@@ -318,10 +321,11 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
     {!draft&&<div className="erp-sales-actions">
       {scheduled&&vehicle.plate&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('entry')}>Registrar entrada</button>}
       {ready&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('departure')}>Registrar entrega</button>}
+      {vehicle.yardDeliveryEligible&&<button type="button" disabled={refreshing} onClick={()=>open('confirm-yard-delivery')}>Confirmar entrega já realizada</button>}
       {vehicle.returnWithoutWorkEligible&&<button type="button" disabled={refreshing} onClick={()=>open('return-without-work')}>Registrar devolução sem execução</button>}
       {missingDate&&<button type="button" disabled={refreshing} onClick={()=>open('forecast')}>Informar previsão de entrega</button>}
     </div>}
-    {draft&&<form className="erp-sales-form" aria-label={action==='entry'?'Entrada do veículo':action==='departure'?'Entrega ao cliente':action==='return-without-work'?'Devolução sem execução':'Previsão de entrega'}
+    {draft&&<form className="erp-sales-form" aria-label={action==='entry'?'Entrada do veículo':(action==='departure'||action==='confirm-yard-delivery')?'Entrega ao cliente':action==='return-without-work'?'Devolução sem execução':'Previsão de entrega'}
       onSubmit={submit} onChange={()=>{request.current.id=crypto.randomUUID()}}>
       {action!=='forecast'&&<label>Responsável do Comercial<input name="operator" required maxLength={120} defaultValue={context.owner} disabled={busy}/></label>}
       {(action==='entry'||action==='forecast')&&<label>Data prevista de entrega{action==='entry'?' (opcional)':''}
@@ -340,9 +344,10 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
       </label>}
       {action==='entry'&&<small>Se a data ainda estiver em aberto, você pode registrar a entrada e informar a previsão depois.</small>}
       {action==='departure'&&<small>Confirme quando o veículo for entregue ao cliente.</small>}
+      {action==='confirm-yard-delivery'&&<small>Confirme que o veículo foi entregue ao cliente na saída já registrada.</small>}
       {action==='return-without-work'&&<label>Motivo da devolução sem execução<input name="note" required minLength={5} maxLength={1000} disabled={busy}/></label>}
       <div className="erp-sales-actions">
-        <button type="submit" className="primary-btn" disabled={busy}>{busy?'Salvando…':action==='entry'?'Confirmar entrada':action==='departure'?'Confirmar entrega':action==='return-without-work'?'Confirmar devolução':'Salvar previsão'}</button>
+        <button type="submit" className="primary-btn" disabled={busy}>{busy?'Salvando…':action==='entry'?'Confirmar entrada':(action==='departure'||action==='confirm-yard-delivery')?'Confirmar entrega':action==='return-without-work'?'Confirmar devolução':'Salvar previsão'}</button>
         <button type="button" disabled={busy} onClick={()=>{setDraft(null);setFailure('')}}>Cancelar</button>
       </div>
     </form>}

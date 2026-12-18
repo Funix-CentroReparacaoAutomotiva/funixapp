@@ -305,7 +305,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
   const sumGross=(rows:typeof invoiced)=>rows.reduce((sum,r)=>sum+BigInt(Number(r.amount_cents)),0n)
   const gross=sumGross(invoiced)
   const fixedIds=unique(fixed.map(r=>String(r.atendimento_id)))
-  const delivered=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&!v.yardExitRecordedAt&&v.departedAt&&(v.departedAt.length===10?v.departedAt>=from&&v.departedAt<=to:within(v.departedAt)))
+  const delivered=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&(!v.yardExitRecordedAt||v.yardDeliveryConfirmed)&&v.departedAt&&(v.departedAt.length===10?v.departedAt>=from&&v.departedAt<=to:within(v.departedAt)))
   const receivedCents=received.reduce((total,row)=>total+BigInt(Number(row.amount_cents)-Number(row.discount_cents)-Number(row.withheld_iss_cents)),0n)
   return {
     owners,from,to,goal:goal===undefined?null:String(goal), today,daily,approvedTotal:approvedTotal.toString(),
@@ -316,7 +316,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
         WHERE t.state='rejected' AND t.origin='commercial' AND json_extract(b.snapshot,'$.complementaryExperienceId') IS NOT NULL`).all().filter(row=>included(String(row.atendimento_id))&&within(String(row.occurred_at))).length),definition:'Orçamentos complementares recusados pelo cliente no período; não representam perda da venda inicial.',records:unique(db.prepare(`SELECT t.atendimento_id,t.occurred_at FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id WHERE t.state='rejected' AND t.origin='commercial' AND json_extract(b.snapshot,'$.complementaryExperienceId') IS NOT NULL`).all().filter(row=>included(String(row.atendimento_id))&&within(String(row.occurred_at))).map(row=>String(row.atendimento_id)))},
       {label:'Valor aprovado',value:asMoney(approvedTotal.toString()),definition:'Soma dos valores fechados (data efetiva ou primeiro registro) e orçamentos consentidos no período, sem cancelamentos ou rejeições técnicas.',records:approvalIds},
       {label:'Valor recebido',value:asMoney(new Q(receivedCents,100n).toString()),definition:'Entradas líquidas de clientes vinculadas a Experiências, pela data da liquidação. Exclui estornos, descontos e ISS retido.',records:unique(received.map(row=>String(row.atendimento_id)))},
-      {label:'Veículos entregues',value:String(delivered.length),definition:'Saídas físicas registradas no período.',records:delivered.map(v=>v.atendimentoId)},
+      {label:'Veículos entregues',value:String(delivered.length),definition:'Entregas e devoluções registradas com data conhecida no período.',records:delivered.map(v=>v.atendimentoId)},
       {label:'Valor fechado com nota',value:String(fixedIds.length),definition:'Experiências sem detalhamento com faturamento registrado no período.',records:fixedIds},
       {label:'Valor fechado no faturamento',value:gross?new Q((sumGross(fixed)*10000n+gross/2n)/gross,100n).toString()+'%':'—',definition:'Participação no valor das notas registradas pela data de emissão.',records:fixedIds},
       {label:'Valor faturado',value:gross?asMoney(new Q(gross,100n).toString()):'—',definition:'Notas registradas com data de emissão. Referências apenas na liquidação não informam data nem valor da nota.',records:unique(invoiced.map(r=>String(r.atendimento_id)))},
