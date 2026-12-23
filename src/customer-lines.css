@@ -98,3 +98,17 @@
 
 .primary-contact-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px;min-width:0}
 .primary-contact-star{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 3px;color:#98620a;font-size:1rem;line-height:1}
+
+.entity-editor label.entity-relationship {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+}
+.entity-editor .entity-relationship input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+}

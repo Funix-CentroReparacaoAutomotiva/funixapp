@@ -151,7 +151,7 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
      placeholder="Selecione ou informe um segmento" onChange={event=>updateRegistration({segment:event.target.value||null})}/></label>
    <datalist id={segmentList}>{segments.map(segment=><option key={segment} value={segment}/>)}</datalist>
    <strong>Relacionamentos institucionais</strong>
-   {roleOptions.map(({code:role,label})=><label key={role}><input type="checkbox" checked={registration.roles.includes(role)}
+   {roleOptions.map(({code:role,label})=><label className="entity-relationship" key={role}><input type="checkbox" checked={registration.roles.includes(role)}
      onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{role==='funcionario'&&label==='Funcionário'?'Colaborador':label}</label>)}
  </fieldset>
  <div aria-label="Números da Entidade">
@@ -180,7 +180,7 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
      }}/>)}
  </div>
  <button type="button" disabled={busy||!loaded||numbers.length>=50} onClick={()=>setNumbers([...numbers,{text:''}])}>Adicionar telefone</button>
- {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||!entity.text.trim()} onClick={()=>void savePhones()}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
+ {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||(!entity.text.trim()&&!numbers.some(n=>n.text.trim()))} onClick={()=>void savePhones()}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
  {warning&&<PhoneWarning onRevise={()=>setWarning(false)} onAccept={()=>{
    const accepted=numbers.filter(n=>n.text.trim()&&!entity.contacts.some(c=>c.id===n.id&&c.text===n.text)).map(n=>n.text.trim())
    setConfirmed(accepted);setWarning(false);void savePhones(accepted)
@@ -216,5 +216,5 @@ export function EntityDirectory(){
  const dialog=useRef<HTMLDialogElement>(null)
  useEffect(()=>{if(open)dialog.current?.showModal()},[open])
  useEffect(()=>{if(!open)return;const c=new AbortController(),timer=setTimeout(()=>{void api<{items:CustomerRecord[]}>('/api/customer-records?kind=entity&q='+encodeURIComponent(q),{signal:c.signal}).then(r=>{if(!c.signal.aborted)setItems(r.items)}).catch(e=>{if(!c.signal.aborted)setFailure((e as Error).message)})},250);return()=>{c.abort();clearTimeout(timer)}},[open,q,editing])
- return <><button type="button" className="fh-filter" onClick={()=>setOpen(true)}>Pessoas e telefones</button>{open&&<dialog className="customer-record-dialog" ref={dialog} aria-label="Pessoas e telefones" onCancel={e=>{e.preventDefault();if(!editing||window.confirm('Fechar o cadastro? Alterações não salvas serão descartadas.'))setOpen(false)}}>{editing?<EntityEditor key={editing.id} record={editing} onSaved={setEditing} onClose={()=>setEditing(null)}/>:<><header><h3>Pessoas e organizações</h3><button type="button" aria-label="Fechar pessoas e telefones" onClick={()=>setOpen(false)}>×</button></header><input aria-label="Buscar Entidades" value={q} onChange={e=>setQ(e.target.value)} placeholder="Buscar nome"/><button type="button" onClick={()=>setEditing({id:'',kind:'entity',text:'',revision:0})}>Nova pessoa ou organização</button>{items.map(e=><button type="button" className="entity-directory-item" key={e.id} onClick={()=>setEditing(e)}>{e.text}</button>)}{failure&&<p role="alert">{failure}</p>}</>}</dialog>}</>
+ return <><button type="button" className="fh-filter" onClick={()=>setOpen(true)}>Pessoas e telefones</button>{open&&<dialog className="customer-record-dialog" ref={dialog} aria-label="Pessoas e telefones" onCancel={e=>{e.preventDefault();if(!editing||window.confirm('Fechar o cadastro? Alterações não salvas serão descartadas.'))setOpen(false)}}>{editing?<EntityEditor key={editing.id} record={editing} onSaved={setEditing} onClose={()=>setEditing(null)}/>:<><header><h3>Pessoas e organizações</h3><button type="button" aria-label="Fechar pessoas e telefones" onClick={()=>setOpen(false)}>×</button></header><input aria-label="Buscar Entidades" value={q} onChange={e=>setQ(e.target.value)} placeholder="Buscar nome ou telefone"/><button type="button" onClick={()=>setEditing({id:'',kind:'entity',text:'',revision:0})}>Nova pessoa ou organização</button>{items.map(e=><button type="button" className="entity-directory-item" key={e.id} onClick={()=>setEditing(e)}>{e.text||formatPhoneDisplay(e.displayPhone??'')||'Sem identificação'}</button>)}{failure&&<p role="alert">{failure}</p>}</>}</dialog>}</>
 }

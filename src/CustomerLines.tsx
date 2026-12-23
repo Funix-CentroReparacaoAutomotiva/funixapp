@@ -195,8 +195,19 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
  return <div className="customer-lines">
  <section aria-label="Pessoas">
   <header><strong>Cliente</strong><button type="button" disabled={disabled} className="customer-inline-add" onClick={addPerson}>+ Adicionar entidade</button></header>
+  {!committed&&groups.length>1&&<label>Entidade principal
+    <select aria-label="Entidade principal" disabled={disabled} value={groups.find(g=>g.person.makePrincipalEntity)?.key??''}
+      onChange={event=>{
+        const grouped=groupedCustomerReferences(value)
+        change({...grouped,person:grouped.person.map(({makePrincipalEntity:_previous,...person})=>
+          person.participantKey===event.target.value?{...person,makePrincipalEntity:true}:person)})
+      }}>
+      <option value="" disabled>Definir entidade</option>
+      {groups.map(g=><option key={g.key} value={g.key}>{g.person.text||formatPhoneDisplay(g.contacts[0]?.contact.text??'')||'Pessoa '+(g.index+1)}</option>)}
+    </select>
+  </label>}
   {principal?.entityId&&<div className="identity-muted" aria-label="Identidade principal">
-    <strong>{principal.name||'Entidade sem nome'}</strong>{principal.phone&&<span> · {principal.phone}</span>}
+    <strong>{principal.name||principal.phone||'Entidade sem nome'}</strong>{principal.name&&principal.phone&&<span> · {principal.phone}</span>}
   </div>}
   {principal&&addedEntities.length>0&&<div className="identity-choice" role="group" aria-label="Tornar esta a entidade principal?">
     <span>Tornar esta a entidade principal?</span>
@@ -242,7 +253,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
   {(groups.length?groups:[{person:{id:null,text:''} as CustomerReference,index:0,key:'legacy:0',contacts:[]}]).map(g=>{
     const closed=!!g.person.id
     return <div className="customer-primary participant-block" key={g.key} role="group" aria-label={'Pessoa '+(g.index+1)}>
-      {closed?<div className="identity-card-heading"><strong>{g.person.text||'Entidade sem nome'}</strong><button type="button" disabled={!modalReady} aria-label="Editar cadastro selecionado" title="Editar ou trocar entidade" onClick={()=>setIdentity({kind:'person',mode:'choice',key:g.key,person:g.person})}>✎</button></div>:<div><label className="customer-field-label">Nome</label>{line('person',g.person,g.index,g.key)}</div>}
+      {closed?<div className="identity-card-heading"><strong>{g.person.text||formatPhoneDisplay(g.contacts.find(c=>!c.contact.ownershipEndedAt)?.contact.text??'')||'Entidade sem nome'}</strong><button type="button" disabled={!modalReady} aria-label="Editar cadastro selecionado" title="Editar ou trocar entidade" onClick={()=>setIdentity({kind:'person',mode:'choice',key:g.key,person:g.person})}>✎</button></div>:<div><label className="customer-field-label">Nome</label>{line('person',g.person,g.index,g.key)}</div>}
       <div className="participant-contacts" role="region" aria-label="Contatos"><label className="customer-field-label">Contato</label>
         {g.contacts.length?g.contacts.map(({contact,index})=><div key={index} className={contact===primary?'primary-contact-row':undefined}>
           {line('contact',contact,index,g.key,closed)}
@@ -357,7 +368,7 @@ function SmartLine({kind,row,disabled,onChange,onEdit,onRemove,onMessage,editLin
 
  {kind==='contact'&&<button type="button" disabled={disabled||!onMessage||!/^\+[1-9]\d{7,14}$/.test(row.text.replace(/[\s().-]/g,''))} aria-label="Escrever mensagem opcional" title="Abrir conversa para o telefone salvo com + e DDI; nenhum envio automático" onClick={()=>onMessage?.(null)}><WorkspaceIcon name="conversas"/></button>}
  {!locked&&(row.id&&kind==='contact'?<button type="button" aria-label="Retirar telefone deste Atendimento" disabled={disabled} onClick={onRemove}>×</button>:row.id&&kind!=='vehicle'?<button type="button" aria-label="Editar cadastro selecionado" disabled={disabled||editing} onClick={()=>void editRecord()}>✎</button>:kind!=='vehicle'?<button type="button" aria-label="Remover linha" disabled={disabled} onClick={onRemove}>×</button>:null)}
- </div>{!locked&&!row.id&&focused&&suggestions.length>0&&<div className="smart-suggestions">{suggestions.map(r=><button key={r.id} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange({id:r.id,text:r.text,...(kind==='contact'?{entityId:r.entityId,...(row.email!==undefined?{email:row.email}:{})}:{}),...(kind==='vehicle'?{brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear}:{})})}}>{kind==='contact'?formatPhoneDisplay(r.text):r.text}{r.plate?' · '+r.plate:''}{r.ownerName&&<span aria-hidden="true"> · {r.ownerName}</span>}</button>)}</div>}{error&&<p role="alert">{error}</p>}</div>
+ </div>{!locked&&!row.id&&focused&&suggestions.length>0&&<div className="smart-suggestions">{suggestions.map(r=><button key={r.id} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange({id:r.id,text:r.text,...(kind==='contact'?{entityId:r.entityId,...(row.email!==undefined?{email:row.email}:{})}:{}),...(kind==='vehicle'?{brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear}:{})})}}>{kind==='contact'?formatPhoneDisplay(r.text):r.text||formatPhoneDisplay(r.displayPhone??'')}{r.plate?' · '+r.plate:''}{r.ownerName&&<span aria-hidden="true"> · {r.ownerName}</span>}</button>)}</div>}{error&&<p role="alert">{error}</p>}</div>
  </div>
 }
 
@@ -429,7 +440,7 @@ function EntitySwapModal({cadastralOnly,onDiscard,original,persisted,saveState,s
  }
  function confirm(){
   if(person.id===original.id||contact.entityId===original.id){setError('Para corrigir esta entidade, use Editar. Selecione outra entidade para trocar.');return}
-  if(!person.id&&(!person.text.trim()||!cadastralOnly&&!contact.text.trim())){setError(cadastralOnly?'Informe o nome da nova entidade ou selecione um cadastro existente.':'Informe nome e telefone da nova entidade ou selecione um cadastro existente.');return}
+  if(!person.id&&(!contact.text.trim()&&(!cadastralOnly||!person.text.trim()))){setError(cadastralOnly?'Informe nome ou telefone da nova entidade ou selecione um cadastro existente.':'Informe o telefone da nova entidade ou selecione um cadastro existente.');return}
   commit(()=>onConfirm(persisted?{...person,replaceEntity:true}:person,[contact]))
  }
  return <><header><h3>Trocar entidade</h3></header><p className="identity-muted">Vincula outra pessoa ou organização. O cadastro e o histórico de conversas anteriores são preservados.</p>

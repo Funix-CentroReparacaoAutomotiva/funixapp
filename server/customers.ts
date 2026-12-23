@@ -67,8 +67,17 @@ export class CustomerRepository {
     const indexedPhone=!storedPhoneText&&catalog==='customer_catalog'&&r.kind==='contact'?r.phone_normalized:null
     return {...data,text:data.civilPhone??indexedPhone??data.text??'',id:String(r.id),kind:r.kind,revision:Number(r.revision),conversationId:r.conversation_id,entityId:r.entity_id}
   }
-  search(kind:string,q:string) {
+  search(kind:string,q:string):CustomerRecord[] {
     if(!['entity','vehicle','contact'].includes(kind)||q.length>150)invalid()
+    if(kind==='entity'&&phoneSearchFragment(q)){
+      const owners=new Map<string,CustomerRecord>()
+      for(const contact of this.search('contact',q)){
+        if(!contact.entityId||contact.ownershipEndedAt)continue
+        const owner=this.record(contact.entityId)
+        if(!owner.registryInactiveAt)owners.set(owner.id,owner)
+      }
+      if(owners.size)return [...owners.values()]
+    }
     const phone=kind==='contact'?this.cadastralPhone(q):null
     if(phone)return this.phoneMatches(phone).filter(record=>!record.registryInactiveAt).slice(0,20)
     const digits=kind==='contact'?phoneSearchFragment(q):null
@@ -89,7 +98,7 @@ export class CustomerRepository {
     if(r.payerType!==undefined){if(kind!=='payer'||!['Particular','Terceiro','Associação','Seguradora'].includes(String(r.payerType)))return invalid();result.payerType=r.payerType as CustomerReference['payerType']}
     if(r.participantKey!==undefined){if((kind!=='person'&&kind!=='contact')||typeof r.participantKey!=='string'||!/^[a-zA-Z0-9:_-]{1,120}$/.test(r.participantKey))return invalid();result.participantKey=r.participantKey}
     if(r.makePrincipalEntity!==undefined){
-      if(kind!=='person'||r.makePrincipalEntity!==true||!result.id||!hasPrincipalEntity(this.db))return invalid()
+      if(kind!=='person'||r.makePrincipalEntity!==true||(!result.id&&!result.participantKey)||!hasPrincipalEntity(this.db))return invalid()
       result.makePrincipalEntity=true
     }
     if(r.makePrimary!==undefined){
@@ -309,7 +318,7 @@ export class CustomerRepository {
         selected={id:owner.id,text:owner.text,participantKey:key}
       }
       if(!selected.id&&!selected.text.trim()&&own.some(c=>!c.id&&!!this.cadastralPhone(c.text))){
-        const owner=this.provisionalChannelOwner('')
+        const owner=contactOwnerColumn(this.db)==='owner_entity_id'?this.saveRecord({kind:'entity',text:''}):this.provisionalChannelOwner('')
         selected={id:owner.id,text:owner.text,participantKey:key}
       }
       // Preserve unnumbered observed Contacts, incomplete text and draft keys.
@@ -323,7 +332,7 @@ export class CustomerRepository {
       }
       const already=owner.id?people.find(p=>p.id===owner.id):undefined
       const effectiveKey=already?.participantKey??key
-      if(!already)people.push({...owner,participantKey:key})
+      if(!already)people.push({...owner,participantKey:key,...(person.makePrincipalEntity?{makePrincipalEntity:true as const}:{})})
       for(const c of resolved.contact){
         const stored=c.id?this.record(c.id):null
         if(stored?.entityId&&owner.id!==stored.entityId)
@@ -381,7 +390,7 @@ export class CustomerRepository {
       if(existing?.entityId)selectExistingOwner(existing.entityId)
       let ownerId=ownerIds[0]
       if(!ownerId){
-        if(person.length!==1||!person[0]!.text)
+        if(person.length!==1||!person[0]!.text&&contactOwnerColumn(this.db)!=='owner_entity_id')
           throw new ServiceError(409,'CONTACT_OWNER_REQUIRED','Informe ou selecione o titular deste número, ou deixe o telefone em branco.')
         const owner=this.saveRecord({kind:'entity',text:person[0]!.text})
         ownerId=owner.id
@@ -660,6 +669,7 @@ export class CustomerRepository {
         const phone=this.cadastralPhone(record.text)
         if(phone)this.assertNoUnindexedDialingContact(phone,id)
       }
+      if(record.text===undefined&&(id?this.record(id).kind:record.kind)==='entity')record.text=id?this.record(id).text:''
       const saved=this.saveRecord(record,id,enrollment?.segment)
       if(enrollment)saveEntityRegistration(this.db,saved.id,enrollment)
       for(const entry of (retireContacts??[]) as unknown[]){
@@ -678,6 +688,7 @@ export class CustomerRepository {
             if(!old||typeof c.transferFrom!=='string'||old.entityId!==c.transferFrom||
               old.entityId===saved.id||c.text!==old.text||!this.normalizeContactPhone(old.text))return invalid()
             const startsAt=this.retireContact(c.transferFrom,old.id,c.revision)
+            this.requireNameOrContact(this.record(c.transferFrom))
             const transferred=this.saveRecord({kind:'contact',text:old.text,entityId:saved.id})
             this.db.prepare(`UPDATE ${contactCatalog(this.db)} SET data=json_set(data,'$.transferChannelReview',1,'$.ownershipStartedAt',?) WHERE id=?`)
               .run(startsAt,transferred.id)
@@ -725,9 +736,17 @@ export class CustomerRepository {
         }
         if(this.contacts(saved.id).length>50)throw new ServiceError(400,'CONTACT_LIMIT','Limite de 50 números por cadastro.')
       }
+      if(saved.kind==='entity')this.requireNameOrContact(saved)
       return saved
     },participate)
   }
+
+  // Check the final set inside the transaction, including removals and transfers.
+  private requireNameOrContact(owner:CustomerRecord){
+    if(!owner.text&&!this.contacts(owner.id).some(contact=>this.cadastralPhone(contact.text)))
+      throw new ServiceError(422,'ENTITY_IDENTITY_REQUIRED','Informe um nome ou mantenha um telefone válido na entidade.')
+  }
+
   contactNeedsTransferReview(id:string) {
     return this.db.prepare(`SELECT json_extract(data,'$.transferChannelReview') AS pending FROM ${contactCatalog(this.db)} WHERE id=?`).get(id)?.pending===1
   }
@@ -1052,7 +1071,7 @@ export class CustomerRepository {
       if(this.vehiclesByPlate(plate).some(match=>match.id!==id))
         throw new ServiceError(409,'VEHICLE_PLATE_CONFLICT','Essa placa já pertence a outro cadastro de veículo.')
       ref.plate=plate
-    }else if(!ref.text&&!(kind==='contact'&&old?.conversationId))invalid()
+    }else if(kind==='contact'&&!ref.text&&!old?.conversationId)invalid()
     if(source.nickname!==undefined&&(kind!=='contact'||typeof source.nickname!=='string'||source.nickname.length>250))invalid()
     const entityId=source.entityId===undefined?old?.entityId??null:source.entityId
     if(entityId!==null&&(kind!=='contact'||typeof entityId!=='string'||this.record(entityId).kind!=='entity'))invalid()

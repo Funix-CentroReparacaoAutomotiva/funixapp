@@ -46,7 +46,8 @@ export function Notice({ title, children, retry, actionLabel = 'Tentar novamente
   return <div className={`fh-empty notice ${error ? 'notice-error' : ''}`} role={error ? 'alert' : 'status'}><strong>{title}</strong>{children && <p>{children}</p>}{retry && <button className="fh-filter" onClick={retry}>{actionLabel}</button>}</div>
 }
 export function RecordButton({ item, list = false, onOpen }: {item: Atendimento; list?: boolean; onOpen: (record: Atendimento) => void}) {
-  const title = item.name || 'Sem nome'
+  const phone=formatPhoneDisplay(item.phone)
+  const title = item.name || phone || 'Sem nome'
   const vehicle=item.vehicle||[item.brand,item.model].filter(Boolean).join(' ')||'Sem veículo'
   const hours=hoursSinceContact(item.lastContactAt)
   const age=hours===null?'◷?':hours<1?Math.floor(hours*60)+' min':hours<48?Math.floor(hours)+' h':Math.floor(hours/24)+' d'
@@ -55,7 +56,7 @@ export function RecordButton({ item, list = false, onOpen }: {item: Atendimento;
   const value=item.commercialValue,amount=value?value.min===value.max?money(value.min):money(value.min)+'–'+money(value.max):'—'
   return <button type="button" className={(list?'fh-row':'fh-card')+' funnel-compact urgency-'+urgency} onClick={()=>onOpen(item)}>
    <span className="funnel-first"><strong>{title}</strong><span title={item.lastContactAt?'Último contato: '+item.lastContactAt:'Horário do último contato desconhecido'} aria-label={hours===null?'Horário do último contato desconhecido':'Último contato há '+age}>{age}</span></span>
-   <span className="funnel-phone">{formatPhoneDisplay(item.phone)||'Sem telefone'}</span>
+   {(item.name||!phone)&&<span className="funnel-phone">{phone||'Sem telefone'}</span>}
    <span className="funnel-last"><span><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" style={{width:13,height:13,verticalAlign:'middle'}}><path d="m5 10 2-5h10l2 5M3 10h18v8H3zM6 18v3m12-3v3M6 14h2m8 0h2"/></svg> {vehicle}{item.plate?' · '+item.plate:''}</span>{item.purpose&&item.purpose!=='commercial'?<b>{ATENDIMENTO_PURPOSES[item.purpose]}</b>:<b title={'Faixa entre cenários calculados: '+amount}>{amount}</b>}</span>
   </button>
 }

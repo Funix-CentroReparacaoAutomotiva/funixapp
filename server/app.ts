@@ -844,6 +844,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       if(customerRoute){
         const customers=new CustomerRepository(options.atendimentos.db),id=customerRoute[1]
         if(req.method==='GET')return send(200,id?customerView(id):{items:customers.search(url.searchParams.get('kind')??'',url.searchParams.get('q')??'').map(record=>
+          record.kind==='entity'&&!record.text?{...record,displayPhone:customers.contacts(record.id).find(c=>c.text)?.text}:
           record.kind==='contact'&&record.entityId?{...record,ownerName:customers.record(record.entityId).text}:record)})
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
@@ -1558,7 +1559,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem da solicitação não autorizada.')
         if (!req.headers['content-type']?.startsWith('application/json')) return fail(415, 'JSON_REQUIRED', 'Envie um corpo JSON.')
         const body = await readJson(req, 64 * 1024)
-        if (collection) return send(201, options.atendimentos.create(body,false,true))
+        if (collection) return send(201, options.atendimentos.createFromForm(body))
         return send(200, withChatIdentity(options.atendimentos.update(record![1]!, body,true,true)))
       }
       if (req.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'Este comando não está disponível neste incremento.')

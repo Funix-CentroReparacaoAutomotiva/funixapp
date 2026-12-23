@@ -245,8 +245,10 @@ function App() {
   const detailConversation=params.get('conversa')
   const selectedChat=!commercialSummary&&tab==='chat'&&!!detailConversation
   const chatIdentity=record?.chatIdentity?.conversationId===detailConversation?record?.chatIdentity:undefined
-  const detailName=selectedChat?(chatIdentity?.name||'Identidade do Chat pendente'):(record?.name||'Sem nome')
-  const detailPhone=selectedChat?(formatPhoneDisplay(chatIdentity?.phone)||(chatIdentity?.observedPhone?formatPhoneDisplay(chatIdentity.observedPhone)+' · observado':'Telefone pendente')):(formatPhoneDisplay(record?.principalIdentity?record.principalIdentity.phone:record?.phone)||'Não informado')
+  const principalPhone=formatPhoneDisplay(record?.principalIdentity?record.principalIdentity.phone:record?.phone)
+  const principalName=record?.principalIdentity?.entityId?record.principalIdentity.name:record?.name
+  const detailName=selectedChat?(chatIdentity?.name||'Identidade do Chat pendente'):(principalName||principalPhone||'Sem nome')
+  const detailPhone=selectedChat?(formatPhoneDisplay(chatIdentity?.phone)||(chatIdentity?.observedPhone?formatPhoneDisplay(chatIdentity.observedPhone)+' · observado':'Telefone pendente')):(principalPhone||'Não informado')
   const reloadScheduledRecord=useCallback(()=>{
     cache.current.clear()
     const path=`/api/atendimentos/${encodeURIComponent(detailId)}`
@@ -469,7 +471,7 @@ function App() {
       </main> : <>
         <header className="detail-header">{internalScreen?<><button aria-label={screen==='peca'?'Voltar aos Diagnósticos':'Voltar à tela anterior'} title="Voltar" className="back-detail" onClick={goBack}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m11 5-7 7 7 7M4 12h16"/></svg></button>{screen==='peca'?<div className="piece-header-slot" ref={setPieceHeaderSlot}/>:<h1 tabIndex={-1}>{(contextTitle?.key===routeKey?contextTitle.title:'')||(screen==='comparacao'?'Comparação de cenários':screen==='experiencia'?'Agendamento e experiência':'Orçamentos emitidos')}</h1>}{screen==='peca'&&<span className="diagnosis-note-slot" ref={setDiagnosisNoteSlot}/>}</>:<>
           <button aria-label={workshopDiagnosis?"Voltar à experiência da Oficina":"Voltar à visão anterior"} title={workshopDiagnosis?"Voltar à experiência da Oficina":"Voltar"} className="back-detail" onClick={goBack}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m11 5-7 7 7 7M4 12h16"/></svg></button>
-          {record?.displayNumber&&<span className="detail-number">{record.displayNumber}</span>}<div className="detail-contact"><span className="detail-contact-lines"><strong title={record?detailName:undefined}>{record?detailName:'Atendimento'}</strong>{session?.authenticated&&record&&<span className="detail-phone" title={detailPhone}>{detailPhone}</span>}</span></div>
+          {record?.displayNumber&&<span className="detail-number">{record.displayNumber}</span>}<div className="detail-contact"><span className="detail-contact-lines"><strong title={record?detailName:undefined}>{record?detailName:'Atendimento'}</strong>{session?.authenticated&&record&&(selectedChat||principalName||!principalPhone)&&<span className="detail-phone" title={detailPhone}>{detailPhone}</span>}</span></div>
           <div className="detail-identity"><strong>{record?.plate||'—'}</strong><span title={record?vehicleLabel(record):undefined}>{record?vehicleLabel(record)||'Veículo não informado':loading?'Carregando…':''}</span></div>
           {session?.authenticated&&record&&<div className="scenario-slot" ref={setScenarioSlot}/>}
           {!workshopDiagnosis&&session?.authenticated&&record&&<button type="button" className="workspace-icon record-notes-button" aria-label="Anotações" onClick={()=>{if(commercialSummary){document.querySelector('.sales-comments')?.scrollIntoView({block:'start'});return}navigate(route.path+'?aba=resumo&notas=1',true,{returnTo:window.history.state?.returnTo||preferredPage(module)})}}><ApprovedIcon name="note"/></button>}
