@@ -9,3 +9,11 @@ Publicação e reversão devem verificar assinatura/autorização, compatibilida
 Dados reais, payloads, logs, caches, releases e endpoints de consumo devem permanecer privados, com menor privilégio e sem exposição ao cliente não autorizado. CI pública exclusivamente sintética, sem credenciais ou acesso à fonte privada. Não usar Drive/Sheets como fonte canônica. Nenhum deploy, merge ou publicação real autorizado.
 
 Pendências: aceite R5-A do envelope, política de acesso e assinatura, armazenamento/retention, catálogo R4, calibração e taxas, integração R7. Testes conjuntos devem demonstrar isolamento de domínio, rejeição de adulteração e rollback independente. Layout e nomes de campos são proposta, não decisão unilateral.
+
+## Ensaio local sintético (#490)
+
+Execute `node --test tools/economic-knowledge/tests/publication.test.mjs` com Node 24. A suíte R5-B existente também inclui esses testes.
+
+`tools/knowledge/synthetic-registry.mjs` mantém versões e histórico em memória por domínio no único ambiente `local-test`. O teste assina um envelope com Ed25519 usando chaves efêmeras geradas no processo. Publicador, chave pública e aprovações por digest vêm de uma política de teste separada. Ativação e reversão verificam novamente assinatura, aprovação, catálogo, vigência e artefato antes de registrar a seleção. A versão técnica limita-se a um exemplo de Sinal Alfa. A econômica passa pelo compilador R5-B.
+
+O ensaio não estabelece política institucional, armazenamento durável, autenticação de usuários ou canal de distribuição. Nenhum dado deve ser publicado a partir dele. A promoção real permanece desabilitada.
