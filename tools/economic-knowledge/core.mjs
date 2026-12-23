@@ -54,7 +54,7 @@ export function validateSource(source) {
   object(source, 'source');
   keys(source, ['schema', 'version', 'status', 'effectiveFrom', 'effectiveUntil', 'calibration', 'approvalRef', 'groups', 'rates', 'technicalCatalogRef'], 'source');
   if (source.schema !== SOURCE_SCHEMA) fail('schema', 'unsupported source schema');
-  id(source.version, 'version');
+  if (typeof source.version !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{1,119}$/.test(source.version)) fail('version', 'invalid safe version identifier');
   if (!STATUSES.has(source.status)) fail('status', 'unknown publication state');
   date(source.effectiveFrom, 'effectiveFrom');
   if (source.effectiveUntil !== null) {
@@ -137,8 +137,8 @@ export function compile(source) {
     technicalCatalogRef: source.technicalCatalogRef,
     calibration: source.calibration,
     approvalRef: source.approvalRef,
-    groups: source.groups.map(g => ({ ...g, technicalIds: [...g.technicalIds].sort(), estimatedCost: { ...g.estimatedCost, coverageKeys: [...g.estimatedCost.coverageKeys].sort() } })).sort((a,b) => a.id.localeCompare(b.id)),
-    rates: [...source.rates].sort((a,b) => a.id.localeCompare(b.id))
+    groups: source.groups.map(g => ({ ...g, technicalIds: [...g.technicalIds].sort(), estimatedCost: { ...g.estimatedCost, coverageKeys: [...g.estimatedCost.coverageKeys].sort() } })).sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    rates: [...source.rates].sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   };
   const sha256 = digest(payload);
   return { payload, manifest: { schema: 'funix.economic.artifact.v1', domain: 'economic', sourceVersion: source.version, sha256, contentSchema: PAYLOAD_SCHEMA, publicationScope: source.status === 'synthetic' ? 'test-only' : 'not-published', sharedEnvelope: 'R5-A-pending' } };
@@ -150,18 +150,21 @@ export function verifyArtifact(artifact) {
   if (artifact.manifest.contentSchema !== PAYLOAD_SCHEMA || artifact.payload.schema !== PAYLOAD_SCHEMA) fail('artifact', 'unexpected schema');
   if (digest(artifact.payload) !== artifact.manifest.sha256) fail('artifact', 'digest mismatch');
   if (artifact.payload.sourceVersion !== artifact.manifest.sourceVersion) fail('artifact', 'version mismatch');
+  const { schema, sourceVersion, ...fields } = artifact.payload;
+  const expected = compile({ ...fields, schema: SOURCE_SCHEMA, version: sourceVersion });
+  if (digest(expected.payload) !== digest(artifact.payload)) fail('artifact', 'noncanonical payload');
+  if (digest(expected.manifest) !== digest(artifact.manifest)) fail('artifact', 'manifest mismatch');
   return true;
 }
 export function eligibleForPromotion(artifact) {
   verifyArtifact(artifact);
-  return artifact.payload.status === 'approved_calibrated' &&
-    artifact.payload.calibration.state === 'validated' &&
-    artifact.payload.approvalRef !== null &&
-    artifact.manifest.publicationScope !== 'test-only';
+  // No trusted publication envelope exists yet. Fail closed.
+  return false;
 }
 export function projectContribution({ revenueCents, costs }) {
   const revenue = cents(revenueCents, 'revenueCents');
   if (!Array.isArray(costs)) fail('costs', 'array required');
+  if (costs.length === 0) return { revenueCents: revenue.toString(), totalCostsCents: null, contributionCents: null, contributionBasisPoints: null, basis: 'incomplete' };
   const used = new Set();
   let total = 0n;
   for (const [i, item] of costs.entries()) {
