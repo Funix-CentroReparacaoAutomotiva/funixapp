@@ -1,0 +1,11 @@
+# R5-A / R5-B — proposta de contrato, aguardando aceite R5-A
+
+A coordenação recomenda o repositório privado funix-knowledge. Criação depende de autorização. Domínios technical e economic independentes em autoria, schema, validação, compilação, versão, ativação e rollback. R5-A lidera infraestrutura comum; R5-B mantém semântica econômica.
+
+Proposta de layout privado: domains/technical, domains/economic, publication/. Cada compilador entrega payload canônico, domain, contentSchema, sourceVersion, digest e dependências de catálogo. R5-A define envelope autenticado, identidade do publicador, evidência de aprovação, autorização, trilha auditável e ponteiro independente por domínio e ambiente. SHA-256 sozinho não autentica. O manifesto atual é local e não constitui autorização; eligibleForPromotion permanece false até integração confiável.
+
+Publicação e reversão devem verificar assinatura/autorização, compatibilidade de catálogo, vigência e integridade; falhar sem alterar ponteiro se inválido. Rollback não altera snapshots históricos nem outro domínio. R4 fornece IDs estáveis; R7 consome versão econômica e registra referência imutável. Ausência de dados não é zero.
+
+Dados reais, payloads, logs, caches, releases e endpoints de consumo devem permanecer privados, com menor privilégio e sem exposição ao cliente não autorizado. CI pública exclusivamente sintética, sem credenciais ou acesso à fonte privada. Não usar Drive/Sheets como fonte canônica. Nenhum deploy, merge ou publicação real autorizado.
+
+Pendências: aceite R5-A do envelope, política de acesso e assinatura, armazenamento/retention, catálogo R4, calibração e taxas, integração R7. Testes conjuntos devem demonstrar isolamento de domínio, rejeição de adulteração e rollback independente. Layout e nomes de campos são proposta, não decisão unilateral.
