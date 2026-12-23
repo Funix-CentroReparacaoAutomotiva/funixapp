@@ -26,67 +26,63 @@ async def exercise():
             if Path("/usr/bin/chromium").is_file():
                 options["executable_path"] = "/usr/bin/chromium"
             browser = await playwright.chromium.launch(**options)
-            for width, height in [(1366, 768), (640, 900), (390, 844), (320, 700)]:
+            for width, height in [(1366, 768), (800, 900), (640, 900), (390, 844), (320, 700)]:
                 context = await browser.new_context(viewport={"width": width, "height": height})
                 await harness.watch(context)
                 page = await context.new_page()
                 await harness.attach(page)
                 await page.goto(ORIGIN + "/vendas/funil")
                 await harness.login(page)
-                await expect(page.get_by_role("navigation")).to_have_count(1 if width > 760 else 2)
+                await expect(page.get_by_role("navigation")).to_have_count(2)
 
                 async def select(module, current):
-                    if width > 760:
-                        await page.get_by_label("Módulo", exact=True).select_option(label=module)
-                    else:
-                        tabs = page.get_by_role("navigation", name="Módulos do ERP")
-                        task = page.get_by_role("button", name=re.compile("Central de tarefas")).first
-                        account = page.locator(".workspace-header").get_by_role("button", name="Minha conta")
-                        links = tabs.get_by_role("link")
-                        await expect(links).to_have_count(6)
-                        for label in ["Vendas", "Oficina", "Estoque", "Financeiro", "Biblioteca", "Gestão"]:
-                            await expect(tabs.get_by_role("link", name=label, exact=True)).to_be_visible()
-                        assert await tabs.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.scrollLeft === 0")
-                        header = page.locator(".workspace-header")
-                        assert await header.evaluate("""el => {
-                            const bounds = el.getBoundingClientRect();
-                            const targets = [...el.querySelectorAll('.workspace-module-tabs a, .workspace-header-actions > button')];
-                            const rects = targets.map(target => target.getBoundingClientRect());
-                            return targets.length === 8 && rects.every((rect, i) =>
-                                rect.width >= 35 && rect.height >= 44 &&
-                                rect.left >= bounds.left && rect.right <= bounds.right + 1 &&
-                                rect.left >= 0 && rect.right <= innerWidth + 1 &&
-                                (!i || rect.left >= rects[i-1].right - 1));
-                        }""")
-                        if width == 320:
-                            await expect(tabs.locator(".workspace-module-short").first).to_be_hidden()
-                        elif width == 390:
-                            await expect(tabs.locator(".workspace-module-short").first).to_be_visible()
-                        elif width == 640:
-                            await expect(tabs.locator(".workspace-module-label").first).to_be_visible()
-                        await expect(tabs.get_by_role("link", name=current, exact=True)).to_have_attribute("aria-current", "true")
-                        await expect(page.get_by_role("button", name="Selecionar módulo")).to_have_count(0)
-                        await expect(task).to_be_visible()
-                        await expect(account).to_be_visible()
-                        assert (await task.bounding_box())["x"] < (await account.bounding_box())["x"]
-                        await tabs.get_by_role("link", name=module, exact=True).click()
-                        await expect(tabs.get_by_role("link", name=module, exact=True)).to_have_attribute("aria-current", "true")
-                        await expect(page.get_by_role("dialog", name="Selecionar módulo")).to_have_count(0)
-                        assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth + 1")
-                        if evidence:
-                            await page.screenshot(path=str(evidence / f"abas-{width}-{module}.png"))
-
-                if width <= 760:
-                    current = "Vendas"
-                    for destination in ["Estoque", "Financeiro", "Biblioteca", "Gestão", "Vendas"]:
-                        await select(destination, current)
-                        current = destination
+                    tabs = page.get_by_role("navigation", name="Módulos do ERP")
+                    task = page.get_by_role("button", name=re.compile("Central de tarefas")).first
                     account = page.locator(".workspace-header").get_by_role("button", name="Minha conta")
-                    await account.click()
-                    dialog = page.get_by_role("dialog", name="Minha conta")
-                    await expect(dialog.get_by_role("button", name="Sair", exact=True)).to_be_visible()
-                    await dialog.get_by_role("button", name="Fechar conta").click()
-                    await expect(page).to_have_url(ORIGIN + "/vendas/funil")
+                    links = tabs.get_by_role("link")
+                    await expect(links).to_have_count(6)
+                    for label in ["Vendas", "Oficina", "Estoque", "Financeiro", "Biblioteca", "Gestão"]:
+                        await expect(tabs.get_by_role("link", name=label, exact=True)).to_be_visible()
+                    assert await tabs.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.scrollLeft === 0")
+                    header = page.locator(".workspace-header")
+                    assert await header.evaluate("""el => {
+                        const bounds = el.getBoundingClientRect();
+                        const targets = [...el.querySelectorAll('.workspace-module-tabs a, .workspace-header-actions > button')];
+                        const rects = targets.map(target => target.getBoundingClientRect());
+                        return targets.length === 8 && rects.every((rect, i) =>
+                            rect.width >= 35 && rect.height >= 44 &&
+                            rect.left >= bounds.left && rect.right <= bounds.right + 1 &&
+                            rect.left >= 0 && rect.right <= innerWidth + 1 &&
+                            (!i || rect.left >= rects[i-1].right - 1));
+                    }""")
+                    if width == 320:
+                        await expect(tabs.locator(".workspace-module-short").first).to_be_hidden()
+                    elif width == 390 or 761 <= width <= 1000:
+                        await expect(tabs.locator(".workspace-module-short").first).to_be_visible()
+                    elif width == 640 or width > 1000:
+                        await expect(tabs.locator(".workspace-module-label").first).to_be_visible()
+                    await expect(tabs.get_by_role("link", name=current, exact=True)).to_have_attribute("aria-current", "true")
+                    await expect(page.get_by_role("button", name="Selecionar módulo")).to_have_count(0)
+                    await expect(task).to_be_visible()
+                    await expect(account).to_be_visible()
+                    assert (await task.bounding_box())["x"] < (await account.bounding_box())["x"]
+                    await tabs.get_by_role("link", name=module, exact=True).click()
+                    await expect(tabs.get_by_role("link", name=module, exact=True)).to_have_attribute("aria-current", "true")
+                    await expect(page.get_by_role("dialog", name="Selecionar módulo")).to_have_count(0)
+                    assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth + 1")
+                    if evidence:
+                        await page.screenshot(path=str(evidence / f"abas-{width}-{module}.png"))
+
+                current = "Vendas"
+                for destination in ["Estoque", "Financeiro", "Biblioteca", "Gestão", "Vendas"]:
+                    await select(destination, current)
+                    current = destination
+                account = page.locator(".workspace-header").get_by_role("button", name="Minha conta")
+                await account.click()
+                dialog = page.get_by_role("dialog", name="Minha conta")
+                await expect(dialog.get_by_role("button", name="Sair", exact=True)).to_be_visible()
+                await dialog.get_by_role("button", name="Fechar conta").click()
+                await expect(page).to_have_url(ORIGIN + "/vendas/funil")
                 await select("Oficina", "Vendas")
                 desk = page.get_by_role("navigation", name="Páginas de Oficina")
                 await expect(desk.get_by_role("link")).to_have_count(2)
@@ -98,16 +94,9 @@ async def exercise():
                 await expect(page).to_have_url(ORIGIN + "/oficina/planejamento")
                 await page.goto(ORIGIN + "/")
                 await expect(page).to_have_url(ORIGIN + "/oficina/planejamento")
-                if width > 760:
-                    before = (await page.locator(".app-viewport").bounding_box())["width"]
-                    await page.get_by_role("button", name="Recolher menu lateral").click()
-                    assert (await page.locator(".app-viewport").bounding_box())["width"] > before
-                    await expect(desk).not_to_be_visible()
-                    await page.get_by_role("button", name="Expandir menu lateral").click()
-                    await expect(desk).to_be_visible()
-                else:
-                    bottom = await desk.bounding_box()
-                    assert bottom and bottom["y"] > height - 100 and bottom["y"] + bottom["height"] <= height + 1
+                bottom = await desk.bounding_box()
+                assert bottom and bottom["y"] > height - 100 and bottom["y"] + bottom["height"] <= height + 1
+                await expect(page.get_by_role("button", name="Recolher menu lateral")).to_have_count(0)
                 if evidence:
                     await page.screenshot(path=str(evidence / f"oficina-{width}.png"))
 
