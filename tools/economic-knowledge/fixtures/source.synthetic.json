@@ -1,0 +1,85 @@
+{
+  "schema": "funix.economic.source.v1",
+  "version": "synthetic-2026-12-22-v1",
+  "status": "synthetic",
+  "effectiveFrom": "2026-12-22",
+  "effectiveUntil": null,
+  "technicalCatalogRef": "synthetic:catalog-v1",
+  "calibration": {
+    "state": "synthetic",
+    "evidenceRef": null
+  },
+  "approvalRef": null,
+  "groups": [
+    {
+      "id": "synthetic-labor",
+      "label": "Grupo de trabalho (SINTÉTICO)",
+      "technicalIds": [
+        "synthetic:service-A"
+      ],
+      "hypothesisPercent": "40.00",
+      "healthyPercent": "30.00",
+      "minimumPercent": "20.00",
+      "neutralReferenceCents": "100000",
+      "estimatedCost": {
+        "kind": "hypothesis",
+        "cents": "60000",
+        "coverageKeys": [
+          "synthetic:direct-labor"
+        ]
+      },
+      "provenance": {
+        "reference": "SYNTHETIC:testing-only",
+        "decisionDate": "2026-12-22",
+        "classification": "synthetic"
+      },
+      "confidence": "low"
+    },
+    {
+      "id": "synthetic-material",
+      "label": "Grupo de componentes (SINTÉTICO)",
+      "technicalIds": [
+        "synthetic:product-A"
+      ],
+      "hypothesisPercent": "20.00",
+      "healthyPercent": "15.00",
+      "minimumPercent": "10.00",
+      "neutralReferenceCents": "50000",
+      "estimatedCost": {
+        "kind": "hypothesis",
+        "cents": "40000",
+        "coverageKeys": [
+          "synthetic:components"
+        ]
+      },
+      "provenance": {
+        "reference": "SYNTHETIC:testing-only",
+        "decisionDate": "2026-12-22",
+        "classification": "synthetic"
+      },
+      "confidence": "low"
+    }
+  ],
+  "rates": [
+    {
+      "id": "synthetic:pix",
+      "method": "pix",
+      "installments": 0,
+      "percent": "0.00",
+      "coverageKey": "synthetic:payment-fee",
+      "provenance": "SYNTHETIC:illustrative-only",
+      "confidence": "low",
+      "validUntil": null
+    },
+    {
+      "id": "synthetic:credit-3",
+      "method": "credit",
+      "installments": 3,
+      "percent": "5.00",
+      "coverageKey": "synthetic:payment-fee",
+      "provenance": "SYNTHETIC:illustrative-only",
+      "confidence": "low",
+      "validUntil": null
+    }
+  ]
+}
