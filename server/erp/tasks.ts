@@ -97,8 +97,18 @@ function project(row: Record<string, SQLOutputValue>): Task {
   return { ...task, rice, atendimentoId: typeof row.atendimento_id === 'string' ? row.atendimento_id : null }
 }
 
+function extended(db:DatabaseSync) {
+  return !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='erp_task_links'").get()
+}
+
+function withLinks(db:DatabaseSync,task:Task):Task {
+  const extra = db.prepare('SELECT atendimento_id FROM erp_task_links WHERE task_id=? ORDER BY atendimento_id').all(task.id)
+  return {...task,linkedIds:[...new Set([...(task.atendimentoId?[task.atendimentoId]:[]),...extra.map(row=>String(row.atendimento_id))])]}
+}
+
 function list(db: DatabaseSync, sort: string) {
   const items = db.prepare('SELECT * FROM erp_tasks ORDER BY position IS NULL, position, priority, created_at, id').all().map(project)
+  if (extended(db)) for (const task of items) Object.assign(task,withLinks(db,task))
   if (sort === 'rice') {
     const withScore = items.map(task => ({ task, score: riceScore(task) }))
     withScore.sort((a, b) => !a.score ? (b.score ? 1 : 0) : b.score ? b.score.cmp(a.score) : -1)
@@ -110,7 +120,7 @@ function list(db: DatabaseSync, sort: string) {
   return { items }
 }
 
-function save({ db, body, now }: ErpRequest): Task {
+function save({ db, body, now, actor }: ErpRequest): Task {
   if (!body || typeof body !== 'object' || Array.isArray(body)) invalid('Envie os dados da tarefa.')
   const input = body as Record<string, unknown>
   const { id, revision } = input
@@ -129,7 +139,13 @@ function save({ db, body, now }: ErpRequest): Task {
     fields.status, fields.priority, fields.position === '' ? null : Number(fields.position), fields.dueDate, fields.description,
   ]
   const time = new Date(now()).toISOString()
-  const before = revision ? db.prepare('SELECT atendimento_id,title FROM erp_tasks WHERE id=?').get(id) : undefined
+  const before = revision ? db.prepare('SELECT * FROM erp_tasks WHERE id=?').get(id) : undefined
+  const enabled = extended(db)
+  const old = enabled && before ? withLinks(db,project(before)) : null
+  const change = input.linkChange as Task['linkChange']
+  if (change !== undefined && (!enabled || !change || typeof change.linked !== 'boolean' ||
+      typeof change.id !== 'string' || !db.prepare('SELECT 1 FROM atendimentos WHERE id=?').get(change.id)))
+    invalid('Vínculo inválido.')
   const prior = before?.atendimento_id
   const priorTitle = String(before?.title)
   let changed: Record<string, SQLOutputValue> | undefined
@@ -143,24 +159,45 @@ function save({ db, body, now }: ErpRequest): Task {
       updated_at=?, atendimento_id=CASE WHEN ? THEN atendimento_id ELSE ? END, revision=revision+1 WHERE id=? AND revision=? RETURNING *`).get(...values, time, Number(reference === undefined), atendimentoId, id, Number(revision))
   }
   if (changed) {
-    const task = project(changed)
+    let task = project(changed)
+    if (enabled) {
+      const links = new Set(old?.linkedIds)
+      if (reference !== undefined && old?.atendimentoId) links.delete(old.atendimentoId)
+      if (task.atendimentoId) links.add(task.atendimentoId)
+      if (change) {
+        if (change.linked) links.add(change.id)
+        else links.delete(change.id)
+      }
+      const primary = task.atendimentoId && links.has(task.atendimentoId) ? task.atendimentoId : [...links][0] ?? null
+      if (primary !== task.atendimentoId) db.prepare('UPDATE erp_tasks SET atendimento_id=? WHERE id=?').run(primary,id)
+      for (const link of old?.linkedIds ?? []) if (!links.has(link) || link === primary)
+        db.prepare('DELETE FROM erp_task_links WHERE task_id=? AND atendimento_id=?').run(id,link)
+      for (const link of links) if (link !== primary)
+        db.prepare('INSERT INTO erp_task_links VALUES(?,?) ON CONFLICT DO NOTHING').run(id,link)
+      task = withLinks(db,{...task,atendimentoId:primary})
+      const history = db.prepare('INSERT INTO erp_task_history VALUES(?,?,?,?,?) ON CONFLICT(task_id,revision) DO NOTHING')
+      if (old) history.run(id,old.revision,null,String(before?.updated_at),JSON.stringify(old))
+      history.run(id,task.revision,actor ?? 'ERP',time,JSON.stringify(task))
+    }
     const previous = typeof prior === 'string' ? prior : null
     const log = (atendimentoId: string, body: string) => appendExperienceDiary(db, {
       atendimentoId, source: 'task', sourceId: task.id + ':' + task.revision, originType: task.id,
-      kind: 'event', body, author: null, occurredAt: time,
+      kind: 'event', body, author: actor ?? 'ERP', occurredAt: time,
     })
-    if (previous && previous !== task.atendimentoId) log(previous, 'Tarefa desvinculada: ' + priorTitle)
-    if (task.atendimentoId) {
-      const action = !revision ? 'criada' : previous ? 'atualizada' : 'vinculada'
-      log(task.atendimentoId, `Tarefa ${action} · ${taskStatuses[task.status]} — ${task.title}`)
+    const was = old?.linkedIds ?? (previous ? [previous] : [])
+    const current = task.linkedIds ?? (task.atendimentoId ? [task.atendimentoId] : [])
+    for (const link of was) if (!current.includes(link)) log(link, 'Tarefa desvinculada: ' + priorTitle)
+    for (const link of current) {
+      const action = !revision ? 'criada' : was.includes(link) ? 'atualizada' : 'vinculada'
+      log(link, `Tarefa ${action} · ${taskStatuses[task.status]} — ${task.title}`)
     }
     return task
   }
   const row = db.prepare('SELECT * FROM erp_tasks WHERE id=?').get(id)
   if (!row) throw new ServiceError(404, 'TASK_NOT_FOUND', 'Tarefa não encontrada.')
-  const saved = project(row)
+  const saved = enabled ? withLinks(db,project(row)) : project(row)
   const matches = Object.entries(fields).every(([key, value]) => saved[key as keyof TaskFields] === value)
-  if (matches && (reference === undefined || saved.atendimentoId === atendimentoId) && saved.revision === Number(revision) + 1) return saved
+  if (matches && (change ? saved.linkedIds?.includes(change.id) === change.linked : reference === undefined || saved.atendimentoId === atendimentoId) && saved.revision === Number(revision) + 1) return saved
   throw new ServiceError(409, 'TASK_REVISION_CONFLICT', 'Outra atualização alterou esta tarefa. Atualize o catálogo antes de editar novamente.')
 }
 

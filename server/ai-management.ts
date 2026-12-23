@@ -112,7 +112,7 @@ export function executeManagementRead(db:DatabaseSync,finance:FinanceRepository,
       if(a.status!==undefined&&!['not-started','in-progress','blocked','done','approved'].includes(String(a.status)))invalid('Situação de tarefa inválida.')
       const q=a.q===undefined?'':text(a.q,150),owner=a.owner===undefined?'':text(a.owner,160),at=a.atendimentoId===undefined?undefined:id(a.atendimentoId)
       return page(getTasks(db,now,sort).filter(t=>(a.status===undefined||t.status===a.status)&&
-        (at===undefined||t.atendimentoId===at)&&(!owner||contains(t.owner,owner))&&(!q||contains(t.title+' '+t.description,q))),a.offset)
+        (at===undefined||t.atendimentoId===at||t.linkedIds?.includes(at))&&(!owner||contains(t.owner,owner))&&(!q||contains(t.title+' '+t.description,q))),a.offset)
     }
     default:return invalid('Operação de consulta desconhecida.')
   }
@@ -146,9 +146,9 @@ export function executeManagementWrite(db:DatabaseSync,operation:string,raw:unkn
   }
   if(operation==='tarefas.criar'||operation==='tarefas.editar'){
     const create=operation==='tarefas.criar'
-    const a=inputObject(raw,create?['fields','atendimentoId']:['id','revision','fields','atendimentoId'])
+    const a=inputObject(raw,create?['fields','atendimentoId']:['id','revision','fields','atendimentoId','linkAtendimentoId'])
     const patch=inputObject(a.fields,[...taskFields])
-    if(!Object.keys(patch).length&&a.atendimentoId===undefined)invalid('Informe campos da tarefa.')
+    if(!Object.keys(patch).length&&a.atendimentoId===undefined&&a.linkAtendimentoId===undefined)invalid('Informe campos da tarefa.')
     if(patch.status==='approved')throw new ServiceError(403,'AI_TASK_APPROVAL_REQUIRED','Aprovação de tarefa exige decisão humana.')
     const key=create?randomUUID():id(a.id),before=create?null:getTasks(db,now).find(t=>t.id===key)??missing()
     if(before&&before.revision!==revision(a.revision,1))return conflict()
@@ -157,8 +157,8 @@ export function executeManagementWrite(db:DatabaseSync,operation:string,raw:unkn
     if(before?.atendimentoId&&at!==before.atendimentoId)throw new ServiceError(409,'AI_TASK_LINK_PROTECTED','Vínculo existente deve ser preservado.')
     const defaults:TaskFields={title:'',owner:'',sector:'',work:'',addedValue:'',investment:'',reach:'',impact:'',confidence:'',effort:'',
       status:'not-started',priority:'',position:'',dueDate:'',description:''}
-    const data=handleTasks(req(db,now,'POST','/items',undefined,{...(before?taskData(before):defaults),...patch,
-      id:key,revision:before?.revision??0,atendimentoId:at})) as Task
+    const data=handleTasks({...req(db,now,'POST','/items',undefined,{...(before?taskData(before):defaults),...patch,
+      id:key,revision:before?.revision??0,atendimentoId:at,linkChange:a.linkAtendimentoId===undefined?undefined:{id:id(a.linkAtendimentoId),linked:true}}),actor:'IA:'+actor}) as Task
     return {id:key,data,change:{before,after:data}}
   }
   if(['compras.solicitar','compras.previsao.alterar','compras.anotar'].includes(operation)){

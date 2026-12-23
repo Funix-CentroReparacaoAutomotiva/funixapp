@@ -15,7 +15,7 @@ const labels = {
   owner: 'Responsável', sector: 'Setor', status: 'Situação', priority: 'Prioridade',
 } as const
 
-const catalogColumns: { key: keyof Task; label: string; render?: (task: Task) => string }[] = [
+const catalogColumns: { key: keyof TaskFields | 'rice' | 'atendimentoId'; label: string; render?: (task: Task) => string }[] = [
   { key: 'title', label: 'Tarefa' },
   { key: 'owner', label: 'Dono' },
   { key: 'sector', label: 'Setor' },
@@ -117,6 +117,12 @@ export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId,
               </option>)}
             </select>
           </label>)}</>}
+        {initial.linkedIds && <p className="tasks-description">Atendimentos vinculados · {initial.linkedIds.length}</p>}
+        {recordId && initial.linkedIds && <label className="tasks-description tasks-reference">
+          <input type="checkbox" checked={draft.linkChange?.linked ?? initial.linkedIds.includes(recordId)}
+            onChange={event => setDraft({...draft,linkChange:{id:recordId,linked:event.target.checked}})} />
+          Vincular ao Atendimento consultado
+        </label>}
         {recordId && !initial.revision && <label className="tasks-description tasks-reference">
           <input type="checkbox" checked={draft.atendimentoId === recordId}
             onChange={event => setDraft(previous => ({ ...previous, atendimentoId: event.target.checked ? recordId : null }))} />

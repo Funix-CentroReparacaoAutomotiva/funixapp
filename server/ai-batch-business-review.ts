@@ -160,6 +160,7 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
       result.facts.push('Efeito: incluir linha de serviço em composição; não emitir orçamento.')
     }
     if(action.operation==='tarefas.criar'||action.operation==='tarefas.editar'){
+      if(typeof args.linkAtendimentoId==='string')result.facts.push('Adicionar vínculo ao Atendimento '+new AtendimentoRepository(db).get(args.linkAtendimentoId).displayNumber)
       if(typeof fields.title==='string')result.facts.push('Título: '+fields.title)
       if(typeof fields.description==='string')result.facts.push('Descrição: '+fields.description)
       if(typeof fields.dueDate==='string')result.facts.push('Prazo: '+fields.dueDate)

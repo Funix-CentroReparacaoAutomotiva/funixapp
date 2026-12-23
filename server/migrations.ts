@@ -1,3 +1,4 @@
+import {ensureR3} from './r3-schema.ts'
 import {ensureCommercialSchema} from './fixed-price.ts'
 import {applyCiliaV53,assertCiliaV53Lineage} from './cilia-schema.ts'
 import {ensureVehiclePaintSchema} from './erp/vehicle-paint.ts'
@@ -466,6 +467,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53|54=
       finalReport=migration.version===49?applyContactPhoneV49(db,auditedDiscard,auditedDecisions,auditedTexts,production):migration.version===54?retireCommercialWorkOrders(db,retirement?.expectedProvisionalCount??0):migration.apply(db)
       db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?,?)').run(migration.version, new Date().toISOString())
     }
+    if (targetVersion === 54) ensureR3(db)
     createShortNumberReviewSchema(db)
     // Independent additive commercial extension, common to every supported contact-schema lineage (47–52).
     // No changes to existing tables, historical snapshots or contact cutover target versions.

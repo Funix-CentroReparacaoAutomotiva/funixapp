@@ -1,3 +1,4 @@
+import {NoteRevision,type NoteVersions} from './NoteRevision'
 import {entryPurposeLabels} from '../../shared/entry-inspection'
 import {funnelName,funnelSorts,funnelVehicle,sortFunnelCards,type FunnelSort} from '../../shared/funnel-sort'
 import AcquisitionComponents from './AcquisitionComponents'
@@ -64,7 +65,7 @@ function recordVehicle(record:Atendimento) {
 }
 const funnelHeading=(card:FunnelCard)=>card.identity?.needsPrimaryEntity?'Definir entidade principal':funnelName(card)??card.identity?.phone??'Desconhecido'
 type RecordEditCallbacks={onDirty:(value:boolean)=>void;onBusy:(value:boolean)=>void}
-type CommentEntry={id:string;relatedId:string;source:string;kind:'comment'|'note'|'event';body:string;occurredAt:string;author:string|null;attachments:{name:string;type:string;data:string}[]}
+type CommentEntry=NoteVersions & {id:string;relatedId:string;source:string;kind:'comment'|'note'|'event';body:string;occurredAt:string;author:string|null;attachments:{name:string;type:string;data:string}[]}
 const commentSource:Record<string,string>={commercial:'Vendas',atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Experiência',task:'Tarefa',oficina:'Oficina',sac:'SAC'}
 type CommentsProps={showHistory?:boolean;id:string;refresh:number;onSave:()=>void;experienceId?:string}
 export function Comments(props:CommentsProps) {
@@ -82,6 +83,7 @@ function JourneyEntries({id,refresh,onSave,experienceId,showHistory}:CommentsPro
     const entries=read.data?.items.filter(entry=>entry.kind===type)??[]
     return entries.length?<ol className="erp-sales-events">{entries.map(entry=><li key={entry.id}>
       <time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time><small> · {commentSource[entry.source]??entry.source}{entry.author?' · '+entry.author:''}{entry.relatedId!==id&&' · '+entry.relatedId}</small><p>{entry.body}</p>
+      {entry.kind==='note' && <NoteRevision key={entry.revision} entry={entry} atendimentoId={id} onSave={onSave}/>}
       {entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}
     </li>)}</ol>:!read.loading&&!read.error&&<p className="sales-comments-empty">{empty}</p>
   }

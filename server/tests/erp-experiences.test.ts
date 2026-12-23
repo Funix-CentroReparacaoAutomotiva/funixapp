@@ -1,3 +1,4 @@
+import {ensureR3} from '../r3-schema.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AtendimentoRepository } from '../atendimentos.ts'
@@ -136,4 +137,22 @@ test('Atendimento recebido pelo WhatsApp pode ser vinculado sem duplicação e s
     const newAt=repo.create({acquisitionSource})
     assert.equal(repo.get(newAt.id,true).channel,acquisitionSource==='manual'?'Balcão':'Seguradora')
   }
+})
+
+test('R3 preserva anotação original, revisões e autoria na mesma jornada', t=>{
+  const {db,at,call} = setup(t)
+  const input = {atendimentoId:at.id,requestId:'n1',source:'experiencia',kind:'note',body:'Primeira',author:'QA'}
+  const {record:{id}} = call('/diario',input) as {record:{id:string}}
+  ensureR3(db)
+  const revision = {atendimentoId:at.id,id,revision:1,body:'Segunda',author:'QA2'}
+  call('/diario/revisar',revision,instant+1000)
+  assert.throws(()=>call('/diario/revisar',revision),{code:'ERP_NOTE_CONFLICT'})
+  assert.throws(()=>call('/diario/revisar',{...revision,revision:2,atendimentoId:'outro'}))
+  const result = call('/diario?atendimentoId='+at.id) as {items:{id:string;body:string;revision:number;revisions:{author:string;body:string}[]}[]}
+  const [note] = result.items.filter(item=>item.id===id)
+  assert.equal(note.revision,2)
+  assert.equal(note.body,'Segunda')
+  assert.deepEqual(note.revisions.map(v=>[v.author,v.body]),[['QA','Primeira'],['QA2','Segunda']])
+  assert.equal(db.prepare('SELECT body FROM erp_experience_diary WHERE id=?').get(id)?.body,'Primeira')
+  assert.throws(()=>db.exec("UPDATE erp_note_revisions SET body='x'"))
 })

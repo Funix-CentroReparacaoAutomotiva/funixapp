@@ -1,3 +1,6 @@
+import {ensureR3} from '../r3-schema.ts'
+import {executeManagementRead,executeManagementWrite} from '../ai-management.ts'
+import {FinanceRepository} from '../finance.ts'
 import {removeV38FixtureSchema} from './fixtures/pre-v38.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -123,4 +126,33 @@ test('R3 mantém identidade global, isola vínculos e grava a alteração e o ev
   db.exec("CREATE TRIGGER fail_task BEFORE INSERT ON erp_experience_diary BEGIN SELECT RAISE(ABORT,'falha sintética'); END")
   assert.throws(()=>save({...moved,status:'done'}),/falha sintética/)
   assert.deepEqual(list().find(item=>item.id===moved.id),moved)
+})
+
+test('R3 reusa tarefa antiga entre jornadas, protege vínculos e registra autor MCP', t=>{
+  const {db,save,list} = fixture(t)
+  const repo = new AtendimentoRepository(db)
+  const a = repo.create({name:'Jornada A'}), b = repo.create({name:'Jornada B'})
+  const first = save(draft({atendimentoId:a.id}))
+  ensureR3(db)
+  ensureR3(db)
+  db.exec('BEGIN')
+  executeManagementWrite(db,'tarefas.editar',{id:first.id,revision:1,fields:{},linkAtendimentoId:b.id},'QA',now)
+  db.exec('COMMIT')
+  const [task] = list()
+  assert.equal(list().length,1)
+  assert.deepEqual(task.linkedIds,[a.id,b.id])
+  const read = (atendimentoId:string) => executeManagementRead(db,new FinanceRepository(db),'tarefas.listar',{atendimentoId},now) as {items:Task[]}
+  assert.deepEqual(read(b.id).items,[task])
+  assert.deepEqual(read(a.id).items,[task])
+  assert.equal(db.prepare('SELECT actor FROM erp_task_history WHERE revision=2').get()?.actor,'IA:QA')
+  const input = {...task,status:'done',linkChange:{id:a.id,linked:false}}
+  const done = save(input)
+  assert.deepEqual(save(input),done)
+  assert.deepEqual(done.linkedIds,[b.id])
+  assert.equal(done.id,first.id)
+  assert.equal(read(a.id).items.length,0)
+  assert.equal(read(b.id).items[0].status,'done')
+  assert.equal(db.prepare('SELECT count(*) n FROM erp_task_history').get()?.n,3)
+  assert.throws(()=>save({...done,linkChange:{id:'inexistente',linked:true}}))
+  assert.deepEqual(list(),[done])
 })
