@@ -66,12 +66,12 @@ const funnelHeading=(card:FunnelCard)=>card.identity?.needsPrimaryEntity?'Defini
 type RecordEditCallbacks={onDirty:(value:boolean)=>void;onBusy:(value:boolean)=>void}
 type CommentEntry={id:string;relatedId:string;source:string;kind:'comment'|'note'|'event';body:string;occurredAt:string;author:string|null;attachments:{name:string;type:string;data:string}[]}
 const commentSource:Record<string,string>={commercial:'Vendas',atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Experiência',task:'Tarefa',oficina:'Oficina',sac:'SAC'}
-type CommentsProps={id:string;refresh:number;onSave:()=>void;experienceId?:string}
+type CommentsProps={showHistory?:boolean;id:string;refresh:number;onSave:()=>void;experienceId?:string}
 export function Comments(props:CommentsProps) {
   return <JourneyEntries key={props.id} {...props}/>
 }
 
-function JourneyEntries({id,refresh,onSave,experienceId}:CommentsProps) {
+function JourneyEntries({id,refresh,onSave,experienceId,showHistory}:CommentsProps) {
   const [requestId,setRequestId]=useState(()=>crypto.randomUUID())
   const [author,setAuthor]=useState('')
   const update=useAutoRefresh()
@@ -86,7 +86,7 @@ function JourneyEntries({id,refresh,onSave,experienceId}:CommentsProps) {
     </li>)}</ol>:!read.loading&&!read.error&&<p className="sales-comments-empty">{empty}</p>
   }
   const note=kind==='note'
-  return <section className={'sales-comments'+(experienceId?' experience-section experience-comments':'')}>
+  return <><section className={'sales-comments'+(experienceId?' experience-section experience-comments':'')}>
     <label>Registrar em <select disabled={write.busy} value={kind} onChange={event=>{
       setKind(event.target.value==='comment'?'comment':'note')
     }}><option value="note">Anotações</option><option value="comment">Conversa interna</option></select></label>
@@ -107,8 +107,10 @@ function JourneyEntries({id,refresh,onSave,experienceId}:CommentsProps) {
     {!!read.data?.legacyNotes.length&&<details><summary>Campos anteriores</summary>
       <ul>{read.data.legacyNotes.map((item,index)=><li key={index}>{commentSource[item.source]??item.source} · {item.body}</li>)}</ul>
     </details>}
-    {!experienceId&&<details><summary>Eventos da jornada</summary>{list('event','Nenhum evento registrado.')}</details>}
   </section>
+  {showHistory&&<details className="erp-sales-detail"><summary>Eventos da jornada</summary>
+    {list('event','Nenhum evento registrado.')}
+  </details>}</>
 }
 const stageTones:Record<string,string>={'novo-lead':'neutral','aguardando-dados':'waiting','em-negociacao':'negotiation','morno':'orange','frio':'cold','rejeitados':'neutral'}
 const stageIcons:Record<string,ComponentProps<typeof WorkspaceIcon>['name']>={'':'board','novo-lead':'novo-contato','aguardando-dados':'documento-pendente','em-negociacao':'negociacao-fogo','morno':'morno','frio':'frio'}
@@ -498,7 +500,7 @@ export function SalesRecord({id,openExperience,scrollNotes,onDirty,onBusy,onOpen
       {!data.experienceId&&!data.record.closedAt&&data.record.stage!=='rejeitados'&&data.record.origin!=='rework'&&data.record.origin!=='recurrence'&&<LinkExistingAtendimento record={data.record} onSave={invalidate}/>}
       {data.experienceId&&<LinkedAtendimento experienceId={data.experienceId} onOpen={onOpen}/>}
     </div>
-    <Comments id={id} refresh={refresh} onSave={invalidate}/>
+    <Comments showHistory id={id} refresh={refresh} onSave={invalidate}/>
   </>}</main>
 }
 
