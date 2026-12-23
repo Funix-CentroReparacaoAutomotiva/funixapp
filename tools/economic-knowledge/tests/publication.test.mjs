@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import source from '../fixtures/source.synthetic.json' with { type: 'json' };
 import { compile, digest, eligibleForPromotion } from '../core.mjs';
-import { signingBytes, syntheticRegistry, technicalExample } from '../../knowledge/synthetic-registry.mjs';
+import { compileTechnical, createSyntheticReader, signingBytes, syntheticRegistry, technicalExample } from '../../knowledge/synthetic-registry.mjs';
 
-function setup() {
+function setup(now = () => new Date('2026-12-23T12:00:00Z')) {
   const policies = {};
   const issuers = {};
   for (const domain of ['technical', 'economic']) {
@@ -21,7 +21,7 @@ function setup() {
     };
   }
   const registry = syntheticRegistry({
-    policies, catalogRef: source.technicalCatalogRef, now: () => new Date('2026-12-23T12:00:00Z')
+    policies, catalogRef: source.technicalCatalogRef, now
   });
   return { registry, policies, ...issuers };
 }
@@ -77,4 +77,45 @@ test('rollback requires a known snapshot with approval still valid', () => {
   assert.throws(() => registry.rollback('technical', source.version), /unknown release/);
   assert.equal(registry.current('economic').sourceVersion, 'synthetic-v2');
   assert.equal(registry.history('economic').length, 2);
+});
+
+test('technical compiler uses canonical order and rejects duplicate or mismatched mappings', () => {
+  const expected = technicalExample('synthetic-v1');
+  const { samples, sourceVersion } = expected.payload;
+  assert.deepEqual(compileTechnical({ sourceVersion, samples: samples.toReversed() }), expected);
+  assert.throws(() => compileTechnical({ sourceVersion, samples: [samples[0], samples[0]] }), /mapping/);
+  samples[0].dimensionId = samples[1].dimensionId;
+  assert.throws(() => compileTechnical({ sourceVersion, samples }), /mapping/);
+});
+
+test('consumer revalidates approval and publisher key on each read without changing history', () => {
+  const { registry, technical, policies } = setup();
+  const read = createSyntheticReader(registry);
+  assert.throws(() => read('technical'), /no active/);
+  const artifact = technicalExample('synthetic-v1');
+  const release = technical(artifact);
+  registry.publish('technical', release);
+  const copy = read('technical');
+  assert.equal(copy.approvalRef, release.approvalRef);
+  assert.equal(copy.publisher, release.publisher);
+  assert.deepEqual(copy.manifest, artifact.manifest);
+  copy.payload.samples.pop();
+  assert.deepEqual(read('technical').payload, artifact.payload);
+  const key = policies.technical.publicKey;
+  policies.technical.publicKey = policies.economic.publicKey;
+  assert.throws(() => read('technical'), /signature/);
+  policies.technical.publicKey = key;
+  policies.technical.approvals.clear();
+  assert.throws(() => read('technical'), /approval/);
+  assert.equal(registry.history('technical').length, 1);
+});
+
+test('economic reader rejects an expired active release', () => {
+  let day = '2026-12-23';
+  const { registry, economic } = setup(() => new Date(day));
+  registry.publish('economic', economic(compile({ ...source, effectiveUntil: day })));
+  const read = createSyntheticReader(registry);
+  assert.equal(read('economic').manifest.sourceVersion, source.version);
+  day = '2026-12-24';
+  assert.throws(() => read('economic'), /validity/);
 });
