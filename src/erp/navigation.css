@@ -40,6 +40,8 @@
 }
 .workspace-icon:hover { background: #a3b8d125; }
 .workspace-icon:focus-visible, .workspace-pages a:focus-visible { outline: 2px solid var(--central-nav-focus); outline-offset: 2px; }
+/* R1.2: focus on light navigation surfaces uses the existing emphasis color. */
+.workspace-picker .workspace-icon:focus-visible, .workspace-task-dialog .workspace-icon:focus-visible { outline-color: var(--central-emphasis); }
 .workspace-task-count {
   position: absolute;
   inset: 1px 0 auto auto;
@@ -155,6 +157,7 @@
     font-size: clamp(.63rem, 2.6vw, .8rem);
     overflow-wrap: anywhere;
   }
+  .workspace-pages a:focus-visible { outline-color: var(--central-emphasis); outline-offset: -3px; }
   .workspace-pages a[aria-current="page"] { border-top-color: var(--central-active-indicator); color: var(--central-emphasis); background: #eef4ff; font-weight: 800; }
   #root .workspace-shell.workspace-authenticated { --copilot-bottom: calc(54px + env(safe-area-inset-bottom, 0px)); }
   #root .workspace-shell.workspace-authenticated .copilot-fixed { bottom: var(--copilot-bottom); }
@@ -436,6 +439,7 @@
   .workspace-module-short { display: block; }
   .workspace-module-tabs a[aria-current="true"] { background: var(--central-surface); color: var(--central-on-surface); border-bottom-color: var(--central-active-indicator); }
   .workspace-module-tabs a:focus-visible { outline: 2px solid var(--central-tab-focus); outline-offset: -3px; }
+  .workspace-module-tabs a[aria-current="true"]:focus-visible { outline-color: var(--central-emphasis); }
   .workspace-header-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1 1 0; min-width: 0; gap: 0; align-self: center; }
   .workspace-header-actions .workspace-icon { width: 100%; min-width: 0; height: 49px; }
   .workspace-header-actions .workspace-mobile-account { display: inline-grid; }
