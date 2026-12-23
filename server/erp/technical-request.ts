@@ -1,3 +1,4 @@
+import {recordTechnicalTask} from './tasks.ts'
 import {randomUUID} from 'node:crypto'
 import {ServiceError} from '../errors.ts'
 import type {DatabaseSync} from 'node:sqlite'
@@ -20,6 +21,7 @@ export function requestCommercialReview(db:DatabaseSync,at:string,reason:string,
   }
   db.prepare(`INSERT INTO erp_tasks(id,revision,title,owner,sector,work,added_value,investment,reach,impact,confidence,effort,status,priority,position,due_date,description,created_at,updated_at,atendimento_id)
     VALUES(?,1,?,?,'Vendas','','','','','','','','not-started','Alta',NULL,'',?,?,?,?)`).run(id,title,String(row?.owner??''),description,now,now,at)
+  recordTechnicalTask(db,id,operator,now)
   return {id,title}
 }
 

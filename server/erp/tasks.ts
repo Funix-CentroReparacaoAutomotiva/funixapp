@@ -106,6 +106,12 @@ function withLinks(db:DatabaseSync,task:Task):Task {
   return {...task,linkedIds:[...new Set([...(task.atendimentoId?[task.atendimentoId]:[]),...extra.map(row=>String(row.atendimento_id))])]}
 }
 
+export function recordTechnicalTask(db:DatabaseSync,id:string,operator:string,time:string) {
+  if (!extended(db)) return
+  const task = withLinks(db,project(db.prepare('SELECT * FROM erp_tasks WHERE id=?').get(id)!))
+  db.prepare('INSERT INTO erp_task_history VALUES(?,?,?,?,?)').run(id,task.revision,operator || 'ERP',time,JSON.stringify(task))
+}
+
 function list(db: DatabaseSync, sort: string) {
   const items = db.prepare('SELECT * FROM erp_tasks ORDER BY position IS NULL, position, priority, created_at, id').all().map(project)
   if (extended(db)) for (const task of items) Object.assign(task,withLinks(db,task))
