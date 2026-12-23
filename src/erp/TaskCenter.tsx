@@ -1,6 +1,6 @@
 import {ComponentPendencies} from './ComponentPendencies'
 import { useEffect, useState } from 'react'
-import type { Task } from '../../shared/erp-tasks'
+import { taskStatuses, type Task } from '../../shared/erp-tasks'
 import {useAutoRefresh} from './useAutoRefresh'
 import { api } from '../api'
 import Tasks, { newTask, saveTask, TaskEditor } from './Tasks'
@@ -32,6 +32,8 @@ export function TaskCenter({ recordId, openRecord, recordLinkLabel = 'Abrir Aten
   }, [])
 
   const pending = items?.filter(pendingTask) ?? []
+  const contextual = view === 'jornada' && !!recordId
+  const visible = contextual ? (items ?? []).filter(task => task.atendimentoId === recordId) : pending
   const priority = pending.filter(highPriority).length
   async function complete(task: Task) {
     if (busy) return
@@ -63,25 +65,26 @@ export function TaskCenter({ recordId, openRecord, recordLinkLabel = 'Abrir Aten
       <div className="workspace-dialog-heading"><h2>Central de tarefas</h2>
         <button className="workspace-icon" aria-label="Fechar central" onClick={close}><WorkspaceIcon name="close" /></button></div>
       <div className="workspace-task-links" role="group" aria-label="Visões de tarefas">
-        {[['rapida', 'Pendentes'], ['painel', 'Painel'], ['catalogo', 'Catálogo']].map(([id, title]) =>
+        {[['rapida', 'Pendentes'], ...(recordId ? [['jornada', 'Nesta jornada']] : []), ['painel', 'Painel'], ['catalogo', 'Catálogo']].map(([id, title]) =>
           <button type="button" key={id} aria-pressed={view === id} onClick={() => setView(id)}>{title}</button>)}
       </div>
-      {view === 'rapida' ? <>
-        <button className="primary-btn" onClick={() => setEditing(newTask())}>Nova tarefa</button>
+      {view === 'rapida' || view === 'jornada' ? <>
+        <button className="primary-btn" onClick={() => setEditing(contextual ? {...newTask(), atendimentoId:recordId} : newTask())}>Nova tarefa</button>
         {error && <p role="alert">{error} <button onClick={() => setRequest(value => value + 1)}>Atualizar</button></p>}
         {!items && !error && <p role="status">Carregando tarefas…</p>}
-        {items && !pending.length && <p>Nenhuma tarefa manual pendente.</p>}
-        <ComponentPendencies onOpen={openComponent?async href=>{if(await openComponent(href)){close();return true}return false}:undefined}/>
-        <ul className="workspace-task-list">{[...pending].sort((a, b) => Number(highPriority(b)) - Number(highPriority(a))).map(task =>
+        {items && !visible.length && <p>{contextual ? 'Nenhuma tarefa nesta jornada.' : 'Nenhuma tarefa manual pendente.'}</p>}
+        {!contextual && <ComponentPendencies onOpen={openComponent?async href=>{if(await openComponent(href)){close();return true}return false}:undefined}/>}
+        <ul className="workspace-task-list">{[...visible].sort((a, b) => Number(highPriority(b)) - Number(highPriority(a))).map(task =>
           <li key={task.id}><div><button className="workspace-task-record" type="button" onClick={() => setEditing(task)}>{task.title}</button>
             {(task.priority || task.owner) && <small>{[task.priority, task.owner].filter(Boolean).join(' · ')}</small>}
-            {task.atendimentoId && <button className="workspace-task-record" type="button" disabled={Boolean(busy)} onClick={() => {
+            {contextual && <small>{taskStatuses[task.status]}</small>}
+            {!contextual && task.atendimentoId && <button className="workspace-task-record" type="button" disabled={Boolean(busy)} onClick={() => {
               if (task.atendimentoId) void openLinked(task.atendimentoId)
             }}>{recordLinkLabel}</button>}
           </div>
-          <button type="button" disabled={Boolean(busy)} aria-label={`Concluir ${task.title}`} onClick={() => void complete(task)}>
+          {pendingTask(task) && <button type="button" disabled={Boolean(busy)} aria-label={`Concluir ${task.title}`} onClick={() => void complete(task)}>
             {busy === task.id ? 'Salvando…' : 'Concluir'}
-          </button></li>)}</ul>
+          </button>}</li>)}</ul>
       </> : <Tasks key={view} view={view} recordId={recordId} />}
       {editing && <TaskEditor initial={editing} quick={!editing.revision} recordId={recordId} onClose={() => setEditing(null)} onSaved={() => setEditing(null)} />}
     </WorkspaceDialog>}

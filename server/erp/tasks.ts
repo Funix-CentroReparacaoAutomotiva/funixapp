@@ -1,3 +1,4 @@
+import { appendExperienceDiary } from './experiences.ts'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { ServiceError } from '../errors.ts'
 import { Q } from '../exact.ts'
@@ -128,6 +129,9 @@ function save({ db, body, now }: ErpRequest): Task {
     fields.status, fields.priority, fields.position === '' ? null : Number(fields.position), fields.dueDate, fields.description,
   ]
   const time = new Date(now()).toISOString()
+  const before = revision ? db.prepare('SELECT atendimento_id,title FROM erp_tasks WHERE id=?').get(id) : undefined
+  const prior = before?.atendimento_id
+  const priorTitle = String(before?.title)
   let changed: Record<string, SQLOutputValue> | undefined
   if (revision === 0) {
     changed = db.prepare(`INSERT INTO erp_tasks(id, revision, title, owner, sector, work, added_value, investment,
@@ -138,7 +142,20 @@ function save({ db, body, now }: ErpRequest): Task {
       reach=?, impact=?, confidence=?, effort=?, status=?, priority=?, position=?, due_date=?, description=?,
       updated_at=?, atendimento_id=CASE WHEN ? THEN atendimento_id ELSE ? END, revision=revision+1 WHERE id=? AND revision=? RETURNING *`).get(...values, time, Number(reference === undefined), atendimentoId, id, Number(revision))
   }
-  if (changed) return project(changed)
+  if (changed) {
+    const task = project(changed)
+    const previous = typeof prior === 'string' ? prior : null
+    const log = (atendimentoId: string, body: string) => appendExperienceDiary(db, {
+      atendimentoId, source: 'task', sourceId: task.id + ':' + task.revision, originType: task.id,
+      kind: 'event', body, author: null, occurredAt: time,
+    })
+    if (previous && previous !== task.atendimentoId) log(previous, 'Tarefa desvinculada: ' + priorTitle)
+    if (task.atendimentoId) {
+      const action = !revision ? 'criada' : previous ? 'atualizada' : 'vinculada'
+      log(task.atendimentoId, `Tarefa ${action} · ${taskStatuses[task.status]} — ${task.title}`)
+    }
+    return task
+  }
   const row = db.prepare('SELECT * FROM erp_tasks WHERE id=?').get(id)
   if (!row) throw new ServiceError(404, 'TASK_NOT_FOUND', 'Tarefa não encontrada.')
   const saved = project(row)
@@ -149,6 +166,16 @@ function save({ db, body, now }: ErpRequest): Task {
 
 export function handleTasks(request: ErpRequest): unknown {
   if (request.path === '/items' && request.method === 'GET') return list(request.db, request.query.get('sort') || 'position')
-  if (request.path === '/items' && request.method === 'POST') return save(request)
+  if (request.path === '/items' && request.method === 'POST') {
+    request.db.exec('SAVEPOINT task_write')
+    try {
+      const task = save(request)
+      request.db.exec('RELEASE task_write')
+      return task
+    } catch (error) {
+      request.db.exec('ROLLBACK TO task_write; RELEASE task_write')
+      throw error
+    }
+  }
   throw new ServiceError(404, 'TASK_ROUTE_NOT_FOUND', 'Operação de tarefas não encontrada.')
 }
