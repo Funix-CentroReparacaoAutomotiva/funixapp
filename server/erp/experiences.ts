@@ -64,7 +64,7 @@ type Context = typeof contexts[number]
 type Attachment = { name: string; type: string; data: string }
 type DiaryInput = {
   atendimentoId: string
-  source: Context
+  source: Context | 'task'
   sourceId: string
   originType?: string
   kind: 'comment' | 'note' | 'event'
@@ -170,10 +170,10 @@ function diary(db: DatabaseSync,at: string,source: string,related: string) {
     }
   }
   if (table(db,'erp_sales_stage_events')) {
-    const rows = db.prepare('SELECT id,occurred_at,stage FROM erp_sales_stage_events WHERE atendimento_id=?').all(at)
+    const rows = db.prepare('SELECT * FROM erp_sales_stage_events WHERE atendimento_id=?').all(at)
     for (const row of rows) {
       const stage = ATENDIMENTO_STAGES.find(x => x.id === row.stage)?.name ?? String(row.stage)
-      entries.push(event('commercial',`stage-${row.id}`,at,`Etapa comercial: ${stage}`,String(row.occurred_at)))
+      entries.push(event('commercial',`stage-${row.id}`,at,`Etapa comercial: ${stage}${row.reason ? ' — '+row.reason : ''}`,String(row.occurred_at),row.actor ? String(row.actor) : null))
     }
   }
   if (table(db,'erp_sales_contacts')) {

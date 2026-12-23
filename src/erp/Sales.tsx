@@ -64,32 +64,53 @@ function recordVehicle(record:Atendimento) {
 }
 const funnelHeading=(card:FunnelCard)=>card.identity?.needsPrimaryEntity?'Definir entidade principal':funnelName(card)??card.identity?.phone??'Desconhecido'
 type RecordEditCallbacks={onDirty:(value:boolean)=>void;onBusy:(value:boolean)=>void}
-type CommentEntry={id:string;source:string;kind:'comment'|'note'|'event';body:string;occurredAt:string;author:string|null;attachments:{name:string;type:string;data:string}[]}
-const commentSource:Record<string,string>={commercial:'Vendas',atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Oficina'}
-export function Comments({id,refresh,onSave,experienceId}:{id:string;refresh:number;onSave:()=>void;experienceId?:string}) {
+type CommentEntry={id:string;relatedId:string;source:string;kind:'comment'|'note'|'event';body:string;occurredAt:string;author:string|null;attachments:{name:string;type:string;data:string}[]}
+const commentSource:Record<string,string>={commercial:'Vendas',atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Experiência',task:'Tarefa',oficina:'Oficina',sac:'SAC'}
+type CommentsProps={showHistory?:boolean;id:string;refresh:number;onSave:()=>void;experienceId?:string}
+export function Comments(props:CommentsProps) {
+  return <JourneyEntries key={props.id} {...props}/>
+}
+
+function JourneyEntries({id,refresh,onSave,experienceId,showHistory}:CommentsProps) {
   const [requestId,setRequestId]=useState(()=>crypto.randomUUID())
   const [author,setAuthor]=useState('')
   const update=useAutoRefresh()
   const read=useRead<{items:CommentEntry[];legacyNotes:{source:string;relatedId:string;body:string}[]}>('/api/erp/experiences/diario?atendimentoId='+encodeURIComponent(id),refresh+update)
   const write=useWrite(()=>{setRequestId(crypto.randomUUID());onSave()})
-  const entries=read.data?.items.filter(entry=>entry.kind!=='event')??[]
-  return <section className={'sales-comments'+(experienceId?' experience-section experience-comments':'')}>
-    <h2>Anotações</h2>
+  const [kind,setKind]=useState<'note'|'comment'>('note')
+  const list=(type:CommentEntry['kind'],empty:string)=>{
+    const entries=read.data?.items.filter(entry=>entry.kind===type)??[]
+    return entries.length?<ol className="erp-sales-events">{entries.map(entry=><li key={entry.id}>
+      <time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time><small> · {commentSource[entry.source]??entry.source}{entry.author?' · '+entry.author:''}{entry.relatedId!==id&&' · '+entry.relatedId}</small><p>{entry.body}</p>
+      {entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}
+    </li>)}</ol>:!read.loading&&!read.error&&<p className="sales-comments-empty">{empty}</p>
+  }
+  const note=kind==='note'
+  return <><section className={'sales-comments'+(experienceId?' experience-section experience-comments':'')}>
+    <label>Registrar em <select disabled={write.busy} value={kind} onChange={event=>{
+      setKind(event.target.value==='comment'?'comment':'note')
+    }}><option value="note">Anotações</option><option value="comment">Conversa interna</option></select></label>
     <form className="erp-sales-form" key={requestId} onSubmit={event=>{
       event.preventDefault();const form=formData(event)
-      if(experienceId)void write.save('/api/erp/experiences/diario',{atendimentoId:id,source:'experiencia',relatedId:experienceId,kind:'comment',requestId,body:field(form,'comment'),author:field(form,'author')})
-      else void write.save(endpoint+'/records/'+id+'/comment',{requestId,comment:field(form,'comment')})
+      if(experienceId)void write.save('/api/erp/experiences/diario',{atendimentoId:id,source:'experiencia',relatedId:experienceId,kind,requestId,body:field(form,'comment'),author:field(form,'author')})
+      else void write.save(endpoint+'/records/'+id+'/comment',{requestId,kind,comment:field(form,'comment')})
     }}>
       {experienceId&&<label className="experience-comment-author">Seu nome<input name="author" value={author} onChange={event=>setAuthor(event.target.value)} required maxLength={100} autoComplete="name"/></label>}
-      <label className="sales-comment-field"><span className="sr-only">Anotação</span><textarea name="comment" placeholder="Adicionar anotação…" required maxLength={experienceId?2000:8000} rows={2}/></label>
-      <button disabled={write.busy}>Registrar anotação</button><WriteStatus write={write}/>
+      <label className="sales-comment-field"><span className="sr-only">{note?'Anotação':'Mensagem interna'}</span><textarea name="comment" disabled={write.busy} placeholder={note?'Adicionar anotação…':'Mensagem para a equipe…'} required maxLength={experienceId?2000:8000} rows={2}/></label>
+      <button disabled={write.busy}>{note?'Registrar anotação':'Registrar mensagem interna'}</button><WriteStatus write={write}/>
     </form>
     <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>
-    {entries.length||read.data?.legacyNotes.length?<ol className="erp-sales-events">{entries.map(entry=><li key={entry.id}>
-      <time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time><small> · {commentSource[entry.source]??entry.source}{entry.author&&entry.author!=='funix_operator'?' · '+entry.author:''}</small><p>{entry.body}</p>
-      {entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}
-    </li>)}{read.data?.legacyNotes.map((note,index)=><li key={note.relatedId+":"+index}><small>{note.source==='atendimento'?'Anotação anterior':commentSource[note.source]??note.source}</small><p>{note.body}</p></li>)}</ol>:!read.loading&&<p className="sales-comments-empty">Nenhuma anotação registrada.</p>}
+    <h2>Anotações</h2>
+    {list('note','Nenhuma anotação registrada.')}
+    <h2>Conversa interna</h2>
+    {list('comment','Nenhuma mensagem interna.')}
+    {!!read.data?.legacyNotes.length&&<details><summary>Campos anteriores</summary>
+      <ul>{read.data.legacyNotes.map((item,index)=><li key={index}>{commentSource[item.source]??item.source} · {item.body}</li>)}</ul>
+    </details>}
   </section>
+  {showHistory&&<details className="erp-sales-detail"><summary>Eventos da jornada</summary>
+    {list('event','Nenhum evento registrado.')}
+  </details>}</>
 }
 const stageTones:Record<string,string>={'novo-lead':'neutral','aguardando-dados':'waiting','em-negociacao':'negotiation','morno':'orange','frio':'cold','rejeitados':'neutral'}
 const stageIcons:Record<string,ComponentProps<typeof WorkspaceIcon>['name']>={'':'board','novo-lead':'novo-contato','aguardando-dados':'documento-pendente','em-negociacao':'negociacao-fogo','morno':'morno','frio':'frio'}
@@ -453,7 +474,7 @@ export function SalesRecord({id,openExperience,scrollNotes,onDirty,onBusy,onOpen
   const [refresh,setRefresh]=useState(0)
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[moving,setMoving]=useState(false)
   const update=useAutoRefresh(!editing&&!saving&&!moving)
-  const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;followup:{step:string|null;paused:boolean;optOut:boolean};stageLocked:boolean;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
+  const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;followup:{step:string|null;scheduled:boolean;paused:boolean;optOut:boolean};stageLocked:boolean;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
   const data=read.data, invalidate=()=>setRefresh(count=>count+1)
   useEffect(()=>{if(scrollNotes&&data)document.querySelector('.sales-comments')?.scrollIntoView({block:'start'})},[scrollNotes,Boolean(data)])
   useTaskRecord(id)
@@ -475,12 +496,12 @@ export function SalesRecord({id,openExperience,scrollNotes,onDirty,onBusy,onOpen
         <button type="button" onClick={()=>openExperience(data.experienceId!,'financeiro')}>Financeiro</button>
       </div>}
       <SalesHistory id={id} revision={data.record.revision} refresh={refresh} onSave={invalidate} optOut={data.followup.optOut} paused={data.followup.paused}
-        step={!data.stageLocked&&!data.record.rejectionReason&&data.followup.step===data.record.stage?data.record.stage:null}/>
+        step={!data.followup.scheduled&&!data.stageLocked&&!data.record.rejectionReason&&data.followup.step===data.record.stage?data.record.stage:null}/>
       {data.tracking&&<details className="erp-sales-detail"><summary>Acompanhamento · {data.tracking.commercialPhase}</summary><TrackingDetail card={data.tracking} onSave={invalidate}/></details>}
       {!data.experienceId&&!data.record.closedAt&&data.record.stage!=='rejeitados'&&data.record.origin!=='rework'&&data.record.origin!=='recurrence'&&<LinkExistingAtendimento record={data.record} onSave={invalidate}/>}
       {data.experienceId&&<LinkedAtendimento experienceId={data.experienceId} onOpen={onOpen}/>}
     </div>
-    <Comments id={id} refresh={refresh} onSave={invalidate}/>
+    <Comments showHistory id={id} refresh={refresh} onSave={invalidate}/>
   </>}</main>
 }
 

@@ -1,3 +1,4 @@
+import {handleExperiences} from '../erp/experiences.ts'
 import {migrate} from '../migrations.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -295,4 +296,49 @@ test('#487 finalização direta conta a oportunidade uma vez e não deduz perda 
     repo.update(prior.id,{revision:2,stage:'rejeitados',rejectionReason:'Prazo de execução'})
     assert.deepEqual(new Set(records('Perdas comerciais')),new Set([unknown,prior.id]))
   }finally{db.close()}
+})
+
+test('R3 resumo suspende a régua até o instante do retorno sem alterar a etapa',t=>{
+  const {db,repo,request,card}=fixture()
+  t.after(()=>db.close())
+  const {id}=repo.create({stage:'morno',purpose:'commercial'})
+  const path='/records/'+id
+  request(path+'/data',{record:{revision:1},contextRevision:0,nextContactAt:stamp(120)})
+  const summary=(minute:number)=>(request(path+'/summary',undefined,minute) as {followup:{paused:boolean}}).followup
+  assert.equal(repo.get(id).revision,1)
+  assert.equal(db.prepare("SELECT count(*) n FROM erp_experience_diary WHERE atendimento_id=? AND kind='event'").get(id)?.n,1)
+  assert.equal(summary(119).paused,true)
+  assert.equal(card(id,119),undefined)
+  assert.equal(summary(120).paused,false)
+  assert.equal(card(id,120).lane,'morno')
+})
+
+test('R3 conserva nota e conversa na conversão, com isolamento e replay imutável',async t=>{
+  const {db,repo,request}=fixture()
+  t.after(()=>db.close())
+  const sales=commercialFixture(db),id=sales.at.id
+  const other=repo.create({name:'Outra jornada sintética'})
+  const diary=(atendimentoId:string)=>(handleExperiences({db,path:'/diario',method:'GET',query:new URLSearchParams({atendimentoId}),body:null,now:()=>start}) as
+    {items:{id:string;kind:string;author:string;body:string;relatedId:string;occurredAt:string}[]}).items.filter(item=>item.kind!=='event')
+  const path='/records/'+id+'/comment'
+  const note={requestId:randomUUID(),kind:'note',comment:'Instrução vigente',author:'Teste'}
+  const saved=request(path,note)
+  assert.deepEqual(request(path,note,2),saved)
+  assert.throws(()=>request(path,{...note,comment:'Alteração'}),{status:409})
+  assert.throws(()=>request(path,{...note,kind:'event'}))
+  request(path,{requestId:randomUUID(),comment:'Mensagem interna'},1)
+  const original=diary(id)
+  assert.deepEqual(original.map(item=>item.kind),['comment','note'])
+  assert.equal(original[1]?.author,'Teste')
+  assert.equal(original[1]?.relatedId,id)
+  assert.equal(original[1]?.occurredAt,stamp(0))
+  const budgets=new BudgetRepository(db)
+  const input={scenarioId:sales.scenario.id,negotiation:{mode:'none'} as const}
+  const version=await budgets.emit(id,{...input,previewToken:budgets.preview(id,input).token,idempotencyKey:randomUUID()})
+  new ProductionRepository(db,()=>start).schedule(id,{budgetIds:[version.id],scheduledEntry:'2026-11-27',entryPurpose:'repair',
+    deliveryDate:null,expectedAtendimentoRevision:repo.get(id).revision,expectedExperienceRevision:null})
+  assert.deepEqual(diary(id),original)
+  assert.deepEqual(diary(other.id),[])
+  assert.equal(db.prepare('SELECT count(*) n FROM production_experiences WHERE atendimento_id=?').get(id)?.n,1)
+  assert.equal(db.prepare('SELECT count(*) n FROM erp_tasks WHERE atendimento_id=?').get(id)?.n,0)
 })

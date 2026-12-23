@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto'
 import {funnelIdentities} from '../primary-contact.ts'
 import {followup} from './sales-events.ts'
 import {closureKind} from '../../shared/closure.ts'
@@ -378,14 +379,20 @@ export function handleSales({db,method,path,query,body,now}:ErpRequest):unknown 
       const experience=db.prepare('SELECT id FROM production_experiences WHERE atendimento_id=?').get(id)
       const matching=experience?tracking(db,new URLSearchParams(),clock,new Set([id]),true)[0]:null
       const projected=funnelProjection(db,[repo.get(id,true)])[0]??repo.get(id,true)
-      return {followup:followup(db,id),record:projected,context,stages:config(db),stageLocked:!!experience&&!!db.prepare(`SELECT 1 WHERE ? IN (${operationalAtendimentos})`).get(id),experienceId:experience?String(experience.id):null,tracking:matching??null}
+      const cadence=followup(db,id)
+      const scheduled=!!context.nextContactAt&&Date.parse(context.nextContactAt)>clock
+      return {followup:{...cadence,scheduled,paused:scheduled||cadence.paused},record:projected,context,stages:config(db),stageLocked:!!experience&&!!db.prepare(`SELECT 1 WHERE ? IN (${operationalAtendimentos})`).get(id),experienceId:experience?String(experience.id):null,tracking:matching??null}
     }
     if(method==='GET' && action==='activity')return {entries:activity(db,id)}
     if(method==='POST') {
       const fields=bodyFields(body)
       const markSchedule=(next:string|null,current:SalesContext)=>{
-        if(next!==current.nextContactAt)db.prepare(`INSERT INTO erp_sales_followup(atendimento_id,scheduled_at) VALUES(?,?)
-          ON CONFLICT(atendimento_id) DO UPDATE SET scheduled_at=excluded.scheduled_at`).run(id,next?new Date(clock).toISOString():null)
+        if(next===current.nextContactAt)return
+        const occurredAt=new Date(clock).toISOString()
+        appendExperienceDiary(db,{atendimentoId:id,source:'commercial',sourceId:randomUUID(),kind:'event',
+          body:next?'Próximo contato programado para '+next:'Programação de contato removida',author:'funix_operator',occurredAt})
+        db.prepare(`INSERT INTO erp_sales_followup(atendimento_id,scheduled_at) VALUES(?,?)
+          ON CONFLICT(atendimento_id) DO UPDATE SET scheduled_at=excluded.scheduled_at`).run(id,next?occurredAt:null)
       }
       if(action==='followup'){
         if(fields.revision!==record.revision)throw new ServiceError(409,'VERSION_CONFLICT','Reabra o Atendimento.')
@@ -423,7 +430,8 @@ export function handleSales({db,method,path,query,body,now}:ErpRequest):unknown 
         db.exec('BEGIN IMMEDIATE')
         try {
           markSchedule(nextContactAt,current)
-          const updated=repo.update(id,patch,true,true,true)
+          const scheduleOnly=fields.nextContactAt!==undefined&&Object.keys(patch).length===1
+          const updated=scheduleOnly?record:repo.update(id,patch,true,true,true)
           // saveChannel may increment the commercial revision; the upsert only
           // changes the next-contact value, leaving old ownership untouched.
           if(nextContactAt!==current.nextContactAt)db.prepare(`INSERT INTO erp_sales_context VALUES(?,?,?,?,?,1)
@@ -473,9 +481,10 @@ export function handleSales({db,method,path,query,body,now}:ErpRequest):unknown 
         return {record:repo.update(id,{stage,revision:record.revision,rejectionReason,explicitRefusal:stage==='rejeitados'&&fields.explicitRefusal===true},false,true)}
       }
       if(action==='comment') {
+        if(fields.kind!==undefined&&fields.kind!=='note'&&fields.kind!=='comment')return invalid('Tipo de entrada inválido.')
         const comment=text(fields.comment,8000,true),author=fields.author===undefined?'funix_operator':text(fields.author,120,true)
         const requestId=text(fields.requestId,120,true)
-        return {entry:appendExperienceDiary(db,{atendimentoId:id,source:'commercial',sourceId:requestId,kind:'comment',body:comment,author,occurredAt:new Date(clock).toISOString()})}
+        return {entry:appendExperienceDiary(db,{atendimentoId:id,source:'commercial',sourceId:requestId,kind:fields.kind==='note'?'note':'comment',body:comment,author,occurredAt:new Date(clock).toISOString()})}
       }
     }
   }
