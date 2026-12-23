@@ -1,3 +1,4 @@
+import {assessmentForSave, acknowledgedServices, serviceWrite} from './free-assessment'
 import{createPortal}from'react-dom'
 import type{RecommendationApplication,RecommendationApplicationRequest,DiagnosisRecommendation,DiagnosisIntensity}from'../shared/commercial'
 import{serviceDisplayName,servicePolicy,newServiceSelectionIssue,TECHNICAL_ACTIVITY,compareRecommendations}from'../shared/commercial-curation'
@@ -84,9 +85,9 @@ export function DiagnosisEditor({initial,workspace,catalog,headerSlot,noteSlot,o
    setChosen(defaults)
   }catch(cause){if((cause as {status?:number}).status===401)onAuthRequired();if(mounted.current&&sequence===suggestionSequence.current)setSuggested({key,items:[],error:(cause as Error).message})}
  }
- function acceptPiece(saved:DiagnosisItem,sent:DiagnosisItem,acknowledged=sent){
-  const added=saved.services.filter(l=>!acknowledged.services.some(old=>old.id===l.id))
-  const ids=new Map(acknowledged.services.filter(l=>l.id.startsWith('new:')&&l.serviceId&&positive(l.quantity)).map((l,i)=>[l.id,added[i]?.id]))
+ function acceptPiece(saved:DiagnosisItem,sent:DiagnosisItem,ids:Map<string,string>|null){
+  if(!ids)throw new Error('Confirmação de serviços divergente. Confira a versão salva.')
+  setLineNotes(current=>current.map(id=>ids.get(id)??id))
   setServiceKeys(current=>{const next={...current};for(const [local,id]of ids)if(id)next[id]=current[local]??local;return next})
   setPiece(current=>({...current,revision:saved.revision,updatedAt:saved.updatedAt,services:current.services.map(l=>({...l,id:ids.get(l.id)??l.id}))}))
   sent.revision=saved.revision;sent.updatedAt=saved.updatedAt;sent.services=sent.services.map(l=>({...l,id:ids.get(l.id)??l.id}))
@@ -110,10 +111,11 @@ export function DiagnosisEditor({initial,workspace,catalog,headerSlot,noteSlot,o
   if(running.current)return
   const sent=structuredClone(live.current),transition=automaticTransition.current
   const incomplete=sent.piece.services.some(l=>!l.serviceId||!positive(l.quantity))||sent.parts.some(componentIncomplete)
-  const invalidExisting=sent.piece.services.some(l=>!l.id.startsWith('new:')&&(!l.serviceId||!positive(l.quantity)))
-  const persistable={...sent.piece,services:sent.piece.services.filter(l=>l.serviceId&&positive(l.quantity))}
+  let persistable:DiagnosisItem
+  try{persistable=assessmentForSave(sent.piece,confirmed.current.piece)}
+  catch(cause){setError((cause as Error).message);setStatus('Erro — campos preservados');dirty.current=true;onDirty(true);return}
   const writeNeeded=needsReconcile.current||pieceSignature(persistable)!==pieceSignature(confirmed.current.piece)||sent.parts.some(p=>!componentIncomplete(p)&&(!confirmed.current.parts.has(p.id)||partSignature(p)!==partSignature(confirmed.current.parts.get(p.id)!)))
-  if(invalidExisting||!writeNeeded){if(!writeNeeded)automaticHandled.current=transition;dirty.current=incomplete;onDirty(incomplete);setStatus(incomplete?'Rascunho incompleto':'Salvo');return}
+  if(!writeNeeded){automaticHandled.current=transition;dirty.current=incomplete;onDirty(incomplete);setStatus(incomplete?'Rascunho incompleto':'Salvo');return}
   running.current=true;onBusy(true);setStatus('Salvando…')
   try{
    if(pendingApplication.current){
@@ -127,9 +129,10 @@ export function DiagnosisEditor({initial,workspace,catalog,headerSlot,noteSlot,o
     if(w.selectedId!==scenario||!s)throw new Error('Cenário excluído. Campos locais preservados; reabra explicitamente após revisar.')
     const current=w.items.find(p=>p.id===initial.id)
     if(!current)throw new Error('A peça foi removida. Seus campos locais foram preservados.')
-    const desired={...sent.piece,services:sent.piece.services.filter(l=>l.serviceId&&positive(l.quantity))}
-    if(pieceSignature(current)!==pieceSignature(confirmed.current.piece)&&pieceSignature(current,false)!==pieceSignature(desired,false)&&(!uncertainPiece.current||pieceSignature(current,false)!==pieceSignature(uncertainPiece.current,false)))throw new Error('Os dados ou inclusões salvos mudaram. Campos locais preservados; confira a versão salva antes de retomar.')
-    acceptPiece(current,sent.piece,uncertainPiece.current??sent.piece);uncertainPiece.current=null
+    const baseline=confirmed.current.piece
+    const ids=acknowledgedServices(baseline,current)??(uncertainPiece.current&&acknowledgedServices(uncertainPiece.current,current))
+    if(!ids)throw new Error('Os dados ou inclusões salvos mudaram. Campos locais preservados; confira a versão salva antes de retomar.')
+    acceptPiece(current,sent.piece,ids);uncertainPiece.current=null
     for(const p of sent.parts){
      const actual=w.components.find(c=>c.id===p.id),known=confirmed.current.parts.get(p.id)
      if(!actual){if(known)throw new Error('Componente removido na versão salva. Campos locais preservados.');continue}
@@ -139,17 +142,13 @@ export function DiagnosisEditor({initial,workspace,catalog,headerSlot,noteSlot,o
     }
     scenarioRevision.current=s.revision;needsReconcile.current=false
    }
-   const services=sent.piece.services.filter(l=>{
-    const valid=Boolean(l.serviceId)&&positive(l.quantity)
-    if(!valid&&!l.id.startsWith('new:'))throw new Error('Complete o serviço e a quantidade antes de salvar.')
-    return valid
-   })
-   const desired={...sent.piece,services}
+   const desired=assessmentForSave(sent.piece,confirmed.current.piece),services=desired.services
    if(pieceSignature(desired)!==pieceSignature(confirmed.current.piece)){
     uncertainPiece.current=structuredClone(desired)
     if(pieceDataSignature(desired)!==pieceDataSignature(confirmed.current.piece)){
-     const reply=await api<CommercialSave<DiagnosisItem>>(base+'/diagnosticos/'+initial.id,{method:'PATCH',headers:{'Content-Type':'application/json','X-Funix-Include-Revision':'1'},body:JSON.stringify({revision:sent.piece.revision,scenarioId:scenario,scenarioRevision:scenarioRevision.current,diagnosisId:sent.piece.diagnosisId,intensity:sent.piece.intensity??null,notes:sent.piece.notes,enabled:sent.piece.enabled,services:services.map(({executionConfirmed:_confirmation,recommendationRuleId:_origin,...l})=>({...l,id:l.id.startsWith('new:')?undefined:l.id,quantity:decimal(l.quantity)}))})})
-     acceptPiece(savedItem(reply),sent.piece,uncertainPiece.current)
+     const reply=await api<CommercialSave<DiagnosisItem>>(base+'/diagnosticos/'+initial.id,{method:'PATCH',headers:{'Content-Type':'application/json','X-Funix-Include-Revision':'1'},body:JSON.stringify({revision:sent.piece.revision,scenarioId:scenario,scenarioRevision:scenarioRevision.current,diagnosisId:sent.piece.diagnosisId,intensity:sent.piece.intensity??null,notes:sent.piece.notes,enabled:sent.piece.enabled,services:services.map(serviceWrite)})})
+     const saved=savedItem(reply)
+     acceptPiece(saved,sent.piece,acknowledgedServices(desired,saved))
     }else{
      const known=confirmed.current.piece,serviceFlags=Object.fromEntries(services.filter(l=>known.services.find(k=>k.id===l.id)?.enabled!==l.enabled).map(l=>[l.id,l.enabled]))
      await flags({...(desired.enabled!==known.enabled?{pieceFlags:{[initial.id]:desired.enabled}}:{}),...(Object.keys(serviceFlags).length?{serviceFlags}:{})})
@@ -188,7 +187,7 @@ export function DiagnosisEditor({initial,workspace,catalog,headerSlot,noteSlot,o
   if(!p.local&&!window.confirm('Excluir este componente de TODOS os cenários? Orçamentos emitidos serão preservados.'))return
   if(p.local){change(()=>setParts(v=>v.filter(c=>c.id!==p.id)));return}
   if(running.current)return;running.current=true;onBusy(true)
-  try{await api(base+'/componentes/'+p.id,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:p.revision})});setParts(v=>v.filter(c=>c.id!==p.id));confirmed.current.parts.delete(p.id);await onSync()}
+  try{await api(base+'/componentes/'+p.id,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:p.revision})});setParts(v=>v.filter(c=>c.id!==p.id));confirmed.current.parts.delete(p.id);needsReconcile.current=true;await onSync()}
   catch(cause){needsReconcile.current=true;dirty.current=true;onDirty(true);setStatus('Erro — campos preservados');setError((cause as Error).message)}finally{running.current=false;onBusy(false);tick(g=>g+1)}
  }
  async function replaceCurrentPiece(targetId:string){
