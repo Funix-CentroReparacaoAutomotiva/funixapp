@@ -1,2 +1,28 @@
-:root{font-family:Inter,system-ui,-apple-system,'Segoe UI',Arial,sans-serif;color:#18243a;background:#e8edf5;font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-size:13px;line-height:1.5}
-*{box-sizing:border-box}html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}body{min-width:320px}button,input,textarea,select{font:inherit}button{color:inherit;cursor:pointer}button:disabled{opacity:.48;cursor:not-allowed}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #ff7f27;outline-offset:3px}a{color:#234e97}svg{width:20px;height:20px;flex:none}button{touch-action:manipulation}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* R1.1 mantém os valores em uso, sem definir uma paleta institucional. */
+:root {
+  --central-nav-highlight: #284970;
+  --central-dialog-backdrop: #11274694;
+  --central-text: #18243a;
+  --central-canvas: #e8edf5;
+  --central-focus: #ff7f27;
+  --central-link: #234e97;
+  --central-nav-surface: #0a1f44;
+  --central-surface: #fff;
+  --central-nav-focus: #5088df;
+  --central-tab-focus: #ffb66b;
+  --central-active-indicator: #ff8c30;
+  --central-record-surface: #101f40;
+  --central-nav-text: #e1ebf9;
+  --central-nav-control: #19355b;
+  --central-control-text: #203c61;
+  --central-control-border: #c8d7e9;
+  --central-emphasis: #12347c;
+  --central-badge-surface: #fdc477;
+  --central-on-dark: #fff;
+  --central-action: #ff7f27;
+  --central-on-badge: #0a1f44;
+  --central-on-surface: #0a1f44;
+}
+
+:root{font-family:Inter,system-ui,-apple-system,'Segoe UI',Arial,sans-serif;color:var(--central-text);background:var(--central-canvas);font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-size:13px;line-height:1.5}
+*{box-sizing:border-box}html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}body{min-width:320px}button,input,textarea,select{font:inherit}button{color:inherit;cursor:pointer}button:disabled{opacity:.48;cursor:not-allowed}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--central-focus);outline-offset:3px}a{color:var(--central-link)}svg{width:20px;height:20px;flex:none}button{touch-action:manipulation}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
