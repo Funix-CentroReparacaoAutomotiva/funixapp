@@ -1,3 +1,4 @@
+import { reviewGuide, acceptGuide, negotiationPreview } from '../../knowledge/consumers.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
@@ -118,4 +119,37 @@ test('economic reader rejects an expired active release', () => {
   assert.equal(read('economic').manifest.sourceVersion, source.version);
   day = '2026-12-24';
   assert.throws(() => read('economic'), /validity/);
+});
+
+test('R6 binds manual review to the exact technical release and piece', () => {
+  const {registry, technical} = setup();
+  const read = createSyntheticReader(registry);
+  const piece = {id:'p1', revision:2, services:[], diagnosisId:null};
+  const item = (kind,id) => ({kind,id,name:id,active:true});
+  const catalog = [item('diagnostico','synthetic:diagnosis-A'), item('servico','synthetic:service-A'),
+    {...item('dimensao','synthetic:dimension-A'),serviceId:'synthetic:service-A'}];
+  registry.publish('technical', technical(technicalExample('synthetic-v1')));
+  const review = reviewGuide(read,piece,catalog,'Sinal Alfa');
+  const {patch,trace} = acceptGuide(read,piece,catalog,review);
+  assert.equal(trace.sha256,registry.current('technical').sha256);
+  assert.equal(patch.services.length,1);
+  assert.deepEqual(piece.services,[]);
+  assert.throws(()=>acceptGuide(read,{...piece,revision:3},catalog,review));
+  assert.throws(()=>acceptGuide(read,{...piece,...patch},catalog,review));
+  registry.publish('technical', technical(technicalExample('synthetic-v2')));
+  assert.throws(()=>acceptGuide(read,piece,catalog,review),/expired/);
+});
+
+test('R7 uses approved cost coverage once and keeps it independent of proposal', () => {
+  const {registry, economic, policies} = setup();
+  const read = createSyntheticReader(registry);
+  const terms = {groupIds:['synthetic-labor'],rateId:'synthetic:credit-3',proposal:'1000',deposit:'100',tax:'5'};
+  assert.throws(()=>negotiationPreview(read,terms));
+  registry.publish('economic',economic(compile(source)));
+  const first = negotiationPreview(read,terms);
+  assert.equal(first.result.contribution,30500n);
+  assert.equal(first.direct,negotiationPreview(read,{...terms,proposal:'800'}).direct);
+  assert.throws(()=>negotiationPreview(read,{...terms,groupIds:[...terms.groupIds,...terms.groupIds]}),/overlapping/);
+  policies.economic.approvals.clear();
+  assert.throws(()=>negotiationPreview(read,terms));
 });
