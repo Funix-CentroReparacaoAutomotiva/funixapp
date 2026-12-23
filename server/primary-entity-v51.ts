@@ -1,3 +1,4 @@
+import {preferContact,r2Ready} from './r2-schema.ts'
 import type {DatabaseSync} from 'node:sqlite'
 import {ServiceError} from './errors.ts'
 
@@ -155,6 +156,7 @@ export function updatePrincipalChoices(db:DatabaseSync,id:string,entityId?:strin
     const c=db.prepare(`SELECT c.owner_entity_id FROM eligible_atendimento_contacts c JOIN atendimentos a ON a.id=c.atendimento_id
       WHERE a.id=? AND c.contact_id=? AND c.owner_entity_id=a.primary_entity_id`).get(id,contactId)
     if(!c)throw new ServiceError(400,'INVALID_PRIMARY_CONTACT','Selecione um contato ativo vinculado à entidade principal.')
+    if(r2Ready(db)){preferContact(db,String(c.owner_entity_id),contactId);return}
     db.prepare(`INSERT INTO atendimento_contact_choices VALUES(?,?,?)
       ON CONFLICT(atendimento_id,entity_id) DO UPDATE SET contact_id=excluded.contact_id`).run(id,c.owner_entity_id!,contactId)
   }

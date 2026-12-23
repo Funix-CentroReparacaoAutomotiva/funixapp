@@ -1,3 +1,4 @@
+import {ensureR2} from './r2-schema.ts'
 import {createHash} from 'node:crypto'
 import {createReadStream,existsSync,lstatSync,mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -59,6 +60,16 @@ export async function rehearseProductionV54(source:string,expectedSha:string,exp
   const count=Number(original.prepare('SELECT count(*) n FROM commercial_work_orders').get()!.n)
   if(count!==expectedCount)throw Error('V54: contagem de descarte divergente.')
   const before=fingerprints(original),baseSchema=schema(original)
+  // Compare all existing objects plus the exact empty, additive R2 schema.
+  const preservedTables=Object.keys(before).length
+  const additions=new DatabaseSync(':memory:')
+  try{
+   ensureR2(additions)
+   Object.assign(before,fingerprints(additions))
+   baseSchema.push(...schema(additions))
+  }finally{additions.close()}
+  const ordered=(value:unknown)=>encode(Object.entries(value as object).sort(([a],[b])=>a.localeCompare(b)))
+  const sorted=(rows:ReturnType<typeof schema>)=>rows.map(encode).sort()
   for(const round of [1,2]){
    const target=join(dir,'round-'+round+'.sqlite')
    await backupDatabase(original,target)
@@ -66,20 +77,20 @@ export async function rehearseProductionV54(source:string,expectedSha:string,exp
    try{
     migrate(db,54,undefined,undefined,undefined,undefined,{expectedProvisionalCount:count})
     healthy(db)
-    same(fingerprints(db),before,'dados fora do escopo alterados.')
-    same(schema(db),baseSchema,'objetos fora do escopo alterados.')
+    same(ordered(fingerprints(db)),ordered(before),'dados fora do escopo alterados.')
+    same(sorted(schema(db)),sorted(baseSchema),'objetos fora do escopo alterados.')
    }finally{db.close()}
    db=openDatabase(target,'application')
    try{
     if(version(db)!==54||db.prepare("SELECT 1 FROM sqlite_schema WHERE name='commercial_work_orders'").get())throw Error('V54: reabertura não confirmou a retirada.')
     healthy(db)
-    same(fingerprints(db),before,'reabertura modificou dados.')
-    same(schema(db),baseSchema,'reabertura modificou esquema.')
+    same(ordered(fingerprints(db)),ordered(before),'reabertura modificou dados.')
+    same(sorted(schema(db)),sorted(baseSchema),'reabertura modificou esquema.')
    }finally{db.close()}
   }
   original.exec('COMMIT');original.close();original=undefined
   if(await sha(path)!==expectedSha)throw Error('V54: origem modificada.')
-  return {sourceVersion:53,targetVersion:54,rounds:2,removedProvisionalCount:count,preservedTables:Object.keys(before).length,sourceUnchanged:true,integrityOk:true,foreignKeyViolations:0}
+  return {sourceVersion:53,targetVersion:54,rounds:2,removedProvisionalCount:count,preservedTables,sourceUnchanged:true,integrityOk:true,foreignKeyViolations:0}
  }finally{original?.close();rmSync(dir,{recursive:true,force:true})}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){

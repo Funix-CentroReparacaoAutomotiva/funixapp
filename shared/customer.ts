@@ -11,6 +11,7 @@ export type CustomerReference = {
   commercialRecipient?: true
   /** Server projection of the current selection; ignored on write. */
   primaryContact?: true
+  legacyPrimary?: true
   /** Explicit selection command, consumed by the Atendimento write. */
   makePrimary?: true
   primaryEligible?: true
@@ -70,7 +71,7 @@ export type EntityRegistration = {
   roles: string[]
   segment?: string | null
 }
-export type EntityRecord = CustomerRecord & {contacts: EntityContact[]; registration?: EntityRegistration}
+export type EntityRecord = CustomerRecord & {preferredContactId?:string|null; contacts: EntityContact[]; registration?: EntityRegistration}
 export type EntityContactInput = {
   id?: string; text: string; revision?: number
   /** Source owner the operator explicitly confirmed for an unused telephone. */

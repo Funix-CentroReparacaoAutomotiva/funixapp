@@ -25,6 +25,7 @@ import { createCustomerSchema } from './customer-schema.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { hierarchyPieces } from './hierarchy.ts'
 import { createChatSchema } from './chat/schema.ts'
+import {ensureR2} from "./r2-schema.ts"
 
 const migrations: { version: number; apply: (db: DatabaseSync) => unknown }[] = [
   { version: 1, apply: db => db.exec(`
@@ -523,6 +524,7 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53|54=
           scheduled_at TEXT, reply_at TEXT, opt_out INTEGER NOT NULL DEFAULT 0 CHECK(opt_out IN (0,1))
         );`)
     }
+    if(targetVersion===54)ensureR2(db)
     db.exec('COMMIT')
     return finalReport
   } catch (error) {

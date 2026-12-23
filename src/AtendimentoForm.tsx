@@ -167,10 +167,11 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
         }))
         next={...next,references:{...next.references,person,contact:next.references.contact.map(contact=>{
           const savedContact=contact.id?actual.get(contact.id):undefined
-          const {makePrimary,primaryContact:_primaryContact,primaryEligible:_primaryEligible,...draftContact}=contact
+          const {makePrimary,legacyPrimary:_legacyPrimary,primaryContact:_primaryContact,primaryEligible:_primaryEligible,...draftContact}=contact
           return {...draftContact,
             ...(makePrimary&&contact.id!==acknowledged?{makePrimary}:{}),
             ...(savedContact?.primaryContact?{primaryContact:true as const}:{}),
+            ...(savedContact?.legacyPrimary?{legacyPrimary:true as const}:{}),
             ...(savedContact?.primaryEligible?{primaryEligible:true as const}:{})}
         })}}
       }

@@ -96,13 +96,23 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
  const registration=entity.registration??{personType:null,taxId:null,roles:[]}
  const updateRegistration=(changes:Partial<NonNullable<EntityRecord['registration']>>)=>
    setEntity(previous=>({...previous,registration:{...registration,...changes}}))
+ const [preferred,setPreferred]=useState('')
+ const [archived,setArchived]=useState<string[]>()
+ const [segmentName,setSegmentName]=useState('')
+ async function manage(name:string,active:boolean){
+   setBusy(true)
+   try{
+     const result=await api<{segments:string[];archived:string[]}>('/api/entity-segments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,active})})
+     setSegments(result.segments);setArchived(result.archived);setSegmentName('')
+   }catch(e){setFailure((e as Error).message)}finally{setBusy(false)}
+ }
  const segmentList=useId()
  const [segments,setSegments]=useState<string[]>([])
  const [roleOptions,setRoleOptions]=useState<EntityRole[]>([])
  useEffect(()=>{
    const controller=new AbortController()
-   void api<{items:EntityRole[];segments?:string[]}>('/api/entity-roles',{signal:controller.signal}).then(result=>{
-     if(!controller.signal.aborted){setRoleOptions(result.items);setSegments(result.segments??[])}
+   void api<{items:EntityRole[];segments?:string[];archived?:string[]}>('/api/entity-roles',{signal:controller.signal}).then(result=>{
+     if(!controller.signal.aborted){setRoleOptions(result.items);setSegments(result.segments??[]);setArchived(result.archived)}
    }).catch(error=>{if(!controller.signal.aborted)setFailure((error as Error).message)})
    return ()=>controller.abort()
  },[])
@@ -126,10 +136,10 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
    try{
      const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{
        method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},
-       body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,registration,contacts:numbers,
+       body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,registration,contacts:numbers,...(preferred?{preferredContactId:preferred}:{}),
          ...(accepted.length?{confirmedPhones:accepted}:{}),...(retired.length?{retireContacts:retired}:{})}),
      })
-     setEntity(saved);setRetired([]);setConfirmed([])
+     setEntity(saved);setPreferred('');setRetired([]);setConfirmed([])
      setNumbers(saved.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})))
      onSaved(saved,saved.contacts.filter(c=>!entity.contacts.some(old=>old.id===c.id)).map(c=>c.id))
    }catch(cause){
@@ -149,11 +159,26 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
      value={registration.taxId??''} onChange={event=>updateRegistration({taxId:event.target.value||null})}/></label>}
    <label>Segmento de atuação<input list={segmentList} maxLength={100} value={registration.segment??''}
      placeholder="Selecione ou informe um segmento" onChange={event=>updateRegistration({segment:event.target.value||null})}/></label>
+   {archived&&<details>
+     <summary>Gerenciar segmentos globais</summary>
+     <p>Alterações imediatas nas sugestões. Arquivar mantém os cadastros existentes.</p>
+     <input aria-label="Novo segmento" maxLength={100} value={segmentName} onChange={e=>setSegmentName(e.target.value)}/>
+     <button type="button" disabled={busy||!segmentName.trim()} onClick={()=>void manage(segmentName,true)}>Criar ou reativar</button>
+     {segments.map(name=><div key={name}>{name} <button type="button" disabled={busy} onClick={()=>void manage(name,false)}>Arquivar</button></div>)}
+     {archived.map(name=><div key={name}>{name} <button type="button" disabled={busy} onClick={()=>void manage(name,true)}>Reativar</button></div>)}
+   </details>}
    <datalist id={segmentList}>{segments.map(segment=><option key={segment} value={segment}/>)}</datalist>
    <strong>Relacionamentos institucionais</strong>
    {roleOptions.map(({code:role,label})=><label className="entity-relationship" key={role}><input type="checkbox" checked={registration.roles.includes(role)}
      onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{role==='funcionario'&&label==='Funcionário'?'Colaborador':label}</label>)}
  </fieldset>
+ {entity.preferredContactId!==undefined&&entity.contacts.length>0&&<label>Contato principal da entidade
+   <select value={preferred||entity.preferredContactId||''} disabled={busy} onChange={e=>setPreferred(e.target.value)}>
+     <option disabled value="">Escolher telefone cadastrado</option>
+     {entity.contacts.filter(c=>numbers.some(n=>n.id===c.id)).map(c=><option key={c.id} value={c.id}>{contactNumber(c)}</option>)}
+   </select>
+   Vale para todos os Atendimentos vinculados. Salve novos números antes de escolhê-los.
+ </label>}
  <div aria-label="Números da Entidade">
  <EntityContacts contacts={entity.contacts.filter(c=>numbers.some(n=>n.id===c.id))}
    onRefresh={()=>void refresh().catch(e=>setFailure((e as Error).message))}
@@ -163,6 +188,7 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
      return <EntityPhoneField key={contact.id} number={number} index={index} disabled={busy}
        onRemove={()=>{
          if(!window.confirm('Retirar este telefone do cadastro ao salvar?'))return
+         if(preferred===contact.id)setPreferred('')
          setRetired(previous=>[...previous,{id:contact.id,revision:number.revision!}])
          setNumbers(previous=>previous.filter(n=>n.id!==contact.id))
        }} onChange={next=>setNumbers(previous=>previous.map((n,i)=>i===index?next:n))}/>
