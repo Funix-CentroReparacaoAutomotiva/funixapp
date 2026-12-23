@@ -55,7 +55,7 @@ export class CustomerRepository {
     if(canonical.kind!=='contact'||canonical.canonicalContactId||canonical.retiredContact)invalid()
     return canonical
   }
-  private readRecord(id:string,storedPhoneText=false):CustomerRecord&{canonicalContactId?:string;channelProvisional?:number;retiredContact?:unknown;transferChannelReview?:number;ownershipEndedAt?:string;ownershipStartedAt?:string;civilPhone?:string} {
+  private readRecord(id:string,storedPhoneText=false):CustomerRecord&{segment?:string;canonicalContactId?:string;channelProvisional?:number;retiredContact?:unknown;transferChannelReview?:number;ownershipEndedAt?:string;ownershipStartedAt?:string;civilPhone?:string} {
     const catalog=customerCatalog(this.db)
     const r=this.db.prepare(`SELECT * FROM ${catalog} WHERE id=?`).get(id)
     if(!r)throw new ServiceError(404,'NOT_FOUND','Cadastro não encontrado.')
@@ -660,7 +660,7 @@ export class CustomerRepository {
         const phone=this.cadastralPhone(record.text)
         if(phone)this.assertNoUnindexedDialingContact(phone,id)
       }
-      const saved=this.saveRecord(record,id)
+      const saved=this.saveRecord(record,id,enrollment?.segment)
       if(enrollment)saveEntityRegistration(this.db,saved.id,enrollment)
       for(const entry of (retireContacts??[]) as unknown[]){
         const retired=inputObject(entry,['id','revision'])
@@ -1033,7 +1033,7 @@ export class CustomerRepository {
     return customerCatalog(this.db)==='customer_catalog'?'entity_registry':'customer_records'
   }
 
-  private saveRecord(raw:unknown,id?:string) {
+  private saveRecord(raw:unknown,id?:string,segment?:string|null) {
     const source=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId'])
     if(id)assertRegistryActive(this.db,id)
     const old=id?this.readRecord(id,true):null,kind=old?.kind??source.kind
@@ -1091,7 +1091,11 @@ export class CustomerRepository {
       return this.record(id!)
     }
     {
-      const dataRef:Partial<CustomerReference>={...ref}
+      const dataRef:Partial<CustomerReference>&{segment?:string}={...ref}
+      if(kind==='entity'){
+        const value=segment===undefined?old?.segment:segment
+        if(value)dataRef.segment=value
+      }
       if(storesOnlyColumn)delete dataRef.text
       const key=id??randomUUID(),data=JSON.stringify({...dataRef,...(old?.channelProvisional===1&&!(kind==='entity'&&ref.text!==old.text&&ref.text!=='Sem nome')?{channelProvisional:1}:{}),nickname:source.nickname??(old as CustomerRecord&{nickname?:string})?.nickname??'',channelState:old?.channelState??'informed',...(old?.transferChannelReview===1?{transferChannelReview:1}:{}),...(old?.ownershipStartedAt?{ownershipStartedAt:old.ownershipStartedAt}:{}),...(old&&kind==='contact'&&this.contactRequiresChannelVerification(old.id)?{channelVerificationRequired:1}:{}),...(old?.registryPredecessorContactId?{registryPredecessorContactId:old.registryPredecessorContactId}:{})})
       const separate=kind!=='contact'&&customerCatalog(this.db)==='customer_catalog'

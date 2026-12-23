@@ -66,6 +66,7 @@ export type EntityRegistration = {
   personType: 'PF' | 'PJ' | null
   taxId: string | null
   roles: string[]
+  segment?: string | null
 }
 export type EntityRecord = CustomerRecord & {contacts: EntityContact[]; registration?: EntityRegistration}
 export type EntityContactInput = {

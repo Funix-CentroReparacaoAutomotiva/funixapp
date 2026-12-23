@@ -1,7 +1,7 @@
 import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
 import {changeCommercial} from './fixed-price.ts'
 import {hasPrincipalEntity} from './primary-entity-v51.ts'
-import {addEntityRole,listEntityRoles} from './entity-registry.ts'
+import {addEntityRole,listEntityRoles,listEntitySegments} from './entity-registry.ts'
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
 import {documentPage,documentPagePolicy} from './document-delivery-page.ts'
 import {prepareAiBudgetEmission} from './ai-yard.ts'
@@ -834,7 +834,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         return fail(400,'INVALID_CONTACT','Operação inválida.')
       }
       if(url.pathname==='/api/entity-roles'){
-        if(req.method==='GET')return send(200,{items:listEntityRoles(options.atendimentos.db)})
+        if(req.method==='GET')return send(200,{items:listEntityRoles(options.atendimentos.db),segments:listEntitySegments(options.atendimentos.db)})
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')

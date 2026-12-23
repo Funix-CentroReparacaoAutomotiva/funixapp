@@ -1,5 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite'
 import type {EntityRegistration,EntityRole} from '../shared/customer.ts'
+import {customerCatalog} from './customer-catalog.ts'
 import {ServiceError} from './errors.ts'
 import {inputObject} from './scenarios.ts'
 
@@ -52,9 +53,20 @@ export function createEntityRoleCatalog(db:DatabaseSync) {
   `)
 }
 
+// Materialize new institutional relationships only when assigned, in the
+// same transaction as the entity. Existing codes and custom labels win.
+const institutional:EntityRole[]=[{code:'parceiro',label:'Parceiro'},{code:'socio',label:'Sócio'}]
+
+export function listEntitySegments(db:DatabaseSync):string[] {
+  return db.prepare(`SELECT DISTINCT json_extract(data,'$.segment') AS segment FROM ${customerCatalog(db)}
+    WHERE kind='entity' AND json_type(data,'$.segment')='text' AND json_extract(data,'$.registryInactiveAt') IS NULL
+    ORDER BY segment COLLATE NOCASE`).all().map(row=>String(row.segment))
+}
+
 export function listEntityRoles(db:DatabaseSync):EntityRole[] {
-  return db.prepare('SELECT code,label FROM roles ORDER BY label,code').all()
+  const existing=db.prepare('SELECT code,label FROM roles ORDER BY label,code').all()
     .map(row=>({code:String(row.code),label:String(row.label)}))
+  return existing.concat(institutional.filter(role=>!existing.some(row=>row.code===role.code)))
 }
 
 export function addEntityRole(db:DatabaseSync,raw:unknown):EntityRole {
@@ -62,6 +74,7 @@ export function addEntityRole(db:DatabaseSync,raw:unknown):EntityRole {
   if(typeof code!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/.test(code)||
     typeof label!=='string'||!label.trim()||label.trim().length>100)
     throw new ServiceError(400,'INVALID_ENTITY_ROLE','Informe código e nome válidos para o papel cadastral.')
+  if(institutional.some(role=>role.code===code))throw new ServiceError(409,'ENTITY_ROLE_EXISTS','Este código de papel já existe.')
   const clean=label.trim()
   const result=db.prepare('INSERT INTO roles(code,label) VALUES(?,?) ON CONFLICT(code) DO NOTHING').run(code,clean)
   if(!result.changes)throw new ServiceError(409,'ENTITY_ROLE_EXISTS','Este código de papel já existe.')
@@ -83,22 +96,25 @@ function validTaxId(taxId:string,personType:'PF'|'PJ') {
 }
 
 export function validateEntityRegistration(db:DatabaseSync,raw:unknown):EntityRegistration {
-  const {personType,taxId,roles}=inputObject(raw,['personType','taxId','roles'])
+  const {personType,taxId,roles,segment}=inputObject(raw,['personType','taxId','roles','segment'])
+  if(segment!==undefined&&segment!==null&&(typeof segment!=='string'||segment.length>100||!segment.trim()))
+    throw new ServiceError(400,'INVALID_ENTITY_SEGMENT','Informe um segmento de até 100 caracteres.')
   const normalized=typeof taxId==='string'&&/^[A-Za-z\d.\/\s-]{1,32}$/.test(taxId)
     ?taxId.toUpperCase().replace(/[.\/\s-]/g,''):null
   const roleExists=db.prepare('SELECT 1 FROM roles WHERE code=?')
   if((personType!==null&&personType!=='PF'&&personType!=='PJ')||
     (taxId!==null&&(!normalized||personType===null||!validTaxId(normalized,personType)))||
-    !Array.isArray(roles)||!roles.every(role=>typeof role==='string'&&!!roleExists.get(role))||new Set(roles).size!==roles.length)
+    !Array.isArray(roles)||!roles.every(role=>typeof role==='string'&&(!!roleExists.get(role)||institutional.some(item=>item.code===role)))||new Set(roles).size!==roles.length)
     throw new ServiceError(400,'INVALID_ENTITY_REGISTRATION','Informe um tipo de pessoa, documento válido e papéis cadastrais válidos.')
-  return {personType,taxId:normalized,roles}
+  return {personType,taxId:normalized,roles,...(segment!==undefined?{segment:typeof segment==='string'?segment.trim():null}:{})}
 }
 
 export function readEntityRegistration(db:DatabaseSync,id:string):EntityRegistration|undefined {
   const row=db.prepare('SELECT person_type,tax_id FROM entity_registry WHERE id=?').get(id)
   if(!row)return undefined
   const roles=db.prepare('SELECT role FROM entity_roles WHERE entity_id=? ORDER BY role').all(id)
-  return {personType:row.person_type as EntityRegistration['personType'],taxId:row.tax_id as string|null,
+  const segment=db.prepare(`SELECT json_extract(data,'$.segment') AS segment FROM ${customerCatalog(db)} WHERE id=?`).get(id)?.segment
+  return {...(typeof segment==='string'?{segment}:{}),personType:row.person_type as EntityRegistration['personType'],taxId:row.tax_id as string|null,
     roles:roles.map(({role})=>role as EntityRegistration['roles'][number])}
 }
 
@@ -110,5 +126,9 @@ export function saveEntityRegistration(db:DatabaseSync,id:string,registration:En
     .run(registration.personType,registration.taxId,id)
   db.prepare('DELETE FROM entity_roles WHERE entity_id=?').run(id)
   const insert=db.prepare('INSERT INTO entity_roles(entity_id,role) VALUES(?,?)')
-  for(const role of registration.roles)insert.run(id,role)
+  for(const role of registration.roles){
+    const fallback=institutional.find(item=>item.code===role)
+    if(fallback)db.prepare('INSERT INTO roles(code,label) VALUES(?,?) ON CONFLICT(code) DO NOTHING').run(role,fallback.label)
+    insert.run(id,role)
+  }
 }

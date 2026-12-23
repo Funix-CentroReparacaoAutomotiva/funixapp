@@ -3,7 +3,7 @@ import type {RequestFailure} from './api'
 import {formatPhoneDisplay} from './phone-mask'
 import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {ConversationLinksPanel} from './chat/ConversationLinksPanel'
-import {useEffect,useRef,useState,type ReactNode} from 'react'
+import {useId,useEffect,useRef,useState,type ReactNode} from 'react'
 import {api} from './api'
 import {whatsappPresence,type CustomerRecord,type EntityRecord,type EntityContact,type EntityContactInput,type EntityRole} from '../shared/customer'
 import {EvolutionAtendimentoChat} from './chat/ChatPanel'
@@ -96,11 +96,13 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
  const registration=entity.registration??{personType:null,taxId:null,roles:[]}
  const updateRegistration=(changes:Partial<NonNullable<EntityRecord['registration']>>)=>
    setEntity(previous=>({...previous,registration:{...registration,...changes}}))
+ const segmentList=useId()
+ const [segments,setSegments]=useState<string[]>([])
  const [roleOptions,setRoleOptions]=useState<EntityRole[]>([])
  useEffect(()=>{
    const controller=new AbortController()
-   void api<{items:EntityRole[]}>('/api/entity-roles',{signal:controller.signal}).then(result=>{
-     if(!controller.signal.aborted)setRoleOptions(result.items)
+   void api<{items:EntityRole[];segments?:string[]}>('/api/entity-roles',{signal:controller.signal}).then(result=>{
+     if(!controller.signal.aborted){setRoleOptions(result.items);setSegments(result.segments??[])}
    }).catch(error=>{if(!controller.signal.aborted)setFailure((error as Error).message)})
    return ()=>controller.abort()
  },[])
@@ -145,8 +147,12 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
    }}><option value="">Não informado</option><option value="PF">Pessoa física</option><option value="PJ">Pessoa jurídica</option></select></label>
    {registration.personType&&<label>{registration.personType==='PF'?'CPF':'CNPJ'}<input inputMode={registration.personType==='PF'?'numeric':'text'} maxLength={24}
      value={registration.taxId??''} onChange={event=>updateRegistration({taxId:event.target.value||null})}/></label>}
+   <label>Segmento de atuação<input list={segmentList} maxLength={100} value={registration.segment??''}
+     placeholder="Selecione ou informe um segmento" onChange={event=>updateRegistration({segment:event.target.value||null})}/></label>
+   <datalist id={segmentList}>{segments.map(segment=><option key={segment} value={segment}/>)}</datalist>
+   <strong>Relacionamentos institucionais</strong>
    {roleOptions.map(({code:role,label})=><label key={role}><input type="checkbox" checked={registration.roles.includes(role)}
-     onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{label}</label>)}
+     onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{role==='funcionario'&&label==='Funcionário'?'Colaborador':label}</label>)}
  </fieldset>
  <div aria-label="Números da Entidade">
  <EntityContacts contacts={entity.contacts.filter(c=>numbers.some(n=>n.id===c.id))}
