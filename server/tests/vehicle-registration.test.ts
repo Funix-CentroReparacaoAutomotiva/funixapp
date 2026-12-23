@@ -74,3 +74,24 @@ test('Issue #118 usa ano do modelo explicitamente e não confunde fabricação c
  assert(legacy)
  assert.equal(new URL(legacy.general).searchParams.get('q'),'Fiat Punto 2020 farol dianteiro direito')
 })
+
+test('central plate edits keep the vehicle, its fields and Atendimento links',()=>{
+ const db=openDatabase(':memory:',52)
+ try{
+  const catalog=new CustomerRepository(db),at=new AtendimentoRepository(db)
+  for(const plate of [undefined,'','QAT'])assert.throws(()=>catalog.save({kind:'vehicle',text:'Descrição',plate}),{code:'INVALID_VEHICLE_PLATE'})
+  const v=catalog.save({kind:'vehicle',plate:' qat-1a01 ',model:'Punto',modelYear:'2020'})
+  assert.equal(v.plate,'QAT1A01')
+  const a=at.create({references:{person:[],contact:[],vehicle:[{id:v.id,text:v.text}],payer:[]}})
+  const other=catalog.save({kind:'vehicle',plate:'QAT1234'})
+  assert.throws(()=>catalog.save({kind:'vehicle',plate:'QAT 1A01'}),{code:'VEHICLE_PLATE_CONFLICT'})
+  assert.throws(()=>catalog.save({revision:v.revision,plate:other.plate},v.id),{code:'VEHICLE_PLATE_CONFLICT'})
+  assert.throws(()=>catalog.save({revision:v.revision,plate:''},v.id),{code:'INVALID_VEHICLE_PLATE'})
+  const edited=catalog.save({revision:v.revision,plate:'qat-1a02'},v.id)
+  assert.equal(edited.id,v.id)
+  assert.equal(edited.modelYear,'2020')
+  assert.equal(edited.model,'Punto')
+  assert.equal(at.get(a.id,true).references!.vehicle[0]!.plate,'QAT1A02')
+  assert.throws(()=>catalog.save({revision:v.revision,plate:'QAT1A03'},v.id),{code:'VERSION_CONFLICT'})
+ }finally{db.close()}
+})

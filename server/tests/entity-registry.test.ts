@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {backup,DatabaseSync} from 'node:sqlite'
 import {openDatabase} from '../database.ts'
 import {CustomerRepository} from '../customers.ts'
-import {addEntityRole,createEntityRegistry,createEntityRoleCatalog,readEntityRegistration} from '../entity-registry.ts'
+import {listEntitySegments,listEntityRoles,addEntityRole,createEntityRegistry,createEntityRoleCatalog,readEntityRegistration} from '../entity-registry.ts'
 import {migrate} from '../migrations.ts'
 import {verifyV19Copy} from '../../scripts/verify-v19-copy.ts'
 import {commercialFixture} from './fixtures/commercial.ts'
@@ -171,6 +171,29 @@ test('V42 projects typed Atendimento targets without duplicating contextual writ
     assert.equal(repo.references(at.id).contact[0]?.commercialRecipient,true)
     repo.saveReferences(at.id,{...refs,payer:[]})
     assert.equal(db.prepare("SELECT count(*) n FROM atendimento_catalog_targets WHERE atendimento_id=? AND kind='payer'").get(at.id)?.n,0)
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  }finally{db.close()}
+})
+
+test('V52 keeps segment independent of legal nature and optional institutional relationships',()=>{
+  const db=openDatabase(':memory:',52)
+  try{
+    const repo=new CustomerRepository(db)
+    const roles=['cliente','fornecedor','funcionario','parceiro','socio']
+    for(const code of roles)assert(listEntityRoles(db).some(role=>role.code===code))
+    const registration={personType:null,taxId:null,roles,segment:'  Reparação  '}
+    const owner=repo.save({kind:'entity',text:'Homônimo',registration})
+    const second=repo.save({kind:'entity',text:owner.text,registration:{...registration,roles:[]}})
+    assert.notEqual(owner.id,second.id)
+    assert.deepEqual(listEntitySegments(db),['Reparação'])
+    assert.deepEqual(readEntityRegistration(db,owner.id),{...registration,segment:'Reparação'})
+    const change=(segment:unknown)=>repo.save({text:owner.text,revision:owner.revision,registration:{...registration,segment}},owner.id)
+    assert.throws(()=>change('x'.repeat(101)),{code:'INVALID_ENTITY_SEGMENT'})
+    const renamed=repo.save({text:'Novo nome',revision:owner.revision},owner.id)
+    assert.equal(readEntityRegistration(db,owner.id)?.segment,'Reparação')
+    repo.save({text:renamed.text,revision:renamed.revision,registration:{...registration,segment:null}},owner.id)
+    assert.equal(readEntityRegistration(db,owner.id)?.segment,undefined)
+    assert.equal(readEntityRegistration(db,second.id)?.segment,'Reparação')
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })

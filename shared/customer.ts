@@ -39,6 +39,8 @@ export type CustomerRecord = CustomerReference & {
   registryCanonicalId?: string|null
   registryPredecessorContactId?: string
   registrySuccessorContactId?: string
+  /** Display only for unnamed entities in search results. */
+  displayPhone?: string
   nickname?: string
   entityId?: string | null
   conversationId?: string | null
@@ -66,6 +68,7 @@ export type EntityRegistration = {
   personType: 'PF' | 'PJ' | null
   taxId: string | null
   roles: string[]
+  segment?: string | null
 }
 export type EntityRecord = CustomerRecord & {contacts: EntityContact[]; registration?: EntityRegistration}
 export type EntityContactInput = {

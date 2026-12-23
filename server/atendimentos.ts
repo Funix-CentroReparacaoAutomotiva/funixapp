@@ -3,7 +3,8 @@ import {funnelIdentities} from './primary-contact.ts'
 import {checkNewPhone,confirmedPhones} from './phone-confirmation.ts'
 import {isDeepStrictEqual} from 'node:util'
 import {finishPrimaryContactRewrite} from './primary-contact.ts'
-import {contactCatalog} from './customer-catalog.ts'
+import {transaction} from './scenarios.ts'
+import {contactCatalog,contactOwnerColumn} from './customer-catalog.ts'
 import {hasArchivedEntityReference,assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import type {CustomerReferences} from '../shared/customer.ts'
 import { salesChannels } from '../shared/sales.ts'
@@ -220,6 +221,20 @@ export class AtendimentoRepository {
         plate:String(row.plate),stage:String(row.stage),revision:Number(row.revision)}))
   }
 
+  /** Validate the resolved identity before committing the manual opening.
+   * Inbound triage and historical imports can still carry partial identities. */
+  createFromForm(input:unknown):Atendimento {
+    return transaction(this.db,()=>{
+      const saved=this.create(input,true,true)
+      if(contactOwnerColumn(this.db)==='owner_entity_id'){
+        const identity=saved.principalIdentity
+        if(!identity?.entityId||!identity.contactId||!identity.phone)
+          throw new ServiceError(422,'PRIMARY_CONTACT_REQUIRED','Defina uma entidade principal com telefone válido para abrir o Atendimento.')
+      }
+      return saved
+    })
+  }
+
   create(input: unknown, inTransaction = false, manual = false): Atendimento {
     const { fields, confirmation, channel, references, closed, dateReason, duplicateConfirmation } = validate(input, false)
     if(duplicateConfirmation&&!manual)invalid('Confirmação de duplicidade indisponível para criação automática.')
@@ -292,6 +307,7 @@ export class AtendimentoRepository {
         if(!contact.id&&!previous?.contact.some(c=>!c.id&&c.text===contact.text))checkNewPhone(contact.text,confirmation)
       const selected=refs.contact.find(ref=>ref.makePrimary)
       const entity=refs.person.find(ref=>ref.makePrincipalEntity)
+      if(previous&&entity&&!entity.id)invalid('Selecione uma entidade já vinculada.')
       if((selected||entity)&&previous){
         const withoutSelection={...refs,contact:refs.contact.map(({makePrimary:_command,...contact})=>contact),person:refs.person.map(({makePrincipalEntity:_command,...person})=>person)}
         if(isDeepStrictEqual(withoutSelection,customers.validate(previous)))
@@ -299,7 +315,7 @@ export class AtendimentoRepository {
       }
       if(manual)refs=customers.resolveManualVehicleReference(refs,previous)
       const resolved=manual||customers.storesKnownPhones()||refs.person.some(ref=>ref.id)?customers.resolveManualContactReferences(refs,previous):refs
-      if(entity&&!resolved.person.some(ref=>ref.id===entity.id&&ref.makePrincipalEntity))invalid('Entidade principal inválida.')
+      if(entity&&!resolved.person.some(ref=>ref.id&&ref.makePrincipalEntity&&(entity.id?ref.id===entity.id:ref.participantKey===entity.participantKey)))invalid('Entidade principal inválida.')
       if(selected&&!resolved.contact.some(ref=>ref.id===selected.id&&ref.makePrimary))invalid('Contato principal inválido.')
       return {refs:resolved}
     }
@@ -324,7 +340,8 @@ export class AtendimentoRepository {
     const contact=previous?.contact??[]
     const primary=contact[0]
     return {refs:customers.resolveManualContactReferences({
-      person:typeof fields.name==='string'&&!person[0]?.id?[{id:null,text:fields.name},...person.slice(1)]:person,
+      person:typeof fields.name==='string'&&!person[0]?.id?[{id:null,text:fields.name},...person.slice(1)]:
+        manual&&!previous&&contactOwnerColumn(this.db)==='owner_entity_id'?[{id:null,text:''}]:person,
       contact:[primary?.id&&customers.normalizeContactPhone(primary.text)===customers.normalizeContactPhone(inputPhone)?primary:{id:null,text:inputPhone},...contact.slice(1)],
       vehicle:previous?.vehicle??[],payer:previous?.payer??[],
     },previous)}
