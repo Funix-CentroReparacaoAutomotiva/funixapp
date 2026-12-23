@@ -223,15 +223,15 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
     </select>
   </label>}
   {additions.length>0&&<div className="identity-choice" role="group" aria-label="Tornar este o contato principal?">
-    <span>Tornar este o contato principal?</span>
+    <span>Tornar principal para a entidade em todos os Atendimentos vinculados?</span>
     <button type="button" onClick={()=>setNewPrimaryOptions([])}>Manter atual</button>
     {additions.map(c=><button key={c.id} type="button" disabled={!modalReady} onClick={()=>selectPrimary(c.id!)}>
       Tornar principal{additions.length>1?' · '+formatPhoneDisplay(c.text):''}
     </button>)}
   </div>}
-  {primaryOptions.length>1&&<label>Contato principal
-    <select aria-label="Contato principal" value={primary?.id??''} disabled={!modalReady} onChange={event=>selectPrimary(event.target.value)}>
-      <option value="" disabled>Definir contato</option>
+  {primaryOptions.length>0&&<label>Contato principal da entidade
+    <select aria-label="Contato principal" value={primary?.legacyPrimary&&!primary.makePrimary?'':primary?.id??''} disabled={!modalReady} onChange={event=>selectPrimary(event.target.value)}>
+      <option value="" disabled>{primary?.legacyPrimary?'Histórico · '+formatPhoneDisplay(primary.text)+' (definir global)':'Definir contato'}</option>
       {primaryOptions.map(c=><option key={c.id} value={c.id!}>
         {[value.person.find(person=>person.id===c.entityId)?.text,formatPhoneDisplay(c.text)].filter(Boolean).join(' · ')}
       </option>)}

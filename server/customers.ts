@@ -1,3 +1,5 @@
+import {canonicalSegment,identityView,preferContact} from './r2-schema.ts'
+import {listEntitySegments} from './entity-registry.ts'
 import {capturePrincipalChoices,hasPrincipalEntity,updatePrincipalChoices} from './primary-entity-v51.ts'
 import {checkNewPhone,confirmedPhones} from './phone-confirmation.ts'
 import {normalizeCadastralPhone} from './phone.ts'
@@ -91,7 +93,7 @@ export class CustomerRepository {
     return this.db.prepare("SELECT id FROM "+customerCatalog(this.db)+" WHERE kind=? AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL AND json_extract(data,'$.ownershipEndedAt') IS NULL AND "+inactiveRegistrySql+" AND data LIKE ? ESCAPE '\\' ORDER BY id LIMIT 20").all(kind,'%'+q.replace(/[\\%_]/g,'\\$&')+'%').map(r=>this.record(String(r.id)))
   }
   validateReference(raw:unknown,kind:ReferenceKind):CustomerReference {
-    const r=inputObject(raw,['id','text','brand','model','plate','fabricationYear','modelYear','entityId','participantKey','payerType','email','commercialRecipient','primaryContact','primaryEligible','makePrimary','principalEntity','makePrincipalEntity','ownershipEndedAt','vehicleRevision','editVehicle','replaceVehicle','replaceEntity'])
+    const r=inputObject(raw,['id','text','brand','model','plate','fabricationYear','modelYear','entityId','participantKey','payerType','email','commercialRecipient','primaryContact','legacyPrimary','primaryEligible','makePrimary','principalEntity','makePrincipalEntity','ownershipEndedAt','vehicleRevision','editVehicle','replaceVehicle','replaceEntity'])
     if(r.id!==null&&(typeof r.id!=='string'||r.id.length>100))invalid()
     if(typeof r.text!=='string'||r.text.length>250)invalid()
     const result:CustomerReference={id:r.id as string|null,text:String(r.text).trim()}
@@ -521,9 +523,10 @@ export class CustomerRepository {
       for(const person of refs.person)if(person.id&&person.id===row.primary_entity_id)person.principalEntity=true
       const eligible=new Set(this.db.prepare('SELECT contact_id FROM eligible_atendimento_contacts WHERE atendimento_id=? AND owner_entity_id=?').all(at,row.primary_entity_id!).map(c=>c.contact_id))
       for(const contact of refs.contact)if(eligible.has(contact.id))contact.primaryEligible=true
-      const identity=this.db.prepare('SELECT contact_id FROM atendimento_principal_identity WHERE id=?').get(at)
+      const identity=this.db.prepare(`SELECT * FROM ${identityView(this.db)} WHERE id=?`).get(at)
       const primary=refs.contact.find(c=>c.primaryEligible&&c.id===identity?.contact_id)
       if(primary)primary.primaryContact=true
+      if(primary&&identity?.legacy_primary)primary.legacyPrimary=true
     } else if (projectPrimary&&Object.hasOwn(row,'primary_contact_id')) {
       const eligible=new Set(this.db.prepare('SELECT contact_id FROM eligible_atendimento_contacts WHERE atendimento_id=?').all(at).map(r=>r.contact_id))
       for (const contact of refs.contact) if (eligible.has(contact.id)) {
@@ -655,8 +658,8 @@ export class CustomerRepository {
   }
 
   save(raw:unknown,id?:string,participate=false) {
-    const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts','retireContacts','registration','confirmedPhones'])
-    const {contacts,retireContacts,registration,confirmedPhones:confirmation,...record}=input
+    const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts','retireContacts','registration','preferredContactId','confirmedPhones'])
+    const {contacts,retireContacts,registration,preferredContactId,confirmedPhones:confirmation,...record}=input
     const confirmed=confirmedPhones(confirmation)
     const v51=hasPrincipalEntity(this.db)
     if(registration!==undefined&&(id?this.record(id).kind:record.kind)!=='entity')invalid()
@@ -670,7 +673,7 @@ export class CustomerRepository {
         if(phone)this.assertNoUnindexedDialingContact(phone,id)
       }
       if(record.text===undefined&&(id?this.record(id).kind:record.kind)==='entity')record.text=id?this.record(id).text:''
-      const saved=this.saveRecord(record,id,enrollment?.segment)
+      const saved=this.saveRecord(record,id,enrollment?.segment?canonicalSegment(this.db,enrollment.segment,listEntitySegments(this.db)):enrollment?.segment)
       if(enrollment)saveEntityRegistration(this.db,saved.id,enrollment)
       for(const entry of (retireContacts??[]) as unknown[]){
         const retired=inputObject(entry,['id','revision'])
@@ -737,6 +740,7 @@ export class CustomerRepository {
         if(this.contacts(saved.id).length>50)throw new ServiceError(400,'CONTACT_LIMIT','Limite de 50 números por cadastro.')
       }
       if(saved.kind==='entity')this.requireNameOrContact(saved)
+      if(preferredContactId!==undefined)preferContact(this.db,saved.id,preferredContactId)
       return saved
     },participate)
   }

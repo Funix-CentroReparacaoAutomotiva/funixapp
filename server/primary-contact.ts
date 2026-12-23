@@ -1,3 +1,4 @@
+import {identityView} from './r2-schema.ts'
 import {hasPrincipalEntity} from './primary-entity-v51.ts'
 import {formatPhoneDisplay} from '../shared/phone-display.ts'
 import type {FunnelCard} from '../shared/sales.ts'
@@ -66,7 +67,7 @@ export function funnelIdentities(db:DatabaseSync,ids:string[]) {
   if (!ids.length||!supportsPrimaryContact(db)) return identities
   if(hasPrincipalEntity(db)){
     const rows=db.prepare(`SELECT p.* FROM json_each(?) i
-      JOIN atendimento_principal_identity p ON p.id=i.value`).all(JSON.stringify(ids))
+      JOIN ${identityView(db)} p ON p.id=i.value`).all(JSON.stringify(ids))
     for(const row of rows)identities.set(String(row.id),{
       entityId:row.entity_id as string|null,contactId:row.contact_id as string|null,
       name:String(row.name??''),phone:row.phone_normalized?formatPhoneDisplay(String(row.phone_normalized)):null,

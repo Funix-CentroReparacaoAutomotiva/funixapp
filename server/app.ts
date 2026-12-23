@@ -2,6 +2,7 @@ import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
 import {changeCommercial} from './fixed-price.ts'
 import {hasPrincipalEntity} from './primary-entity-v51.ts'
 import {addEntityRole,listEntityRoles,listEntitySegments} from './entity-registry.ts'
+import {manageSegment,preference,r2Ready,segmentCatalog} from "./r2-schema.ts"
 import {aiDocumentCatalog,documentDeliveries,documentDeliveryPath,executeAiDocuments} from './ai-documents.ts'
 import {documentPage,documentPagePolicy} from './document-delivery-page.ts'
 import {prepareAiBudgetEmission} from './ai-yard.ts'
@@ -116,7 +117,7 @@ export interface AppOptions {
 
 export function createRequestHandler(options: AppOptions, startBatchWorker?: (tick: () => Promise<boolean>) => void) {
   const contactChannels=options.evolutionChat?.contacts??new ContactChannels(options.atendimentos.db,{checkNumber:async()=>{throw Error('disabled')},findMessages:async()=>{throw Error('disabled')}},'disabled',undefined,Date.now,undefined,options.conversationRuntime)
-  const customerView=(id:string)=>{const r=contactChannels.customers.record(id);return r.kind==='entity'?contactChannels.entity(id):r.kind==='contact'?{...r,whatsapp:contactChannels.status(r.id)}:r}
+  const customerView=(id:string)=>{const r=contactChannels.customers.record(id);return r.kind==='entity'?{...contactChannels.entity(id),...preference(options.atendimentos.db,id)}:r.kind==='contact'?{...r,whatsapp:contactChannels.status(r.id)}:r}
   const commercial = new CommercialRepository(options.atendimentos.db)
   const chat = new ChatRepository(options.atendimentos.db)
   const updates = new UpdatePackageRepository(options.atendimentos.db)
@@ -833,8 +834,16 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         }
         return fail(400,'INVALID_CONTACT','Operação inválida.')
       }
+      if(url.pathname==='/api/entity-segments'){
+        const db=options.atendimentos.db
+        if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
+        if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
+        if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
+        manageSegment(db,await readJson(req,4096))
+        return send(200,segmentCatalog(db,listEntitySegments(db)))
+      }
       if(url.pathname==='/api/entity-roles'){
-        if(req.method==='GET')return send(200,{items:listEntityRoles(options.atendimentos.db),segments:listEntitySegments(options.atendimentos.db)})
+        if(req.method==='GET')return send(200,{items:listEntityRoles(options.atendimentos.db),...(r2Ready(options.atendimentos.db)?segmentCatalog(options.atendimentos.db,listEntitySegments(options.atendimentos.db)):{segments:listEntitySegments(options.atendimentos.db)})})
         if(req.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
