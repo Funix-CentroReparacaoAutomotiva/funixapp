@@ -1,3 +1,4 @@
+import {NoteRevision,type NoteVersions} from './NoteRevision'
 import {workshopExperiencePath} from './navigation'
 import {EntityDirectory} from '../EntityEditor'
 import { useTaskRecord } from './task-record'
@@ -13,7 +14,7 @@ const statuses = {scheduled:'Agendado',present:'Presente',departed:'Saiu',closed
 const labels: Record<string,string> = {atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Experiência',commercial:'Vendas',oficina:'Oficina',sac:'SAC'}
 type Context = {origin:'atendimento'|'diagnostico'|'orcamento'|'os'|'experiencia'|'commercial';recordId?:string}
 type Attachment = {name:string;type:string;data:string}
-type Entry = {id:string;source:string;relatedId:string;kind:'comment'|'note'|'event';body:string;author:string|null;occurredAt:string;attachments:Attachment[]}
+type Entry = NoteVersions & {id:string;source:string;relatedId:string;kind:'comment'|'note'|'event';body:string;author:string|null;occurredAt:string;attachments:Attachment[]}
 type Item = {id:string;atendimentoId:string;customer:string;vehicle:string;plate:string;payer:string;createdAt:string;scheduledEntry:string;deliveryDate:string|null;origin:keyof typeof origins;channel:string|null;status:keyof typeof statuses}
 type Results = {items:Item[];total:number;nextOffset:number|null}
 type Origin = {origin:keyof typeof origins;channel:string|null;previous_experience_id:string|null}
@@ -95,6 +96,7 @@ function Diary({atendimentoId,context}:{atendimentoId:string;context?:Context}) 
         <header><strong>{labels[entry.source] ?? entry.source}</strong><span>{formatDate(entry.occurredAt)} · {entry.author ?? 'Autor não identificado'}</span></header>
         <p>{entry.body}</p>
         {entry.kind!=='event' && <small>{entry.kind==='comment'?'Comentário':'Anotação'}</small>}
+        {entry.kind==='note' && <NoteRevision key={entry.revision} entry={entry} atendimentoId={atendimentoId} onSave={refresh}/>}
         {entry.attachments.map((file,index)=><a className="erp-experiences-attachment" key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}
       </li>)}
     </ol>

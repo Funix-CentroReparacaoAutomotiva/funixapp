@@ -246,6 +246,7 @@ const writeArguments: Record<string, string[]> = {
     "atendimentoId"
   ],
   "tarefas.editar": [
+    "linkAtendimentoId",
     "id",
     "revision",
     "fields",
@@ -408,7 +409,7 @@ const operationNotes:Record<string,string> = {
   'oficina.qualidade.registrar':'Registre somente fato de qualidade informado pelo responsável. Não autoriza liberação ou entrega.',
   'financeiro.titulo.criar':'Registra obrigação ou recebível; não executa pagamento, baixa ou transferência.',
   'tarefas.criar':'Não permite status approved; aprovação humana pelo ERP.',
-  'tarefas.editar':'Tarefa aprovada e vínculo existente são protegidos.',
+  'tarefas.editar':'Tarefa aprovada e vínculo existente são protegidos. linkAtendimentoId adiciona outro Atendimento na V54.',
   'orcamento.emitir':'Use prévia oficial válida, revisão e negociação idênticas; emissão por lote.',
   'orcamento.registrar_consentimento':'Exige aceite real da versão e valor, com origem verificável; não inferir consentimento.',
   'os.autorizar_tecnicamente':'Somente após autorização técnica real do responsável; aprovação de lote não substitui evidência técnica.',

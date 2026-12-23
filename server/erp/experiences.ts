@@ -149,6 +149,15 @@ function diary(db: DatabaseSync,at: string,source: string,related: string) {
       kind:row.kind as Entry['kind'],body:String(row.body),author:row.author == null ? null : String(row.author),
       occurredAt:String(row.occurred_at),attachments:JSON.parse(String(row.attachments)) as Attachment[],
     }))
+  // The immutable diary row is always revision 1, including legacy entries.
+  if (table(db,'erp_note_revisions')) for (const entry of entries) {
+    if (entry.kind !== 'note') continue
+    const revisions = [{revision:1,body:entry.body,author:entry.author,occurredAt:entry.occurredAt}]
+    for (const row of db.prepare('SELECT * FROM erp_note_revisions WHERE entry_id=? ORDER BY revision').all(entry.id)) {
+      revisions.push({revision:Number(row.revision),body:String(row.body),author:String(row.author),occurredAt:String(row.occurred_at)})
+    }
+    Object.assign(entry,revisions.at(-1),{revisions})
+  }
   const budgets = db.prepare('SELECT id,label,created_at FROM budget_versions WHERE atendimento_id=?').all(at)
   const orders = db.prepare('SELECT id,budget_label,created_at,authorized_by FROM work_orders WHERE atendimento_id=?').all(at)
   for (const row of budgets) entries.push(event('orcamento',`issued-${row.id}`,String(row.id),`Orçamento ${row.label} emitido`,String(row.created_at)))
@@ -405,6 +414,20 @@ export function handleExperiences({db,method,path,query,body,now}: ErpRequest): 
     if (!body || typeof body !== 'object' || Array.isArray(body)) return invalid('Confira os dados da solicitação.')
     const input = body as Record<string,unknown>
     const occurredAt = new Date(now()).toISOString()
+    if (path === '/diario/revisar' && table(db,'erp_note_revisions')) {
+      const at = pickText(input.atendimentoId,100,'o Atendimento',true)
+      const id = pickText(input.id,100,'a anotação',true)
+      const author = pickText(input.author,100,'o responsável',true)
+      const text = pickText(input.body,2000,'o texto',true)
+      const revision = Number(input.revision)
+      if (!Number.isSafeInteger(input.revision) || revision < 1) return invalid('Revisão inválida.')
+      const row = db.prepare(`INSERT INTO erp_note_revisions(entry_id,revision,body,author,occurred_at)
+        SELECT id,?,?,?,? FROM erp_experience_diary WHERE id=? AND atendimento_id=? AND kind='note'
+        AND COALESCE((SELECT MAX(revision) FROM erp_note_revisions WHERE entry_id=?),1)=?
+        RETURNING revision`).get(revision+1,text,author,occurredAt,id,at,id,revision)
+      if (!row) throw new ServiceError(409,'ERP_NOTE_CONFLICT','Confira a anotação e a versão vigente antes de revisar.')
+      return {record:{id,revision:row.revision}}
+    }
     if (path === '/origem') return {record:recordOrigin(db,input)}
     if (path === '/sequencia/vincular') return {record:linkFollowup(db,input)}
     if (path === '/sequencia') return {record:openFollowup(db,input)}

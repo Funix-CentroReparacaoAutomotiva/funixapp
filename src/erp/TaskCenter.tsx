@@ -33,7 +33,7 @@ export function TaskCenter({ recordId, openRecord, recordLinkLabel = 'Abrir Aten
 
   const pending = items?.filter(pendingTask) ?? []
   const contextual = view === 'jornada' && !!recordId
-  const visible = contextual ? (items ?? []).filter(task => task.atendimentoId === recordId) : pending
+  const visible = contextual ? (items ?? []).filter(task => task.linkedIds?.includes(recordId) || task.atendimentoId === recordId) : pending
   const priority = pending.filter(highPriority).length
   async function complete(task: Task) {
     if (busy) return

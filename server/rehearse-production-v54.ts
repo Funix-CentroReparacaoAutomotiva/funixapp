@@ -1,3 +1,4 @@
+import {ensureR3} from './r3-schema.ts'
 import {ensureR2} from './r2-schema.ts'
 import {createHash} from 'node:crypto'
 import {createReadStream,existsSync,lstatSync,mkdtempSync,rmSync} from 'node:fs'
@@ -60,11 +61,12 @@ export async function rehearseProductionV54(source:string,expectedSha:string,exp
   const count=Number(original.prepare('SELECT count(*) n FROM commercial_work_orders').get()!.n)
   if(count!==expectedCount)throw Error('V54: contagem de descarte divergente.')
   const before=fingerprints(original),baseSchema=schema(original)
-  // Compare all existing objects plus the exact empty, additive R2 schema.
+  // Compare all existing objects plus the exact empty, additive R2 and R3 schemas.
   const preservedTables=Object.keys(before).length
   const additions=new DatabaseSync(':memory:')
   try{
    ensureR2(additions)
+   ensureR3(additions)
    Object.assign(before,fingerprints(additions))
    baseSchema.push(...schema(additions))
   }finally{additions.close()}

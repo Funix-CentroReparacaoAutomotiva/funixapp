@@ -401,7 +401,7 @@ function ExperienceTasks({vehicle,supervisor,onAuthRequired,onBusy,sales=false}:
     finally{setBusy('');onBusy(false)}
   }
   useEffect(()=>{const refresh=()=>setReload(v=>v+1);window.addEventListener('funix:task-saved',refresh);return()=>window.removeEventListener('funix:task-saved',refresh)},[])
-  useEffect(()=>{const ctrl=new AbortController();void api<{items:Task[]}>('/api/erp/tasks/items',{signal:ctrl.signal}).then(result=>{if(!ctrl.signal.aborted){setItems(result.items.filter(task=>task.atendimentoId===vehicle.atendimentoId));setError('')}}).catch(cause=>{if(!ctrl.signal.aborted){setError(cause.message);if(cause.status===401)onAuthRequired()}});return()=>ctrl.abort()},[vehicle.atendimentoId,reload,polling,onAuthRequired])
+  useEffect(()=>{const ctrl=new AbortController();void api<{items:Task[]}>('/api/erp/tasks/items',{signal:ctrl.signal}).then(result=>{if(!ctrl.signal.aborted){setItems(result.items.filter(task=>task.atendimentoId===vehicle.atendimentoId||task.linkedIds?.includes(vehicle.atendimentoId)));setError('')}}).catch(cause=>{if(!ctrl.signal.aborted){setError(cause.message);if(cause.status===401)onAuthRequired()}});return()=>ctrl.abort()},[vehicle.atendimentoId,reload,polling,onAuthRequired])
   async function complete(task:Task){if(busy)return;setBusy(task.id);onBusy(true);setError('');try{await saveTask({...task,status:'done'})}catch(cause){const failure=cause as RequestFailure;setError(failure.message);if(failure.status===401)onAuthRequired()}finally{setBusy('');onBusy(false)}}
   const remaining=items?.filter(pendingTask)??[],done=items?.filter(task=>!pendingTask(task))??[]
   const render=(task:Task)=> <li key={task.id}><div><strong>{task.title}</strong><small>{[task.owner,task.sector,task.priority].filter(Boolean).join(' · ')||'Sem responsável ou setor'}</small>{task.description&&<small className="experience-task-description">{task.description}</small>}{task.dueDate&&<small>Prazo: {displayDay(task.dueDate)}</small>}</div>{pendingTask(task)?<div className="experience-task-actions"><button className="experience-secondary" type="button" disabled={!!busy} onClick={()=>setEditing(task)}>Editar</button><button className="experience-secondary" type="button" disabled={!!busy} aria-label={'Concluir '+task.title} onClick={()=>void complete(task)}>Concluir</button></div>:<small>{taskStatuses[task.status]}</small>}</li>
@@ -416,7 +416,7 @@ function ExperienceTasks({vehicle,supervisor,onAuthRequired,onBusy,sales=false}:
     {requestNotice&&<p role="status" className="experience-success">{requestNotice}</p>}
     {error&&<p role="alert" className="experience-error">{error}</p>}{!items&&!error&&<p role="status">Carregando pendências…</p>}{items&&!remaining.length&&<p>Nenhuma solicitação ou pendência em aberto.</p>}
     <ul className="experience-tasks">{remaining.map(render)}</ul>{done.length>0&&<details><summary>Concluídas ({done.length})</summary><ul className="experience-tasks">{done.map(render)}</ul></details>}
-    {editing&&<TaskEditor initial={editing} quick includeSector onClose={()=>setEditing(null)} onSaved={()=>setEditing(null)}/>}
+    {editing&&<TaskEditor initial={editing} recordId={editing.revision?vehicle.atendimentoId:undefined} quick includeSector onClose={()=>setEditing(null)} onSaved={()=>setEditing(null)}/>}
   </section>
 }
 
