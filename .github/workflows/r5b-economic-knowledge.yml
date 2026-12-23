@@ -1,0 +1,25 @@
+name: R5-B Economic Knowledge (synthetic)
+on:
+  pull_request:
+    paths:
+      - 'tools/economic-knowledge/**'
+      - '.github/workflows/r5b-economic-knowledge.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  economic-knowledge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Deterministic economic unit tests
+        run: node --test tools/economic-knowledge/tests/*.test.mjs
+      - name: Compile, verify, test activation and rollback (synthetic only)
+        run: |
+          node tools/economic-knowledge/cli.mjs compile tools/economic-knowledge/fixtures/source.synthetic.json "$RUNNER_TEMP/funix-economic"
+          node tools/economic-knowledge/cli.mjs verify "$RUNNER_TEMP/funix-economic/synthetic-2026-12-22-v1"
+          node tools/economic-knowledge/cli.mjs activate-test "$RUNNER_TEMP/funix-economic/synthetic-2026-12-22-v1" "$RUNNER_TEMP/funix-economic/active.json"
+          node tools/economic-knowledge/cli.mjs rollback-test "$RUNNER_TEMP/funix-economic/synthetic-2026-12-22-v1" "$RUNNER_TEMP/funix-economic/active.json"
