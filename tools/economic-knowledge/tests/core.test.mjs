@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { compile, validateSource, verifyArtifact, eligibleForPromotion, projectContribution } from '../core.mjs';
+import { compile, digest, validateSource, verifyArtifact, eligibleForPromotion, projectContribution } from '../core.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('../fixtures/source.synthetic.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -98,4 +98,22 @@ test('zero revenue has null percentage (not infinity or fabricated zero)', () =>
 test('large cents retain precision beyond JavaScript safe integer', () => {
   const r = projectContribution({ revenueCents: '999999999999999', costs: [{ coverageKey: 'c:1', kind: 'direct', cents: '999999999999998', basis: 'observed' }] });
   assert.equal(r.contributionCents, '1');
+});
+
+test('unsafe release path rejected', () => invalid(s => { s.version = 'a/../../outside'; }, /safe version/));
+test('rehashed invalid payload rejected', () => {
+  const a = compile(copy());
+  a.payload.groups[0].minimumPercent = '99.00';
+  a.manifest.sha256 = digest(a.payload);
+  assert.throws(() => verifyArtifact(a), /minimum cannot exceed/);
+});
+test('manifest scope cannot be changed independently', () => {
+  const a = compile(copy());
+  a.manifest.publicationScope = 'production';
+  assert.throws(() => verifyArtifact(a), /manifest mismatch/);
+});
+test('empty costs are incomplete, not zero', () => {
+  const r = projectContribution({ revenueCents: '100', costs: [] });
+  assert.equal(r.contributionCents, null);
+  assert.equal(r.basis, 'incomplete');
 });
