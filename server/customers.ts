@@ -167,13 +167,6 @@ export class CustomerRepository {
     if(draft.id){
       if(!draft.editVehicle)return refs
       if(draft.id!==previous?.vehicle[0]?.id)return invalid()
-      const stored=this.record(draft.id)
-      const previousPlate=normalizedVehiclePlate(stored.plate??'')
-      if(plate!==previousPlate&&plate){
-        if(!validPlate(plate))throw new ServiceError(422,'INVALID_VEHICLE_PLATE','Informe uma placa válida.')
-        if(this.vehiclesByPlate(plate).some(match=>match.id!==draft.id))
-          throw new ServiceError(409,'VEHICLE_PLATE_CONFLICT','Essa placa já pertence a outro cadastro de veículo.')
-      }
       const {text,brand,model,fabricationYear,modelYear}=draft
       const saved=this.saveRecord({kind:'vehicle',text,brand,model,plate,fabricationYear,modelYear,revision:draft.vehicleRevision},draft.id)
       return {...refs,vehicle:[{id:saved.id,text:saved.text,brand:saved.brand,model:saved.model,
@@ -1046,8 +1039,20 @@ export class CustomerRepository {
     const old=id?this.readRecord(id,true):null,kind=old?.kind??source.kind
     if(old?.canonicalContactId||old?.retiredContact||old?.ownershipEndedAt)throw new ServiceError(409,'CONTACT_ARCHIVED','O Contato foi arquivado. Atualize o cadastro para editar o Contato canônico.')
     if(!['entity','contact','vehicle'].includes(String(kind)))invalid()
-    const ref=this.validateReference({id:null,text:source.text, ...(kind==='vehicle'?{brand:source.brand,model:source.model,plate:source.plate,fabricationYear:source.fabricationYear,modelYear:source.modelYear}:{})},kind==='entity'?'person':kind as ReferenceKind)
-    if(!ref.text.trim()&&!(kind==='contact'&&old?.conversationId)&&!(kind==='vehicle'&&validPlate(normalizedVehiclePlate(ref.plate??''))))invalid()
+    const draft:Record<string,unknown>={id:null,text:source.text}
+    if(kind==='vehicle'){
+      for(const key of ['text','brand','model','plate','fabricationYear','modelYear'] as const)
+        draft[key]=source[key]===undefined?old?.[key]:source[key]
+      if(draft.text===undefined)draft.text=''
+    }
+    const ref=this.validateReference(draft,kind==='entity'?'person':kind as ReferenceKind)
+    if(kind==='vehicle'){
+      const plate=normalizedVehiclePlate(ref.plate??'')
+      if(!validPlate(plate))throw new ServiceError(422,'INVALID_VEHICLE_PLATE','Informe uma placa válida para o cadastro central.')
+      if(this.vehiclesByPlate(plate).some(match=>match.id!==id))
+        throw new ServiceError(409,'VEHICLE_PLATE_CONFLICT','Essa placa já pertence a outro cadastro de veículo.')
+      ref.plate=plate
+    }else if(!ref.text&&!(kind==='contact'&&old?.conversationId))invalid()
     if(source.nickname!==undefined&&(kind!=='contact'||typeof source.nickname!=='string'||source.nickname.length>250))invalid()
     const entityId=source.entityId===undefined?old?.entityId??null:source.entityId
     if(entityId!==null&&(kind!=='contact'||typeof entityId!=='string'||this.record(entityId).kind!=='entity'))invalid()

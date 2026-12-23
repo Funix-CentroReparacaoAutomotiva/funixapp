@@ -375,6 +375,7 @@ function VehicleModal({onDiscard,original,mode,persisted,saveState,saveError,onC
  const choose=(r:CustomerRecord)=>{setDraft({id:r.id,text:r.text,brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear,vehicleRevision:r.revision});setMatches([]);setError('')}
  async function confirm(){
   setError('');setMatches([])
+  if(mode==='edit'&&original.id&&!draft.plate){setError('O veículo cadastrado precisa de uma placa.');return}
   if(!validYears||draft.plate&&!completePlate(draft.plate)){setError('Confira a placa e os anos informados.');return}
   if(mode==='edit'&&original.id&&!original.vehicleRevision){setError('Reabra o Atendimento para obter a revisão do cadastro.');return}
   if(mode==='replace'&&(!draft.id&&!draft.plate&&!draft.text.trim()||draft.id&&draft.id===original.id||original.plate&&plateKey(draft.plate)===plateKey(original.plate))){setError('Informe outro veículo. Para corrigir o atual, use Editar.');return}
