@@ -15,6 +15,7 @@ export function readVisualManagement(db:DatabaseSync,now:number):VisualBoard {
   const movements=db.prepare("SELECT happened_at,phase,action FROM erp_workshop_events WHERE experience_id=? AND action IN ('entry','observe','phase','departure') ORDER BY sequence")
   const rows:BoardVehicle[]=[]
   for(const v of listWorkshopVehicles(db,now)){
+    if(v.cancelled)continue
     if(v.yardExitRecordedAt&&(!v.yardDeliveryConfirmed||!v.departedAt))continue
     const departedDay=v.departedAt?departureDay(v.departedAt):null
     if(departedDay&&departedDay!==today)continue
@@ -28,8 +29,7 @@ export function readVisualManagement(db:DatabaseSync,now:number):VisualBoard {
     // Yesterday uses only the last snapshot that actually existed yesterday.
     const historical=planningHistory(db,v.experienceId).revisions.filter(item=>workshopDay(Date.parse(item.recordedAt))<=yesterday).at(-1)
     cells[0]=boardPlannedCells(historical?.plan??null,days.slice(0,1))[0]!
-    // Actual observations are not completions. Preserve the difference even if
-    // a newer authorization causes the plan to be recomputed.
+    // The board shows the destination of a movement, not every skipped phase.
     for(const event of movements.all(v.experienceId)){
       const day=workshopDay(Date.parse(String(event.happened_at)))
       if(day<yesterday||day>today||!isWorkshopPhase(event.phase))continue

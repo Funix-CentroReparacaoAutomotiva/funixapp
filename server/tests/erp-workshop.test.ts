@@ -29,7 +29,7 @@ function context(db:Db) {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erp_workshop_events'").get()) migrateWorkshop(db)
   return <T = unknown>(path:string, body?:unknown, now=instant): T => {
     const [route, search] = path.split('?')
-    return handleWorkshop({db,path:route!,method:body===undefined ? 'GET' : 'POST',
+    return handleWorkshop({db,actor:'Supervisor QA',path:route!,method:body===undefined ? 'GET' : 'POST',
       query:new URLSearchParams(search),body,now:()=>now}) as T
   }
 }
@@ -73,14 +73,19 @@ test('Pátio separa agendamento, presença, impedimento, saída e fechamento fin
     assert.deepEqual(send('entry',0,{requestId}),entered)
     assert.throws(() => send('entry',0,{requestId,note:'Outra entrada'}),code(409))
     assert.throws(() => send('phase',0,{phase:'disassembly'}),code(409))
-    const blocked = send('block',entered.revision,{note:'Peça pendente'})
+    assert.throws(()=>handleWorkshop({db,now:()=>instant,query:new URLSearchParams(),method:'POST',path:'/movement',
+      body:{experienceId,action:'block',revision:entered.revision,operator:'Supervisor',requestId:randomUUID()}}),code(403))
+    const blocked = send('block',entered.revision)
     assert.equal(blocked.phase,entered.phase)
     assert.equal(blocked.blocked,true)
-    assert.throws(() => send('phase',blocked.revision,{phase:'disassembly'}),code(422))
-    const quality = send('quality',blocked.revision,{note:'Qualidade registrada'})
-    const unblocked = send('unblock',quality.revision,{note:'Peça recebida'})
-    assert.throws(() => send('phase',unblocked.revision,{phase:'finished'}),code(409))
-    assert.throws(()=>send('phase',unblocked.revision,{phase:'finished',note:'Demais etapas não se aplicam ao serviço'}),code(409))
+    const moved=send('phase',blocked.revision,{phase:'disassembly'})
+    assert.equal(moved.blocked,true)
+    assert.equal(moved.phase,'disassembly')
+    const quality = send('quality',moved.revision,{note:'Qualidade registrada'})
+    const unblocked = send('unblock',quality.revision)
+    assert.equal(unblocked.phase,moved.phase)
+    assert.equal(unblocked.blocked,false)
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM work_orders').get()?.n,0)
     authorize()
     const authorizedRevision=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision
     const finished = send('phase',authorizedRevision,{phase:'finished',note:'Demais etapas não se aplicam ao serviço'})
@@ -102,7 +107,7 @@ test('Pátio separa agendamento, presença, impedimento, saída e fechamento fin
     assert.equal(db.prepare('SELECT in_operation FROM production_experiences WHERE id=?').get(experienceId)!.in_operation,0)
     assert.ok(send('commercial-close',departed.revision).commercialClosedAt)
     const history = call<{events:{action:string}[]}>('/history?experienceId='+experienceId).events
-    assert.deepEqual(history.map(event=>event.action),['commercial-close','departure','phase','unblock','quality','block','entry'])
+    assert.deepEqual(history.map(event=>event.action),['commercial-close','departure','phase','unblock','quality','phase','block','entry'])
     assert.equal(workshopPhases.length,12)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   } finally {db.close()}
@@ -204,7 +209,6 @@ test('Entrada comercial grava previsão opcional junto ao evento e entrega exige
     db.prepare('DELETE FROM erp_entry_purpose WHERE experience_id=?').run(experienceId)
     const action={action:'entry',entryPurpose:'repair',experienceId,revision:vehicle.revision,requestId:randomUUID(),
       operator:'Comercial sintético',deliveryDate:'2026-12-02',expectedDeliveryDate:null}
-    assert.throws(()=>call('/movement',{...action,entryPurpose:undefined}),{code:'ENTRY_PURPOSE_REQUIRED'})
     assert.throws(()=>call('/movement',{...action,deliveryDate:'2026-11-26'}),code(422))
     assert.throws(()=>call('/movement',{...action,expectedDeliveryDate:'2026-12-03'}),code(409))
     assert.equal(call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)?.enteredAt,null)
@@ -244,9 +248,8 @@ test('Acompanhamento facultativo permite observar, voltar e reconfirmar fase sem
     assert.ok(waiting.observedAt)
     const before=countEvents()
     function countEvents(){return db.prepare('SELECT COUNT(*) n FROM erp_workshop_events').get()!.n}
-    assert.throws(()=>send('observe',waiting.revision,{phase:'preparation'}),code(409))
-    assert.throws(()=>send('phase',waiting.revision,{phase:'disassembly'}),code(409))
-    assert.throws(()=>send('phase',waiting.revision,{phase:'finished',note:'Conclusão indevida'}),code(409))
+    assert.throws(()=>send('observe',waiting.revision,{phase:'scheduled'}),code(422))
+    assert.throws(()=>send('phase',waiting.revision,{phase:'departed'}),code(422))
     assert.equal(countEvents(),before)
     assert.equal(call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision,waiting.revision)
     authorize()
@@ -295,18 +298,26 @@ test('Previsão por energia mantém plano registrado, replaneja trabalho restant
     assert.deepEqual(initial.plan.phases.map(item=>[item.phase,item.due]),[['preparation','2026-12-02'],['paint','2026-12-04']])
     assert.equal(initial.plan.totalPoints,'30')
     assert.deepEqual(initial.planning.original.plan.phases,initial.plan.phases)
-    const waiting=send('awaiting-start',initial.vehicle.revision,wednesday)
-    assert.deepEqual(detail(wednesday).plan.phases.map(item=>item.due),['2026-12-03','2026-12-04'])
-    const paint=send('observe',waiting.revision,wednesday,{phase:'paint'})
+    const replan=(now:number)=>{
+      const {vehicle}=detail(now)
+      call('/stage-plan',{mode:'proportional',experienceId,revision:vehicle.revision,expectedDeliveryDate:vehicle.deliveryDate},now)
+      return detail(now)
+    }
+    send('awaiting-start',initial.vehicle.revision,wednesday)
+    assert.deepEqual(detail(wednesday).plan.phases,initial.plan.phases)
+    const waiting=replan(wednesday)
+    assert.deepEqual(waiting.plan.phases.map(item=>item.due),['2026-12-03','2026-12-04'])
+    send('observe',waiting.vehicle.revision,wednesday,{phase:'paint'})
+    const paint=replan(wednesday).vehicle
     assert.equal(detail(wednesday).plan.totalPoints,'15')
     assert.deepEqual(detail(wednesday).plan.phases.map(item=>item.phase),['paint'])
-    const prep=send('observe',paint.revision,thursday,{phase:'preparation'})
-    const replanned=detail(thursday)
+    send('observe',paint.revision,thursday,{phase:'preparation'})
+    const replanned=replan(thursday)
     assert.equal(replanned.vehicle.phase,'preparation')
     assert.equal(replanned.plan.totalPoints,'30')
     assert.deepEqual(replanned.planning.original.plan.phases,initial.plan.phases)
     assert.ok(replanned.planning.revisions.length>=3)
-    const finished=send('phase',prep.revision,thursday,{phase:'finished',note:'Conclusão técnica confirmada'})
+    const finished=send('phase',replanned.vehicle.revision,thursday,{phase:'finished',note:'Conclusão técnica confirmada'})
     const departed=send('departure',finished.revision,thursday)
     send('commercial-close',departed.revision,thursday)
     assert.equal(detail(thursday).planning.closure?.status,'complete')
@@ -447,7 +458,7 @@ test('Entrega após saída física é explícita e permite fechamento separado m
       assert.deepEqual(delivered(),departedOn?[current.atendimentoId]:[])
       assert.deepEqual(move('confirm-yard-delivery',exited.revision,confirmation),confirmed)
       assert.throws(()=>move('reentry',confirmed.revision),code(409))
-      assert.throws(()=>move('confirm-yard-delivery',confirmed.revision),code(422))
+      assert.throws(()=>move('confirm-yard-delivery',confirmed.revision),code(409))
       const closed=move('commercial-close',confirmed.revision)
       assert.equal(closed.yardDeliveryConfirmed,true)
       assert.equal(closed.departedAt,departedOn)
@@ -499,4 +510,31 @@ test('Entrada sem placa exige identificação e evita presença duplicada pelo c
     assert.throws(()=>enter(create('Outro nome','asset-a')),code(409))
     assert.ok(enter(create('Bem B',null)).present)
   } finally { db.close() }
+})
+
+test('Programação manual sem OS mantém horário, exige revisão e separa conclusão de salto e retorno',()=>{
+  const db=openDatabase(':memory:')
+  try{
+    const call=context(db),experienceId=schedule(db,'QA12346')
+    const detail=()=>call<{vehicle:Yard['vehicles'][number];plan:DeliveryPlan;events:{phase:string;completedPhase?:string}[]}>('/vehicle?experienceId='+experienceId)
+    const scheduleBody={experienceId,mode:'manual',revision:0,expectedDeliveryDate:null,deadlines:{paint:'2026-11-30T14:25'}}
+    assert.throws(()=>call('/stage-plan',{...scheduleBody,deadlines:{paint:'2026-11-30T24:00'}}),code(422))
+    call('/stage-plan',scheduleBody)
+    assert.throws(()=>call('/stage-plan',scheduleBody),code(409))
+    const move=(action:string,phase?:string)=>call<Yard['vehicles'][number]>('/movement',{
+      action,phase,experienceId,revision:detail().vehicle.revision,requestId:randomUUID(),operator:'Supervisor QA'})
+    assert.equal(move('entry').entryPurpose,null)
+    move('observe','paint')
+    move('observe','preparation')
+    move('phase','exit-inspection')
+    move('phase','finished')
+    move('observe','bodywork')
+    const {events,plan,vehicle}=detail()
+    assert.equal(vehicle.phase,'bodywork')
+    assert.deepEqual(events.flatMap(event=>event.completedPhase??[]),['exit-inspection','preparation','entry-inspection'])
+    assert.deepEqual(plan.phases,[{phase:'paint',due:'2026-11-30',time:'14:25',points:null}])
+    call('/delivery-date',{experienceId,expectedDate:null,deliveryDate:'2026-12-10'})
+    assert.deepEqual(detail().plan.phases,plan.phases)
+    assert.equal(db.prepare("SELECT count(*) n FROM erp_workshop_events WHERE action='plan-snapshot'").get()?.n,1)
+  } finally {db.close()}
 })

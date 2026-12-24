@@ -8,16 +8,17 @@ export const workshopPhases = [
   { id: 'technical-services', label: 'Serviços técnicos', commercial: 'Produção', tone: 'yellow' },
   { id: 'detailing', label: 'Estética', commercial: 'Produção', tone: 'yellow' },
   { id: 'cleaning', label: 'Limpeza', commercial: 'Acabamento', tone: 'orange' },
-  { id: 'exit-inspection', label: 'Inspeção de saída', commercial: 'Acabamento', tone: 'orange' },
-  { id: 'finished', label: 'Finalizado', commercial: 'Finalizado', tone: 'green' },
-  { id: 'departed', label: 'Saiu', commercial: 'Fechamento', tone: 'purple' },
+  { id: 'exit-inspection', label: 'Vistoria final', commercial: 'Acabamento', tone: 'orange' },
+  { id: 'finished', label: 'Aguardando entrega', commercial: 'Finalizado', tone: 'green' },
+  { id: 'departed', label: 'Entregue', commercial: 'Fechamento', tone: 'purple' },
 ] as const
 
 export type WorkshopPhase = typeof workshopPhases[number]['id']
 export type DeliveryPlan = {
   reason:'authorization'|'entry'|'date'|'points'|'mapping'|'interval'|'consolidation'|'remaining'|null
-  phases:{phase:WorkshopPhase;points:string;due:string}[]
-  start:string|null;totalPoints:string;phase:WorkshopPhase|null;overdue:boolean
+  phases:{phase:WorkshopPhase;points:string|null;due:string;time?:string}[]
+  manual?:boolean
+  start:string|null;totalPoints:string|null;phase:WorkshopPhase|null;overdue:boolean
   replanned?:boolean
   scopePhases?:WorkshopPhase[]
 }
@@ -32,6 +33,7 @@ export type WorkshopVehicle = {
   entryPurpose: import('./entry-inspection.ts').EntryPurpose|null
   deliveryDate: string | null
   phase: WorkshopPhase
+  cancelled?:boolean
   hasIssuedBudget?:boolean
   phaseProjected?:boolean
   observedAt?:string

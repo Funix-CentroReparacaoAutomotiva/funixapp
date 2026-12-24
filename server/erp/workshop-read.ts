@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { workshopPhases, type WorkshopPhase, type WorkshopVehicle } from '../../shared/erp.ts'
 import {parseEntryPurpose} from './entry-purpose.ts'
-import { deliveryPlan, latestObservation } from './delivery-plan.ts'
+import { latestObservation } from './delivery-plan.ts'
 import { ServiceError } from '../errors.ts'
 import {canReturnWithoutWork,canDeliverExecutedWork} from './workshop-departure.ts'
 
@@ -16,7 +16,7 @@ export const departureDay=(value:string)=>value.length===10?value:workshopDay(Da
 export const workshopError = (message: string, status = 422) => new ServiceError(status, 'WORKSHOP_VALIDATION', message)
 
 type YardVehicle = WorkshopVehicle & { revision: number; enteredAt: string|null; year: string|null; requiresClassification: boolean }
-export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehicle[] {
+export function listWorkshopVehicles(db: DatabaseSync, _now=Date.now()): YardVehicle[] {
   return db.prepare(`
     SELECT e.id, e.atendimento_id, e.scheduled_entry, e.in_operation, a.delivery_date,p.purpose,
       COALESCE(NULLIF(json_extract(e.vehicle_json,'$.text'),''),NULLIF(a.vehicle,''),a.model) AS model,
@@ -25,6 +25,7 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
       json_extract(e.payer_json,'$.text') AS payer,
       json_extract(e.vehicle_json,'$.modelYear') AS year,
       EXISTS(SELECT 1 FROM budget_versions b WHERE b.atendimento_id=e.atendimento_id) AS has_budget,
+      EXISTS(SELECT 1 FROM erp_experience_cancellations c WHERE c.experience_id=e.id) AS cancelled,
       w.sequence,w.phase,w.blocked,w.entered_at,w.departed_at,w.commercial_closed_at,
       CASE WHEN physical.action='yard-exit' THEN physical.happened_at END AS yard_exit_recorded_at,
       CASE WHEN physical.action='yard-exit' THEN json_extract(physical.request_json,'$[#-1].departedOn') END AS yard_departed_on,
@@ -43,6 +44,7 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
   `).all().map(row => ({
     experienceId: String(row.id), atendimentoId: String(row.atendimento_id),
     scheduledEntry: String(row.scheduled_entry), deliveryDate: row.delivery_date as string|null,
+    ...(row.cancelled===1?{cancelled:true}:{}),
     hasIssuedBudget:row.has_budget===1,
     entryPurpose:parseEntryPurpose(row.purpose??undefined)??null,
     model: String(row.model ?? ''), plate: String(row.plate ?? ''), customer: String(row.customer ?? ''),
@@ -66,13 +68,11 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
     }
     if(!vehicle.present)return vehicle
     if(vehicle.phase==='finished')return canDeliverExecutedWork(db,vehicle.experienceId)?vehicle:{...vehicle,deliveryRequiresReview:true}
-    if(vehicle.phase==='entry-inspection'&&!vehicle.blocked&&!vehicle.requiresClassification&&canReturnWithoutWork(db,vehicle.experienceId,vehicle.atendimentoId))
-      return {...vehicle,returnWithoutWorkEligible:true}
     const observed=latestObservation(db,vehicle.experienceId)
-    if(observed)return {...vehicle,observedAt:String(observed.happened_at),awaitingStart:observed.action==='awaiting-start'}
-    if(vehicle.blocked)return vehicle
-    const plan=deliveryPlan(db,vehicle.experienceId,vehicle.enteredAt,vehicle.deliveryDate,workshopDay(now))
-    return plan.phase?{...vehicle,phase:plan.phase,phaseProjected:true}:vehicle
+    const canReturn=vehicle.phase==='entry-inspection'&&!vehicle.blocked&&!vehicle.requiresClassification&&
+      canReturnWithoutWork(db,vehicle.experienceId,vehicle.atendimentoId)
+    return {...vehicle,...(canReturn?{returnWithoutWorkEligible:true}:{}),
+      ...(observed?{observedAt:String(observed.happened_at),awaitingStart:observed.action==='awaiting-start'}:{})}
   })
 }
 

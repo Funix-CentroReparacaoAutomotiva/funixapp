@@ -26,7 +26,7 @@ function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:W
         <li><strong>{vehicles.filter(item => item.phase === 'scheduled'&&item.scheduledEntry).length}</strong> agendados</li>
         <li><strong>{vehicles.filter(item => item.present).length}</strong> presentes</li>
         <li><strong>{vehicles.filter(item => !item.departedAt && (item.phase === 'finished' || item.deliveryDate === data.today)).length}</strong> a entregar</li>
-        <li><strong>{vehicles.filter(item => item.blocked).length}</strong> impedimentos</li>
+        <li><strong>{vehicles.filter(item => item.blocked).length}</strong> pausas</li>
       </ul>}
 
     </header>
@@ -44,7 +44,7 @@ function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:W
                 <span>{vehicle.model || 'Veículo'}</span><strong>{vehicle.plate || 'Placa pendente'}</strong>
                 {vehicle.awaitingStart?<span>Aguardando início</span>:vehicle.observedAt?<span>Última etapa informada</span>:vehicle.phaseProjected?<span>Fase prevista</span>:vehicle.present&&vehicle.phase!=='finished'?<span>Sem etapa informada</span>:null}
                 {vehicle.phase==='scheduled'&&!vehicle.scheduledEntry&&<span>Sem agendamento</span>}
-                {vehicle.blocked && <span className="workshop-alert">Bloqueado</span>}
+                {vehicle.blocked && <span className="workshop-alert">Em pausa</span>}
                 {vehicle.requiresClassification && vehicle.plate && <span className="workshop-alert">Vínculo pendente</span>}
                 {!vehicle.departedAt && vehicle.deliveryDate && vehicle.deliveryDate < data.today &&
                   <span className="workshop-alert">Atrasado</span>}
@@ -64,7 +64,7 @@ function WorkshopYard({onOpen, phase, onPhase}:{onOpen:(id:string)=>void;phase:W
         <button type="button" onClick={() => onPhase(null)}>Fechar fase</button></header>
         <ul className="workshop-phase-list">{vehicles.filter(item => item.phase === phase).map(item =>
           <li key={item.experienceId}><button type="button" onClick={() => open(item)}>
-            {item.model || 'Veículo'} · {item.plate || 'Placa pendente'}{item.blocked ? ' · Bloqueado' : ''}
+            {item.model || 'Veículo'} · {item.plate || 'Placa pendente'}{item.blocked ? ' · Em pausa' : ''}
           </button></li>)}</ul>
       </section>}
     </>}

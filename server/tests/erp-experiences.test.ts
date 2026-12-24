@@ -105,7 +105,7 @@ test('Diário reúne eventos confirmados de Vendas e Oficina sem duplicar linhas
     body:{experienceId:'exp-synthetic',requestId:'entrance-synthetic',revision:0,action:'entry',entryPurpose:'repair',operator:'Pessoa sintética'},
   }) as {revision:number}
   handleWorkshop({
-    db,method:'POST',path:'/movement',query:new URLSearchParams(),now:()=>instant+1000,
+    db,method:'POST',path:'/movement',query:new URLSearchParams(),now:()=>instant+1000,actor:'Supervisor QA',
     body:{experienceId:'exp-synthetic',requestId:'obstacle-synthetic',revision:movement.revision,action:'block',note:'Impedimento sintético',operator:'Pessoa sintética'},
   })
   const diary = call('/diario?atendimentoId='+at.id) as {items:{source:string;body:string}[]}
