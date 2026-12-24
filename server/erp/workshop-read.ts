@@ -52,7 +52,7 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
     ...(row.yard_exit_recorded_at ? {yardExitRecordedAt:String(row.yard_exit_recorded_at)} : {}), enteredAt: row.entered_at as string|null,
     commercialClosedAt: row.commercial_closed_at as string|null,
     revision: Number(row.sequence ?? 0), year: row.year === null ? null : String(row.year),
-    requiresClassification: !row.plate || ((row.legacy_order === 1 || row.in_operation === 1) && row.sequence === null),
+    requiresClassification: (!row.plate && !String(row.model??"").trim()) || ((row.legacy_order === 1 || row.in_operation === 1) && row.sequence === null),
     ...(row.returned_without_work===1?{returnedWithoutWork:true}:{}),
   })).map(vehicle=>{
     if(vehicle.yardExitRecordedAt){

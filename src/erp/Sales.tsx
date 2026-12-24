@@ -333,6 +333,7 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
   const [draft,setDraft]=useState<{action:HandoffAction;revision:number;expectedDate:string|null}|null>(null)
   const [busy,setBusy]=useState(false),[failure,setFailure]=useState('')
   const request=useRef({id:crypto.randomUUID(),locked:false})
+  const identified=!!(vehicle.plate.trim()||vehicle.model.trim())
   const scheduled=vehicle.phase==='scheduled'&&!vehicle.enteredAt
   const ready=vehicle.present&&vehicle.phase==='finished'&&!vehicle.phaseProjected&&!vehicle.blocked&&!vehicle.deliveryRequiresReview
   const missingDate=vehicle.present&&!vehicle.deliveryDate
@@ -384,10 +385,10 @@ export function CommercialHandoff({card,refreshing,onSave,onBusy,onAuthRequired}
     {vehicle.yardDeliveryConfirmed&&<p>Entrega ao cliente confirmada.</p>}
     {vehicle.deliveryRequiresReview&&<p className="erp-sales-alert">Confira a OS vigente antes de registrar a entrega.</p>}
     {vehicle.deliveryDate&&<p>Entrega prevista para {calendarDay(vehicle.deliveryDate)}.</p>}
-    {scheduled&&!vehicle.plate&&<p className="erp-sales-alert">Informe a placa do veículo em Dados para registrar a entrada.</p>}
+    {scheduled&&!identified&&<p className="erp-sales-alert">Identifique o veículo ou bem em Dados para registrar a entrada.</p>}
     {missingDate&&<p className="erp-sales-alert">Previsão de entrega pendente. Informe a data quando estiver combinada com o cliente.</p>}
     {!draft&&<div className="erp-sales-actions">
-      {scheduled&&vehicle.plate&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('entry')}>Registrar entrada</button>}
+      {scheduled&&identified&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('entry')}>Registrar entrada</button>}
       {ready&&<button className="primary-btn" type="button" disabled={refreshing} onClick={()=>open('departure')}>Registrar entrega</button>}
       {vehicle.yardDeliveryEligible&&<button type="button" disabled={refreshing} onClick={()=>open('confirm-yard-delivery')}>Confirmar entrega já realizada</button>}
       {vehicle.returnWithoutWorkEligible&&<button type="button" disabled={refreshing} onClick={()=>open('return-without-work')}>Registrar devolução sem execução</button>}

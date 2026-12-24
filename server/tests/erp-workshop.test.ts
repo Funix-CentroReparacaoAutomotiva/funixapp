@@ -33,13 +33,13 @@ function context(db:Db) {
       query:new URLSearchParams(search),body,now:()=>now}) as T
   }
 }
-function schedule(db:Db, plate:string, inOperation=false) {
+function schedule(db:Db, plate:string, inOperation=false, text='Modelo sintético', vehicleId:string|null=null) {
   const at = new AtendimentoRepository(db).create({plate,name:'Cliente sintético'})
   const id = randomUUID()
   db.prepare(`INSERT INTO production_experiences
     (id,atendimento_id,customer_json,vehicle_json,payer_json,scheduled_entry,created_at,updated_at,in_operation)
     VALUES (?,?,?,?,?,?,?,?,?)`).run(id,at.id,'{"text":"Cliente sintético"}',
-      JSON.stringify({text:'Modelo sintético',plate}),'{"text":"Pagador sintético"}',
+      JSON.stringify({text,plate,id:vehicleId}),'{"text":"Pagador sintético"}',
       '2026-11-20T10:00','2026-11-19T00:00:00Z','2026-11-19T00:00:00Z',Number(inOperation))
   return id
 }
@@ -58,7 +58,6 @@ test('Pátio separa agendamento, presença, impedimento, saída e fechamento fin
   try {
     const call = context(db), legacyId = schedule(db,'QA00001',true)
     const {experienceId,authorize}=await scheduledOrderFixture(db)
-    const unplated = schedule(db,'')
     const original = call<Yard>('/yard').vehicles.find(item => item.experienceId===legacyId)!
     assert.equal(original.present,false)
     assert.equal(original.requiresClassification,true)
@@ -67,7 +66,6 @@ test('Pátio separa agendamento, presença, impedimento, saída e fechamento fin
       call<Yard['vehicles'][number]>('/movement',{experienceId,action,revision,operator:'Equipe sintética',requestId:randomUUID(),...fields})
     assert.throws(() => send('departure',0),code(422))
     assert.throws(() => send('commercial-close',0),code(422))
-    assert.throws(() => send('entry',0,{experienceId:unplated}),code(422))
     const requestId = randomUUID()
     const entered = send('entry',0,{requestId})
     assert.equal(entered.present,true)
@@ -483,5 +481,22 @@ test('Sem orçamento, a Oficina pode saltar, voltar e concluir sem criar OS',()=
     assert.deepEqual(db.prepare('SELECT phase FROM erp_workshop_events ORDER BY sequence').all().map(e=>e.phase),
       ['entry-inspection','paint','disassembly','finished'])
     assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,0)
+  } finally { db.close() }
+})
+
+test('Entrada sem placa exige identificação e evita presença duplicada pelo cadastro',()=>{
+  const db=openDatabase(':memory:')
+  try {
+    const call=context(db)
+    const enter=(experienceId:string)=>call<Yard['vehicles'][number]>('/movement',{
+      experienceId,revision:0,requestId:randomUUID(),action:'entry',operator:'QA',entryPurpose:'evaluation'})
+    const create=(text:string,id:string|null)=>schedule(db,'',false,text,id)
+    assert.throws(()=>enter(create('  ',null)),code(422))
+    db.prepare("INSERT INTO customer_records(id,kind,data) VALUES('asset-a','vehicle','{}')").run()
+    const first=enter(create('Bem A','asset-a'))
+    assert.ok(first.present)
+    assert.equal(first.requiresClassification,false)
+    assert.throws(()=>enter(create('Outro nome','asset-a')),code(409))
+    assert.ok(enter(create('Bem B',null)).present)
   } finally { db.close() }
 })

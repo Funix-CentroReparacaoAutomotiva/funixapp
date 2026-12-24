@@ -125,11 +125,17 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
       case 'entry': {
         if (action === 'reentry' && (!current.yardExitRecordedAt || current.yardDeliveryConfirmed))
           throw workshopError('A nova entrada exige uma saída do pátio registrada.',409)
-        if (!current.plate || (action === 'entry' && (nextPhase !== 'scheduled' || enteredAt)))
-          throw workshopError('Confira a situação da Experiência e a placa antes de confirmar a entrada.')
-        // An existing Experience has its own entry and inspection lifecycle.
-        if(yard.some(vehicle=>vehicle.experienceId!==experienceId&&vehicle.present&&normalizedPlate(vehicle.plate)===normalizedPlate(current.plate)))
+        const plate=normalizedPlate(current.plate)
+        if ((!plate&&!current.model.trim()) || (action === 'entry' && (nextPhase !== 'scheduled' || enteredAt)))
+          throw workshopError('Confira a situação da Experiência e a identificação do veículo ou bem.')
+        if(plate&&yard.some(vehicle=>vehicle.experienceId!==experienceId&&vehicle.present&&normalizedPlate(vehicle.plate)===plate))
           throw workshopError('Já existe um veículo presente com esta placa em outra Experiência.',409)
+        const duplicate=db.prepare(`SELECT 1 FROM production_experiences e
+          JOIN production_experiences other ON other.id<>e.id
+            AND other.vehicle_id=e.vehicle_id
+          JOIN erp_workshop_events w ON w.sequence=(SELECT MAX(sequence) FROM erp_workshop_events WHERE experience_id=other.id)
+          WHERE e.id=? AND w.entered_at IS NOT NULL AND w.departed_at IS NULL LIMIT 1`).get(experienceId)
+        if(duplicate)throw workshopError('Este veículo ou bem já está presente em outra Experiência.',409)
         if (action === 'reentry') {
           enteredAt = timestamp
           departedAt = null
