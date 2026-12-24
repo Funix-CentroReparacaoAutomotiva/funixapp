@@ -68,7 +68,7 @@ test('Exclusividade, histórico, títulos, saldo, concorrência e funil',()=>{
   assert.equal(finance.experience(at).balanceCents,0)
  }finally{db.close()}
 })
-test('Delegação explícita, replay e saída histórica sem OS ou evento técnico',()=>{
+test('Delegação explícita e replay não autorizam saída histórica por IA',()=>{
  const {db,at,production,finance,atendimentos}=fixture()
  try{
   const vehicle=enterForProduction(db,at,()=>now()-86400000)
@@ -81,7 +81,7 @@ test('Delegação explícita, replay e saída histórica sem OS ou evento técni
   const call=(operation:string,args:object,idempotencyKey:string|undefined,auth=credential)=>executeAiTool({production,finance,atendimentos},auth,{operation,arguments:args,idempotencyKey},randomUUID(),now)
   const {operatorInventory}=createRequire(import.meta.url)('../../scripts/operador-n8n/catalogo-integrado.mjs')
   const catalog=operatorInventory(call('operacoes.listar',{},undefined),{protectedTransportVerified:true})
-  for(const op of credential.delegation!.operations)assert.ok(catalog.directTools.some((t:{name:string})=>t.name==='funix_'+op.replaceAll('.','_')))
+  for(const op of credential.delegation!.operations)assert.equal(catalog.directTools.some((t:{name:string})=>t.name==='funix_'+op.replaceAll('.','_')),op!=='oficina.saida_historica')
   const switchArgs={atendimentoId:at,revision:0,...fixed}
   assert.throws(()=>call('experiencia.comercial',switchArgs,randomUUID(),{...credential,scopes:['read']}))
   const key=randomUUID()
@@ -91,14 +91,15 @@ test('Delegação explícita, replay e saída histórica sem OS ou evento técni
   assert.throws(()=>call('oficina.saida_historica',exit,randomUUID()))
   call('experiencia.comercial',{atendimentoId:at,revision:1,...price},randomUUID())
   assert.throws(()=>call('oficina.saida_historica',{...exit,executedAndDeliveredOn:'2026-11-20'},randomUUID()))
-  call('oficina.saida_historica',exit,randomUUID())
+  assert.throws(()=>call('oficina.saida_historica',exit,randomUUID()),{status:403})
+  assert.equal(listWorkshopVehicles(db,now())[0]?.present,true)
   call('financeiro.faturamento.registrar',{atendimentoId:at,date:'2026-11-21',invoiceNumber:'QA001',amountCents:9000},randomUUID())
   const dashboard=handleSales({db,method:'GET',path:'/dashboard',query:new URLSearchParams(),body:null,now}) as {approvedTotal:string,metrics:{label:string,value:string}[]}
   assert.equal(dashboard.approvedTotal,'120.03')
   assert.equal(dashboard.metrics.find(m=>m.label==='Valor fechado no faturamento')?.value,'100%')
-  assert.equal(dashboard.metrics.find(m=>m.label==='Veículos entregues')?.value,'1')
-  assert.equal(listWorkshopVehicles(db,now())[0]?.departedAt,exit.executedAndDeliveredOn)
-  assert.deepEqual(db.prepare('SELECT action FROM erp_workshop_events ORDER BY sequence').all().map(x=>x.action),['entry','departure'])
+  assert.equal(dashboard.metrics.find(m=>m.label==='Veículos entregues')?.value,'0')
+  assert.equal(listWorkshopVehicles(db,now())[0]?.departedAt,null)
+  assert.deepEqual(db.prepare('SELECT action FROM erp_workshop_events ORDER BY sequence').all().map(x=>x.action),['entry'])
   for(const t of ['production_budget_transitions','work_orders','financial_titles'])assert.equal(db.prepare('SELECT * FROM '+t).get(),undefined)
  }finally{db.close()}
 })
@@ -217,7 +218,7 @@ test('Dois ciclos de pátio mantêm histórico, valor fechado a receber e ausên
   assert.equal(delivered.departedAt,'2026-11-22')
   assert.equal(delivered.present,false)
   assert.equal(delivered.commercialClosedAt,null)
-  assert.deepEqual(finance.experience(at),before)
+  assert.deepEqual(finance.experience(at),{...before,delivered:true})
   assert.deepEqual(production.get(at).commercial,commercial)
   assert.deepEqual(atendimentos.get(at),record)
   assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()?.n,0)

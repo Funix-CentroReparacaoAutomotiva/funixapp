@@ -66,7 +66,10 @@ export function changeCommercial(db:DatabaseSync,at:string,input:unknown,actor:s
    return current
   }
   if(current.revision!==revision)conflict('Revisão alterada. Atualize a Experiência.')
-  const titles=db.prepare(`SELECT kind,amount_cents FROM financial_titles t WHERE experience_id=? AND NOT EXISTS
+  const titles=db.prepare(`SELECT kind,amount_cents,EXISTS(
+    SELECT 1 FROM financial_receipt_context c JOIN financial_settlements s ON s.id=c.settlement_id
+    WHERE c.settlement_id=t.id AND c.stage='advance' AND s.discount_cents=0 AND s.withheld_iss_cents=0
+  ) AS direct_advance FROM financial_titles t WHERE experience_id=? AND NOT EXISTS
    (SELECT 1 FROM financial_settlements s WHERE s.title_id=t.id AND s.id=t.id AND reversed_at IS NOT NULL)`).all(id)
   const billed=db.prepare('SELECT amount_cents FROM financial_invoices WHERE experience_id=?').all(id)
     .reduce((sum,r)=>sum+BigInt(Number(r.amount_cents)),0n)
@@ -82,10 +85,13 @@ export function changeCommercial(db:DatabaseSync,at:string,input:unknown,actor:s
       (SELECT state FROM production_budget_transitions WHERE budget_version_id=b.id ORDER BY id DESC LIMIT 1) IN ('consented','authorized','executed'))`).get(at))
     conflict('Regularize a OS vinculada ou cancele explicitamente o orçamento aprovado antes da troca.')
    const pending=[]
-   if(db.prepare(`SELECT 1 FROM financial_settlements s JOIN financial_titles t ON t.id=s.title_id
+   // A deposit before any contract is still a credit for this same experience.
+   // Formalization below checks the complete amount, including these advances.
+   const carryAdvance= commercialMode==='fixed-price'&&titles.every(t=>t.kind!=='receivable'||t.direct_advance===1)
+   if(!carryAdvance&&db.prepare(`SELECT 1 FROM financial_settlements s JOIN financial_titles t ON t.id=s.title_id
      WHERE t.experience_id=? AND t.kind='receivable' AND s.reversed_at IS NULL`).get(id))pending.push('recebimentos ativos')
    if(billed)pending.push('faturamento registrado')
-   if(titles.some(t=>t.kind==='receivable'))pending.push('títulos a receber')
+   if(!carryAdvance&&titles.some(t=>t.kind==='receivable'))pending.push('títulos a receber')
    if(pending.length)conflict('Regularize no Financeiro antes da troca: '+pending.join(', ')+'.')
   }else{
    if(confirmed!==undefined||current.commercialMode!=='fixed-price'||commercialMode!==undefined||action!==(current.amountCents?'rectify':'formalize'))conflict('Modalidade ou ação incompatível.')
