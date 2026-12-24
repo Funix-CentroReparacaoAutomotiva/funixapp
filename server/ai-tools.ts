@@ -44,6 +44,8 @@ const operatorWriteOps: string[] = ['atendimento.editar', ...compositionWriteOps
 // Direct expansion must never expand the independent supervisor fallback.
 const directWriteOps = [...new Set([...operatorWriteOps,...routineWrites])]
 export const operationAllowed = (credential: Credential, operation: string) => {
+  // Legacy credentials remain readable, but these decisions require a human session.
+  if(operation==='oficina.saida_historica'||operation==='oficina.impedir')return false
   const {scopes, delegation, environment} = credential
   if (delegation ? !delegation.operations.includes(operation) : !scopes.includes('supervise')) return false
   if(['cadastro.ciclo.previa','cadastro.unificacao.previa','cadastro.historico'].includes(operation)&&

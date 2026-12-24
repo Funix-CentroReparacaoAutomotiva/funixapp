@@ -12,6 +12,8 @@ export interface WorkOrderScope {
   deadlineDays:number|null;
   /** ORs included in a consolidated, immutable execution document. */
   sourceBudgetIds?:string[];
+  /** Stable OS identity across immutable issue records. WorkOrder.id identifies the individual document/cache. */
+  orderIdentity?:{id:string;serial:number;revision:number};
   /** Fixed at each document issue; independent from the budget's estimated working days. */
   deliveryDate?:string|null;
 }

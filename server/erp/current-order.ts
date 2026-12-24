@@ -5,7 +5,7 @@ import type { WorkOrderScope } from '../../shared/work-order.ts'
  * document that covers exactly the still-authorized ORs. Historical documents
  * are never rewritten, and a cancelled supplement cannot silently revive one. */
 export function authorizedOrderSources(db: DatabaseSync, experienceId: string) {
-  return db.prepare(`SELECT w.id,w.serial,w.budget_version_id,w.atendimento_id,w.authorized_at,
+  return db.prepare(`SELECT w.id,COALESCE(json_extract(w.scope_json,'$.orderIdentity.serial'),w.serial) serial,w.budget_version_id,w.atendimento_id,w.authorized_at,
     COALESCE((SELECT scope_json FROM work_order_revisions r WHERE r.work_order_id=w.id ORDER BY revision DESC LIMIT 1),w.scope_json) AS scope_json,b.snapshot
     FROM work_orders w JOIN budget_versions b ON b.id=w.budget_version_id
     WHERE w.experience_id=? AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=w.budget_version_id)

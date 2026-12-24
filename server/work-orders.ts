@@ -71,13 +71,15 @@ export function operationalScope(version:BudgetVersion):WorkOrderScope {
 
 const number=(serial:number)=>'OS-'+String(serial).padStart(6,'0')
 function fromRow(row:Record<string,SQLOutputValue>):WorkOrder {
+  const scope=JSON.parse(String(row.scope_json)) as WorkOrderScope
   return {
-    id:String(row.id),number:number(Number(row.serial)),
+    id:String(row.id),number:number(scope.orderIdentity?.serial??Number(row.serial)),
+    ...(scope.orderIdentity?{revision:scope.orderIdentity.revision}:{}),
     atendimentoId:String(row.atendimento_id),
     budgetVersionId:String(row.budget_version_id),budgetNumber:String(row.budget_number),
     budgetLabel:String(row.budget_label),createdAt:String(row.created_at),
     authorization:{confirmedAt:String(row.authorized_at),source:'authenticated-session-confirmation',operatorId:null},
-    scope:JSON.parse(String(row.scope_json)) as WorkOrderScope,
+    scope,
     ...(row.experience_id==null?{}:{experienceId:String(row.experience_id)}),
     ...(row.cancelled_at==null?{}:{cancellation:{cancelledAt:String(row.cancelled_at),reason:String(row.cancellation_reason)}})
   }
@@ -86,7 +88,7 @@ export class WorkOrderRepository {
   private readonly db:DatabaseSync
   private readonly now:()=>number
   constructor(db:DatabaseSync,now:()=>number=Date.now){this.db=db;this.now=now}
-  get(at:string,versionId:string,revision=1):WorkOrder {
+  get(at:string,versionId:string,revision?:number):WorkOrder {
     const row=this.db.prepare('SELECT w.*,c.cancelled_at,c.reason AS cancellation_reason FROM work_orders w LEFT JOIN budget_cancellations c ON c.budget_version_id=w.budget_version_id WHERE w.atendimento_id=? AND w.budget_version_id=?').get(at,versionId)
     if(row){
       const original=fromRow(row)
@@ -95,7 +97,7 @@ export class WorkOrderRepository {
         // Old documents remain readable, but do not authorize execution.
         original.operationalStatus=active.order?.id===original.id?'current':active.requiresConsolidation&&!original.cancellation?'review-required':'superseded'
       }
-      if(revision===1)return original
+      if(revision===undefined||revision===(original.scope.orderIdentity?.revision??1))return original
       const later=this.db.prepare('SELECT * FROM work_order_revisions WHERE work_order_id=? AND revision=?').get(original.id,revision)
       if(!later)throw new ServiceError(404,'OS_REVISION_NOT_FOUND','Revisão da OS não encontrada.')
       return {...original,createdAt:String(later.created_at),authorization:{...original.authorization,confirmedAt:String(later.authorized_at)},scope:JSON.parse(String(later.scope_json)) as WorkOrderScope,revision:Number(later.revision),revisionId:String(later.id),revisionReason:String(later.reason)}
@@ -168,6 +170,15 @@ export class WorkOrderRepository {
     }
     if(!scope.sourceBudgetIds)scope.sourceBudgetIds=[version.id]
     const id=randomUUID()
+    // Serial remains a unique, immutable document key. For a legacy Experience
+    // continue the most recent number, counting cancelled issues as well.
+    const last=this.db.prepare(`SELECT w.id,w.serial,json_extract(w.scope_json,'$.orderIdentity') identity,
+      (SELECT MAX(revision) FROM work_order_revisions WHERE work_order_id=w.id) legacy_revision
+      FROM work_orders w WHERE w.experience_id=? ORDER BY w.serial DESC LIMIT 1`).get(experience.id)
+    const prior=last?.identity?JSON.parse(String(last.identity)) as WorkOrderScope['orderIdentity']:undefined
+    const serial=Number(this.db.prepare("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='work_orders'),0)+1 n").get()!.n)
+    scope.orderIdentity={id:prior?.id??String(last?.id??id),serial:prior?.serial??Number(last?.serial??serial),
+      revision:last?(prior?.revision??Number(last.legacy_revision??1))+1:1}
     this.db.prepare(`INSERT INTO work_orders(id,atendimento_id,budget_version_id,created_at,authorized_at,authorization_source,
       authorized_by,budget_number,budget_label,scope_json,experience_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id,at,version.id,createdAt,createdAt,'authenticated-session-confirmation',null,version.documentNumber??'',version.label,JSON.stringify(scope),experience.id)
@@ -186,7 +197,7 @@ export class WorkOrderRepository {
       if(version.cancellation)throw new ServiceError(409,'BUDGET_CANCELLED','Orçamento cancelado. Não é possível reemitir OS.')
       const latest=this.listRevisions(at,versionId)[0]!
       if(latest.scope.sourceBudgetIds||latest.operationalStatus==='superseded'||latest.operationalStatus==='review-required')
-        throw new ServiceError(409,'OS_NEW_BUDGET_REQUIRED','O escopo da OS mudou. Emita e autorize um novo orçamento para gerar um novo número de OS.')
+        throw new ServiceError(409,'OS_NEW_BUDGET_REQUIRED','O escopo da OS mudou. Emita e autorize um novo orçamento para atualizar a OS.')
       const revision=latest.revision??1
       if(confirmation.expectedRevision!==revision)
         throw new ServiceError(409,'OS_REVISION_CONFLICT','A OS já possui outra revisão. Atualize a consulta.')

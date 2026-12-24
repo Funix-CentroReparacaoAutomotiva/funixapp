@@ -65,7 +65,7 @@ export function experienceReceivables(db: DatabaseSync, experienceId: string, as
     if (title.directReversed) continue
     issued += title.amount
     settled += title.settled
-    if (title.due < asOfDay) overdue += title.amount - title.settled
+    if (title.due && title.due < asOfDay) overdue += title.amount - title.settled
   }
   return { issuedCents: checkedCents(issued), settledCents: checkedCents(settled), outstandingCents: checkedCents(issued - settled), overdueCents: checkedCents(overdue) }
 }
@@ -147,8 +147,9 @@ function projectCashFlow(db: DatabaseSync, now: number, period: string) {
   if (!validDeliveryDate(start)) invalid('Informe um mês válido.')
   const currentDay = today(now)
   const payments = db.prepare(`
-    SELECT s.*, t.kind, t.description, a.transaction_id
+    SELECT s.*, t.kind, t.description, a.transaction_id,c.stage
     FROM financial_settlements s JOIN financial_titles t ON t.id = s.title_id
+    LEFT JOIN financial_receipt_context c ON c.settlement_id=s.id
     LEFT JOIN financial_transaction_allocations a ON a.settlement_id = s.id
     ORDER BY s.date, s.id
   `).all()
@@ -160,6 +161,7 @@ function projectCashFlow(db: DatabaseSync, now: number, period: string) {
     existing.effectCents = String(BigInt(existing.effectCents) + BigInt(item.effectCents))
   }
   for (const row of payments) {
+    if(row.stage&&['credit','debit'].includes(String(row.payment_method)))continue
     const paid = BigInt(Number(row.amount_cents) - Number(row.discount_cents) - Number(row.withheld_iss_cents))
     if (!paid) continue
     const kind = row.kind as 'receivable' | 'payable'
@@ -171,6 +173,11 @@ function projectCashFlow(db: DatabaseSync, now: number, period: string) {
     add({ id: group ? `transaction-${group}` : `settlement-${row.id}`, date, label: group ? 'Baixa de títulos' : String(row.description), kind, cents: String(paid), effectCents: String(effect) })
     if (reversedDay)
       add({ id: `reversal-${row.id}`, date: reversedDay, label: String(row.description), kind: 'reversal', cents: String(paid), effectCents: String(-effect) })
+  }
+  for(const row of db.prepare('SELECT id,date,net_cents,reversed_at FROM financial_card_payouts').all()){
+    add({id:'payout-'+row.id,date:String(row.date),label:'Repasse de cartão',kind:'receivable',cents:String(row.net_cents),effectCents:String(row.net_cents)})
+    if(row.reversed_at)add({id:'payout-reversal-'+row.id,date:today(Date.parse(String(row.reversed_at))),
+      label:'Estorno de repasse',kind:'reversal',cents:String(row.net_cents),effectCents:String(-Number(row.net_cents))})
   }
   for (const row of db.prepare("SELECT * FROM financial_transactions WHERE kind = 'transfer' AND cash_date <= ?").all(currentDay)) {
     add({ id: `transaction-${row.id}`, date: String(row.cash_date), label: `${row.source_account} → ${row.target_account}`, kind: 'transfer', cents: String(row.transfer_cents), effectCents: '0' })
@@ -186,7 +193,7 @@ function projectCashFlow(db: DatabaseSync, now: number, period: string) {
   const opening = actual.filter(row => row.date < start).reduce((total, row) => total + BigInt(row.effectCents), 0n)
   const movements = actual.filter(row => row.date.startsWith(period))
   const realized = movements.reduce((total, row) => total + BigInt(row.effectCents), opening)
-  const openTitles = new FinanceRepository(db).openTitles().map(title => ({
+  const openTitles = new FinanceRepository(db).openTitles().filter(t=>t.dueDate).map(title => ({
     id: title.id, date: title.dueDate < currentDay ? currentDay : title.dueDate, dueDate: title.dueDate,
     label: title.description, kind: title.kind, cents: title.balanceCents, counterparty: title.counterparty,
   }))

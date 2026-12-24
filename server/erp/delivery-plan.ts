@@ -22,7 +22,7 @@ export function latestObservation(db:DatabaseSync,experienceId:string) {
     ORDER BY sequence DESC LIMIT 1`).get(experienceId)
 }
 
-export function deliveryPlan(db:DatabaseSync,experienceId:string,enteredAt:string|null,deliveryDate:string|null,today:string):DeliveryPlan {
+function proportionalPlan(db:DatabaseSync,experienceId:string,enteredAt:string|null,deliveryDate:string|null,today:string,replan=false):DeliveryPlan {
   const active=currentOrder(db,experienceId)
   const empty=(reason:DeliveryPlan['reason']):DeliveryPlan=>({reason,phases:[],start:null,totalPoints:'0',phase:null,overdue:!!deliveryDate&&today>deliveryDate})
   if(active.requiresConsolidation)return empty('consolidation')
@@ -35,7 +35,7 @@ export function deliveryPlan(db:DatabaseSync,experienceId:string,enteredAt:strin
   // Keep all phases in the forecast until a fresh observation confirms the position.
   const observation=latest&&active.sources.every(source=>source.authorizedAt<=String(latest.happened_at))?latest:undefined
   const originalStart=[localDay(enteredAt),...active.sources.map(source=>localDay(source.authorizedAt))].sort().at(-1)!
-  const start=observation?[originalStart,localDay(String(observation.happened_at))].sort().at(-1)!:originalStart
+  const start=[originalStart,observation?localDay(String(observation.happened_at)):'',replan?today:''].sort().at(-1)!
   const diff=Math.round((dateAt(deliveryDate)-dateAt(start))/86400000)
   const holidays=new Set(db.prepare('SELECT day FROM erp_workshop_holiday').all().map(row=>String(row.day)))
   const days=diff<0||diff>366?[]:Array.from({length:diff+1},(_,n)=>addDay(start,n)).filter(day=>![0,6].includes(new Date(dateAt(day)).getUTCDay())&&!holidays.has(day))
@@ -91,8 +91,7 @@ function lastMovement(db:DatabaseSync,id:string) {
   return db.prepare('SELECT * FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(id)
 }
 function appendPlanningEvent(db:DatabaseSync,id:string,action:string,timestamp:string,operator:string,payload:PlanRecord|CloseRecord) {
-  const prior=lastMovement(db,id)
-  if(!prior)return
+  const prior=lastMovement(db,id)??{phase:'scheduled',blocked:0,entered_at:null,departed_at:null,commercial_closed_at:null}
   db.prepare(`INSERT INTO erp_workshop_events
     (id,experience_id,happened_at,action,note,operator,phase,blocked,entered_at,departed_at,commercial_closed_at,request_json)
     VALUES (?,?,?,?,NULL,?,?,?,?,?,?,?)`).run(randomUUID(),id,timestamp,action,operator,
@@ -104,21 +103,31 @@ export function planningHistory(db:DatabaseSync,id:string) {
   const close=db.prepare("SELECT request_json FROM erp_workshop_events WHERE experience_id=? AND action='planning-close' ORDER BY sequence DESC LIMIT 1").get(id)
   return {original:plans.find(item=>!item.plan.reason)??null,revisions:plans,closure:close?JSON.parse(String(close.request_json)) as CloseRecord:null}
 }
+// A change of date, scope, calendar or observation never rewrites a saved forecast.
+export function deliveryPlan(db:DatabaseSync,id:string,enteredAt:string|null,deliveryDate:string|null,today:string):DeliveryPlan {
+  const last=db.prepare("SELECT request_json FROM erp_workshop_events WHERE experience_id=? AND action='plan-snapshot' ORDER BY sequence DESC LIMIT 1").get(id)
+  if(!last)return proportionalPlan(db,id,enteredAt,deliveryDate,today)
+  const {plan}=JSON.parse(String(last.request_json)) as PlanRecord
+  const reason=!plan.manual&&currentOrder(db,id).requiresConsolidation?'consolidation':plan.reason
+  return {...plan,reason,overdue:!!deliveryDate&&today>deliveryDate,phase:plan.phases.find(item=>item.due>=today)?.phase??null}
+}
+export function recordStagePlan(db:DatabaseSync,id:string,timestamp:string,operator:string,deliveryDate:string|null,plan:DeliveryPlan,origin:string) {
+  appendPlanningEvent(db,id,'plan-snapshot',timestamp,operator,{recordedAt:timestamp,operator,origin,deliveryDate,plan})
+}
+export function replanStages(db:DatabaseSync,id:string,enteredAt:string|null,deliveryDate:string|null,today:string){
+  return proportionalPlan(db,id,enteredAt,deliveryDate,today,true)
+}
 export function captureDeliveryPlan(db:DatabaseSync,id:string,timestamp:string,operator:string,origin:string) {
   if(!eventTable(db))return
   const prior=lastMovement(db,id)
   if(!prior?.entered_at||prior.departed_at||prior.phase==='finished')return
+  if(db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='plan-snapshot'").get(id))return
   const xp=db.prepare(`SELECT a.delivery_date FROM production_experiences e JOIN atendimentos a ON a.id=e.atendimento_id WHERE e.id=?`).get(id)
   if(!xp)return
   const deliveryDate=xp.delivery_date as string|null
   const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(timestamp))
-  const plan=deliveryPlan(db,id,String(prior.entered_at),deliveryDate,today)
-  const history=planningHistory(db,id)
-  if(plan.reason&&!history.original)return
-  const previous=history.revisions.at(-1)
-  const comparable=(p:DeliveryPlan)=>JSON.stringify([p.reason,p.phases,p.start,p.totalPoints,p.scopePhases,p.replanned])
-  if(previous&&previous.deliveryDate===deliveryDate&&comparable(previous.plan)===comparable(plan))return
-  appendPlanningEvent(db,id,'plan-snapshot',timestamp,operator,{recordedAt:timestamp,operator,origin,deliveryDate,plan})
+  const plan=proportionalPlan(db,id,String(prior.entered_at),deliveryDate,today)
+  if(!plan.reason)recordStagePlan(db,id,timestamp,operator,deliveryDate,plan,origin)
 }
 export function capturePlansForAtendimento(db:DatabaseSync,at:string,timestamp:string,operator:string,origin:string) {
   if(!eventTable(db))return

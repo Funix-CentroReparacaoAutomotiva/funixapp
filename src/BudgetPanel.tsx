@@ -110,10 +110,10 @@ export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,ex
   })
  }
  const stateOf=(v:VersionMeta):BudgetLifecycleState|null=>v.cancelledAt?'cancelled':status?.budgets.find(b=>b.id===v.id)?.state??null
- async function commercialAction(id:string,action:'consentimento-comercial',message:string){
+ async function commercialAction(id:string,action:'consentimento-comercial',message:string,internal=false){
   if(busy||!window.confirm(message))return
   await operation(async()=>{
-   await api(budgetPath(id)+'/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true})})
+   await api(budgetPath(id)+'/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true,internal})})
    await load();onScheduleSaved()
   })
  }
@@ -121,7 +121,8 @@ export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,ex
   if(!inConfirmation||stateOf(v)!=='negotiating')return null
   const revision=status?.budgets.find(b=>b.id===v.id)?.fixedPriceRevision
   if(revision!==(status?.commercial?.commercialMode==='fixed-price'?status.commercial.revision:undefined))return <p>Emita outro orçamento na modalidade e revisão vigentes para registrar consentimento.</p>
-  return <button type="button" className="budget-consent" disabled={busy} onClick={()=>void commercialAction(v.id,'consentimento-comercial',revision?'Confirmar escopo técnico sem cobrança adicional?':'Registrar que o cliente aprovou este orçamento?')}>Registrar consentimento</button>
+  return <><button type="button" className="budget-consent" disabled={busy} onClick={()=>void commercialAction(v.id,'consentimento-comercial',revision?'Confirmar escopo técnico sem cobrança adicional?':'Registrar que o cliente aprovou este orçamento?')}>Registrar consentimento</button>
+   {!revision&&<button type="button" className="budget-consent" disabled={busy} onClick={()=>void commercialAction(v.id,'consentimento-comercial','Confirmar garantia ou retrabalho por conta da FUNIX, sem cobrança ao cliente?',true)}>Concordância interna FUNIX</button>}</>
  }
  const unavailableOrder=()=> <DocumentButton kind="os" state="unavailable" disabled title="OS ainda não emitida"/>
  const lifecycle=(v:VersionMeta)=>{
@@ -158,7 +159,7 @@ export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,ex
    <DocumentButton kind="cancel" onClick={()=>cancelBudget(selected.id)} disabled={busy||!!selected.cancellation} title={selected.cancellation?'Orçamento já cancelado':'Cancelar orçamento e OS'}/>
   </div>
   {selectedMeta&&<>{lifecycle(selectedMeta)}{consentButton(selectedMeta)}</>}
-  {order&&<><p className="at-form-hint">{order.number}{!order.scope.sourceBudgetIds?' · R'+String(order.revision??1).padStart(2,'0'):''} · {order.scope.lines.length} itens · Entrega: {deliveryDateLabel(order.scope.deliveryDate)} · {order.cancellation?'OS cancelada':order.operationalStatus==='superseded'?'OS substituída':order.operationalStatus==='review-required'?'Requer consolidação':selectedMeta?.workOrderNeedsReissue?'Reemissão necessária':'OS autorizada'}</p>
+  {order&&<><p className="at-form-hint">{order.number}{order.scope.orderIdentity||!order.scope.sourceBudgetIds?' · R'+String(order.revision??1).padStart(2,'0'):''} · {order.scope.lines.length} itens · Entrega: {deliveryDateLabel(order.scope.deliveryDate)} · {order.cancellation?'OS cancelada':order.operationalStatus==='superseded'?'OS substituída':order.operationalStatus==='review-required'?'Requer consolidação':selectedMeta?.workOrderNeedsReissue?'Reemissão necessária':'OS autorizada'}</p>
    {selectedMeta?.workOrderNeedsReissue&&!order.cancellation&&<><p role="status">A previsão do Atendimento mudou para {deliveryDateLabel(selectedMeta.deliveryDate)}. A OS anterior foi preservada.</p><button className="primary-btn" disabled={busy} onClick={()=>void reissueOrder(selected.id,order.revision??1)}>Emitir nova revisão</button></>}
    {!order.cancellation&&!selected.cancellation&&!order.scope.sourceBudgetIds&&correctOpticalWorkOrderScope(order.scope,selected.snapshot)&&<button type="button" className="primary-btn" disabled={busy} onClick={()=>void correctOpticalStages(selected.id,order)}>Corrigir etapas da restauração óptica</button>}
     {orderHistory.length>1&&<details><summary>Histórico de emissões da OS</summary>{orderHistory.map((item,index)=><p key={item.revision??1}><a href={orderUrl(selected.id,item.revision??1)} target="_blank" rel="noopener noreferrer">R{String(item.revision??1).padStart(2,'0')} · {deliveryDateLabel(item.scope.deliveryDate)}</a> · {item.cancellation?'Cancelada':index===0?selectedMeta?.workOrderNeedsReissue?'Desatualizada':'Vigente':'Substituída'}</p>)}</details>}

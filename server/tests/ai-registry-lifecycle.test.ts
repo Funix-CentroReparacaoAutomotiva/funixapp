@@ -270,7 +270,7 @@ test('Pagador de Experiência encerrada preserva OS, eventos, títulos e recebim
     const duplicate=repo.save({kind:'entity',text:'Associação QA histórica'})
     const client=repo.save({kind:'entity',text:'Cliente QA da Experiência'})
     const vehicle=repo.save({kind:'vehicle',text:'Veículo QA',plate:'QAZ1A01'})
-    const record=at.create({references:{person:[{id:client.id,text:client.text}],contact:[],
+    const record=at.create({references:{person:[{id:client.id,text:client.text}],contact:[{id:null,text:'11987654004',entityId:client.id}],
       vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[{id:duplicate.id,text:duplicate.text,payerType:'Associação'}]}},false,true)
     const fixture=commercialFixture(db,true,record.id),budgets=new BudgetRepository(db),production=new ProductionRepository(db)
     const input={scenarioId:fixture.scenario.id,negotiation:{mode:'none'}}

@@ -17,7 +17,7 @@ import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
 
 const {integratedWorkflows,operatorInventory}=createRequire(import.meta.url)('../../scripts/operador-n8n/catalogo-integrado.mjs')
 
-test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem simular eventos físicos',async()=>{
+test('Operador IA consulta e planeja Oficina, registra diário e preserva pausa humana',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'funix-ai-operations-')),database=join(dir,'synthetic.sqlite')
   const token=randomBytes(32).toString('base64url'),legacy=randomBytes(32).toString('base64url')
   const readOnly=randomBytes(32).toString('base64url')
@@ -170,7 +170,7 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
     assert.equal((await success('experiencia.detalhar',{id:xp})).data.atendimentoId,at)
     assert.equal((await success('oficina.veiculo',{experienceId:xp})).data.vehicle.present,false)
     assert.equal((await success('oficina.patio',{})).data.vehicles[0].experienceId,xp)
-    assert.equal((await call('oficina.impedir',{experienceId:xp,revision:0,note:'Peça pendente'},randomUUID())).status,409)
+    assert.equal((await call('oficina.impedir',{experienceId:xp,revision:0,note:'Peça pendente'},randomUUID())).status,403)
     const reschedule={atendimentoId:at,scheduledEntry:'2026-11-20T11:30',expectedAtendimentoRevision:reread.revision,
       expectedExperienceRevision:scheduled.experience!.revision}
     const rescheduleKey=randomUUID()
@@ -198,11 +198,10 @@ test('Operador IA consulta e planeja Oficina, registra diário e impedimento sem
       expectedExperienceRevision:state.experience!.revision},randomUUID())).status,409)
     const block={experienceId:xp,revision:vehicle().revision,note:'Peça pendente'}
     const blockKey=randomUUID()
-    assert.equal((await success('oficina.impedir',block,blockKey)).data.blocked,true)
     const events=count('erp_workshop_events')
-    assert.equal((await success('oficina.impedir',block,blockKey)).replayed,true)
+    assert.equal((await call('oficina.impedir',block,blockKey)).status,403)
     assert.equal(count('erp_workshop_events'),events)
-    assert.equal((await call('oficina.qualidade.registrar',{...block,note:'Outro relato'},randomUUID())).status,409)
+    assert.equal((await call('oficina.qualidade.registrar',{...block,revision:0,note:'Outro relato'},randomUUID())).status,409)
     await success('oficina.qualidade.registrar',{experienceId:xp,revision:vehicle().revision,note:'Risco informado pela equipe'},randomUUID())
     const workshopHistory=(await success('oficina.historico',{experienceId:xp})).data.events
     assert.equal(workshopHistory[0].operator,'IA:qa-workshop')

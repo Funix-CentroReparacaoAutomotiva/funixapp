@@ -20,11 +20,12 @@ const settled: Record<Kind, string> = { receivable: 'Recebido', payable: 'Pago' 
 const settle: Record<Kind, string> = { receivable: 'Registrar recebimento', payable: 'Registrar pagamento' }
 
 function calendarDate(date: string) {
+  if(!date)return 'A definir'
   return date.split('-').reverse().join('/')
 }
 
 function isOverdue(title: FinancialTitle, today: string) {
-  return title.balanceCents > 0 && title.dueDate < today
+  return title.balanceCents > 0 && !!title.dueDate && title.dueDate < today
 }
 
 function Metric({ label, children }: { label: string; children: ReactNode }) {

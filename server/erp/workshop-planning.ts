@@ -51,6 +51,8 @@ function sources(db: DatabaseSync) {
     (SELECT scope_json FROM work_order_revisions WHERE work_order_id=w.id ORDER BY revision DESC LIMIT 1) AS revised_scope
     FROM work_orders w JOIN budget_versions b ON b.id=w.budget_version_id
     WHERE w.experience_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM budget_cancellations c WHERE c.budget_version_id=b.id)
+      AND NOT EXISTS(SELECT 1 FROM erp_experience_cancellations c WHERE c.experience_id=w.experience_id)
+      AND NOT EXISTS(SELECT 1 FROM erp_workshop_events e WHERE e.experience_id=w.experience_id AND e.phase='departed')
     ORDER BY w.serial`).all()
   const activeExperiences=new Map<string,ReturnType<typeof currentOrder>>()
   return rows.flatMap(row => {
@@ -242,8 +244,8 @@ export function workshopPlanning(request: ErpRequest): unknown {
   }
   const end = days.at(-1)!.day, source = sources(db), resources = readResources(db), plans = readPlans(db)
   const bySource = new Map(source.map(item => [item.id,item]))
-  const vehicles = listWorkshopVehicles(db,now()).filter(vehicle => (!vehicle.departedAt && !vehicle.yardExitRecordedAt) ||
-    plans.some(plan => plan.experienceId === vehicle.experienceId && plan.end >= start && plan.start <= end))
+  const vehicles = listWorkshopVehicles(db,now()).filter(vehicle => !vehicle.cancelled && ((!vehicle.departedAt && !vehicle.yardExitRecordedAt) ||
+    plans.some(plan => plan.experienceId === vehicle.experienceId && plan.end >= start && plan.start <= end)))
   const priorities = new Map<string,number>()
   for (const plan of plans) {
     const previous = priorities.get(plan.experienceId) ?? 10000

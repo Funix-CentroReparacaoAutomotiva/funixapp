@@ -25,6 +25,9 @@ export function paymentCents(settlement: FinancialSettlement) {
 }
 
 export interface FinancialSettlement {
+  stage?: 'advance'|'receipt'|'invoice'
+  cardPendingCents?: number
+  cardNetCents?: number
   id: string
   amountCents: number
   date: string
@@ -67,6 +70,13 @@ export interface FinancialOverview {
 }
 
 export interface ExperienceFinance {
+  payouts?: {id:string;settlementId:string;date:string;amountCents:number;netCents:number}[]
+  delivered?: boolean
+  amountKnown?: boolean
+  sources?: {id:string;label:string;amountCents:number|null;internal:boolean;installments?:number;depositCents?:number|null}[]
+  noChargeReason?: string
+  operatorPendingCents?: number
+  overallocatedCents?: number
   commercialMode?:'fixed-price'
   invoices?:Array<{number:string;date:string;amountCents:number}>
   billedCents?:number
@@ -77,6 +87,6 @@ export interface ExperienceFinance {
   balanceCents: number
   titledCents: number
   untitledCents: number
-  openTitles: Pick<FinancialTitle, 'id' | 'dueDate' | 'balanceCents'>[]
+  openTitles: Pick<FinancialTitle, 'id' | 'dueDate' | 'balanceCents' | 'description'>[]
   receipts: (FinancialSettlement & {titleId: string})[]
 }

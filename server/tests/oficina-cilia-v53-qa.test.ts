@@ -25,7 +25,7 @@ test('QA conjunto: V52 para V53 preserva vistoria, pintura, OR substituto e OS; 
   const registry=new CustomerRepository(initial),records=new AtendimentoRepository(initial)
   const customer=registry.save({kind:'entity',text:'Cliente QA Oficina Cilia'})
   const vehicle=registry.save({kind:'vehicle',text:'Veículo sintético',brand:'Montadora QA',model:'Modelo QA',plate:'QAV5A53',modelYear:'2026'})
-  const record=records.create({references:{person:[{id:customer.id,text:customer.text}],contact:[],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[]}},false,true)
+  const record=records.create({references:{person:[{id:customer.id,text:customer.text}],contact:[{id:null,text:'11987654005',entityId:customer.id}],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[]}},false,true)
   const f=commercialFixture(initial,true,record.id),budgets=new BudgetRepository(initial),prod=new ProductionRepository(initial,now)
   const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}} as const
   const budget=await budgets.emit(record.id,{...input,previewToken:budgets.preview(record.id,input).token,idempotencyKey:randomUUID()})

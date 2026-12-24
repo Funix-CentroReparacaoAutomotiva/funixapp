@@ -49,7 +49,7 @@ test('Technical authorization creates a frozen, operational-only OS, with no com
   assert.equal(os.budgetVersionId,version.id)
   assert.equal(os.authorization.operatorId,null)
   assert.equal(os.authorization.source,'authenticated-session-confirmation')
-  assert.deepEqual(os.scope,{...operationalScope(version),vehicle:{description:'Veículo sintético',plate:'QA-000'},deliveryDate:null,sourceBudgetIds:[version.id]})
+  assert.deepEqual(os.scope,{...operationalScope(version),vehicle:{description:'Veículo sintético',plate:'QA-000'},deliveryDate:null,sourceBudgetIds:[version.id],orderIdentity:{id:os.id,serial:1,revision:1}})
   assert.deepEqual(os.scope.lines.map(l=>l.id),version.snapshot.calculation.lines.filter(l=>l.included).map(l=>l.id))
   const only=JSON.stringify(os)
   for(const privateKey of ['finalUnit','manualPrice','discount','subtotal','installments','factors','energy','conditions','residual','unit','total'])
@@ -136,7 +136,7 @@ test('HTTP OS endpoints require login and Origin and return the persisted operat
  try{
   const{fixture,version}=await emitted(db)
   let stamped=0
-  const handler=createRequestHandler({atendimentos:new AtendimentoRepository(db),password:'synthetic-password-123',origin,budgetRenderer:syntheticRenderer,cancelledPdfRenderer:async source=>{stamped++;return Buffer.concat([source,Buffer.from('CANCELADO-MOCK')])}})
+  const handler=createRequestHandler({atendimentos:new AtendimentoRepository(db),supervisorPassword:'qa-supervisor-123',password:'synthetic-password-123',origin,budgetRenderer:syntheticRenderer,cancelledPdfRenderer:async source=>{stamped++;return Buffer.concat([source,Buffer.from('CANCELADO-MOCK')])}})
   async function request(path:string,method='GET',body?:unknown,cookie?:string,otherOrigin=origin){
    const req=Object.assign(Readable.from(body===undefined?[]:[JSON.stringify(body)]),{
     url:path,method,headers:{...(cookie?{cookie}:{}),...(method!=='GET'?{origin:otherOrigin,'content-type':'application/json'}:{})},
@@ -164,24 +164,26 @@ test('HTTP OS endpoints require login and Origin and return the persisted operat
   assert.equal((await request(url,'POST',{authorized:true},cookie)).status,409)
   assert.equal((await request(technical,'POST',{confirmed:true})).status,401)
   assert.equal((await request(technical,'POST',{confirmed:true},cookie,'https://invalid.example')).status,403)
-  assert.equal((await request(technical,'POST',{confirmed:false},cookie)).status,422)
-  assert.equal((await request(technical,'POST',{confirmed:true,operator:'Supervisor QA'},cookie)).status,409)
+  assert.equal((await request(technical,'POST',{confirmed:true},cookie)).status,403)
+  const supervisorCookie=(await request('/api/session','POST',{password:'qa-supervisor-123'})).headers.get('set-cookie')!.split(';')[0]!
+  assert.equal((await request(technical,'POST',{confirmed:false},supervisorCookie)).status,422)
+  assert.equal((await request(technical,'POST',{confirmed:true,operator:'Supervisor QA'},supervisorCookie)).status,409)
   identifyForProduction(db,fixture.at.id)
   const scheduleBody=scheduleInput(db,fixture.at.id,[version.id])
   assert.equal((await request(schedule,'POST',scheduleBody)).status,401)
   assert.equal((await request(schedule,'POST',scheduleBody,cookie,'https://invalid.example')).status,403)
   assert.equal((await request(schedule,'POST',scheduleBody,cookie)).status,200)
   assert.equal(db.prepare('SELECT COUNT(*) n FROM work_orders').get()!.n,0)
-  assert.equal((await request(technical,'POST',{confirmed:true,operator:'Supervisor QA'},cookie)).status,409)
+  assert.equal((await request(technical,'POST',{confirmed:true,operator:'Supervisor QA'},supervisorCookie)).status,409)
   const experienceId=new ProductionRepository(db).get(fixture.at.id).experience!.id
   const entry=await request('/api/erp/workshop/movement','POST',{experienceId,revision:0,requestId:'synthetic-qa-entry',action:'entry',operator:'Supervisor QA'},cookie)
   assert.equal(entry.status,200)
-  const created=await request(technical,'POST',{confirmed:true,operator:'Supervisor QA'},cookie)
+  const created=await request(technical,'POST',{confirmed:true,operator:'Supervisor QA'},supervisorCookie)
   assert.equal(created.status,200)
   const order=await created.json()
   assert.equal(order.number,'OS-000001')
   assert.equal((await (await request(url,'GET',undefined,cookie)).json()).id,order.id)
-  assert.equal((await (await request(technical,'POST',{confirmed:true,operator:'Supervisor QA'},cookie)).json()).id,order.id)
+  assert.equal((await (await request(technical,'POST',{confirmed:true,operator:'Supervisor QA'},supervisorCookie)).json()).id,order.id)
   const pdf=await request(url+'/pdf','GET',undefined,cookie)
   assert.equal(pdf.status,200)
   assert.equal(pdf.headers.get('content-type'),'application/pdf')
@@ -236,7 +238,7 @@ test('HTTP rejects removed entry and document shortcuts, including after consent
   identifyForProduction(db,at)
   production.schedule(at,scheduleInput(db,at,[version.id]))
   assert.ok([404,405].includes((await post('/api/atendimentos/'+at+'/experiencia/operacao',{inOperation:true})).status))
-  assert.equal((await post(path+'/autorizacao-tecnica',{confirmed:true,operator:'Supervisor QA'})).status,409)
+  assert.equal((await post(path+'/autorizacao-tecnica',{confirmed:true,operator:'Supervisor QA'})).status,403)
   assert.equal(production.get(at).experience?.inOperation,false)
   assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,0)
  }finally{

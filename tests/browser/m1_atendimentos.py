@@ -35,6 +35,7 @@ class Harness:
         self.temp = tempfile.TemporaryDirectory(prefix="funix-m1-browser-")
         self.folder = Path(self.temp.name)
         self.password = secrets.token_hex(20)
+        self.supervisor = secrets.token_hex(20)
         self.processes: list[subprocess.Popen] = []
         self.logs = []
         self.api: subprocess.Popen | None = None
@@ -63,6 +64,7 @@ class Harness:
             "NODE_ENV": "development", "FUNIX_API_HOST": "127.0.0.1", "FUNIX_API_PORT": "8787",
             "FUNIX_APP_ORIGIN": ORIGIN, "FUNIX_DATABASE_PATH": str(self.folder / "atendimentos.sqlite"),
             "FUNIX_OPERATOR_PASSWORD": self.password,
+            "FUNIX_SUPERVISOR_PASSWORD": self.supervisor,
             "FUNIX_JSREPORT_ENDPOINT": "http://127.0.0.1:8788/api/report",
             "FUNIX_JSREPORT_USERNAME": "synthetic", "FUNIX_JSREPORT_PASSWORD": self.password,
         })
@@ -134,6 +136,11 @@ class Harness:
             else:
                 await dialog.dismiss()
         page.on("dialog", dialog_handler)
+
+    async def switch_role(self, context, supervisor=False):
+        response = await context.request.post(ORIGIN + "/api/session", headers={"Origin": ORIGIN},
+                                              data={"password": self.supervisor if supervisor else self.password})
+        assert response.ok, await response.text()
 
     async def login(self, page):
         field = page.get_by_label("Senha de acesso")

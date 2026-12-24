@@ -1,3 +1,4 @@
+import {lifecycle} from './lifecycle.ts'
 import {randomUUID} from 'node:crypto'
 import {funnelIdentities} from '../primary-contact.ts'
 import {followup} from './sales-events.ts'
@@ -211,15 +212,16 @@ function tracking(db:DatabaseSync,query:URLSearchParams,now:number,matching?:Set
   const production=new ProductionRepository(db,()=>now)
   const workshopPhases = new Map(listWorkshopPhases(db).map(phase => [phase.id,phase]))
   return listWorkshopVehicles(db,now)
-    .filter(v=>(includeClosed||!v.commercialClosedAt)&&(!matches||matches.has(v.atendimentoId)))
+    .filter(v=>!v.cancelled&&(!matches||matches.has(v.atendimentoId)))
     .flatMap(vehicle=>{
       const context=contexts.get(vehicle.atendimentoId)??blankContext
       if(!criteria(context,query))return []
       const phase=workshopPhases.get(vehicle.phase)!
       const overview=production.get(vehicle.atendimentoId)
+      if(!includeClosed&&(overview.lifecycle?.status==='Encerrada'||vehicle.commercialClosedAt&&!overview.lifecycle?.delivery))return []
       const accepted=overview.budgets.filter(b=>!b.fixedPriceRevision&&approvedStates.has(b.state??''))
       return [{
-        vehicle,commercialPhase:phase.commercial,tone:phase.tone,context,budgets:overview.budgets,
+        lifecycle:overview.lifecycle,vehicle,commercialPhase:phase.commercial,tone:phase.tone,context,budgets:overview.budgets,
         approvedValue:overview.commercial?.amountCents?new Q(BigInt(overview.commercial.amountCents),100n).toString():accepted.length?accepted.reduce((total,b)=>total.add(Q.from(b.total)),ZERO).toString():null,
         lastContactAt:contacts.get(vehicle.atendimentoId)??null,
         receivables:experienceReceivables(db,vehicle.experienceId,localDay.format(now)),
@@ -280,7 +282,12 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
   const range=negotiating.reduce((total,c)=>({
     min:total.min.add(Q.from(c.record.commercialValue!.min)),max:total.max.add(Q.from(c.record.commercialValue!.max)),
   }),{min:ZERO,max:ZERO})
-  const closed=listWorkshopVehicles(db,now).filter(v=>included(v.atendimentoId)&&v.commercialClosedAt&&within(v.commercialClosedAt))
+  const closed=listWorkshopVehicles(db,now).filter(v=>{
+    if(!included(v.atendimentoId)||v.phase!=='departed')return false
+    const state=lifecycle(db,v.experienceId,v.atendimentoId)
+    if(!state.delivery)return !!v.commercialClosedAt&&within(v.commercialClosedAt)
+    return state.status==='Encerrada'&&within(state.delivery.deliveredAt)
+  })
   const scheduledIds=new Set(db.prepare(operationalAtendimentos).all().map(row=>String(row.atendimento_id)))
   // Before versioned reasons, the same selection was recorded at submission and confirmation.
   const exits=new Map(db.prepare(`SELECT e.atendimento_id,e.occurred_at,e.reason,
@@ -334,7 +341,7 @@ function dashboard(db:DatabaseSync,query:URLSearchParams,now:number) {
       {label:'Valor médio',value:mean===null?'—':asMoney(mean),definition:'Valor aprovado dividido pelo número de contratações por valor fechado e orçamentos consentidos no período.',records:approvalIds},
       {label:'Em negociação',value:negotiating.length?(range.min.cmp(range.max)===0?asMoney(range.min.toString()):asMoney(range.min.toString())+' a '+asMoney(range.max.toString())):'—',definition:'Faixa de valor dos atendimentos atualmente Em negociação. Cenários alternativos não são somados.',records:negotiating.map(c=>c.record.id),href:'/vendas/funil?stage=em-negociacao'},
       {label:'Serviços adicionais',value:String(others.length),definition:'Atendimentos com orçamento adicional de valor positivo aprovado após a primeira venda.',records:others},
-      {label:'Experiências encerradas',value:String(closed.length),definition:'Fechamentos comerciais registrados após a saída física no período.',records:closed.map(v=>v.atendimentoId)},
+      {label:'Experiências encerradas',value:String(closed.length),definition:'Entregas do período atualmente encerradas e fechamentos comerciais históricos do período.',records:closed.map(v=>v.atendimentoId)},
     ] satisfies SalesMetric[],
     priorities:[
       {label:'Novos contatos',records:cards.filter(c=>c.lane==='novo-lead').map(c=>c.record.id)},

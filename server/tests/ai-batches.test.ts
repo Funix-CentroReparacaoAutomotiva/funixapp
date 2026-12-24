@@ -107,7 +107,7 @@ test('pátio pela API recebe sem orçamento por lote supervisionado e libera OS 
   const preview=budgetRepo.preview(at,{scenarioId:f.scenario.id,negotiation:{mode:'none'}})
   const credentials=initAiTools(db,origin,file,{mode:'production-supervised',productionOrigin:origin})
   // Same deterministic renderer used by the existing tests.
-  const app=createApp({atendimentos:new AtendimentoRepository(db),origin,password:'qa-password-operador',now:()=>instant,
+  const app=createApp({atendimentos:new AtendimentoRepository(db),origin,password:'qa-password-operador',supervisorPassword:'qa-supervisor-synthetic',now:()=>instant,
     aiToolCredentials:credentials,budgetRenderer:syntheticRenderer})
   app.listen(0,'127.0.0.1')
   await once(app,'listening')
@@ -179,14 +179,15 @@ test('pátio pela API recebe sem orçamento por lote supervisionado e libera OS 
     assert.equal(refused.data.actions[0].errorCode,'AI_BATCH_HUMAN_REFUSED')
     assert.equal((await approve(beforeFinish)).status,409)
 
-    const finished=await fetch(base+'/api/erp/workshop/movement',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},
+    const supervisor=await fetch(base+'/api/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({password:'qa-supervisor-synthetic'})})
+    const finished=await fetch(base+'/api/erp/workshop/movement',{method:'POST',headers:{origin,cookie:supervisor.headers.get('set-cookie')!.split(';')[0]!,'content-type':'application/json'},
       body:JSON.stringify({action:'phase',phase:'finished',experienceId:vehicle.experienceId,revision:vehicle.movementRevision,
         note:'Conclusão técnica confirmada por operador sintético',operator:'Operador QA',requestId:randomUUID()})})
     assert.equal(finished.status,200,await finished.text())
     const extraPlates=['QAZ1B24','QAZ1B25','QAZ1B26']
     const production=new ProductionRepository(db)
     for(const extraPlate of extraPlates){
-      const added=f.atendimentos.create({name:'Cliente sintético',plate:extraPlate,vehicle:'Veículo sintético',purpose:'commercial'})
+      const added=f.atendimentos.create({name:'Cliente sintético',phone:'11989990001',plate:extraPlate,vehicle:'Veículo sintético',purpose:'commercial'})
       const record=identifyForProduction(db,added.id)
       f.pricing.saveSettings(record.id,{revision:f.pricing.settings(record.id).revision,tableId:'table',colorId:'color',riskId:'risk',mrId:'mr'})
       const [piece]=f.commercial.add(record.id,{pieceCodes:['capo']})
@@ -239,10 +240,10 @@ test('pátio pela API recebe sem orçamento por lote supervisionado e libera OS 
     assert.equal((await approve(returnPlan)).status,200)
     for(let i=0;i<80;i++){end=await call(aiBatchPath,'lote.consultar',{id:returnPlan.id});if(end.state==='complete')break;await new Promise(resolve=>setTimeout(resolve,30))}
     assert.equal(end.counts.applied,1)
-    assert.ok(db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='return-without-work'").get(reread.experienceId))
+    assert.ok(db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='yard-exit'").get(reread.experienceId))
 
     const simplePlate='QAZ1B29'
-    const added=f.atendimentos.create({name:'Cliente sintético',plate:simplePlate,vehicle:'Veículo sintético',purpose:'commercial'})
+    const added=f.atendimentos.create({name:'Cliente sintético',phone:'11989990002',plate:simplePlate,vehicle:'Veículo sintético',purpose:'commercial'})
     const record=identifyForProduction(db,added.id)
     const experienceId=production.schedule(record.id,scheduleInput(db,record.id,[])).experience!.id
     const {revision}=handleWorkshop({db,now:()=>instant,method:'POST',path:'/movement',query:new URLSearchParams(),

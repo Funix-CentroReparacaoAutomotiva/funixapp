@@ -28,11 +28,16 @@ export function boardDeadline(input:{today:string;due:string|null;departedDay:st
   return plan.phases.some(stage=>stage.due>due)?'risk':'on'
 }
 
-// The source stores inclusive DAY deadlines, not hours or actual durations.
+// The board groups deadlines by day, including manual deadlines with local time.
 // Repeated deadlines share the day; no invented hourly starts or completions.
 export function boardPlannedCells(plan:DeliveryPlan|null,days:BoardDay[]):BoardCell[] {
   const cells=days.map(({day})=>({day,activities:[] as BoardActivity[]}))
-  if(!plan||plan.reason||!plan.start)return cells
+  if(!plan||plan.reason)return cells
+  if(plan.manual){
+    for(const stage of plan.phases)cells.find(cell=>cell.day===stage.due)?.activities.push({phase:stage.phase,observed:false})
+    return cells
+  }
+  if(!plan.start)return cells
   let previous:string|null=null
   for(const stage of plan.phases){
     if(['scheduled','finished','departed'].includes(stage.phase))continue

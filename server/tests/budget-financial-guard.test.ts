@@ -19,7 +19,7 @@ async function setup(db:Db) {
   const customers=new CustomerRepository(db), records=new AtendimentoRepository(db)
   const customer=customers.save({kind:'entity',text:'Cliente QA #475'})
   const vehicle=customers.save({kind:'vehicle',text:'Veículo sintético QA',brand:'Montadora QA',model:'Modelo QA',plate:'QAF5A53',modelYear:'2026'})
-  const record=records.create({references:{person:[{id:customer.id,text:customer.text}],contact:[],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[]}},false,true)
+  const record=records.create({references:{person:[{id:customer.id,text:customer.text}],contact:[{id:null,text:'11987654321'}],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[]}},false,true)
   const f=commercialFixture(db,true,record.id), at=record.id
   const budgets=new BudgetRepository(db), production=new ProductionRepository(db,instant), finance=new FinanceRepository(db,instant), cancel=new BudgetCancellationRepository(db,instant)
   const emit=async(scenarioId:string)=>{

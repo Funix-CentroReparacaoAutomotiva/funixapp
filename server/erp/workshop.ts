@@ -1,19 +1,17 @@
-import {departureDay} from './workshop-read.ts'
 import {handleVehiclePaint} from './vehicle-paint.ts'
-import {ServiceError} from '../errors.ts'
 import {normalizedPlate} from '../atendimentos.ts'
 import {parseEntryPurpose,writeEntryPurpose} from './entry-purpose.ts'
 import {handleEntryInspection} from './entry-inspection.ts'
 import {paintCandidatesForExperience} from './paint-library.ts'
 import type { DatabaseSync } from 'node:sqlite'
-import { workshopPhases } from '../../shared/erp.ts'
+import { workshopPhases, type DeliveryPlan } from '../../shared/erp.ts'
 import {validDeliveryDate} from '../../shared/delivery-date.ts'
 import {writeDeliveryDate} from '../delivery-date.ts'
 import {assertNoArchivedEntityReference} from '../registry-lifecycle.ts'
 import {requestCommercialReview} from './technical-request.ts'
 import {currentOrder} from './current-order.ts'
 import {canReturnWithoutWork} from './workshop-departure.ts'
-import {deliveryPlan,captureDeliveryPlan,capturePlanningClosure,planningHistory} from './delivery-plan.ts'
+import {deliveryPlan,captureDeliveryPlan,capturePlanningClosure,planningHistory,recordStagePlan,replanStages} from './delivery-plan.ts'
 import { readVisualManagement } from './visual-management.ts'
 import { inputObject, transaction } from '../scenarios.ts'
 import type { ErpRequest } from './contracts.ts'
@@ -72,7 +70,9 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
   const {experienceId, requestId, revision, action, phase} = data
   const physicalExit = action === 'yard-exit'
   const note = typeof data.note === 'string' ? data.note.trim() : ''
-  const operator = physicalExit || action === 'reentry' ? actor ?? '' : typeof data.operator === 'string' ? data.operator.trim() : ''
+  const pause=action==='block'||action==='unblock'
+  if(pause&&!actor)throw workshopError('A pausa exige o responsável operacional autenticado.',403)
+  const operator = physicalExit || action === 'reentry' || pause ? actor ?? '' : typeof data.operator === 'string' ? data.operator.trim() : ''
   if (typeof experienceId !== 'string' || !experienceId || typeof requestId !== 'string' ||
       !/^[a-z0-9-]{8,100}$/i.test(requestId) || typeof revision !== 'number' ||
       !Number.isSafeInteger(revision) || revision < 0 || note.length > 1000 ||
@@ -94,7 +94,8 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
   const payload = JSON.stringify([experienceId, revision, action, phase, note, operator,...(historical?[historical]:[]),
     ...(setsDeliveryDate?[deliveryDate,expectedDeliveryDate]:[]),...(purpose?[purpose]:[]), ...(exitDetails?[exitDetails]:[])])
   return transaction(db, () => {
-    const previousRequest = db.prepare('SELECT request_json FROM erp_workshop_events WHERE id=?').get(requestId)
+    const previousRequest = db.prepare(`SELECT CASE WHEN json_type(request_json,'$[#-1].supervisorSession') IS NOT NULL
+      THEN json_remove(request_json,'$[#-1]') ELSE request_json END AS request_json FROM erp_workshop_events WHERE id=?`).get(requestId)
     const yard = listWorkshopVehicles(db,now())
     const current = yard.find(vehicle => vehicle.experienceId === experienceId)
     if (!current) throw workshopError('Experiência não encontrada.', 404)
@@ -103,14 +104,14 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
       return current
     }
     assertNoArchivedEntityReference(db,current.atendimentoId)
+    if(current.cancelled||(action!=='commercial-close'&&(current.phase==='departed'||
+       db.prepare('SELECT 1 FROM erp_deliveries WHERE experience_id=?').get(experienceId))))
+      throw workshopError('A produção desta Experiência foi encerrada.',409)
     if (current.revision !== revision) throw workshopError('O veículo foi atualizado. Confira os dados antes de tentar novamente.', 409)
     const timestamp = new Date(now()).toISOString()
     let {phase: nextPhase, blocked, enteredAt, commercialClosedAt} = current
     let departedAt = current.yardExitRecordedAt ?? current.departedAt
     let eventAction = String(action)
-    // Never persist the projected phase as an actual phase on unrelated events.
-    const actual=db.prepare('SELECT phase FROM erp_workshop_events WHERE experience_id=? ORDER BY sequence DESC LIMIT 1').get(experienceId)
-    if(current.phaseProjected&&actual)nextPhase=actual.phase as typeof nextPhase
     const requireOperationalOrder = () => {
       const active=currentOrder(db,experienceId)
       if(!active.order)
@@ -118,25 +119,27 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
           ? 'Consolide a OS vigente antes de avançar a operação.'
           : 'Autorize tecnicamente o orçamento e emita a OS oficial antes de avançar a operação.',409)
     }
-    if (action==='observe'||action==='awaiting-start'||(action==='phase'&&phase!=='finished'))
-      captureDeliveryPlan(db,experienceId,timestamp,operator,'antes da atualização de fase')
     switch (action) {
       case 'reentry':
       case 'entry': {
         if (action === 'reentry' && (!current.yardExitRecordedAt || current.yardDeliveryConfirmed))
           throw workshopError('A nova entrada exige uma saída do pátio registrada.',409)
-        if (!current.plate || (action === 'entry' && (nextPhase !== 'scheduled' || enteredAt)))
-          throw workshopError('Confira a situação da Experiência e a placa antes de confirmar a entrada.')
-        // An existing Experience has its own entry and inspection lifecycle.
-        if(yard.some(vehicle=>vehicle.experienceId!==experienceId&&vehicle.present&&normalizedPlate(vehicle.plate)===normalizedPlate(current.plate)))
+        const plate=normalizedPlate(current.plate)
+        if ((!plate&&!current.model.trim()) || (action === 'entry' && (nextPhase !== 'scheduled' || enteredAt)))
+          throw workshopError('Confira a situação da Experiência e a identificação do veículo ou bem.')
+        if(plate&&yard.some(vehicle=>vehicle.experienceId!==experienceId&&vehicle.present&&normalizedPlate(vehicle.plate)===plate))
           throw workshopError('Já existe um veículo presente com esta placa em outra Experiência.',409)
+        const duplicate=db.prepare(`SELECT 1 FROM production_experiences e
+          JOIN production_experiences other ON other.id<>e.id
+            AND other.vehicle_id=e.vehicle_id
+          JOIN erp_workshop_events w ON w.sequence=(SELECT MAX(sequence) FROM erp_workshop_events WHERE experience_id=other.id)
+          WHERE e.id=? AND w.entered_at IS NOT NULL AND w.departed_at IS NULL LIMIT 1`).get(experienceId)
+        if(duplicate)throw workshopError('Este veículo ou bem já está presente em outra Experiência.',409)
         if (action === 'reentry') {
           enteredAt = timestamp
           departedAt = null
           break
         }
-        if(!purpose&&!current.entryPurpose)
-          throw new ServiceError(422,'ENTRY_PURPOSE_REQUIRED','Informe a finalidade antes de confirmar a entrada.')
         if(purpose&&current.entryPurpose&&purpose!==current.entryPurpose)
           throw workshopError('Confira a finalidade já informada na Experiência antes de confirmar a entrada.',409)
         if(purpose&&!current.entryPurpose){
@@ -157,26 +160,23 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
       }
       case 'observe':
       case 'awaiting-start': {
-        if (!current.present || nextPhase==='finished' || (action==='observe' && (!isWorkshopPhase(phase) || ['scheduled','finished','departed'].includes(phase))))
-          throw workshopError('Informe uma etapa de acompanhamento válida para um veículo presente e não finalizado.')
-        if(action==='observe'&&phase!=='entry-inspection')requireOperationalOrder()
+        if (!current.present || (action==='observe' && (!isWorkshopPhase(phase) || ['scheduled','finished','departed'].includes(phase))))
+          throw workshopError('Informe uma etapa de acompanhamento válida para um veículo presente.')
+        if(participate&&!actor&&current.hasIssuedBudget&&action==='observe'&&phase!=='entry-inspection')requireOperationalOrder()
         nextPhase=action==='awaiting-start'?'entry-inspection':phase as typeof nextPhase
         break
       }
       case 'phase': {
-        if (!current.present || blocked || !isWorkshopPhase(phase) || phase === 'scheduled' || phase === 'departed')
-          throw workshopError('A mudança exige presença confirmada, uma fase válida e a liberação de impedimentos.')
-        const step = phaseIds.indexOf(phase) - phaseIds.indexOf(nextPhase)
-        if (step === 0 || (step !== 1 && note.length < 5))
-          throw workshopError('Selecione outra fase. Para saltar ou voltar etapas, registre a justificativa.')
-        if(phase!=='entry-inspection')requireOperationalOrder()
+        if (!current.present || !isWorkshopPhase(phase) || phase === 'scheduled' || phase === 'departed')
+          throw workshopError('A mudança exige presença confirmada e uma fase válida.')
+        if (phase===nextPhase) throw workshopError('Selecione outra fase.')
         nextPhase = phase
         break
       }
       case 'block':
       case 'unblock':
-        if (!current.present || blocked === (action === 'block') || note.length < 5)
-          throw workshopError('Registre uma justificativa e confira o estado do impedimento.')
+        if (!current.present || blocked === (action === 'block'))
+          throw workshopError('Confira a presença e o estado da pausa.')
         blocked = action === 'block'
         break
       case 'quality':
@@ -229,14 +229,20 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
       default:
         throw workshopError('Movimentação desconhecida.')
     }
+    // Only the phase actually left on a forward transition is completed.
+    const completed=!!actor&&(action==='phase'||action==='observe')&&!current.awaitingStart&&
+      phaseIds.indexOf(nextPhase)>phaseIds.indexOf(current.phase)
+    const supervised=actor&&(action==='phase'||action==='observe'||action==='awaiting-start')
+    const eventPayload=supervised?JSON.stringify([...JSON.parse(payload),{supervisorSession:actor,
+      ...(completed?{completedPhase:current.phase}:{})}]):payload
     db.prepare(`INSERT INTO erp_workshop_events
       (id,experience_id,happened_at,action,note,operator,phase,blocked,entered_at,departed_at,commercial_closed_at,request_json)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(requestId, experienceId, timestamp, eventAction, note || null, operator,
-      nextPhase, Number(blocked), enteredAt, departedAt, commercialClosedAt, payload)
+      nextPhase, Number(blocked), enteredAt, departedAt, commercialClosedAt, eventPayload)
     if (['entry','reentry','yard-exit','departure','return-without-work'].includes(String(action)))
       db.prepare('UPDATE production_experiences SET in_operation=?,updated_at=? WHERE id=?')
         .run(Number(action === 'entry' || action === 'reentry'),timestamp,experienceId)
-    if (['entry','observe','awaiting-start','phase'].includes(String(action)))
+    if (action==='entry')
       captureDeliveryPlan(db,experienceId,timestamp,operator,String(action))
     if(action==='commercial-close')capturePlanningClosure(db,experienceId,timestamp,operator)
     return listWorkshopVehicles(db,now()).find(vehicle => vehicle.experienceId === experienceId)
@@ -275,11 +281,13 @@ function savePhaseSettings({db,body}: ErpRequest) {
 
 function workshopHistory(db: DatabaseSync,id: string) {
   return db.prepare(`SELECT id, happened_at AS happenedAt, action, note, operator, phase,
+    json_extract(request_json,'$[#-1].completedPhase') AS completedPhase,
     CASE WHEN action='yard-exit' THEN json_extract(request_json,'$[#-1].departedOn') END AS departedOn,
     CASE WHEN action='yard-exit' THEN json_extract(request_json,'$[#-1].reason') END AS reason
     FROM erp_workshop_events
     WHERE experience_id=? AND action NOT IN ('plan-snapshot','planning-close') ORDER BY sequence DESC`).all(id)
-    .map(({departedOn,reason,...event})=>event.action==='yard-exit'?{...event,departedOn,reason}:event)
+    .map(({departedOn,reason,completedPhase,...event})=>event.action==='yard-exit'?{...event,departedOn,reason}:
+      completedPhase?{...event,completedPhase}:event)
 }
 
 export function handleWorkshop(request: ErpRequest): unknown {
@@ -296,7 +304,7 @@ export function handleWorkshop(request: ErpRequest): unknown {
   if (method === 'GET' && path === '/yard') {
     const today = workshopDay(now())
     const all = listWorkshopVehicles(db,now())
-    const vehicles = all.filter(vehicle => !vehicle.yardExitRecordedAt && (!vehicle.departedAt || departureDay(vehicle.departedAt) === today))
+    const vehicles = all.filter(vehicle => !vehicle.cancelled && !vehicle.yardExitRecordedAt && !vehicle.departedAt)
     const unlinked = db.prepare(`SELECT DISTINCT w.atendimento_id AS atendimentoId FROM work_orders w
       WHERE w.experience_id IS NULL AND NOT EXISTS (SELECT 1 FROM production_experiences e WHERE e.atendimento_id=w.atendimento_id)
       ORDER BY w.atendimento_id`).all()
@@ -349,6 +357,45 @@ export function handleWorkshop(request: ErpRequest): unknown {
       return {deliveryDate}
     }, request.participate)
   }
+  if (method === 'POST' && path === '/stage-plan') return saveStagePlan(request)
   if (method === 'POST' && path === '/movement') return movement(request)
   return workshopPlanning(request)
+}
+
+function saveStagePlan({db,body,now,actor}:ErpRequest){
+  if(!actor)throw workshopError('A programação exige o responsável operacional autenticado.',403)
+  const {experienceId,revision,expectedDeliveryDate,mode,deadlines}=inputObject(body,['experienceId','revision','expectedDeliveryDate','mode','deadlines'])
+  if(typeof experienceId!=='string'||(mode!=='manual'&&mode!=='proportional'))
+    throw workshopError('Confira a Experiência e a forma de programação.')
+  return transaction(db,()=>{
+    const clock=now(),today=workshopDay(clock)
+    const vehicle=listWorkshopVehicles(db,clock).find(v=>v.experienceId===experienceId)
+    if(!vehicle||vehicle.cancelled||vehicle.departedAt||vehicle.yardExitRecordedAt||vehicle.phase==='finished'||
+      db.prepare('SELECT 1 FROM erp_deliveries WHERE experience_id=?').get(experienceId))
+      throw workshopError('A programação exige uma Experiência disponível para produção.',409)
+    if(vehicle.revision!==revision||expectedDeliveryDate!==vehicle.deliveryDate)
+      throw workshopError('A programação ou a entrega mudou. Atualize a Experiência.',409)
+    assertNoArchivedEntityReference(db,vehicle.atendimentoId)
+    let plan:DeliveryPlan
+    if(mode==='proportional'){
+      plan=replanStages(db,experienceId,vehicle.enteredAt,vehicle.deliveryDate,today)
+      if(plan.reason)throw workshopError('Sem distribuição disponível. Confira a entrada, OS, pontos, calendário e previsão de entrega, ou programe manualmente.')
+    }else{
+      const phases:DeliveryPlan['phases']=[]
+      const values=inputObject(deadlines,editablePhaseIds)
+      for(const phase of editablePhaseIds){
+        const value=values[phase]
+        if(value===undefined)continue
+        const [due,time,...rest]=typeof value==='string'?value.split('T'):[]
+        if(!validDeliveryDate(due)||rest.length||(time!==undefined&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)))
+          throw workshopError('Confira a data e o horário de conclusão previstos.')
+        phases.push({phase,due,...(time?{time}:{}),points:null})
+      }
+      plan={manual:true,phases,totalPoints:null,start:vehicle.enteredAt?workshopDay(Date.parse(vehicle.enteredAt)):null,
+        phase:phases.find(item=>item.due>=today)?.phase??null,overdue:!!vehicle.deliveryDate&&vehicle.deliveryDate<today,reason:null}
+    }
+    recordStagePlan(db,experienceId,new Date(clock).toISOString(),actor,vehicle.deliveryDate,plan,
+      mode==='manual'?'Programação manual':'Reprogramação por pontos')
+    return {saved:true}
+  })
 }

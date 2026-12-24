@@ -87,7 +87,7 @@ test('422: regularização delegada do duplicado em V51 libera Experiência do A
  try{
   const plate='QAZ1B23'
   const main=atendimentos.create({name:'QA sintético',plate,vehicle:'Veículo QA',purpose:'commercial',
-   references:{person:[{id:null,text:'QA sintético'}],vehicle:[{id:null,text:'Veículo QA',plate}],contact:[],payer:[]}},false,true)
+   references:{person:[{id:null,text:'QA sintético'}],vehicle:[{id:null,text:'Veículo QA',plate}],contact:[{id:null,text:'11987654001'}],payer:[]}},false,true)
   const f=commercialFixture(db,true,main.id)
   identifyForProduction(db,main.id)
   const budgets=new BudgetRepository(db)

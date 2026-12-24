@@ -33,6 +33,7 @@ export type FunnelCard = {
 }
 export type SalesReceivables = { issuedCents: number; settledCents: number; outstandingCents: number; overdueCents: number }
 export type TrackingCard = {
+  lifecycle?:import('./production.ts').Lifecycle
   vehicle: WorkshopVehicle & { revision: number; requiresClassification: boolean; enteredAt: string|null }
   commercialPhase: string
   tone: string

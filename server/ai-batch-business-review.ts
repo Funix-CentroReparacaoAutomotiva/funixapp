@@ -93,7 +93,7 @@ export function businessReview(db:DatabaseSync,action:ReviewAction,now=Date.now(
         'Efeito: registrar a saída do pátio e preservar o fechamento comercial e financeiro.')
       const mode=args.departureMode??'executed'
       if(mode!=='executed'&&mode!=='without-work')return {...result,warning:'Tipo de saída inválido.'}
-      result.facts.push(mode==='without-work'?'Devolução sem execução — sem OS ou conclusão fictícia.':'Entrega após serviço concluído com OS vigente.')
+      result.facts.push(mode==='without-work'?'Devolução sem execução — sem OS ou conclusão fictícia.':'Saída física após conclusão. Registre a entrega e a retirada na Central FUNIX.')
       const eligible=mode==='without-work'?vehicle.returnWithoutWorkEligible:vehicle.phase==='finished'&&!vehicle.deliveryRequiresReview
       if(!vehicle.present||!eligible||vehicle.blocked||vehicle.requiresClassification||
          vehicle.revision!==args.revision||normalizedPlate(vehicle.plate)!==normalizedPlate(text(args.plate)))

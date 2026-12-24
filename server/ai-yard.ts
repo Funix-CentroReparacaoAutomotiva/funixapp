@@ -2,6 +2,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import {AtendimentoRepository, normalizedPlate} from './atendimentos.ts'
 import {customerCatalog} from './customer-catalog.ts'
 import {handleWorkshop, listWorkshopVehicles, parseYardExit} from './erp/workshop.ts'
+import {workshopDay} from './erp/workshop.ts'
 import {currentOrder} from './erp/current-order.ts'
 import {ServiceError} from './errors.ts'
 import type {ProductionRepository} from './production.ts'
@@ -53,7 +54,7 @@ export function reconcileAiYard(db: DatabaseSync, production: ProductionReposito
           fabricationYear:record.fabricationYear,modelYear:record.modelYear,purpose:record.purpose,
           originalArrivalAt:arrival?.originalArrivalAt??null,presenceConfirmedAt:arrival?.presenceConfirmedAt??null,
           entryRecordedAt:v?.enteredAt??arrival?.recordedAt??null,experienceId:overview.experience?.id??null,experienceRevision:overview.experience?.revision??null,
-          originalDepartureAt:v?.yardExitRecordedAt?v.departedAt:v?.departedAt?exit?.originalDepartureAt??null:null,
+          originalDepartureAt:v?.yardExitRecordedAt?(exit?.recordedAt===v.yardExitRecordedAt?exit?.originalDepartureAt:v.departedAt):v?.departedAt?exit?.originalDepartureAt??null:null,
           departureRecordedAt:v?.yardExitRecordedAt??(v?.departedAt?exit?.recordedAt??v.departedAt:null),
           yardExitRecordedAt:v?.yardExitRecordedAt??null,yardDeliveryConfirmed:!!v?.yardDeliveryConfirmed,
           movementRevision:v?.revision??null,present:v?.present??false,enteredAt:v?.enteredAt??null,departedAt:v?.departedAt??null,
@@ -183,10 +184,13 @@ export function executeAiYardWrite(db:DatabaseSync,production:ProductionReposito
        activeCases(db,plate).some(row=>row.id!==v.atendimentoId)||
        yard.some(item=>item.experienceId!==experienceId&&item.present&&normalizedPlate(item.plate)===plate))
       return conflict('O veículo tem vínculo conflitante ou classificação pendente.')
-    const data=handleWorkshop({db,now:()=>clock,method:'POST',path:'/movement',query:new URLSearchParams(),participate:true,
-      body:{experienceId,requestId,revision:args.revision,action:mode==='without-work'?'return-without-work':'departure',operator:'IA:'+actor,note:evidence}})
+    if(!v.present||v.blocked||(mode==='without-work'?!v.returnWithoutWorkEligible:v.phase!=='finished'||v.deliveryRequiresReview))
+      return conflict('Confira as condições da saída física.')
+    // The legacy supervised operation has no recipient. Only record physical absence.
+    const data=handleWorkshop({db,now:()=>clock,method:'POST',path:'/movement',query:new URLSearchParams(),participate:true,actor:'IA:'+actor,
+      body:{experienceId,requestId,revision:args.revision,action:'yard-exit',departedOn:original?workshopDay(Date.parse(original)):null,note:evidence}})
     return {id:experienceId,data,change:{experienceId,before:{present:v.present,revision:v.revision,phase:v.phase},
-      after:{present:false,phase:'departed',departedAt:recordedAt},departureEvidence:evidence,departureMode:mode,originalDepartureAt:original,recordedAt}}
+      after:{present:false,phase:v.phase,departedAt:original},departureEvidence:evidence,departureMode:mode,originalDepartureAt:original,recordedAt}}
   }
   if (operation==='experiencia.registrar_entrada') {
     const args=inputObject(input,['experienceId','revision','plate','presenceConfirmed','originalArrivalAt','presenceConfirmedAt','note','entryPurpose'])

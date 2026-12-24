@@ -1,3 +1,4 @@
+import {lifecycle} from './lifecycle.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { AtendimentoRepository } from '../atendimentos.ts'
@@ -137,8 +138,8 @@ function event(source: string,key: string,relatedId: string,body: string,occurre
 
 const workshopActions: Record<string,string> = {
   reentry:'Nova entrada registrada','yard-exit':'Saída do pátio registrada','confirm-yard-delivery':'Entrega confirmada após saída do pátio',
-  entry:'Entrada registrada',phase:'Fase da oficina atualizada',observe:'Etapa observada','awaiting-start':'Aguardando início','plan-snapshot':'Previsão operacional registrada','planning-close':'Acompanhamento classificado no fechamento',block:'Impedimento registrado',
-  unblock:'Impedimento removido',quality:'Qualidade registrada',departure:'Saída registrada','commercial-close':'Fechamento registrado',
+  entry:'Entrada registrada',phase:'Fase da oficina atualizada',observe:'Etapa observada','awaiting-start':'Aguardando início','plan-snapshot':'Previsão operacional registrada','planning-close':'Acompanhamento classificado no fechamento',block:'Pausa registrada',
+  unblock:'Pausa encerrada',quality:'Qualidade registrada',departure:'Saída registrada','commercial-close':'Fechamento registrado',
 }
 
 function diary(db: DatabaseSync,at: string,source: string,related: string) {
@@ -228,12 +229,13 @@ function library(db: DatabaseSync,query: URLSearchParams) {
   const origin = query.get('origin')
   if (origin && !['initial','recurrence','rework','unknown'].includes(origin)) return invalid('Confira a origem.')
   const status = query.get('status')
-  if (status && !['scheduled','present','departed','closed','unknown'].includes(status)) return invalid('Confira a situação.')
+  if (status && !['scheduled','present','departed','closed','cancelled','unknown'].includes(status)) return invalid('Confira a situação.')
   const offset = Number(query.get('offset') ?? 0)
   if (!Number.isSafeInteger(offset) || offset < 0) return invalid('Confira a página de resultados.')
   const vehicles = table(db,'erp_workshop_events') ? listWorkshopVehicles(db) : []
   const statusById = new Map(vehicles.map(vehicle => [
-    vehicle.experienceId,vehicle.requiresClassification ? 'unknown' : vehicle.commercialClosedAt ? 'closed' : (vehicle.departedAt || vehicle.yardExitRecordedAt) ? 'departed' : vehicle.present ? 'present' : 'scheduled',
+    vehicle.experienceId,vehicle.cancelled?'cancelled':vehicle.requiresClassification ? 'unknown' :
+      vehicle.phase==='departed'&&lifecycle(db,vehicle.experienceId,vehicle.atendimentoId).status==='Encerrada' ? 'closed' : (vehicle.departedAt || vehicle.yardExitRecordedAt) ? 'departed' : vehicle.present ? 'present' : 'scheduled',
   ]))
   const rows = experienceRows(db).map(row => ({
     id:String(row.id),atendimentoId:String(row.atendimento_id),createdAt:String(row.created_at),

@@ -31,7 +31,7 @@ function setup(db:ReturnType<typeof openDatabase>,schemaAlreadyMigrated=false,ve
   assert.equal(db.prepare('SELECT max(version) v FROM schema_migrations').get()?.v,53)
   assert.equal(hasCiliaImportSchema(db),true)
  }else createCiliaImportSchema(db)
- const at=new AtendimentoRepository(db).create({references:{person:[{id:null,text:'QA Cilia'}],contact:[],vehicle:[vehicle],payer:[]},purpose:'commercial'},false,true)
+ const at=new AtendimentoRepository(db).create({references:{person:[{id:null,text:'QA Cilia'}],contact:[{id:null,text:'11987654006'}],vehicle:[vehicle],payer:[]},purpose:'commercial'},false,true)
  const f=commercialFixture(db,true,at.id)
  return {...f,at,imports:new CiliaImportRepository(db)}
 }
