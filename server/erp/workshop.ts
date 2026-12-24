@@ -103,10 +103,10 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
       if (previousRequest.request_json !== payload) throw workshopError('O identificador já foi usado em outra operação.', 409)
       return current
     }
+    assertNoArchivedEntityReference(db,current.atendimentoId)
     if(current.cancelled||(action!=='commercial-close'&&(current.phase==='departed'||
        db.prepare('SELECT 1 FROM erp_deliveries WHERE experience_id=?').get(experienceId))))
       throw workshopError('A produção desta Experiência foi encerrada.',409)
-    assertNoArchivedEntityReference(db,current.atendimentoId)
     if (current.revision !== revision) throw workshopError('O veículo foi atualizado. Confira os dados antes de tentar novamente.', 409)
     const timestamp = new Date(now()).toISOString()
     let {phase: nextPhase, blocked, enteredAt, commercialClosedAt} = current

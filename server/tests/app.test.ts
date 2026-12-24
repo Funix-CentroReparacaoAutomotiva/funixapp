@@ -13,10 +13,10 @@ import {commercialFixture} from './fixtures/commercial.ts'
 const origin = 'http://localhost:5173'
 const password = 'test-only-password-123'
 
-function start(secret: string | undefined = password, now?: () => number, appOrigin = origin, revision?: string) {
+function start(secret: string | undefined = password, now?: () => number, appOrigin = origin, revision?: string,roles?:{supervisorPassword:string;directorPassword:string}) {
   const db = openDatabase(':memory:')
   const repository = new AtendimentoRepository(db)
-  const makeHandler=()=>createRequestHandler({budgetRenderer:syntheticRenderer, atendimentos: repository, password: secret, origin: appOrigin, now, revision })
+  const makeHandler=()=>createRequestHandler({budgetRenderer:syntheticRenderer, atendimentos: repository, password: secret, origin: appOrigin, now, revision,...roles })
   let handler=makeHandler()
   const request = async (path: string, init?: RequestInit): Promise<Response> => {
     const req = Object.assign(Readable.from(init?.body ? [String(init.body)] : []), {
@@ -727,5 +727,28 @@ test('#487 sessão normal finaliza diretamente, preserva autosave e permite reab
     assert.deepEqual(rows.map(r=>r.stage),['rejeitados','ultimo-contato','frio'])
     assert.ok(rows.every(row=>row.actor==='ERP'))
     assert.equal(rows[0]?.reason,loss.rejectionReason)
+  }finally{app.close()}
+})
+
+test('Central restringe pausa e autorização ao supervisor e CSV à direção',async()=>{
+  const supervisorPassword=randomUUID(),directorPassword=randomUUID()
+  const app=start(password,undefined,origin,undefined,{supervisorPassword,directorPassword})
+  try{
+    const login=async(password:string)=>(await app.write('/api/session','POST',{password},'')).headers.get('set-cookie')!.split(';')[0]!
+    const sales=await authenticate(app),supervisor=await login(supervisorPassword),director=await login(directorPassword)
+    const csv=(cookie:string)=>app.request('/api/central/export?dataset=experiencias',{headers:{cookie}})
+    assert.equal((await csv('')).status,401)
+    for(const role of [sales,supervisor])assert.equal((await csv(role)).status,403)
+    const file=await csv(director)
+    assert.equal(file.status,200)
+    assert.match(file.headers.get('content-type')!,/^text\/csv/)
+    assert.match(await file.text(),/^experience_id,atendimento_id/)
+    const movement='/api/erp/workshop/movement'
+    assert.equal((await app.write(movement,'POST',{action:'block'},sales)).status,403)
+    assert.equal((await app.write(movement,'POST',{action:'block'},supervisor)).status,422)
+    const base='/api/atendimentos/a/orcamentos/b/'
+    assert.equal((await app.write(base+'autorizacao-tecnica','POST',{},sales)).status,403)
+    assert.equal((await app.write(base+'consentimento-comercial','POST',{},supervisor)).status,403)
+    assert.equal((await app.write(movement,'POST',{action:'departure'},sales)).status,409)
   }finally{app.close()}
 })

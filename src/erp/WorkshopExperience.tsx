@@ -532,15 +532,6 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
     <label>Observações<textarea name="notes" maxLength={2000} defaultValue={last?.notes}/></label>
     <button className="primary-btn" disabled={busy}>{commercial.amountCents?'Retificar valor':'Formalizar valor'}</button>
    </form>}
-   {!!commercial.amountCents&&!data?.budgets.some(b=>b.workOrderNumber)&&!vehicle.blocked&&
-    (vehicle.present||vehicle.yardExitRecordedAt&&vehicle.departedAt&&!vehicle.yardDeliveryConfirmed)&&<form className="experience-form fixed-contract" onSubmit={e=>{
-    e.preventDefault()
-    const executedAndDeliveredOn=new FormData(e.currentTarget).get('departure')
-    void run(async()=>{await workshopApi('/movement',{action:'departure',operator:'funix_operator',requestId:crypto.randomUUID(),experienceId:vehicle.experienceId,revision:vehicle.revision,executedAndDeliveredOn,note:'Regularização de serviço executado e entregue.'});reload()})
-   }}>
-    <label>Saída já ocorrida sem OS<input type="date" required name="departure" key={vehicle.revision} defaultValue={vehicle.yardExitRecordedAt?vehicle.departedAt??'':''} readOnly={!!vehicle.yardExitRecordedAt}/></label>
-    <button className="experience-secondary" disabled={busy}>Confirmar serviço executado e veículo entregue</button>
-   </form>}
   </>}
    {commercial&&commercial.history.length>0&&<details><summary>Histórico comercial</summary>{commercial.history.map(h=><p key={h.revision}>{h.recordedAt} · {h.actor} · {h.amountCents?currency(h.amountCents):h.commercialMode==='detailed'?'Orçamentos':'Valor fechado'} {h.effectiveDate} {h.notes}</p>)}</details>}
   <div className="experience-section-heading"><h2>{workshop?'Diagnóstico e orçamentos':'Orçamentos'}</h2>{canChange&&<button type="button" className="primary-btn" disabled={busy||!data||!!error} onClick={()=>void newBudget()}>{workshop&&isAdditional?'+ Orçamento adicional':'+ Novo orçamento'}</button>}</div>
@@ -552,7 +543,7 @@ function ExperienceBudgets({vehicle,onBusy,onAuthRequired,openAtendimento,reload
   {canChange&&drafts.length>0&&<details className="experience-budget"><summary>Cenários sem emissão ({drafts.length})</summary>{drafts.map(s=><div key={s.id} className="experience-actions"><span>{scenarioLabel(s)} · {s.name}</span><button type="button" className="experience-secondary" disabled={busy} onClick={()=>openAtendimento(vehicle.atendimentoId,'diagnosticos',undefined,s.id)}>Retomar edição</button></div>)}</details>}
   {data?.budgets.map(b=><article key={b.id} className="experience-budget">
    <div className="experience-section-heading"><strong>{b.documentNumber??b.label}{b.fixedPriceRevision?' · Escopo técnico sem cobrança adicional':workshop&&b.replacementOf?' · Substituição':b.complementary?' · Complementar':''}</strong><strong>{money(b.total)}</strong></div>
-   <p>{b.state==='negotiating'?'Em negociação':b.state==='rejected'&&b.history.at(-1)?.origin==='commercial'?'Recusado pelo cliente':b.state==='rejected'?'Reprovado tecnicamente':b.state==='consented'?'Consentido · aguardando Oficina':b.state==='authorized'?'Autorizado':b.state==='executed'?'Executado':b.state==='cancelled'?'Cancelado':'Histórico'}</p>
+   <p>{b.state==='negotiating'?'Em negociação':b.state==='rejected'&&b.history.at(-1)?.origin==='commercial'?'Recusado pelo cliente':b.state==='rejected'?'Reprovado tecnicamente':b.state==='consented'?'Consentido · aguardando Oficina':b.state==='authorized'?'Autorizado':b.state==='executed'?'Finalizado na entrega':b.state==='cancelled'?'Cancelado':'Histórico'}</p>
    {workshop&&b.replacementOf&&<small>Substitui {data?.budgets.find(original=>original.id===b.replacementOf)?.documentNumber??data?.budgets.find(original=>original.id===b.replacementOf)?.label??'orçamento anterior'}</small>}
    {b.history.some(event=>event.to==='consented'&&event.reason==='Concordância interna FUNIX')&&b.state!=='consented'&&<small>Concordância interna FUNIX</small>}
    {b.history.at(-1)?.reason&&<small>{b.history.at(-1)?.reason}</small>}

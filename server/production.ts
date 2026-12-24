@@ -1,3 +1,4 @@
+import {lifecycle} from './erp/lifecycle.ts'
 import {commercialState,consentConflict} from './fixed-price.ts'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync, SQLOutputValue} from 'node:sqlite'
@@ -93,7 +94,13 @@ export class ProductionRepository {
 
   private append(at: string, version: string, from: BudgetLifecycleState, to: BudgetLifecycleState,
     origin: BudgetTransition['origin'], occurredAt: string, reason: string | null = null, operator: string|null=null) {
-    if(to==='consented'||to==='authorized')this.assertReplacementAvailable(at,version)
+    if(to==='consented'||to==='authorized'){
+      if(this.db.prepare(`SELECT 1 FROM production_experiences e WHERE e.atendimento_id=? AND (
+        EXISTS(SELECT 1 FROM erp_experience_cancellations c WHERE c.experience_id=e.id)
+        OR EXISTS(SELECT 1 FROM erp_workshop_events w WHERE w.experience_id=e.id AND w.phase='departed'))`).get(at))
+        throw new ServiceError(409,'EXPERIENCE_TERMINAL','A produção terminou. Abra um Atendimento vinculado à origem.')
+      this.assertReplacementAvailable(at,version)
+    }
     try{
       this.db.prepare(`INSERT INTO production_budget_transitions
       (atendimento_id,budget_version_id,previous_state,state,origin,occurred_at,reason,operator_id) VALUES(?,?,?,?,?,?,?,?)`)
@@ -131,7 +138,7 @@ export class ProductionRepository {
       history.set(version,events)
     }
     return {
-      ...(row?{commercial:commercialState(this.db,String(row.id))}:{}),
+      ...(row?{lifecycle:lifecycle(this.db,String(row.id),at),commercial:commercialState(this.db,String(row.id))}:{}),
       experience: row ? experienceFrom(row,deliveryDate) : null,
       atendimentoRevision: record.revision, deliveryDate, references: {person,vehicle,payer},
       budgets: this.budgets.list(at).map(item=>{
@@ -164,7 +171,7 @@ export class ProductionRepository {
   listInOperation(includeScheduled = false): ExperienceInOperation[] {
     return this.db.prepare(`SELECT e.id,e.atendimento_id,e.customer_json,e.vehicle_json,e.scheduled_entry,e.in_operation,
       EXISTS(SELECT 1 FROM erp_workshop_events w WHERE w.experience_id=e.id AND w.action='entry') AS entered
-      FROM production_experiences e WHERE (? OR e.in_operation=1) ORDER BY e.scheduled_entry,e.id`).all(Number(includeScheduled)).map(row=>({
+      FROM production_experiences e WHERE (? OR e.in_operation=1) AND NOT EXISTS(SELECT 1 FROM erp_experience_cancellations c WHERE c.experience_id=e.id) ORDER BY e.scheduled_entry,e.id`).all(Number(includeScheduled)).map(row=>({
       id:String(row.id), atendimentoId:String(row.atendimento_id),
       customer:JSON.parse(String(row.customer_json)) as CustomerReference,
       vehicle:JSON.parse(String(row.vehicle_json)) as CustomerReference,
@@ -194,8 +201,9 @@ export class ProductionRepository {
       const existing=row?experienceFrom(row,previousDate):null
       if(!existing&&(record.closedAt||record.stage==='rejeitados'))
         throw new ServiceError(409,'ATENDIMENTO_CLOSED','Confira se o Atendimento ainda está aberto.')
-      if(!existing&&!purpose)
-        throw new ServiceError(422,'ENTRY_PURPOSE_REQUIRED','Informe a finalidade da entrada para criar a Experiência.')
+      if(existing&&this.db.prepare(`SELECT 1 FROM erp_experience_cancellations WHERE experience_id=?
+        UNION ALL SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND phase='departed'`).get(existing.id,existing.id))
+        throw new ServiceError(409,'EXPERIENCE_TERMINAL','Para nova intervenção, abra um Atendimento vinculado à origem.')
       const purposeChanged=purpose!==undefined&&purpose!==existing?.entryPurpose
       if(existing&&purposeChanged&&this.db.prepare("SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND action='entry'").get(existing.id))
         throw new ServiceError(409,'ENTRY_PURPOSE_LOCKED','A finalidade já foi registrada na entrada do veículo.')
@@ -207,6 +215,14 @@ export class ProductionRepository {
           throw new ServiceError(409,'BUDGET_NOT_SCHEDULABLE','Um dos orçamentos selecionados está indisponível para agendamento.')
       }
       const selected=this.scheduleParties(data.parties,record.references!,existing)
+      if(!existing){
+        const primary=record.principalIdentity
+        const valid=primary
+          ? primary.entityId&&primary.entityId===selected.customer.id&&primary.contactId&&primary.phone
+          : record.references!.contact.some(ref=>this.customers.normalizeContactPhone(ref.text)||ref.email&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ref.email))
+        if(!valid)throw new ServiceError(422,'PRIMARY_CONTACT_REQUIRED','Confira a entidade principal e o contato válido no Atendimento.')
+        if(!selected.vehicle.text.trim()&&!selected.vehicle.plate?.trim())throw new ServiceError(422,'VEHICLE_REQUIRED','Identifique o veículo ou bem.')
+      }
       for(const id of ids as string[])assertBudgetIdentity(this.budgets.get(at,id),selected)
       const sameSchedule=existing?.scheduledEntry===scheduledEntry && previousDate===deliveryDate
       const unchanged=!!sameSchedule && !pending.length && !purposeChanged
@@ -244,23 +260,33 @@ export class ProductionRepository {
         throw new ServiceError(409,'SCHEDULE_PARTIES_CONFLICT','Confira o cliente, o veículo e o pagador da Experiência.')
       return confirmed
     }
-    const customer=choose('customer',existing?[existing.customer]:references.person.filter(ref=>ref.text))
+    const primary=references.person.find(ref=>ref.principalEntity)
+    const customer=choose('customer',existing?[existing.customer]:primary?[primary]:references.person.filter(ref=>ref.text))
     const vehicle=choose('vehicle',existing?[existing.vehicle]:references.vehicle.filter(ref=>ref.text||ref.plate))
     const registeredPayers=references.payer.filter(ref=>ref.text)
-    const payer=choose('payer',existing?[existing.payer]:registeredPayers.length?registeredPayers:[customer])
+    const payer=!existing&&data.payer===undefined&&registeredPayers.length!==1?customer:choose('payer',existing?[existing.payer]:registeredPayers.length?registeredPayers:[customer])
     return {customer,vehicle,payer}
   }
 
   confirmCommercialConsent(at:string,versionId:string,input:unknown,participate=false) {
-    if(inputObject(input,['confirmed']).confirmed!==true)
-      throw new ServiceError(422,'BUDGET_CONSENT_REQUIRED','Confirme o aceite do cliente para este orçamento.')
+    const data=inputObject(input,['confirmed','internal'])
+    if(data.confirmed!==true||data.internal!==undefined&&typeof data.internal!=='boolean')
+      throw new ServiceError(422,'BUDGET_CONSENT_REQUIRED','Confirme a decisão comercial para este orçamento.')
+    const internalReason='Concordância interna FUNIX'
     return transaction(this.db,()=>{
       const state=this.current(at,versionId)
-      if(state==='consented'||state==='authorized'||state==='executed')return this.overview(at)
+      if(state==='consented'||state==='authorized'||state==='executed'){
+        const consent=this.db.prepare("SELECT reason FROM production_budget_transitions WHERE budget_version_id=? AND state='consented' ORDER BY id DESC LIMIT 1").get(versionId)
+        if((consent?.reason===internalReason)!==(data.internal===true))
+          throw new ServiceError(409,'CONSENT_CONFLICT','O consentimento deste orçamento já foi registrado em outra modalidade.')
+        return this.overview(at)
+      }
       assertNoArchivedEntityReference(this.db,at)
       if(state!=='negotiating')
         throw new ServiceError(409,'BUDGET_NOT_CONSENTABLE','Este orçamento está indisponível para consentimento.')
-      this.append(at,versionId,'negotiating','consented','commercial',new Date(this.now()).toISOString())
+      if(data.internal&&this.budgets.get(at,versionId).snapshot.fixedPriceRevision)
+        throw new ServiceError(409,'CONSENT_CONFLICT','Este escopo pertence ao acordo de valor fechado.')
+      this.append(at,versionId,'negotiating','consented','commercial',new Date(this.now()).toISOString(),data.internal?internalReason:null)
       return this.overview(at)
     },participate)
   }
@@ -288,6 +314,10 @@ export class ProductionRepository {
       const row=this.row(at)
       if(state!=='consented'||!row)
         throw new ServiceError(409,'BUDGET_CONSENT_REQUIRED','Confirme o consentimento comercial e vincule o Atendimento à Experiência antes de autorizar.')
+      if(this.db.prepare(`SELECT 1 FROM erp_deliveries WHERE experience_id=?
+        UNION ALL SELECT 1 FROM erp_experience_cancellations WHERE experience_id=?
+        UNION ALL SELECT 1 FROM erp_workshop_events WHERE experience_id=? AND phase='departed' LIMIT 1`).get(row.id!,row.id!,row.id!))
+        throw new ServiceError(409,'EXPERIENCE_PRODUCTION_CLOSED','A produção desta Experiência terminou. Abra um novo Atendimento vinculado.')
       const version=this.budgets.get(at,versionId)
       this.assertReplacementAvailable(at,versionId)
       // Identity and physical presence are invariant, including internal callers.

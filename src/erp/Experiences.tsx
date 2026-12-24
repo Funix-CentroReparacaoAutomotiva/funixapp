@@ -1,3 +1,4 @@
+import {datasets} from '../../shared/central-csv'
 import {NoteRevision,type NoteVersions} from './NoteRevision'
 import {workshopExperiencePath} from './navigation'
 import {EntityDirectory} from '../EntityEditor'
@@ -10,7 +11,7 @@ import './experiences.css'
 const endpoint = '/api/erp/experiences'
 const date = new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'})
 const origins = {initial:'Atendimento inicial',recurrence:'Recorrência',rework:'Retrabalho',unknown:'Origem não registrada'}
-const statuses = {scheduled:'Agendado',present:'Presente',departed:'Saiu',closed:'Fechamento concluído',unknown:'A classificar'}
+const statuses = {scheduled:'Agendado',present:'Presente',departed:'Saiu',closed:'Encerrada',cancelled:'Cancelada',unknown:'A classificar'}
 const labels: Record<string,string> = {atendimento:'Atendimento',diagnostico:'Diagnóstico',orcamento:'Orçamento',os:'OS',experiencia:'Experiência',commercial:'Vendas',oficina:'Oficina',sac:'SAC'}
 type Context = {origin:'atendimento'|'diagnostico'|'orcamento'|'os'|'experiencia'|'commercial';recordId?:string}
 type Attachment = {name:string;type:string;data:string}
@@ -225,6 +226,8 @@ function Followup({item,onSaved}:{item:Item;onSaved:()=>void}) {
 }
 
 function Library() {
+  const [exportCsv,setExportCsv]=useState(false)
+  useEffect(()=>{void api<{exportCsv?:boolean}>('/api/session').then(r=>setExportCsv(!!r.exportCsv)).catch(()=>setExportCsv(false))},[])
   const [query,setQuery] = useState('')
   const [offset,setOffset] = useState(0)
   const [expanded,setExpanded] = useState('')
@@ -239,6 +242,10 @@ function Library() {
   }
   return <section className="erp-experiences">
     <h1>Histórico de experiências</h1><EntityDirectory/>
+    {exportCsv&&<details><summary>Exportar dados da Central FUNIX · CSV</summary>
+      <p>Base completa, sem os filtros de consulta. Valores financeiros em centavos quando indicado no cabeçalho.</p>
+      {Object.entries(datasets).map(([key,label])=><p key={key}><a download href={'/api/central/export?dataset='+key}>{label}</a></p>)}
+    </details>}
     <form className="erp-experiences-search" onSubmit={search}>
       <label>Cliente, placa ou ID <input name="q" type="search" maxLength={150} /></label>
       <label>De <input name="from" type="date" /></label>

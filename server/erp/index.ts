@@ -1,3 +1,4 @@
+import {handleLifecycle} from './lifecycle.ts'
 import {handleAcquisition} from './acquisition.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { handleExperiences, migrateExperiences } from './experiences.ts'
@@ -10,6 +11,7 @@ import type { ErpRequest } from './contracts.ts'
 
 export const erpHandlers = new Map<string, (request: ErpRequest) => unknown>([
   ['workshop', handleWorkshop],
+  ['lifecycle',handleLifecycle],
   ['sales', handleSales],
   ['finance', handleFinance],
   ['stock', handleStock],

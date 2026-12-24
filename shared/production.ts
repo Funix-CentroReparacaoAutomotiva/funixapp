@@ -11,7 +11,7 @@ export type BudgetLifecycleState = 'negotiating' | 'consented' | 'authorized' | 
 
 export const budgetLifecycleLabels: Record<BudgetLifecycleState, string> = {
   negotiating: 'Negociando', consented: 'Consentido', authorized: 'Autorizado',
-  rejected: 'Rejeitado', executed: 'Executado', cancelled: 'Cancelado',
+  rejected: 'Rejeitado', executed: 'Finalizado na entrega', cancelled: 'Cancelado',
 }
 
 export type BudgetTransition = {
@@ -61,7 +61,12 @@ export type CommercialState = {
  amountCents:number|null
  history:Array<{revision:number;commercialMode:'detailed'|'fixed-price';amountCents:number|null;effectiveDate:string|null;notes:string;actor:string;recordedAt:string}>
 }
+export type Lifecycle = {
+  status:string; delivered:boolean; entered:boolean; financial:boolean; administrative:boolean; retry:boolean
+  delivery?:{deliveredAt:string;recordedAt:string;operator:string;recipientId:string;recipient?:string;divergence:string|null}
+}
 export type ProductionOverview = {
+  lifecycle?:Lifecycle
   commercial?:CommercialState
   experience: Experience | null
   atendimentoRevision: number

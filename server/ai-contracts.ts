@@ -386,7 +386,7 @@ const requiredArguments:Record<string,string[]> = {
   'patio.atendimento.criar':['plate'],
   'orcamento.emitir':['atendimentoId','scenarioId','previewToken','expectedAtendimentoRevision'],
   'orcamento.registrar_consentimento':['atendimentoId','budgetVersionId','expectedAtendimentoRevision','expectedTotal','commercialConfirmed','approvalSource'],
-  'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','scheduledEntry','entryPurpose'],
+  'experiencia.criar':['atendimentoId','expectedAtendimentoRevision','scheduledEntry'],
   'experiencia.registrar_saida':['experienceId','revision','plate','departureEvidence'],
   'experiencia.registrar_saida_patio':['experienceId','revision','plate','departureConfirmed','departedOn'],
   'experiencia.registrar_entrada':['experienceId','revision','plate','presenceConfirmed'],
@@ -414,14 +414,14 @@ const operationNotes:Record<string,string> = {
   'orcamento.registrar_consentimento':'Exige aceite real da versão e valor, com origem verificável; não inferir consentimento.',
   'os.autorizar_tecnicamente':'Somente após autorização técnica real do responsável; aprovação de lote não substitui evidência técnica.',
   'experiencia.registrar_saida':'Exige saída confirmada com evidência verificável pelo supervisor e sem impedimentos. Padrão executed: serviço finalizado com OS vigente. without-work: devolução sem execução, sem OS histórica, sem produção e sem aceite pendente; exige justificativa. Ausência de foto ou inventário não basta. Não quita nem encerra comercialmente.',
-  'experiencia.registrar_entrada':'Exige presença física explicitamente confirmada. Informe entryPurpose (evaluation ou repair) se a finalidade ainda não foi registrada.',
+  'experiencia.registrar_entrada':'Exige presença física explicitamente confirmada. Finalidade opcional se a finalidade ainda não foi registrada.',
   'financeiro.recebimento.registrar':'Registra recebimento efetivamente confirmado; não realiza pagamento ou transferência.',
 }
 const entryPurpose:Parameter={type:'string',enum:['evaluation','repair'],description:'Finalidade declarada pelo operador.'}
 const specific:Record<string, {arguments:Record<string,Parameter>;requiredArguments?:string[];notes?:string}> = {
   'experiencia.criar': {
     arguments:{entryPurpose,scheduledEntry:{description:'Data confirmada no formato AAAA-MM-DD ou AAAA-MM-DDTHH:mm. Envie null quando não houver agendamento.'},budgetIds:{type:'array'}},
-    notes:'Informe entryPurpose ao criar a Experiência. A presença física é confirmada em operação própria. Informe somente versões consentidas em budgetIds.',
+    notes:'Finalidade opcional. A presença física é confirmada em operação própria. Informe somente versões consentidas em budgetIds.',
   },
   'experiencia.registrar_entrada': {arguments:{entryPurpose}},
   'experiencia.registrar_saida_patio':{arguments:{departureConfirmed:{type:'boolean'},departedOn:{type:['string','null'],description:'Data AAAA-MM-DD ou null quando desconhecida.'},reason:{type:'string',maxLength:200},note:{type:'string',maxLength:1000}},notes:'Saída física confirmada. Operação supervisionada, independente da OS, da fase e do financeiro.'},
@@ -552,7 +552,7 @@ export function describeAiOperation(name:string,delegated=false) {
     'cadastro.editar':'Corrige somente nome de Entidade não provisória ou apelido de Contato vigente; um campo por ação, revisão e motivo obrigatórios. Não altera telefone, titularidade, documento ou papéis.',
     'cadastro.salvar':'Delegação limitada a novo cadastro individual; sem edição de identidade existente ou inclusão em massa de contatos. Busque cadastros existentes e confira alertas de nomes coincidentes antes de vincular registros.',
     'cadastro.atendimento.completar':'Vincula cadastros existentes sem remover ou substituir vínculos; não altera ficha com Experiência ou OS.',
-    'experiencia.criar':'Cria Experiência com ou sem agendamento e orçamento. Informe entryPurpose (evaluation ou repair), e scheduledEntry null quando não houver agendamento. Orçamentos opcionais exigem consentimento já registrado.',
+    'experiencia.criar':'Cria Experiência com ou sem agendamento e orçamento. Finalidade opcional. Informe scheduledEntry null quando não houver agendamento. Orçamentos opcionais exigem consentimento já registrado.',
     'peca.substituir':'Somente rascunho, revisões explícitas e peça sem uso simultâneo em alternativas.',
     'componente.editar':'Somente rascunho; não altera atributos de componente compartilhado com outro cenário.',
     'recomendacoes.aplicar':'Somente regras selecionadas explicitamente no diagnóstico confirmado; não substitui inspeção.',

@@ -24,7 +24,7 @@ function fixtureV54(db:DatabaseSync){
  const registry=new CustomerRepository(db),records=new AtendimentoRepository(db)
  const customer=registry.save({kind:'entity',text:'Cliente sintético V54'})
  const vehicle=registry.save({kind:'vehicle',text:'Veículo sintético V54',brand:'Montadora QA',model:'Modelo QA',plate:'QAV5A54',modelYear:'2026'})
- const record=records.create({references:{person:[{id:customer.id,text:customer.text}],contact:[],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[]}},false,true)
+ const record=records.create({references:{person:[{id:customer.id,text:customer.text}],contact:[{id:null,text:'11987654002',entityId:customer.id}],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[]}},false,true)
  return commercialFixture(db,true,record.id)
 }
 

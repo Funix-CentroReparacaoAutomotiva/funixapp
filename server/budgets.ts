@@ -124,6 +124,10 @@ export class BudgetRepository {
   const scenarioId=data.scenarioId,deal=this.requestDeal(data.negotiation),token=data.previewToken,key=data.idempotencyKey,requestHash=hash({scenarioId,deal,token}),now=this.options.now??Date.now,lease=randomUUID()
   const existing=()=>this.db.prepare('SELECT b.*,i.serial,i.filename FROM budget_versions b LEFT JOIN budget_document_identity i ON i.budget_version_id=b.id WHERE b.atendimento_id=? AND b.idempotency_key=?').get(at,key)
   const checkedPreview=()=>{
+   if(this.db.prepare(`SELECT 1 FROM production_experiences e WHERE e.atendimento_id=? AND (
+     EXISTS(SELECT 1 FROM erp_workshop_events w WHERE w.experience_id=e.id AND w.phase='departed')
+     OR EXISTS(SELECT 1 FROM erp_experience_cancellations c WHERE c.experience_id=e.id))`).get(at))
+     throw new ServiceError(409,'EXPERIENCE_TERMINAL','Para nova intervenção, abra um Atendimento vinculado à origem.')
    const preview=this.build(at,scenarioId,deal)
    if(preview.token!==token)conflict()
    if(preview.snapshot.fixedPriceRevision&&!this.db.prepare('SELECT 1 FROM current_commercial c JOIN production_experiences e ON e.id=c.experience_id WHERE e.atendimento_id=? AND c.amount IS NOT NULL').get(at))

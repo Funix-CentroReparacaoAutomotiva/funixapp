@@ -1,3 +1,6 @@
+import {migrateDeliveryFinance} from './delivery-finance.ts'
+import {migrateAcquisitionDetails} from './erp/acquisition.ts'
+import {migrateCentral} from './erp/central-schema.ts'
 import {ensureR3} from './r3-schema.ts'
 import {ensureCommercialSchema} from './fixed-price.ts'
 import {applyCiliaV53,assertCiliaV53Lineage} from './cilia-schema.ts'
@@ -527,6 +530,9 @@ export function migrate(db: DatabaseSync, targetVersion:47|48|49|50|51|52|53|54=
         );`)
     }
     if(targetVersion===54)ensureR2(db)
+    migrateCentral(db)
+    migrateDeliveryFinance(db)
+    migrateAcquisitionDetails(db)
     db.exec('COMMIT')
     return finalReport
   } catch (error) {

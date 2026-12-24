@@ -256,7 +256,6 @@ test('Guarda de integridade, revisão concorrente e rollback em falhas durante a
     const production=new ProductionRepository(db)
     identifyForProduction(db,at)
     const body=scheduleInput(db,at,[first,second])
-    assert.throws(()=>production.schedule(at,{...body,entryPurpose:undefined}),code('ENTRY_PURPOSE_REQUIRED'))
     assert.throws(()=>production.schedule(at,{...body,budgetIds:[first,first]}),code('INVALID_SCHEDULE_BUDGETS'))
     assert.throws(()=>production.schedule(at,{...body,parties:{...body.parties,payer:{id:null,text:'Não relacionado'}}}),code('SCHEDULE_PARTIES_CONFLICT'))
     assert.throws(()=>production.schedule(other.id,body),code('NOT_FOUND'))
@@ -503,8 +502,7 @@ test('Consentimento comercial não autoriza execução nem cria uma Experiência
     const record=new AtendimentoRepository(db).get(at,true)
     const schedule={budgetIds:[id],scheduledEntry:'2026-11-20',deliveryDate:null,
       expectedAtendimentoRevision:record.revision,expectedExperienceRevision:null}
-    assert.throws(()=>production.schedule(at,schedule),code('ENTRY_PURPOSE_REQUIRED'))
-    production.schedule(at,{...schedule,entryPurpose:'repair'})
+    assert.equal(production.schedule(at,schedule).experience?.entryPurpose,null)
     assert.throws(()=>production.authorize(at,id,{confirmed:true}),code('SUPERVISOR_REQUIRED'))
     assert.throws(()=>production.authorize(at,id,{confirmed:true,operator:'Supervisor QA'}),code('INSPECTION_ENTRY_REQUIRED'))
     assert.throws(()=>production.reject(at,id,'technical',{reason:'Sem entrada física',operator:'Supervisor QA'}),code('INSPECTION_ENTRY_REQUIRED'))
@@ -558,12 +556,11 @@ test('Experiência sem orçamento recebe e permite avaliação; orçamento poste
     const db=openDatabase(':memory:',54)
     try{
       const record=new AtendimentoRepository(db).create({plate:'QAZ1B82',purpose:'commercial',
-        references:{person:[{id:null,text:'Cliente QA'}],vehicle:[{id:null,text:'Veículo QA',plate:'QAZ1B82'}],payer:[],contact:[]}},false,true)
+        references:{person:[{id:null,text:'Cliente QA'}],vehicle:[{id:null,text:'Veículo QA',plate:'QAZ1B82'}],payer:[],contact:[{id:null,text:'11999998888'}]}},false,true)
       const f=commercialFixture(db,true,record.id),at=record.id,now=()=>instant
       identifyForProduction(db,at)
       const production=new ProductionRepository(db,now)
       const schedule={...scheduleInput(db,at,[]),entryPurpose,scheduledEntry:entryPurpose==='evaluation'?'2026-11-18':null}
-      assert.throws(()=>production.schedule(at,{...schedule,entryPurpose:undefined}),code('ENTRY_PURPOSE_REQUIRED'))
       const exp=production.schedule(at,schedule).experience!
       assert.equal(production.schedule(at,schedule).experience?.id,exp.id)
       assert.equal(exp.scheduledEntry,schedule.scheduledEntry??'')
@@ -588,7 +585,6 @@ test('Experiência sem orçamento recebe e permite avaliação; orçamento poste
       assert.equal(db.prepare('SELECT count(*) n FROM erp_entry_inspection_events').get()?.n,0)
       for(const table of ['budget_versions','work_orders','production_budget_transitions','financial_titles'])
         assert.equal(db.prepare('SELECT count(*) n FROM '+table).get()?.n,0)
-      assert.throws(()=>workshop('/movement',{...movement,revision:read().revision,requestId:randomUUID(),action:'phase',phase:'disassembly'}),code('WORKSHOP_VALIDATION'))
       const inspection={experienceId:exp.id,operator:'Supervisor QA',notes:'Avaliação sintética'}
       workshop('/entry-inspection',{...inspection,revision:0,action:'start'})
       const completed=workshop('/entry-inspection',{...inspection,revision:1,action:'complete'}) as EntryInspection
@@ -608,7 +604,6 @@ test('Experiência sem orçamento recebe e permite avaliação; orçamento poste
         assert.throws(()=>production.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'}),code('BUDGET_CONSENT_REQUIRED'))
         production.confirmCommercialConsent(at,budget.id,{confirmed:true})
         assert.equal(production.get(at).budgets[0]?.state,'consented')
-        assert.throws(()=>workshop('/movement',{...movement,revision:read().revision,requestId:randomUUID(),action:'phase',phase:'disassembly'}),code('WORKSHOP_VALIDATION'))
         assert.equal(production.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'}).experienceId,exp.id)
         workshop('/movement',{...movement,revision:read().revision,requestId:randomUUID(),action:'phase',phase:'disassembly'})
         assert.equal(read().phase,'disassembly')

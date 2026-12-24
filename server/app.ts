@@ -1,3 +1,5 @@
+import {centralCsv} from './erp/central-csv.ts'
+import {receiveDirect} from './erp/direct-entry.ts'
 import {knowledgeReview} from './knowledge-review.ts'
 import {guidePreview} from './guide-effort.ts'
 import {referenceFor} from './negotiation-reference.ts'
@@ -112,6 +114,8 @@ export interface AppOptions {
   osPdfRenderer?:(order:import('../shared/work-order.ts').WorkOrder)=>Promise<Buffer> // synthetic QA only
   atendimentos: AtendimentoRepository
   password?: string
+  supervisorPassword?:string
+  directorPassword?:string
   origin?: string
   revision?: string
   now?: () => number
@@ -195,6 +199,11 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const expected = scryptSync(configured ? options.password! : randomBytes(32).toString('hex'), salt, 32)
   const review=knowledgeReview(origin,options.password,now)
   const sessions = new Map<string, number>()
+  const roles=new Map<string,'supervisor'|'director'>()
+  const roleHash=(value?:string)=>value&&value!==options.password&&value.length>=12&&value.length<=256
+    ?scryptSync(value,salt,32):null
+  const supervisor=roleHash(options.supervisorPassword)
+  const director=options.directorPassword!==options.supervisorPassword?roleHash(options.directorPassword):null
   const attempts = new Map<string, { count: number; expires: number }>()
   const trustedLoginProxies = options.trustedLoginProxies ?? parseTrustedLoginProxies(process.env.FUNIX_LOGIN_TRUSTED_PROXY_IPS)
   const maxAttemptBuckets = 4096
@@ -294,7 +303,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
       const cookie = req.headers.cookie?.split(';').map(item => item.trim()).find(item => item.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1) ?? ''
       const authenticated = (sessions.get(cookie) ?? 0) > now()
-      if (cookie && !authenticated) sessions.delete(cookie)
+      if (cookie && !authenticated) {sessions.delete(cookie);roles.delete(cookie)}
 
       // TV credentials never participate in the general ERP session gate.
       if(url.pathname==='/api/tv/1/data'||url.pathname==='/api/tv/1/activate'){
@@ -373,12 +382,12 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
 
       if (url.pathname === '/api/session') {
-        if (req.method === 'GET') return send(200, { authenticated, configured, ...(authenticated&&review?{knowledge:true}:{}) })
+        if (req.method === 'GET') return send(200, { authenticated, configured, ...(authenticated&&roles.get(cookie)==='director'?{exportCsv:true}:{}), ...(authenticated&&review?{knowledge:true}:{}) })
         if (!['POST', 'DELETE'].includes(req.method ?? '')) return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
         if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem da solicitação não autorizada.')
         if (req.method === 'DELETE') {
           review?.revoke(cookie)
-          sessions.delete(cookie)
+          sessions.delete(cookie);roles.delete(cookie)
           res.setHeader('Set-Cookie', `${cookieName}=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0${secure ? '; Secure' : ''}`)
           return send(200, { authenticated: false, configured })
         }
@@ -398,17 +407,26 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         attempts.set(address, attempt)
         const body = await readJson(req, 1024)
         const password = body && typeof body === 'object' && 'password' in body ? body.password : null
-        if (typeof password !== 'string' || password.length > 256 || !timingSafeEqual(scryptSync(password, salt, 32), expected)) return fail(401, 'INVALID_CREDENTIALS', 'Senha incorreta.')
+        const digest=typeof password==='string'&&password.length<=256?scryptSync(password,salt,32):null
+        const role=digest&&supervisor&&timingSafeEqual(digest,supervisor)?'supervisor':digest&&director&&timingSafeEqual(digest,director)?'director':null
+        if (!digest||(!role&&!timingSafeEqual(digest,expected))) return fail(401, 'INVALID_CREDENTIALS', 'Senha incorreta.')
         attempts.delete(address)
-        for (const [id, expires] of sessions) if (expires <= now()) sessions.delete(id)
+        for (const [id, expires] of sessions) if (expires <= now()) {sessions.delete(id);roles.delete(id)}
         if (sessions.size >= 100) return fail(503, 'SESSION_LIMIT', 'Limite de sessões atingido.')
         const token = randomBytes(32).toString('hex')
         sessions.set(token, now() + duration)
+        if(role)roles.set(token,role)
         res.setHeader('Set-Cookie', `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=${duration / 1000}${secure ? '; Secure' : ''}`)
         return send(200, { authenticated: true, configured, ...(review?{knowledge:true}:{}) })
       }
 
       if (!authenticated) return fail(401, 'AUTH_REQUIRED', 'Entre no aplicativo para consultar os registros.')
+      const role=roles.get(cookie)??'commercial'
+      const actor='Sessão Web '+createHash('sha256').update('yard-session:').update(cookie).digest('hex')
+      if(req.method!=='GET'&&role!=='commercial'&&(
+        url.pathname.startsWith('/api/financeiro/')||url.pathname.startsWith('/api/erp/finance/')||
+        /\/experiencia\/(financeiro|comercial)$/.test(url.pathname)))
+        return fail(403,'COMMERCIAL_REQUIRED','Entre com o acesso comercial para realizar este lançamento.')
       if(url.pathname==='/api/conhecimento'){
         if(!review||url.search)return fail(404,'NOT_FOUND','Indisponível.')
         if(req.method==='POST'){
@@ -517,6 +535,16 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           return send(200,result)
         }finally{res.off('close',disconnect)}
       }
+      if(url.pathname==='/api/central/export'){
+        if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Use GET.')
+        if(role!=='director')return fail(403,'DIRECTOR_REQUIRED','Exportação exclusiva da direção.')
+        const name=url.searchParams.get('dataset')??''
+        const csv=centralCsv(options.atendimentos.db,name)
+        res.setHeader('Content-Type','text/csv; charset=utf-8')
+        res.setHeader('Cache-Control','no-store')
+        res.setHeader('Content-Disposition','attachment; filename="funix-'+name+'.csv"')
+        return res.end(csv)
+      }
       if (url.pathname.startsWith('/api/erp/')) {
         const [, , , module, ...segments] = url.pathname.split('/')
         const handler = module && erpHandlers.get(module)
@@ -533,9 +561,19 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           if ((sessions.get(cookie) ?? 0) <= now())
             return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada durante a solicitação.')
         }
+        const action=body&&typeof body==='object'&&'action' in body?body.action:null
+        if(method==='POST'&&module==='workshop'){
+          const movement=segments.join('/')==='movement'
+          if(movement&&['departure','confirm-yard-delivery','return-without-work'].includes(String(action)))
+            return fail(409,'USE_DELIVERY','Use Registrar entrega para identificar a retirada e consolidar o saldo.')
+          if((segments.join('/')==='stage-plan'||movement&&['block','unblock','observe','phase','awaiting-start'].includes(String(action)))&&role!=='supervisor')
+            return fail(403,'SUPERVISOR_REQUIRED','Entre com o acesso de supervisor para atualizar a Oficina.')
+        }
+        if(method==='POST'&&role!=='commercial'&&(module==='lifecycle'||module==='workshop'&&action==='entry'))
+          return fail(403,'COMMERCIAL_REQUIRED','Entre com o acesso comercial.')
         return send(200, handler({
           db: options.atendimentos.db, method, path: '/' + segments.join('/'), query: url.searchParams, body, now,
-          actor: method === 'POST' ? 'Sessão Web '+createHash('sha256').update('yard-session:').update(cookie).digest('hex') : undefined,
+          actor: method === 'POST' ? actor : undefined,
         }))
       }
 
@@ -566,7 +604,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
         const body=await readJson(req,16384)
         if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
-        return send(200,changeCommercial(options.atendimentos.db,commercialRoute[1]!,body,'funix_operator',now()))
+        return send(200,changeCommercial(options.atendimentos.db,commercialRoute[1]!,body,actor,now()))
       }
       const experienceFinanceRoute = /^\/api\/atendimentos\/([^/]{1,100})\/experiencia\/financeiro$/.exec(url.pathname)
       if (experienceFinanceRoute) {
@@ -577,7 +615,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if (!req.headers['content-type']?.startsWith('application/json')) return fail(415, 'JSON_REQUIRED', 'Envie JSON.')
         const body = await readJson(req, 1024)
         if ((sessions.get(cookie) ?? 0) <= now()) return fail(401, 'AUTH_REQUIRED', 'Sessão encerrada.')
-        return send(201, finance.experienceEntry(at, body))
+        return send(201, finance.experienceEntry(at, body,actor))
       }
       if(url.pathname==='/api/atualizacoes/analises-gmail'){
         if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
@@ -1349,7 +1387,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         finally{res.off('close',disconnect)}
       }
       const experienceRoute=/^\/api\/atendimentos\/([^/]{1,100})\/experiencia$/.exec(url.pathname)
-      const scheduleRoute=/^\/api\/atendimentos\/([^/]{1,100})\/agendamento$/.exec(url.pathname)
+      const scheduleRoute=/^\/api\/atendimentos\/([^/]{1,100})\/(agendamento|entrada)$/.exec(url.pathname)
       const productionBudgetRoute=/^\/api\/atendimentos\/([^/]{1,100})\/orcamentos\/([^/]{1,100})\/(autorizacao-tecnica|rejeicao-tecnica|rejeicao-comercial|consentimento-comercial)$/.exec(url.pathname)
       if(experienceRoute || scheduleRoute || productionBudgetRoute){
         if(url.search)return fail(400,'INVALID_QUERY','Parâmetros não permitidos.')
@@ -1362,8 +1400,13 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
         const body=await readJson(req,scheduleRoute?16384:2048)
         if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada durante a confirmação.')
-        if(scheduleRoute)return send(200,production.schedule(scheduleRoute[1]!,body))
+        if(scheduleRoute){
+          if(role!=='commercial')return fail(403,'COMMERCIAL_REQUIRED','Entre com o acesso comercial.')
+          return send(200,scheduleRoute[2]==='entrada'?receiveDirect(options.atendimentos.db,scheduleRoute[1]!,body,actor,now):production.schedule(scheduleRoute[1]!,body))
+        }
         const [,at,versionId,action]=productionBudgetRoute!
+        if(action!.endsWith('-tecnica')?role!=='supervisor':role!=='commercial')
+          return fail(403,'ROLE_REQUIRED',action!.endsWith('-tecnica')?'Entre com o acesso de supervisor.':'Entre com o acesso comercial.')
         if(action==='consentimento-comercial')return send(200,production.confirmCommercialConsent(at!,versionId!,body))
         if(action==='autorizacao-tecnica')return send(200,production.authorize(at!,versionId!,body))
         return send(200,production.reject(at!,versionId!,action==='rejeicao-comercial'?'commercial':'technical',body))
@@ -1404,7 +1447,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
             if(pdf)return fail(404,'NOT_FOUND','Informe a revisão da OS.')
             return send(200,workOrders.listRevisions(at,versionId))
           }
-          const order=workOrders.get(at,versionId,revision?Number(revision):1)
+          const order=workOrders.get(at,versionId,revision?Number(revision):undefined)
           if (!pdf) return send(200,order)
           const useJsreportOrderPdf=officialOrderPdfEnabled()
           let original:Buffer
