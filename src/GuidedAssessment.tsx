@@ -1,8 +1,8 @@
-import {useState} from 'react'
+import {useEffect,useEffectEvent,useState} from 'react'
 import {catalogItemUsable,type CatalogItem,type DiagnosisItem,type DiagnosisIntensity,type DiagnosisRecommendation} from '../shared/commercial'
 import {serviceDisplayName} from '../shared/commercial-curation'
 import {guideRegions,type Sizing} from '../shared/guide-regions'
-import {guideOptions,guidedComposition,reviewSuggestions} from './guided-assessment'
+import {guideOptions,guidedComposition,reviewSuggestions,uniqueDimension} from './guided-assessment'
 import {api} from './api'
 import './guided.css'
 
@@ -38,12 +38,18 @@ function Inspection({piece,catalog,onApply,regions,code,cancel}:Props&{regions:s
   const [sizing,setSizing]=useState<Sizing|null>(null)
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
-  const shape=code==='capo'?'capo':regions.includes('arco')?'arco':code==='teto_chapa'?'teto':regions[0]
-  const toggle=(zone:string)=>!busy&&setZones(old=>old.includes(zone)?old.filter(z=>z!==zone):[...old,zone])
+  const shape=['capo','tampa_porta_malas'].includes(code)?'capo':regions.includes('arco')?'arco':code==='teto_chapa'?'teto':regions[0]
+  function toggle(zone:string){
+    if(busy)return
+    setAccess('')
+    setZones(old=>old.includes(zone)?old.filter(z=>z!==zone):[...old,zone])
+  }
+  const [editing,setEditing]=useState(false)
+  const [detailed,setDetailed]=useState(false)
   const askAccess=zones.some(z=>['plano','corpo','carcaça','arco','vinco'].includes(z))
   const available=services.filter(s=>!lines?.some(l=>l.serviceId===s.id))
   const selected=lines?.filter(l=>l.selected)??[]
-  const ready=!!intensity&&diagnoses.some(d=>d.id===diagnosisId)&&!!zones.length&&(!askAccess||!!access)
+  const ready=!!intensity&&diagnoses.some(d=>d.id===diagnosisId)
   async function review(){
     if(!ready)return
     setBusy(true)
@@ -51,7 +57,7 @@ function Inspection({piece,catalog,onApply,regions,code,cancel}:Props&{regions:s
     try{
       const [rules,estimate]=await Promise.allSettled([
         api<{items:DiagnosisRecommendation[]}>('/api/recomendacoes?'+new URLSearchParams({diagnosisId,intensity})),
-        askAccess&&access!=='unknown'?api<{sizing:Sizing|null}>('/api/avaliacao/dimensionamento?'+new URLSearchParams({code,intensity,zones:zones.join(','),access})):Promise.resolve({sizing:null})
+        detailed&&askAccess&&!!access&&access!=='unknown'?api<{sizing:Sizing|null}>('/api/avaliacao/dimensionamento?'+new URLSearchParams({code,intensity,zones:zones.join(','),access})):Promise.resolve({sizing:null})
       ])
       if(rules.status==='rejected'){setError('Não foi possível consultar as recomendações. Tente novamente ou use a avaliação livre.');return}
       const result=estimate.status==='fulfilled'?estimate.value.sizing:null
@@ -59,6 +65,13 @@ function Inspection({piece,catalog,onApply,regions,code,cancel}:Props&{regions:s
       setLines(reviewSuggestions(services,dimensions,rules.value.items,result))
     }finally{setBusy(false)}
   }
+  const autoReview=useEffectEvent(review)
+  // A review is read-only. Returning to inspection opts out of automatic review.
+  useEffect(()=>{
+    if(editing||detailed||!ready||busy||lines||error)return
+    const timer=window.setTimeout(()=>void autoReview(),0)
+    return ()=>window.clearTimeout(timer)
+  },[editing,detailed,ready,busy,lines,error])
   function update(id:string,changes:Partial<Line>){
     setLines(old=>old?.map(l=>l.serviceId===id?{...l,...changes}:l)??null)
   }
@@ -72,16 +85,6 @@ function Inspection({piece,catalog,onApply,regions,code,cancel}:Props&{regions:s
   return <div className="guided">
     <div className="guide-row"><strong>{lines?'2 · Revisar composição':'1 · Inspecionar a peça'}</strong><button type="button" onClick={cancel}>Cancelar</button></div>
     {!lines?<>
-      <span>Onde há dano? Marque uma ou mais regiões no esquema.</span>
-      <svg className="guide-svg" viewBox="0 0 240 100" aria-label="Regiões da peça">
-        {sketches[shape].map((d,i)=><path d={d} key={regions[i]} role="button" tabIndex={0} aria-label={regions[i]} aria-pressed={zones.includes(regions[i])} onClick={()=>toggle(regions[i])} onKeyDown={e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();toggle(regions[i])}}}><title>{regions[i]}</title></path>)}
-      </svg>
-      <div className="guide-options">{regions.map(z=><button key={z} type="button" disabled={busy} aria-pressed={zones.includes(z)} onClick={()=>toggle(z)}>{z}</button>)}</div>
-      {zones.some(z=>['suportes','guias','fixações','dobradiças'].includes(z))&&<span>Confira pontos de montagem, folgas e encaixe com as peças vizinhas antes de definir o reparo.</span>}
-      {zones.includes('lente')&&<span>Confira também a vedação e os suportes do conjunto óptico.</span>}
-      {askAccess&&<label>Como é o acesso interno?
-        <select disabled={busy} value={access} onChange={e=>setAccess(e.target.value)}><option value="">Selecionar…</option><option value="free">Livre</option><option value="restricted">Restrito por reforço ou obstáculo</option><option value="unknown">A verificar</option></select>
-      </label>}
       <label>Diagnóstico {piece.diagnosisId&&'· mantido'}
         <select value={diagnosisId} disabled={busy||!!piece.diagnosisId} onChange={e=>setDiagnosis(e.target.value)}>
           <option value="">Selecionar…</option>{diagnoses.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
@@ -93,9 +96,23 @@ function Inspection({piece,catalog,onApply,regions,code,cancel}:Props&{regions:s
         </select>
       </label>
       {intensity==='severo'&&<span>Verifique reparabilidade e danos nas peças adjacentes. A intensidade isolada não determina a troca.</span>}
-      <button className="guide-apply" type="button" disabled={!ready||busy} onClick={()=>void review()}>{busy?'Consultando…':'Revisar serviços'}</button>
+      <button type="button" aria-expanded={detailed} disabled={busy} onClick={()=>setDetailed(!detailed)}>Detalhar regiões e acesso · opcional</button>
+      {detailed&&<>
+      <span>Onde há dano? Marque uma ou mais regiões.</span>
+      {sketches[shape]&&<svg className="guide-svg" viewBox="0 0 240 100" aria-label="Regiões da peça">
+        {sketches[shape].map((d,i)=><path d={d} key={regions[i]} role="button" tabIndex={0} aria-label={regions[i]} aria-pressed={zones.includes(regions[i])} onClick={()=>toggle(regions[i])} onKeyDown={e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();toggle(regions[i])}}}><title>{regions[i]}</title></path>)}
+      </svg>}
+      <div className="guide-options">{regions.map(z=><button key={z} type="button" disabled={busy} aria-pressed={zones.includes(z)} onClick={()=>toggle(z)}>{z}</button>)}</div>
+      {zones.some(z=>['suportes','guias','fixações','dobradiças'].includes(z))&&<span>Confira pontos de montagem, folgas e encaixe com as peças vizinhas antes de definir o reparo.</span>}
+      {zones.includes('lente')&&<span>Confira também a vedação e os suportes do conjunto óptico.</span>}
+      {askAccess&&<label>Como é o acesso interno?
+        <select disabled={busy} value={access} onChange={e=>setAccess(e.target.value)}><option value="">Selecionar…</option><option value="free">Livre</option><option value="restricted">Restrito por reforço ou obstáculo</option><option value="unknown">A verificar</option></select>
+      </label>}
+      </>}
+      {!editing&&!detailed&&!error?<span role="status">{busy?'Consultando…':'As sugestões aparecem assim que houver diagnóstico e intensidade.'}</span>:<button className="guide-apply" type="button" disabled={!ready||busy} onClick={()=>void review()}>{busy?'Consultando…':'Revisar serviços'}</button>}
     </>:<>
-      <span>{diagnoses.find(d=>d.id===diagnosisId)?.name} · {intensity} · {zones.join(', ')}</span>
+      <span>{diagnoses.find(d=>d.id===diagnosisId)?.name} · {intensity}{detailed&&zones.length>0&&' · '+zones.join(', ')}</span>
+      {intensity==='severo'&&<span>Verifique reparabilidade e danos nas peças adjacentes antes de aplicar.</span>}
       <span>{lines.length?'Confira as recomendações por diagnóstico e intensidade.':'Sem novas recomendações para esta combinação.'} Selecione apenas trabalhos pertinentes à peça.</span>
       {lines.map(l=>{
         const service=services.find(s=>s.id===l.serviceId)!
@@ -112,14 +129,14 @@ function Inspection({piece,catalog,onApply,regions,code,cancel}:Props&{regions:s
         </div>
       })}
       {available.length>0&&<label>Acrescentar serviço do catálogo
-        <select value="" onChange={e=>{if(e.target.value)setLines([...lines,{serviceId:e.target.value,dimensionId:'',selected:true,source:'Manual'}])}}>
+        <select value="" onChange={e=>{if(e.target.value)setLines([...lines,{serviceId:e.target.value,dimensionId:uniqueDimension(dimensions,e.target.value),selected:true,source:'Manual'}])}}>
           <option value="">Selecionar…</option>{available.map(s=><option key={s.id} value={s.id}>{serviceDisplayName(s.id,s.name)}</option>)}
         </select>
       </label>}
       {!sizing?.results.length&&<span>Sem pontuação disponível. Confira a dimensão no catálogo.</span>}
       <span>Aplicar salva e pode alterar o preço. A composição continua editável.</span>
       <button className="guide-apply" type="button" disabled={!selected.length||selected.some(l=>!l.dimensionId)} onClick={apply}>Aplicar à avaliação e salvar ({selected.length})</button>
-      <button type="button" onClick={()=>{setLines(null);setError('')}}>Voltar à inspeção</button>
+      <button type="button" onClick={()=>{setEditing(true);setLines(null);setError('')}}>Rever diagnóstico ou detalhar regiões</button>
     </>}
     {error&&<span role="alert">{error}</span>}
   </div>

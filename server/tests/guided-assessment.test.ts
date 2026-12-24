@@ -140,3 +140,11 @@ test('a segunda dimensão elegível exige escolha antes de adicionar o serviço'
   assert.equal(choices[0].selected,false)
   assert.equal(choices[0].dimensionId,'')
 })
+
+import {uniqueDimension} from '../../src/guided-assessment.ts'
+test('preenche somente a dimensão única elegível do serviço acrescentado manualmente',()=>{
+  const {dimensions}=guideOptions(piece,catalog)
+  assert.equal(uniqueDimension(dimensions,'s'),'m')
+  assert.equal(uniqueDimension(dimensions,'unused'),'')
+  assert.equal(uniqueDimension([...dimensions,item('dimensao','n','s')],'s'),'')
+})
