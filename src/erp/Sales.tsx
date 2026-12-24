@@ -131,9 +131,9 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory}:Commen
     </form>
     <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>
     <label className="diary-search">Buscar no diário<input type="search" value={search} placeholder="Texto, autor, origem ou data" onChange={event=>setSearch(event.target.value)}/></label>
-    <h2>Anotações · {count('note')}</h2>
+    <h2 aria-label="Anotações">Anotações · {count('note')}</h2>
     {list('note','Nenhuma anotação registrada.')}
-    <h2>Conversa interna · {count('comment')}</h2>
+    <h2 aria-label="Conversa interna">Conversa interna · {count('comment')}</h2>
     {list('comment','Nenhuma mensagem interna.')}
     {!!read.data?.legacyNotes.length&&<details><summary>Campos anteriores</summary>
       <ul>{read.data.legacyNotes.map((item,index)=><li key={index}>{commentSource[item.source]??item.source} · {item.body}</li>)}</ul>
