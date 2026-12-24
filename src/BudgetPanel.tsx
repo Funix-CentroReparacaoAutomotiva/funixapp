@@ -1,3 +1,4 @@
+import {PaymentSummary} from './NegotiationMap'
 import {useCallback,useEffect,useEffectEvent,useLayoutEffect,useRef,useState} from 'react'
 import type {BudgetPreview,BudgetVersion} from '../shared/pricing'
 import type {WorkOrder} from '../shared/work-order'
@@ -147,6 +148,8 @@ export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,ex
   <button type="button" className="os-delivery-cancel" disabled={busy} onClick={()=>{setDeliveryPrompt(null);setError('')}}>Cancelar</button>
  </dialog>}
  {selected?<div className="budget-version-details">
+  {selected.snapshot.offer?.salesOwner&&<p>Responsável comercial na emissão · {selected.snapshot.offer.salesOwner}</p>}
+  {selected.snapshot.offer&&<PaymentSummary payment={selected.snapshot.offer.payment}/>}
   <p>Emitido em {formatDate(selected.createdAt)}. Documento original preservado.</p>
   {selected.cancellation&&<p role="status" className="budget-cancelled-status">Cancelado em {formatDate(selected.cancellation.cancelledAt)}</p>}
   <div className="budget-detail-actions">

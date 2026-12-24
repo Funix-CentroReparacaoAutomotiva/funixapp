@@ -1,0 +1,21 @@
+.negotiation-map,.offer-summary{font-size:13px;line-height:1.45;overflow-wrap:anywhere;min-width:0;flex:none}
+.negotiation-map p{margin:6px 0}
+.offer-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.offer-head input{width:100px;border:1px solid var(--border);border-radius:7px;padding:8px;background:transparent;color:inherit}
+.offer-scroll{overflow-x:auto;max-width:100%;overscroll-behavior-inline:contain}
+.offer-scroll table{border-collapse:separate;border-spacing:3px;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:12px;width:100%}
+.offer-scroll th:first-child{position:sticky;left:0;background:#19355b;color:#fff;z-index:1;text-align:left;padding-right:6px}
+.offer-scroll small{display:block;font-weight:400}
+.offer-scroll td{padding:0}
+.offer-scroll button{font:inherit;min-width:60px;width:100%;padding:5px;min-height:40px;border-radius:7px;background:#e6eaf0;color:#334155;border:0;cursor:pointer}
+.offer-scroll button[data-health="Saudável"]{color:#125236;background:#c7f2df}
+.offer-scroll button[data-health="Apertada"]{color:#684209;background:#ffebad}
+.offer-scroll button:is([data-health="Crítica"],[data-health="Negativa"]){color:#8e2020;background:#ffd6d6}
+.offer-scroll button[data-health="Negativa"]::before{content:"! ";font-weight:bold}
+.offer-scroll button[aria-pressed=true]{box-shadow:inset 0 0 0 2px currentColor;font-weight:700}
+.offer-scroll button:disabled{opacity:.55;cursor:default}
+.offer-summary{padding:9px;border:1px solid var(--border);border-radius:8px;margin:6px 0}
+.negotiation-map summary{cursor:pointer;margin-top:6px}
+.commercial-workspace .approved-finance .body:has(.negotiation-map){max-height:min(70dvh,650px)}
+.offer-options { display:grid; gap:.4rem; margin:.7rem 0; }
+.offer-options button { color:#123e30; background:#d6f1e4; border:0; border-radius:.5rem; padding:.65rem; text-align:left; font:inherit; min-height:44px; cursor:pointer; }

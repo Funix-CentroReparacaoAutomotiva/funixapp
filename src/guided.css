@@ -1,0 +1,24 @@
+.guide-trigger,.guided button,.guided select{font:inherit;border:1px solid #b7c9dc;border-radius:8px;padding:8px 10px;background:white;color:#153d6b;cursor:pointer;min-height:36px;max-width:100%}
+.guide-trigger{flex:none;font-size:13px;font-weight:600;background:#eaf2fc;margin:4px 0}
+.guided-dialog{border:0;padding:0;border-radius:16px;width:min(550px,94vw);max-height:90dvh}
+.guided-dialog::backdrop{background:#0c1b38a8}
+.guided{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);font-size:13px;line-height:1.45;background:#f3f7fc;color:#173657;padding:14px;overflow-wrap:anywhere;border-radius:12px}
+.guided button:hover,.guide-trigger:hover{border-color:#12347c}
+.guided button[aria-pressed=true],.guided .guide-apply{background:#142c60;color:white}
+.guided button:disabled{opacity:.65;cursor:default}
+.guided .guide-row,.guide-options{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.guided .guide-row{text-align:left}
+.guide-layout{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.guided .interactive-map{height:264px;min-height:0;width:100%}
+.guided .interactive-map svg{width:100%;height:100%}
+.guided .interactive-map [aria-pressed=true] :is(path,rect,polygon){fill:#31629f}
+.guided .interactive-map [aria-pressed=true] text{fill:#fff}
+.guide-options button{flex:auto}
+.guided label{display:grid;gap:4px;min-width:0}
+.guided .guide-service{border-top:1px solid #c9d7e7;padding-top:8px;display:grid;gap:6px}
+.guided .guide-service label:first-child{display:flex;align-items:center;gap:8px}
+.guided .guide-service input{width:18px;height:18px;flex:none}
+.guided .guide-svg{width:100%;height:120px}
+.guided .guide-svg path{fill:#cfdeed;stroke:#49657f;stroke-width:1.5;cursor:pointer}
+.guided .guide-svg [aria-pressed=true]{fill:#22519c}
+.guided .guide-svg path:focus{stroke:#e37b0b;stroke-width:3}

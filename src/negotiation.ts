@@ -1,6 +1,6 @@
 import type {BudgetPreview,NegotiationInput} from '../shared/pricing.ts'
 import type {CommercialWorkspace} from '../shared/commercial.ts'
-export interface NegotiationDraft {mode:'none'|'discount'|'discount_percent'|'adjust';value:string;acknowledgeResidual:boolean}
+export interface NegotiationDraft {payment?:import('../shared/negotiation-map.ts').PaymentChoice;mode:'none'|'discount'|'discount_percent'|'adjust';value:string;acknowledgeResidual:boolean}
 export const emptyNegotiation=():NegotiationDraft=>({mode:'none',value:'',acknowledgeResidual:false})
 export function negotiationInput(draft:NegotiationDraft):NegotiationInput{
  if(draft.mode==='none')return {mode:'none'}

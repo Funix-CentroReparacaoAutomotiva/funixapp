@@ -8,6 +8,8 @@ import {api} from './api'
 import {whatsappPresence,type CustomerRecord,type EntityRecord,type EntityContact,type EntityContactInput,type EntityRole} from '../shared/customer'
 import {EvolutionAtendimentoChat} from './chat/ChatPanel'
 import './customer-lines.css'
+import './directory.css'
+import {VehicleFields} from './VehicleFields'
 const unavailable=()=>{}
 const labels={available:'WhatsApp disponível',history_only:'Histórico disponível para leitura',unavailable:'Sem WhatsApp',pending:'Verificação pendente',conflict:'Associação precisa de revisão',incomplete:'Informe o número completo com DDD ou com + e DDI'}
 function readOnlyConversation(contact:EntityContact){
@@ -90,9 +92,9 @@ export function ContactChatDialog({chat,contacts,onSwitch,onClose,drafts}:{chat:
  return <dialog ref={ref} className="contact-chat-dialog" aria-label="WhatsApp do Contato" onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>e.stopPropagation()}><header><label>Número da conversa<select aria-label="Número da conversa" disabled={sending} value={chat.contact.id} onChange={e=>{const c=contacts.find(c=>c.id===e.target.value);if(c)onSwitch(c)}}>{contacts.map(c=><option key={c.id} value={c.id}>{readOnlyConversation(c)?formatPhoneDisplay(c.whatsapp.observedPhone)||contactNumber(c):contactNumber(c)}</option>)}</select></label><button type="button" aria-label="Fechar Chat do Contato" disabled={sending} onClick={close}>×</button></header>{chat.linksEnabled&&<details onToggle={event=>setShowLinks(event.currentTarget.open)}><summary>Atendimentos desta conversa</summary>{showLinks&&<ConversationLinksPanel key={chat.conversationId} conversationId={chat.linksConversationId??chat.conversationId} nativeContactId={chat.nativePeriod?chat.contact.id:undefined} onUnauthorized={unavailable}/>}</details>}<EvolutionAtendimentoChat key={chat.contact.id+chat.conversationId} atendimentoId="" contactId={chat.readOnly&&!chat.contact.whatsapp.historyIsolated?undefined:chat.contact.id} readOnly={chat.readOnly} contactLinksEnabled={chat.linksEnabled} conversationId={chat.conversationId} onUnauthorized={unavailable} drafts={drafts} onSendBusy={setSending}>{null}</EvolutionAtendimentoChat></dialog>
 }
 /** One person/organization editor shared by Conversas and Atendimento. Saving is explicit. */
-export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerRecord;onSaved:(r:EntityRecord,addedContactIds:string[])=>void;onClose:()=>void;onLoaded?:(r:EntityRecord)=>void}) {
+export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect}:{record:CustomerRecord;onInspect?:(id:string)=>void;onSaved:(r:EntityRecord,addedContactIds:string[])=>void;onClose:()=>void;onLoaded?:(r:EntityRecord)=>void}) {
  const [entity,setEntity]=useState<EntityRecord>({...record,contacts:[]}),[numbers,setNumbers]=useState<EntityContactInput[]>([]),[busy,setBusy]=useState(!!record.id),[failure,setFailure]=useState(''),[loaded,setLoaded]=useState(!record.id),[retired,setRetired]=useState<Array<{id:string;revision:number}>>([])
- useEffect(()=>{if(!record.id)return;const c=new AbortController();void api<EntityRecord>('/api/customer-records/'+record.id,{signal:c.signal}).then(r=>{if(!c.signal.aborted){setEntity(r);setNumbers(r.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));setLoaded(true);onLoaded?.(r)}}).catch(e=>{if(!c.signal.aborted)setFailure((e as Error).message)}).finally(()=>{if(!c.signal.aborted)setBusy(false)});return()=>c.abort()},[record.id])
+ useEffect(()=>{if(!record.id)return;const c=new AbortController();void api<EntityRecord>('/api/customer-records/'+record.id,{signal:c.signal}).then(r=>{if(!c.signal.aborted){setEntity(r);setNumbers(r.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})));setLoaded(true);onLoaded?.(r)}}).catch(e=>{if(!c.signal.aborted)setFailure((e as Error).message)}).finally(()=>{if(!c.signal.aborted)setBusy(false)});return()=>c.abort()},[record.id,onLoaded])
  const registration=entity.registration??{personType:null,taxId:null,roles:[]}
  const updateRegistration=(changes:Partial<NonNullable<EntityRecord['registration']>>)=>
    setEntity(previous=>({...previous,registration:{...registration,...changes}}))
@@ -149,29 +151,16 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
    }finally{setBusy(false)}
  }
 
- return <div className="entity-editor" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><h3>Pessoa ou organização</h3><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label><fieldset disabled={busy||!loaded}>
-   <legend>Dados cadastrais</legend>
-   <label>Tipo de pessoa<select value={registration.personType??''} onChange={event=>{
-     const value=event.target.value
-     updateRegistration({personType:value==='PF'||value==='PJ'?value:null,taxId:null})
-   }}><option value="">Não informado</option><option value="PF">Pessoa física</option><option value="PJ">Pessoa jurídica</option></select></label>
-   {registration.personType&&<label>{registration.personType==='PF'?'CPF':'CNPJ'}<input inputMode={registration.personType==='PF'?'numeric':'text'} maxLength={24}
-     value={registration.taxId??''} onChange={event=>updateRegistration({taxId:event.target.value||null})}/></label>}
-   <label>Segmento de atuação<input list={segmentList} maxLength={100} value={registration.segment??''}
-     placeholder="Selecione ou informe um segmento" onChange={event=>updateRegistration({segment:event.target.value||null})}/></label>
-   {archived&&<details>
-     <summary>Gerenciar segmentos globais</summary>
-     <p>Alterações imediatas nas sugestões. Arquivar mantém os cadastros existentes.</p>
-     <input aria-label="Novo segmento" maxLength={100} value={segmentName} onChange={e=>setSegmentName(e.target.value)}/>
-     <button type="button" disabled={busy||!segmentName.trim()} onClick={()=>void manage(segmentName,true)}>Criar ou reativar</button>
-     {segments.map(name=><div key={name}>{name} <button type="button" disabled={busy} onClick={()=>void manage(name,false)}>Arquivar</button></div>)}
-     {archived.map(name=><div key={name}>{name} <button type="button" disabled={busy} onClick={()=>void manage(name,true)}>Reativar</button></div>)}
-   </details>}
-   <datalist id={segmentList}>{segments.map(segment=><option key={segment} value={segment}/>)}</datalist>
-   <strong>Relacionamentos institucionais</strong>
-   {roleOptions.map(({code:role,label})=><label className="entity-relationship" key={role}><input type="checkbox" checked={registration.roles.includes(role)}
-     onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{role==='funcionario'&&label==='Funcionário'?'Colaborador':label}</label>)}
- </fieldset>
+ const similar=useCustomerSuggestions('entity',entity.text,!record.id&&!busy)
+ return <div className="entity-editor" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><h3>Pessoa ou organização</h3>
+ <p>Informe o nome ou um telefone. Os outros dados podem ser preenchidos depois.</p><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label>
+ {similar.length>0&&<details className="directory-matches" open>
+   <summary>Confira possíveis cadastros existentes antes de criar</summary>
+   {similar.slice(0,5).map(item=><p key={item.id}>
+     {[item.text,formatPhoneDisplay(item.displayPhone??'')].filter(Boolean).join(' · ')}
+     {onInspect&&<button type="button" onClick={()=>onInspect(item.id)}>Abrir cadastro</button>}
+   </p>)}
+ </details>}
  {entity.preferredContactId!==undefined&&entity.contacts.length>0&&<label>Contato principal da entidade
    <select value={preferred||entity.preferredContactId||''} disabled={busy} onChange={e=>setPreferred(e.target.value)}>
      <option disabled value="">Escolher telefone cadastrado</option>
@@ -206,6 +195,31 @@ export function EntityEditor({record,onSaved,onClose,onLoaded}:{record:CustomerR
      }}/>)}
  </div>
  <button type="button" disabled={busy||!loaded||numbers.length>=50} onClick={()=>setNumbers([...numbers,{text:''}])}>Adicionar telefone</button>
+ <details className="directory-optional"><summary>Documentos, segmento e relacionamentos</summary>
+ <fieldset disabled={busy||!loaded}>
+   <legend>Dados cadastrais</legend>
+   <label>Tipo de pessoa<select value={registration.personType??''} onChange={event=>{
+     const value=event.target.value
+     updateRegistration({personType:value==='PF'||value==='PJ'?value:null,taxId:null})
+   }}><option value="">Não informado</option><option value="PF">Pessoa física</option><option value="PJ">Pessoa jurídica</option></select></label>
+   {registration.personType&&<label>{registration.personType==='PF'?'CPF':'CNPJ'}<input inputMode={registration.personType==='PF'?'numeric':'text'} maxLength={24}
+     value={registration.taxId??''} onChange={event=>updateRegistration({taxId:event.target.value||null})}/></label>}
+   <label>Segmento de atuação<input list={segmentList} maxLength={100} value={registration.segment??''}
+     placeholder="Selecione ou informe um segmento" onChange={event=>updateRegistration({segment:event.target.value||null})}/></label>
+   {archived&&<details>
+     <summary>Gerenciar segmentos globais</summary>
+     <p>Alterações imediatas nas sugestões. Arquivar mantém os cadastros existentes.</p>
+     <input aria-label="Novo segmento" maxLength={100} value={segmentName} onChange={e=>setSegmentName(e.target.value)}/>
+     <button type="button" disabled={busy||!segmentName.trim()} onClick={()=>void manage(segmentName,true)}>Criar ou reativar</button>
+     {segments.map(name=><div key={name}>{name} <button type="button" disabled={busy} onClick={()=>void manage(name,false)}>Arquivar</button></div>)}
+     {archived.map(name=><div key={name}>{name} <button type="button" disabled={busy} onClick={()=>void manage(name,true)}>Reativar</button></div>)}
+   </details>}
+   <datalist id={segmentList}>{segments.map(segment=><option key={segment} value={segment}/>)}</datalist>
+   <strong>Relacionamentos institucionais</strong><div className="directory-roles">
+   {roleOptions.map(({code:role,label})=><label className="entity-relationship" key={role}><input type="checkbox" checked={registration.roles.includes(role)}
+     onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{role==='funcionario'&&label==='Funcionário'?'Colaborador':label}</label>)}
+ </div></fieldset>
+ </details>
  {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Fechar cadastro</button><button type="button" disabled={busy||!loaded||(!entity.text.trim()&&!numbers.some(n=>n.text.trim()))} onClick={()=>void savePhones()}>{busy?'Salvando e verificando…':'Salvar pessoa e telefones'}</button></div>
  {warning&&<PhoneWarning onRevise={()=>setWarning(false)} onAccept={()=>{
    const accepted=numbers.filter(n=>n.text.trim()&&!entity.contacts.some(c=>c.id===n.id&&c.text===n.text)).map(n=>n.text.trim())
@@ -237,10 +251,151 @@ function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSe
      </button>)}</div>}
  </div>
 }
+
+type DirectoryKind='entity'|'vehicle'
+type DirectoryRecord=CustomerRecord & Partial<Pick<EntityRecord,'contacts'|'registration'|'preferredContactId'>>
+
+function VehicleEditor({record,onSaved,onClose,onInspect}:{record:CustomerRecord;onInspect:(id:string)=>void;onSaved:(record:CustomerRecord)=>void;onClose:()=>void}){
+ const [draft,setDraft]=useState(record)
+ const [busy,setBusy]=useState(false),[error,setError]=useState('')
+ const matches=useCustomerSuggestions('vehicle',draft.plate??'',!busy)
+ const duplicate=matches.find(r=>r.id!==record.id&&r.plate===draft.plate)
+ async function save(){
+   const {plate,text,brand,model,fabricationYear,modelYear,revision}=draft
+   if(!plate||!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(plate)){setError('Informe a placa completa.');return}
+   if(fabricationYear&&!/^(19|20)\d{2}$/.test(fabricationYear)){setError('Complete o ano de fabricação.');return}
+   setBusy(true);setError('')
+   try{
+     onSaved(await api<CustomerRecord>('/api/customer-records'+(record.id?'/'+record.id:''),{
+       method:record.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({kind:'vehicle',plate,text,brand,model,fabricationYear,modelYear,revision})
+     }))
+   }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+ }
+ return <div className="entity-editor">
+   <h3>{record.id?'Editar veículo':'Novo veículo'}</h3>
+   <p>{record.id?'A correção vale para todos os Atendimentos vinculados.':'Apenas a placa é obrigatória. Sem placa, descreva o veículo ou componente no Atendimento.'}</p>
+   <VehicleFields row={draft} disabled={busy} onChange={next=>{setError('');setDraft({...draft,...next,id:record.id})}}/>
+   {duplicate&&<p role="alert">Placa já cadastrada. <button type="button" disabled={busy} onClick={()=>onInspect(duplicate.id)}>Abrir {duplicate.plate}</button></p>}
+   {error&&<p role="alert">{error}</p>}
+   <div className="entity-actions">
+     <button type="button" disabled={busy} onClick={onClose}>Cancelar</button>
+     <button type="button" disabled={busy||!!duplicate} onClick={()=>void save()}>{busy?'Salvando…':'Salvar veículo'}</button>
+   </div>
+ </div>
+}
+
+function DirectoryDetails({record,onEdit,onBack,reload}:{record:DirectoryRecord;onEdit:()=>void;onBack:()=>void;reload:()=>void}){
+ const {registration,contacts,preferredContactId}=record
+ const [roles,setRoles]=useState<EntityRole[]>([])
+ const [error,setError]=useState('')
+ const hasRoles=!!registration?.roles.length
+ useEffect(()=>{
+   if(!hasRoles)return
+   const request=new AbortController()
+   void api<{items:EntityRole[]}>('/api/entity-roles',{signal:request.signal})
+     .then(r=>{if(!request.signal.aborted)setRoles(r.items)})
+     .catch(e=>{if(!request.signal.aborted)setError((e as Error).message)})
+   return ()=>request.abort()
+ },[hasRoles])
+ return <div className="entity-editor directory-details">
+   <h3>{record.kind==='vehicle'?record.plate:record.text||formatPhoneDisplay(contacts?.find(c=>c.id===preferredContactId)?.text||contacts?.[0]?.text||'')||'Sem identificação'}</h3>
+   <dl>
+     {record.kind==='vehicle'&&record.text&&<><dt>Veículo</dt><dd>{record.text}</dd></>}
+     {record.fabricationYear&&<><dt>Fabricação</dt><dd>{record.fabricationYear}</dd></>}
+     {record.modelYear&&<><dt>Ano do modelo</dt><dd>{record.modelYear}</dd></>}
+     {registration?.personType&&<><dt>Natureza</dt><dd>{registration.personType==='PF'?'Pessoa física':'Pessoa jurídica'}</dd></>}
+     {registration?.taxId&&<><dt>{registration.personType==='PF'?'CPF':'CNPJ'}</dt><dd>{registration.taxId}</dd></>}
+     {registration?.segment&&<><dt>Segmento</dt><dd>{registration.segment}</dd></>}
+     {hasRoles&&<><dt>Relacionamentos</dt><dd>{registration?.roles.map(code=>{
+       const label=roles.find(r=>r.code===code)?.label
+       return code==='funcionario'&&label==='Funcionário'?'Colaborador':label||code
+     }).join(', ')}</dd></>}
+   </dl>
+   {error&&<p role="alert">{error}</p>}
+   {!!contacts?.length&&<EntityContacts contacts={contacts} onRefresh={reload} renderNumber={c=><strong>{contactNumber(c)}{preferredContactId===c.id&&' · Principal'}</strong>}/>}
+   <div className="entity-actions">
+     <button type="button" onClick={onBack}>Voltar à busca</button>
+     <button type="button" onClick={onEdit}>Editar cadastro</button>
+   </div>
+ </div>
+}
+
 export function EntityDirectory(){
- const [open,setOpen]=useState(false),[editing,setEditing]=useState<CustomerRecord|null>(null),[q,setQ]=useState(''),[items,setItems]=useState<CustomerRecord[]>([]),[failure,setFailure]=useState('')
+ const [open,setOpen]=useState(false)
+ return <><button type="button" className="fh-filter" onClick={()=>setOpen(true)}>Cadastros</button>
+   {open&&<DirectoryDialog onClose={()=>setOpen(false)}/>}</>
+}
+
+function DirectoryDialog({onClose}:{onClose:()=>void}){
  const dialog=useRef<HTMLDialogElement>(null)
- useEffect(()=>{if(open)dialog.current?.showModal()},[open])
- useEffect(()=>{if(!open)return;const c=new AbortController(),timer=setTimeout(()=>{void api<{items:CustomerRecord[]}>('/api/customer-records?kind=entity&q='+encodeURIComponent(q),{signal:c.signal}).then(r=>{if(!c.signal.aborted)setItems(r.items)}).catch(e=>{if(!c.signal.aborted)setFailure((e as Error).message)})},250);return()=>{c.abort();clearTimeout(timer)}},[open,q,editing])
- return <><button type="button" className="fh-filter" onClick={()=>setOpen(true)}>Pessoas e telefones</button>{open&&<dialog className="customer-record-dialog" ref={dialog} aria-label="Pessoas e telefones" onCancel={e=>{e.preventDefault();if(!editing||window.confirm('Fechar o cadastro? Alterações não salvas serão descartadas.'))setOpen(false)}}>{editing?<EntityEditor key={editing.id} record={editing} onSaved={setEditing} onClose={()=>setEditing(null)}/>:<><header><h3>Pessoas e organizações</h3><button type="button" aria-label="Fechar pessoas e telefones" onClick={()=>setOpen(false)}>×</button></header><input aria-label="Buscar Entidades" value={q} onChange={e=>setQ(e.target.value)} placeholder="Buscar nome ou telefone"/><button type="button" onClick={()=>setEditing({id:'',kind:'entity',text:'',revision:0})}>Nova pessoa ou organização</button>{items.map(e=><button type="button" className="entity-directory-item" key={e.id} onClick={()=>setEditing(e)}>{e.text||formatPhoneDisplay(e.displayPhone??'')||'Sem identificação'}</button>)}{failure&&<p role="alert">{failure}</p>}</>}</dialog>}</>
+ const [kind,setKind]=useState<DirectoryKind>('entity'),[q,setQ]=useState('')
+ const [record,setRecord]=useState<DirectoryRecord|null>(null)
+ const [editing,setEditing]=useState(false),[saved,setSaved]=useState(false)
+ const [items,setItems]=useState<CustomerRecord[]>(),[failure,setFailure]=useState('')
+ const [selected,setSelected]=useState('')
+ const people=kind==='entity'
+ useEffect(()=>{dialog.current?.showModal()},[])
+ useEffect(()=>{
+   if(record||editing)return
+   const c=new AbortController()
+   const timer=setTimeout(async()=>{
+     try{
+       if(selected){
+         const item=await api<DirectoryRecord>('/api/customer-records/'+selected,{signal:c.signal})
+         if(!c.signal.aborted)setRecord(item)
+       }else{
+         const result=await api<{items:CustomerRecord[]}>('/api/customer-records?kind='+kind+'&q='+encodeURIComponent(q.trim()),{signal:c.signal})
+         if(!c.signal.aborted)setItems(result.items)
+       }
+     }catch(e){if(!c.signal.aborted)setFailure((e as Error).message)}
+   },selected?0:220)
+   return()=>{c.abort();clearTimeout(timer)}
+ },[kind,q,record,editing,selected])
+ function search(term:string){
+   setItems(undefined);setFailure('');setSaved(false);setSelected('');setQ(term);setRecord(null);setEditing(false)
+ }
+ function inspect(id:string){
+   if(!window.confirm('Descartar este rascunho e abrir o cadastro existente?'))return
+   search(q);setSelected(id)
+ }
+ function finish(item:DirectoryRecord){
+   setRecord(item);setEditing(false);setSaved(true);setSelected(item.id)
+ }
+ function cancel(){
+   if(record?.id)setEditing(false)
+   else search(q)
+ }
+ return <dialog className="customer-record-dialog central-directory" ref={dialog} aria-label="Cadastros"
+   onKeyDown={event=>event.stopPropagation()} onCancel={e=>{
+     e.preventDefault()
+     if(editing){
+       if(!dialog.current?.querySelector('.entity-actions button:first-child:disabled')&&window.confirm('Descartar alterações não salvas?'))cancel()
+     }else if(selected)search(q)
+     else onClose()
+   }}>
+   {!editing&&<header><h3>Cadastros</h3><button type="button" aria-label="Fechar cadastros" onClick={onClose}>×</button></header>}
+   {saved&&<p role="status">Cadastro salvo.</p>}
+   {record?editing?
+     people?<EntityEditor record={record} onSaved={finish} onClose={cancel} onInspect={inspect}/>:<VehicleEditor record={record} onSaved={finish} onClose={cancel} onInspect={inspect}/>
+     :<DirectoryDetails record={record} onBack={()=>search(q)} onEdit={()=>{setEditing(true);setSaved(false)}} reload={()=>{setRecord(null);setSaved(false)}}/>
+   :selected?<><p role="status">{failure||'Abrindo cadastro…'}</p><button type="button" onClick={()=>search(q)}>Voltar à busca</button></>:<>
+     <div className="directory-types">
+       {(['entity','vehicle'] as const).map(value=><button key={value} type="button" aria-pressed={kind===value}
+         onClick={()=>{if(kind!==value){setKind(value);search('')}}}>{value==='entity'?'Pessoas e telefones':'Veículos'}</button>)}
+     </div>
+     <input type="search" maxLength={150} aria-label={people?'Buscar Entidades':'Buscar veículos'} value={q}
+       onChange={e=>search(e.target.value)} placeholder={people?'Nome ou telefone':'Placa, montadora ou modelo'}/>
+     <button className="directory-new" type="button" onClick={()=>{setRecord({id:'',kind,text:'',revision:0});setEditing(true);setFailure('')}}>
+       {people?'Nova pessoa ou organização':'Novo veículo'}</button>
+     {failure?<p role="alert">{failure}</p>:<p role="status">{!items?'Buscando…':!items.length?'Nenhum cadastro encontrado.':items.length===20?'Exibindo 20 cadastros. Refine a busca para localizar outros.':items.length+' '+(items.length===1?'cadastro':'cadastros')}</p>}
+     {items?.map(item=>{
+       const phone=formatPhoneDisplay(item.displayPhone??'')
+       const detail=people?(item.text?phone:''):[item.text,item.fabricationYear,item.modelYear].filter(Boolean).join(' · ')
+       return <button type="button" className="entity-directory-item" key={item.id} onClick={()=>setSelected(item.id)}>
+         <strong>{people?item.text||phone||'Sem identificação':item.plate||'Sem placa'}</strong>{detail&&<span>{detail}</span>}
+       </button>
+     })}
+   </>}
+ </dialog>
 }

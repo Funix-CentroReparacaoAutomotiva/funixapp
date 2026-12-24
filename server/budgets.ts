@@ -1,3 +1,5 @@
+import {cents,condition} from '../shared/negotiation-map.ts'
+import {referenceFor} from './negotiation-reference.ts'
 import {CustomerRepository} from './customers.ts'
 import {assertNoArchivedEntityReference} from './registry-lifecycle.ts'
 import {normalizeCustomerPhone} from './phone.ts'
@@ -73,11 +75,22 @@ export class BudgetRepository {
   const calculation=calculate(items,components,catalog,scenario,configuration.config,state.settings,deal)
   const referenced=new Set(items.flatMap(item=>[item.pieceId,item.diagnosisId,...item.services.flatMap(l=>[l.serviceId,l.dimensionId,l.diagnosisId])]).filter((v):v is string=>typeof v==='string'))
   const snapshot:BudgetSnapshot={schema:1,...(scenario.replacement?{replacement:scenario.replacement}:{}),...(recipient?{commercialRecipient:{entityId:recipient.entityId,contactId:recipient.contactId}}:{}),...(scenario.serviceConfirmations?{serviceConfirmations:structuredClone(scenario.serviceConfirmations)}:{}),commercialCuration:{...CURATION_STAMP},...(requestedTotal!==undefined?{requestedTotal}:{}),atendimento,composition:{items,components,catalog:catalog.filter(item=>referenced.has(item.id))},scenarioId:scenario.id,scenarioName:scenarioLabel(scenario),compositionRevision:state.revision,scenarioRevision:scenario.revision,configuration,settings:state.settings,calculation,conditions:configuration.config.conditions}
+  const draft=scenario.negotiationDraft
+  if(draft?.payment&&calculation.total!==null){
+   if(!requestedTotal||Q.from(requestedTotal).cmp(Q.from(draft.value.replace(',','.')))!==0)conflict()
+   const reference=referenceFor(calculation,items)
+   const payment=condition(cents(calculation.total),draft.payment,reference)
+   if(!payment)invalid('Confira a entrada e o número de parcelas para o total atualizado.')
+   const original=calculate(items,components,catalog,scenario,configuration.config,state.settings).total
+   if(original===null)invalid('Preço original indisponível.')
+   const salesOwner=String(this.db.prepare('SELECT owner FROM erp_sales_context WHERE atendimento_id=?').get(at)?.owner??'').trim()
+   snapshot.offer={original,payment,...(reference?{reference}:{}),...(salesOwner?{salesOwner}:{})}
+  }
   const fixed=this.db.prepare(`SELECT c.revision FROM current_commercial c JOIN production_experiences e ON e.id=c.experience_id
     WHERE e.atendimento_id=? AND c.mode='fixed-price'`).get(at)
   const experience=this.db.prepare(`SELECT e.id FROM production_experiences e WHERE e.atendimento_id=?
     AND EXISTS(SELECT 1 FROM production_budget_transitions t JOIN budget_versions b ON b.id=t.budget_version_id WHERE json_extract(b.snapshot,'$.fixedPriceRevision') IS NULL AND t.atendimento_id=e.atendimento_id AND t.state='consented')`).get(at)
-  if(fixed)snapshot.fixedPriceRevision=Number(fixed.revision)
+  if(fixed){snapshot.fixedPriceRevision=Number(fixed.revision);delete snapshot.offer}
   else if(experience)snapshot.complementaryExperienceId=String(experience.id)
   snapshot.pdfPresentation={version:"technical-stage-v1",errors:technicalGroups(snapshot).errors}
   snapshot.executionDeadline=executionDeadline(scenario.deadline,calculation.days,hasIncludedPainting(items,scenario,calculation))

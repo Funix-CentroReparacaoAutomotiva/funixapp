@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {montadoraSuggestions,vehicleSuggestions,yearSuggestions,composeVehicleDescription,readVehicleRegistration,extractVehicleYear,validVehicleYear} from '../../src/vehicle-registration.ts'
+import {fabricationYearInput,montadoraSuggestions,vehicleSuggestions,yearSuggestions,composeVehicleDescription,readVehicleRegistration,extractVehicleYear,validVehicleYear} from '../../src/vehicle-registration.ts'
 import {manualComponentSearchLinks} from '../../src/diagnosis-search-links.ts'
 import {openDatabase} from '../database.ts'
 import {AtendimentoRepository} from '../atendimentos.ts'
@@ -94,4 +94,22 @@ test('central plate edits keep the vehicle, its fields and Atendimento links',()
   assert.equal(at.get(a.id,true).references!.vehicle[0]!.plate,'QAT1A02')
   assert.throws(()=>catalog.save({revision:v.revision,plate:'QAT1A03'},v.id),{code:'VERSION_CONFLICT'})
  }finally{db.close()}
+})
+
+test('directory matches a formatted plate, updates in place and preserves identity on conflicts',()=>{
+ const db=openDatabase(':memory:',54)
+ try{
+  const registry=new CustomerRepository(db)
+  const car=registry.save({kind:'vehicle',plate:'ABC1D23'})
+  const other=registry.save({kind:'vehicle',plate:'ABC1234'})
+  assert.equal(registry.search('vehicle',' abc-1d23 ')[0]?.id,car.id)
+  assert.throws(()=>registry.save({plate:other.plate,revision:car.revision},car.id),{code:'VEHICLE_PLATE_CONFLICT'})
+  const saved=registry.save({plate:'XYZ-1D23',revision:car.revision},car.id)
+  assert.equal(saved.id,car.id)
+  assert.equal(registry.search('vehicle','XYZ1D23')[0]?.id,car.id)
+ }finally{db.close()}
+})
+
+test('typed fabrication years span 1940 through 2039',()=>{
+ assert.deepEqual(['00','39','40','99',''].map(fabricationYearInput),['2000','2039','1940','1999',''])
 })

@@ -38,7 +38,7 @@ export interface Scenario {
   pieceFlags: Record<string, boolean>; serviceFlags: Record<string, boolean>
   componentFlags: Record<string, boolean>
   deadline?: import('./budget-terms.ts').ScenarioDeadline
-  negotiationDraft?: {mode:'none'|'discount'|'discount_percent'|'adjust';value:string}
+  negotiationDraft?: {mode:'none'|'discount'|'discount_percent'|'adjust';value:string;payment?:import('./negotiation-map.ts').PaymentChoice}
   serviceConfirmations?: Record<string,string>
 }
 export function scenarioLabel(scenario: Pick<Scenario, 'position'>): string {
@@ -46,6 +46,7 @@ export function scenarioLabel(scenario: Pick<Scenario, 'position'>): string {
 }
 export interface PieceCategoryTotals {serviceTotal:string|null;componentTotal:string|null;servicesNonBillableOnly:boolean}
 export interface CommercialWorkspace {
+  negotiationReference?:import('./negotiation-map.ts').EconomicReference
   scenarios: Scenario[]; selectedId: string; items: DiagnosisItem[]; revision: number
   components: ComponentItem[]; settings: PricingSettings; configurationRevision: number; calculations: Calculation[]
   /** Read-only totals per scenario and piece; no issued PDF/snapshot changes. */

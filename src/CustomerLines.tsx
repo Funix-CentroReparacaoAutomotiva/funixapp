@@ -4,61 +4,12 @@ import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {EntityEditor} from './EntityEditor'
 import type {EntityRecord,EntityContact} from '../shared/customer'
 import {groupedCustomerReferences,participantGroups,payerTypes} from '../shared/customer'
-import {useEffect,useId,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {CustomerRecord,CustomerReference,CustomerReferences,ReferenceKind} from '../shared/customer'
 import {api} from './api'
 import {WorkspaceIcon} from './erp/Navigation'
-import {montadoraSuggestions, vehicleSuggestions} from './vehicle-registration'
+import {VehicleFields} from './VehicleFields'
 import './customer-lines.css'
-function VehicleIdentityFields({row, onChange, disabled, onFocus, onBlur}: {
- row: CustomerReference
- onChange: (row: CustomerReference) => void
- disabled?: boolean
- onFocus?: () => void
- onBlur?: () => void
-}) {
- const list = useId()
- const legacyBrand = montadoraSuggestions.find(brand =>
-   row.text.toLocaleLowerCase('pt-BR').startsWith(brand.toLocaleLowerCase('pt-BR') + ' '))
- const brand = row.brand ?? legacyBrand ?? ''
- const model = row.model ?? (legacyBrand ? row.text.slice(legacyBrand.length + 1) : row.text)
- const update = (nextBrand: string, nextModel: string) => onChange({
-   ...row, brand: nextBrand, model: nextModel, text: [nextBrand.trim(), nextModel.trim()].filter(Boolean).join(' '),
- })
- return <>
-   <label>Montadora<input list={list+'-brands'} value={brand} maxLength={120} disabled={disabled}
-     onFocus={onFocus} onBlur={onBlur} onChange={event=>update(event.target.value, model)}/></label>
-   <datalist id={list+'-brands'}>{montadoraSuggestions.map(name=><option key={name} value={name}/>)}</datalist>
-   <label>Modelo<input list={list+'-models'} value={model} maxLength={120} disabled={disabled}
-     onFocus={onFocus} onBlur={onBlur} onChange={event=>update(brand, event.target.value)}/></label>
-   <datalist id={list+'-models'}>{vehicleSuggestions(brand).map(name=><option key={name} value={name}/>)}</datalist>
- </>
-}
-function VehicleYear({label,year,onChange,disabled}:{label:string;year?:string|null;onChange:(year:string)=>void;disabled?:boolean}) {
- const prefix=year?.startsWith('19')?'19':'20'
- const suffix=year?.startsWith(prefix)?year.slice(2):''
- return <label className="vehicle-year-label">{label}<span className="vehicle-year-control"><span aria-hidden="true">{prefix}</span><input aria-label={label} aria-description={`Prefixo ${prefix}. Informe os dois últimos dígitos.`} inputMode="numeric" pattern="[0-9]{2}" placeholder="__" maxLength={2} value={suffix} disabled={disabled}
-  onChange={e=>{const digits=e.target.value.replace(/[^0-9]/g,'').slice(0,2);onChange(digits?prefix+digits:'')}}
-  onPaste={e=>{const full=e.clipboardData.getData('text').trim();if(/^(19|20)\d{2}$/.test(full)){e.preventDefault();onChange(full)}}}/></span></label>
-}
-function validModelYear(fabrication?:string|null,model?:string|null){return !!fabrication&&/^\d{4}$/.test(fabrication)&&(model===fabrication||model===String(Number(fabrication)+1))}
-function ModelYearChoice({fabrication,year,onChange,disabled}:{fabrication?:string|null;year?:string|null;onChange:(v:string)=>void;disabled?:boolean}){
- const group=useId()
- const known=!!fabrication&&/^(19|20)\d{2}$/.test(fabrication)
- const options=[
-  {slot:'empty',value:'',label:'Não informado',enabled:true},
-  {slot:'same',value:fabrication??'',label:known?fabrication!:'Mesmo ano',enabled:known},
-  {slot:'next',value:known?String(Number(fabrication)+1):'',label:known?String(Number(fabrication)+1):'Ano seguinte',enabled:known&&Number(fabrication)<2099},
- ]
- if(year&&!validModelYear(fabrication,year))options.push({slot:'legacy',value:year,label:year,enabled:true})
- return <fieldset className="visible-model-year" disabled={disabled}>
-   <legend>Ano do modelo</legend>
-   <div className="model-year-options">{options.map(({slot,value,label,enabled})=><label key={slot}>
-     <input type="radio" name={group} value={value} disabled={!enabled} checked={enabled&&(year??'')===value}
-       onChange={()=>onChange(value)}/><span>{label}</span>
-   </label>)}</div>
- </fieldset>
-}
 const titles:Record<ReferenceKind,string>={person:'Pessoas',contact:'Contatos',vehicle:'Veículo',payer:'Pagadores'}
 const registryKind=(kind:ReferenceKind)=>kind==='person'||kind==='payer'?'entity':kind
 type SaveState='saved'|'pending'|'saving'|'error'
@@ -76,7 +27,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
  const latest=useRef(value)
  const identityOpen=!!identity
  useEffect(()=>{if(identityOpen&&!identityDialog.current?.open)identityDialog.current?.showModal()},[identityOpen])
- latest.current=value
+ useLayoutEffect(()=>{latest.current=value},[value])
  useEffect(()=>{if(editing&&!dialog.current?.open)dialog.current?.showModal()},[editing])
  const {groups,unassigned}=participantGroups(value)
  const closedVehicle=!!committed?.vehicle[0]?.plate&&(!!committed.vehicle[0].id||completePlate(committed.vehicle[0].plate))
@@ -121,8 +72,8 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
       if(!current.person.some(p=>p.participantKey===key&&p.id===next.id)||
         current.contact.some(c=>c.participantKey===key&&(c.id||c.text.trim())))return
       const phones=entity.contacts.filter(contact=>!contact.ownershipEndedAt&&(principal||!!contact.text.trim()&&contact.whatsapp.state!=='conflict'))
-      if(phones.length!==1)return
-      const contact=phones[0]!
+      const contact=phones.find(c=>c.id===entity.preferredContactId)??(phones.length===1?phones[0]:undefined)
+      if(!contact)return
       change({...current,contact:[...current.contact.filter(c=>c.participantKey!==key),{id:contact.id,text:contact.text,entityId:entity.id,participantKey:key}]})
     }).catch(()=>{})
  }
@@ -359,16 +310,14 @@ function SmartLine({kind,row,disabled,onChange,onEdit,onRemove,onMessage,editLin
  const state=row.id?'recognized':invalid?'invalid':suggestions.length?'attention':'unknown',labels={recognized:'Cadastro selecionado; não comprova identidade',invalid:'Formato inválido ou incompleto',attention:'Há sugestões; selecione somente se corresponder',unknown:'Informação livre; nenhum cadastro associado'}
  const changeVehicle=(next:CustomerReference)=>onChange(editLinkedVehicle?{...next,editVehicle:true}:{...next,id:null,vehicleRevision:undefined})
  return <div className="smart-row"><span className={'reference-state '+state} role="img" aria-label={labels[state]} title={labels[state]}>{row.id?'✓':invalid?'⊗':suggestions.length?'⚠':'?'}</span><div className="smart-main"><div className="smart-fields">
- {kind==='vehicle'?<div className="smart-free vehicle-fields">
-   <label>Placa<input aria-label="Placa" placeholder="ABC1D23" value={row.plate??''} disabled={disabled}
-     maxLength={7} autoCapitalize="characters" onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>changeVehicle({...row,plate:e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'')})}/></label>
-   <div className="vehicle-model-fields"><VehicleIdentityFields row={row} onChange={changeVehicle} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)}/></div>
-   <div className="smart-years"><VehicleYear label="Ano de fabricação" year={row.fabricationYear} disabled={disabled} onChange={year=>changeVehicle({...row,fabricationYear:year,modelYear:validModelYear(year,row.modelYear)?row.modelYear:null})}/><ModelYearChoice fabrication={row.fabricationYear} year={row.modelYear} disabled={disabled} onChange={year=>changeVehicle({...row,modelYear:year})}/></div>
- </div>:row.id||locked?<span className={locked?'identity-contact-value':'smart-locked'}>{(kind==='contact'?formatPhoneDisplay(row.text):row.text)||(kind==='contact'?'Telefone não informado':'')}{row.ownershipEndedAt&&<small> · titularidade encerrada</small>}</span>:<div className="smart-free"><input aria-label={kind==='contact'?'Telefone':kind==='payer'?'Pagador':'Pessoa de referência'} inputMode={kind==='contact'?'tel':'text'} placeholder={kind==='contact'?'Telefone':kind==='payer'?'Selecionar entidade':'Nome informado'} value={kind==='contact'&&!focused?formatPhoneDisplay(row.text):row.text} maxLength={250} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>onChange({...row,text:e.target.value})}/></div>}
+ {kind==='vehicle'?<VehicleFields row={row} disabled={disabled} onChange={changeVehicle} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)}/>:row.id||locked?<span className={locked?'identity-contact-value':'smart-locked'}>{(kind==='contact'?formatPhoneDisplay(row.text):row.text)||(kind==='contact'?'Telefone não informado':'')}{row.ownershipEndedAt&&<small> · titularidade encerrada</small>}</span>:<div className="smart-free"><input aria-label={kind==='contact'?'Telefone':kind==='payer'?'Pagador':'Pessoa de referência'} inputMode={kind==='contact'?'tel':'text'} placeholder={kind==='contact'?'Telefone':kind==='payer'?'Selecionar entidade':'Nome informado'} value={kind==='contact'&&!focused?formatPhoneDisplay(row.text):row.text} maxLength={250} disabled={disabled} onFocus={()=>setFocused(true)} onBlur={()=>setTimeout(()=>setFocused(false),150)} onChange={e=>onChange({...row,text:e.target.value})}/></div>}
 
  {kind==='contact'&&<button type="button" disabled={disabled||!onMessage||!/^\+[1-9]\d{7,14}$/.test(row.text.replace(/[\s().-]/g,''))} aria-label="Escrever mensagem opcional" title="Abrir conversa para o telefone salvo com + e DDI; nenhum envio automático" onClick={()=>onMessage?.(null)}><WorkspaceIcon name="conversas"/></button>}
  {!locked&&(row.id&&kind==='contact'?<button type="button" aria-label="Retirar telefone deste Atendimento" disabled={disabled} onClick={onRemove}>×</button>:row.id&&kind!=='vehicle'?<button type="button" aria-label="Editar cadastro selecionado" disabled={disabled||editing} onClick={()=>void editRecord()}>✎</button>:kind!=='vehicle'?<button type="button" aria-label="Remover linha" disabled={disabled} onClick={onRemove}>×</button>:null)}
- </div>{!locked&&!row.id&&focused&&suggestions.length>0&&<div className="smart-suggestions">{suggestions.map(r=><button key={r.id} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange({id:r.id,text:r.text,...(kind==='contact'?{entityId:r.entityId,...(row.email!==undefined?{email:row.email}:{})}:{}),...(kind==='vehicle'?{brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear}:{})})}}>{kind==='contact'?formatPhoneDisplay(r.text):r.text||formatPhoneDisplay(r.displayPhone??'')}{r.plate?' · '+r.plate:''}{r.ownerName&&<span aria-hidden="true"> · {r.ownerName}</span>}</button>)}</div>}{error&&<p role="alert">{error}</p>}</div>
+ </div>{!locked&&!row.id&&focused&&suggestions.length>0&&<div className="smart-suggestions">{suggestions.map(r=><button key={r.id} type="button"
+   aria-label={r.kind==='entity'&&r.text?r.text:undefined}
+   aria-description={r.displayPhone?formatPhoneDisplay(r.displayPhone):undefined}
+   onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange({id:r.id,text:r.text,...(kind==='contact'?{entityId:r.entityId,...(row.email!==undefined?{email:row.email}:{})}:{}),...(kind==='vehicle'?{brand:r.brand,model:r.model,plate:r.plate,fabricationYear:r.fabricationYear,modelYear:r.modelYear}:{})})}}>{kind==='contact'?formatPhoneDisplay(r.text):[r.text,formatPhoneDisplay(r.displayPhone??'')].filter(Boolean).join(' · ')}{r.plate?' · '+r.plate:''}{r.ownerName&&<span aria-hidden="true"> · {r.ownerName}</span>}</button>)}</div>}{error&&<p role="alert">{error}</p>}</div>
  </div>
 }
 
@@ -426,7 +375,9 @@ function EntitySwapModal({cadastralOnly,onDiscard,original,persisted,saveState,s
   if(!next.id)return
   try{const entity=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(next.id));if(token!==selection.current)return
    const options=entity.contacts.filter(c=>!c.ownershipEndedAt&&(cadastralOnly||c.text.trim()&&c.whatsapp.state!=='conflict'))
-   setPhones(options);if(options.length===1){const c=options[0]!;setContact({id:c.id,text:c.text,entityId:entity.id})}
+   setPhones(options)
+   const c=options.find(option=>option.id===entity.preferredContactId)??(options.length===1?options[0]:undefined)
+   if(c)setContact({id:c.id,text:c.text,entityId:entity.id})
   }catch(e){if(token===selection.current)setError((e as Error).message)}finally{if(token===selection.current)setLoading(false)}
  }
  async function selectContact(next:CustomerReference){
@@ -439,7 +390,7 @@ function EntitySwapModal({cadastralOnly,onDiscard,original,persisted,saveState,s
   }
  }
  function confirm(){
-  if(person.id===original.id||contact.entityId===original.id){setError('Para corrigir esta entidade, use Editar. Selecione outra entidade para trocar.');return}
+  if(original.id&&(person.id===original.id||contact.entityId===original.id)){setError('Para corrigir esta entidade, use Editar. Selecione outra entidade para trocar.');return}
   if(!person.id&&(!contact.text.trim()&&(!cadastralOnly||!person.text.trim()))){setError(cadastralOnly?'Informe nome ou telefone da nova entidade ou selecione um cadastro existente.':'Informe o telefone da nova entidade ou selecione um cadastro existente.');return}
   commit(()=>onConfirm(persisted?{...person,replaceEntity:true}:person,[contact]))
  }
