@@ -432,8 +432,11 @@ db.close()
             assert response.ok, await response.text()
             await page.get_by_label("Data prevista de entrega",exact=True).fill(future)
             await page.get_by_role("button",name="Salvar previsão").click()
+            await expect(page.locator('.experience-fields div:has(> dt:text-is("Entrega prevista")) > dd')).to_have_text(future_day.strftime("%d/%m/%Y"))
             await page.locator("summary").filter(has_text="Programar etapas").click()
-            await page.get_by_role("button",name="Reprogramar por pontos").click()
+            async with page.expect_response(lambda r: r.url.endswith("/stage-plan") and r.request.method=="POST") as saved_plan:
+                await page.get_by_role("button",name="Reprogramar por pontos").click()
+            assert (await saved_plan.value).ok
             await expect(page.locator(".experience-plan")).to_contain_text("15 pts")
             details=await (await context.request.get(ORIGIN+"/api/erp/workshop/vehicle?experienceId="+item["experienceId"])).json()
             planned={stage["phase"] for stage in details["plan"]["phases"]}
