@@ -49,9 +49,11 @@ const sources = {
       1 AS available,b.sequence AS revision,b.id AS sourceId,NULL AS attachmentIndex
     FROM budget_versions b LEFT JOIN budget_document_identity i ON i.budget_version_id=b.id
     LEFT JOIN budget_cancellations c ON c.budget_version_id=b.id`,
-  os:`SELECT 'os:'||w.id,'os',w.atendimento_id,w.budget_version_id,w.id,printf('FUNIX-OS-%06d.pdf',w.serial),
-      printf('OS-%06d',w.serial),'application/pdf',w.created_at,CASE WHEN c.cancelled_at IS NULL THEN 'issued' ELSE 'cancelled' END,
-      EXISTS(SELECT 1 FROM work_order_pdf_cache f WHERE f.work_order_id=w.id AND f.template_version='${workOrderPdfTemplateVersion}'),1,w.id,NULL
+  os:`SELECT 'os:'||w.id,'os',w.atendimento_id,w.budget_version_id,w.id,CASE WHEN json_extract(w.scope_json,'$.orderIdentity.revision')>1
+        THEN printf('FUNIX-OS-%06d-R%02d.pdf',json_extract(w.scope_json,'$.orderIdentity.serial'),json_extract(w.scope_json,'$.orderIdentity.revision'))
+        ELSE printf('FUNIX-OS-%06d.pdf',w.serial) END,
+      printf('OS-%06d',COALESCE(json_extract(w.scope_json,'$.orderIdentity.serial'),w.serial)),'application/pdf',w.created_at,CASE WHEN c.cancelled_at IS NULL THEN 'issued' ELSE 'cancelled' END,
+      EXISTS(SELECT 1 FROM work_order_pdf_cache f WHERE f.work_order_id=w.id AND f.template_version='${workOrderPdfTemplateVersion}'),COALESCE(json_extract(w.scope_json,'$.orderIdentity.revision'),1),w.id,NULL
     FROM work_orders w LEFT JOIN budget_cancellations c ON c.budget_version_id=w.budget_version_id`,
   'os-revisao':`SELECT 'os-revisao:'||r.id,'os-revisao',w.atendimento_id,w.budget_version_id,w.id,printf('FUNIX-OS-%06d-R%02d.pdf',w.serial,r.revision),
       printf('OS-%06d',w.serial),'application/pdf',r.created_at,CASE WHEN c.cancelled_at IS NULL THEN 'issued' ELSE 'cancelled' END,

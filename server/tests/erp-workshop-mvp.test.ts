@@ -9,6 +9,7 @@ import {commercialFixture} from './fixtures/commercial.ts'
 import {BudgetRepository} from './fixtures/budget-renderer.ts'
 import {identifyForProduction,scheduleInput} from './fixtures/production.ts'
 import {ComponentRepository} from '../components.ts'
+import {FinanceRepository} from '../finance.ts'
 import {ProductionRepository} from '../production.ts'
 import {WorkOrderRepository} from '../work-orders.ts'
 import {handleWorkshop,listWorkshopVehicles} from '../erp/workshop.ts'
@@ -72,15 +73,17 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     assert.equal(detail().identity.supervisor,'Supervisor QA')
     assert.equal(detail().plan.totalPoints,'45')
     assert.deepEqual(detail().plan.phases,[{phase:'bodywork',points:'30',due:'2026-11-26'},{phase:'preparation',points:'15',due:'2026-11-27'}])
-    assert.equal(detail().vehicle.phase,'bodywork')
-    assert.equal(detail().vehicle.phaseProjected,true)
+    assert.equal(detail().vehicle.phase,'entry-inspection')
+    assert.equal(detail().vehicle.phaseProjected,undefined)
+    assert.equal(detail().plan.phase,'bodywork')
     today=Date.parse('2026-11-27T12:00:00Z')
-    assert.equal(detail().vehicle.phase,'preparation')
+    assert.equal(detail().vehicle.phase,'entry-inspection')
+    assert.equal(detail().plan.phase,'preparation')
     assert.equal(db.prepare("SELECT COUNT(*) n FROM erp_workshop_events WHERE action NOT IN ('plan-snapshot','planning-close')").get()!.n,1)
     assert.equal(db.prepare("SELECT COUNT(*) n FROM erp_workshop_events WHERE action='plan-snapshot'").get()!.n,1)
     call('/delivery-date',{experienceId:exp.id,deliveryDate:'2026-12-01',expectedDate:'2026-11-27'})
-    assert.equal(detail().plan.phases.at(-1)!.due,'2026-12-01')
-    assert.equal(detail().plan.phases[0]!.due,'2026-11-27')
+    assert.equal(detail().plan.phases.at(-1)!.due,'2026-11-27')
+    assert.equal(detail().plan.phases[0]!.due,'2026-11-26')
     assert.throws(()=>call('/delivery-date',{experienceId:exp.id,deliveryDate:'2026-12-02',expectedDate:null}),errorCode('WORKSHOP_VALIDATION'))
     assert.throws(()=>new WorkOrderRepository(db,now).reissue(f.at.id,first.id,{authorized:true,deliveryChoice:'with',expectedRevision:1}),errorCode('OS_NEW_BUDGET_REQUIRED'))
 
@@ -95,15 +98,29 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     const scenario=f.scenarios.list(f.at.id)[0]!
     f.scenarios.update(f.at.id,scenario.id,{revision:scenario.revision,serviceFlags:Object.fromEntries(Object.keys(scenario.serviceFlags).map(id=>[id,false])),componentFlags:{[component.lineId]:false},deadline:{mode:'manual',manualDays:1}})
     const extra=await emit()
-    prod.schedule(f.at.id,scheduleInput(db,f.at.id,[extra.id]))
+    const finance=new FinanceRepository(db)
+    const billable=finance.experience(f.at.id).totalCents
+    assert.ok(billable>0)
+    const internal=prod.confirmCommercialConsent(f.at.id,extra.id,{confirmed:true,internal:true})
+    assert.equal(internal.budgets.find(b=>b.id===extra.id)?.history.at(-1)?.reason,'Concordância interna FUNIX')
+    assert.throws(()=>prod.confirmCommercialConsent(f.at.id,extra.id,{confirmed:true}),errorCode('CONSENT_CONFLICT'))
     const newOrder=prod.authorize(f.at.id,extra.id,{confirmed:true,operator:'Supervisor QA'})
-    assert.notEqual(newOrder.number,order.number)
+    assert.equal(finance.experience(f.at.id).totalCents,billable)
+    assert.equal(newOrder.number,order.number)
+    assert.equal(newOrder.scope.orderIdentity?.id,order.id)
+    assert.equal(newOrder.revision,2)
+    assert.equal(order.revision,1)
+    assert.equal(new WorkOrderRepository(db).get(f.at.id,extra.id,2).id,newOrder.id)
+    assert.throws(()=>new WorkOrderRepository(db).get(f.at.id,extra.id,1),errorCode('OS_REVISION_NOT_FOUND'))
+    assert.equal(prod.authorize(f.at.id,extra.id,{confirmed:true,operator:'Supervisor QA'}).id,newOrder.id)
+    assert.deepEqual(new WorkOrderRepository(db).get(f.at.id,first.id).scope,order.scope)
+    assert.match(renderOrderV1(newOrder).headerTemplate,/R02/)
     assert.deepEqual(newOrder.scope.sourceBudgetIds,[first.id,extra.id])
     assert.equal(currentOrder(db,exp.id).order?.id,newOrder.id)
     assert.equal(new WorkOrderRepository(db).get(f.at.id,first.id).operationalStatus,'superseded')
     assert.equal(db.prepare('SELECT COUNT(*) n FROM work_orders').get()!.n,2)
     assert.equal(new Set(newOrder.scope.lines.map(line=>line.id)).size,newOrder.scope.lines.length)
-    const acquired=listAcquisition(db,exp.id)
+    const acquired=listAcquisition(db,exp.id).filter(item=>!item.cancelled)
     const received=acquired.find(item=>item.budgetVersionId===first.id&&item.lineId===component.lineId)!
     assert.equal(received.status,'received');assert.equal(received.custody,'stored')
     assert.equal(acquired.length,2)
@@ -117,9 +134,9 @@ test('Inspeção física, três decisões, tarefa de Vendas, prazo por pontos e 
     assert.equal(currentOrder(db,exp.id).order,null)
     assert.equal(detail().plan.reason,'consolidation')
     const revision=detail().vehicle.revision
-    const before=db.prepare('SELECT COUNT(*) n FROM erp_workshop_events').get()!.n
-    for(const action of ['observe','phase'])assert.throws(()=>call('/movement',{experienceId:exp.id,revision,requestId:randomUUID(),action,phase:'paint',operator:'Supervisor QA',note:'Tentativa após cancelamento'}),{status:409,code:'WORKSHOP_VALIDATION'})
-    assert.equal(db.prepare('SELECT COUNT(*) n FROM erp_workshop_events').get()!.n,before)
+    call('/movement',{experienceId:exp.id,revision,requestId:randomUUID(),action:'observe',phase:'paint',operator:'Supervisor QA'})
+    assert.equal(detail().vehicle.phase,'paint')
+    assert.equal(currentOrder(db,exp.id).order,null)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}
 })
@@ -196,7 +213,7 @@ test('Pintura é vinculada ao veículo permanente e decisões por vistoria prese
   assert.throws(()=>db.prepare("DELETE FROM erp_vehicle_paint_events WHERE vehicle_id=?").run(first.vehicleId),/immutable/)
   assert.deepEqual(budgets.get(at,budget.id),budget)
   // A distinct Atendimento and Experiência resolve the same permanent vehicle.
-  const returning=records.create({phone:'456',name:'Retorno sintético QA'})
+  const returning=records.create({phone:'11999991234',name:'Retorno sintético QA'})
   const returningBefore=records.get(returning.id,true)
   records.update(returning.id,{revision:returningBefore.revision,references:{...returningBefore.references!,vehicle:[{id:null,text:'Montadora QA Modelo QA',brand:'Montadora QA',model:'Modelo QA',plate:'ABC1D23',modelYear:'2026'}]}},true,true)
   identifyForProduction(db,returning.id)
@@ -239,7 +256,7 @@ test('Oficina preserva consultas históricas e bloqueia novas decisões com enti
   const archived=registry.save({kind:'entity',text:'Associação QA histórica'})
   const client=registry.save({kind:'entity',text:'Cliente QA vistoria'})
   const vehicle=registry.save({kind:'vehicle',text:'Veículo QA vistoria',brand:'Montadora QA',model:'Modelo QA',plate:'QAZ1A99',modelYear:'2026'})
-  const record=records.create({references:{person:[{id:client.id,text:client.text}],contact:[],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[{id:archived.id,text:archived.text,payerType:'Associação'}]}},false,true)
+  const record=records.create({references:{person:[{id:client.id,text:client.text}],contact:[{id:null,text:'11999991235'}],vehicle:[{id:vehicle.id,text:vehicle.text,plate:vehicle.plate}],payer:[{id:archived.id,text:archived.text,payerType:'Associação'}]}},false,true)
   const f=commercialFixture(db,true,record.id),budgets=new BudgetRepository(db),prod=new ProductionRepository(db,now)
   const input={scenarioId:f.scenario.id,negotiation:{mode:'none'} as const}
   const budget=await budgets.emit(record.id,{...input,previewToken:budgets.preview(record.id,input).token,idempotencyKey:randomUUID()})

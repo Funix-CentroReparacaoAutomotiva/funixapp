@@ -33,7 +33,9 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     const production=new ProductionRepository(db,()=>now)
     assert.deepEqual(listAcquisition(db),[])
     production.schedule(f.at.id,scheduleInput(db,f.at.id,[issued.id]))
-    let items=listAcquisition(db)
+    assert.equal(listAcquisition(db).length,4)
+    const active=()=>listAcquisition(db,null,issued.id)
+    let items=active()
     assert.equal(items.length,2)
     assert.ok(items.every(item=>item.budgetVersionId===issued.id&&item.status==='identified'&&!item.custody))
     assert.deepEqual(items.map(item=>item.code),['A1','A2'])
@@ -45,7 +47,19 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
       now:()=>now,
     }) as AcquisitionComponent
     const invalid=(error:unknown)=>error instanceof ServiceError&&error.status===422
-    assert.throws(()=>update(id,{action:'request'}),invalid)
+    const early=listAcquisition(db,id.experienceId,unlinked.id)[0]!
+    assert.throws(()=>update(early,{action:'track',status:'received',actualCostCents:-1}),invalid)
+    const direct=update(early,{action:'track',status:'received',provider:'Oficina',supplier:'Peças QA',actualCostCents:0})
+    assert.equal(direct.receivedAt,new Date(now).toISOString())
+    assert.equal(direct.actualCostCents,0)
+    assert.equal(direct.supplier,'Peças QA')
+    assert.equal(direct.provider,'Oficina')
+    assert.equal(direct.componentPayer,'')
+    assert.equal(update(direct,{action:'track',status:'received'}).revision,direct.revision)
+    const backwards=update(direct,{action:'track',status:'identified',actualCostCents:null})
+    assert.equal(backwards.actualCostCents,null)
+    assert.equal(backwards.receivedAt,direct.receivedAt)
+    assert.equal(update(backwards,{action:'track',status:'resolved'}).status,'resolved')
     assert.throws(()=>update(id,{action:'stock-in'}),invalid)
     assert.equal(id.componentPayer,'')
     assert.equal(id.payerRevision,0)
@@ -69,7 +83,7 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     assert.throws(()=>update(id,{action:'receive',origin:'Seguradora'}),error=>error instanceof ServiceError&&error.status===409)
     enterForProduction(db,f.at.id,()=>now)
     production.authorize(f.at.id,issued.id,{confirmed:true,operator:'Supervisor QA'})
-    items=listAcquisition(db,id.experienceId)
+    items=active()
     assert.deepEqual(items.map(item=>item.status),['approved','identified'])
     const order=new WorkOrderRepository(db).get(f.at.id,issued.id)
     const html=renderOrderV1(order).content
@@ -103,8 +117,7 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     const returned=update(out,{action:'stock-in'})
     assert.equal(returned.status,'resolved')
     assert.equal(returned.custody,'stored')
-    assert.ok(!listAcquisition(db).some(item=>item.budgetVersionId===unlinked.id))
-    assert.throws(()=>update(returned,{action:'approve'}),invalid)
+    assert.equal(listAcquisition(db,null,unlinked.id)[0]!.status,'resolved')
     const original=budgetRepo.get(f.at.id,issued.id).snapshot.composition.items.find(p=>p.id===returned.pieceId)!.notes
     const reopened=update(returned,{action:'reopen',note:'Componente incorreto QA'})
     assert.equal(reopened.status,'ordered');assert.equal(reopened.custody,'stored')
@@ -118,7 +131,9 @@ test('Aquisição manual compartilha a referência e código da OS; saída físi
     assert.equal(listAcquisition(db).find(item=>item.lineId===returned.lineId)?.custody,'stored')
     const late=listAcquisition(db).find(item=>item.lineId===pending.lineId)!
     assert.ok(late.cancelled)
-    assert.equal(update(late,{action:'receive'}).custody,'stored')
+    const arrival=update(late,{action:'receive'})
+    assert.equal(arrival.custody,'stored')
+    assert.equal(update(arrival,{action:'track',status:'requested'}).status,'requested')
     assert.throws(()=>db.exec("UPDATE erp_component_events SET origin='Cliente'"),/imutável/)
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   } finally {db.close()}

@@ -49,7 +49,7 @@ test('Technical authorization creates a frozen, operational-only OS, with no com
   assert.equal(os.budgetVersionId,version.id)
   assert.equal(os.authorization.operatorId,null)
   assert.equal(os.authorization.source,'authenticated-session-confirmation')
-  assert.deepEqual(os.scope,{...operationalScope(version),vehicle:{description:'Veículo sintético',plate:'QA-000'},deliveryDate:null,sourceBudgetIds:[version.id]})
+  assert.deepEqual(os.scope,{...operationalScope(version),vehicle:{description:'Veículo sintético',plate:'QA-000'},deliveryDate:null,sourceBudgetIds:[version.id],orderIdentity:{id:os.id,serial:1,revision:1}})
   assert.deepEqual(os.scope.lines.map(l=>l.id),version.snapshot.calculation.lines.filter(l=>l.included).map(l=>l.id))
   const only=JSON.stringify(os)
   for(const privateKey of ['finalUnit','manualPrice','discount','subtotal','installments','factors','energy','conditions','residual','unit','total'])
