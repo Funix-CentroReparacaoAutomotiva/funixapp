@@ -1,3 +1,5 @@
+import {guidePreview} from './guide-effort.ts'
+import {referenceFor} from './negotiation-reference.ts'
 import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
 import {changeCommercial} from './fixed-price.ts'
 import {hasPrincipalEntity} from './primary-entity-v51.ts'
@@ -852,9 +854,14 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       const customerRoute=/^\/api\/customer-records(?:\/([a-f0-9-]{36}))?$/.exec(url.pathname)
       if(customerRoute){
         const customers=new CustomerRepository(options.atendimentos.db),id=customerRoute[1]
-        if(req.method==='GET')return send(200,id?customerView(id):{items:customers.search(url.searchParams.get('kind')??'',url.searchParams.get('q')??'').map(record=>
-          record.kind==='entity'&&!record.text?{...record,displayPhone:customers.contacts(record.id).find(c=>c.text)?.text}:
-          record.kind==='contact'&&record.entityId?{...record,ownerName:customers.record(record.entityId).text}:record)})
+        if(req.method==='GET'){
+          if(id)return send(200,customerView(id))
+          const kind=url.searchParams.get('kind')??''
+          const results=customers.search(kind,url.searchParams.get('q')??'')
+          const items=kind==='entity'?customers.withDisplayPhones(results):results.map(record=>
+            record.kind==='contact'&&record.entityId?{...record,ownerName:customers.record(record.entityId).text}:record)
+          return send(200,{items})
+        }
         if(req.headers.origin!==origin)return fail(403,'ORIGIN_REJECTED','Origem não autorizada.')
         if(!req.headers['content-type']?.startsWith('application/json'))return fail(415,'JSON_REQUIRED','Envie JSON.')
         if(req.method==='POST'&&!id || req.method==='PATCH'&&id){
@@ -1341,6 +1348,13 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       if (url.pathname === '/api/workspace' || url.pathname.startsWith('/api/experiencias')) {
         return fail(req.method === 'GET' ? 410 : 405, 'FEATURE_UNAVAILABLE', 'Esta função operacional não pertence ao MVP Comercial.')
       }
+      if(url.pathname==='/api/avaliacao/dimensionamento'){
+        if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Consulta somente leitura.')
+        try {
+          const preview=guidePreview(options.atendimentos.db,url.searchParams)
+          return preview?send(200,preview):fail(400,'INVALID_INPUT','Confira os dados da avaliação.')
+        } catch {return fail(503,'GUIDE_UNAVAILABLE','Referência técnica indisponível.')}
+      }
       if(url.pathname==='/api/recomendacoes'){
         if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Consulta somente leitura.')
         if([...url.searchParams.keys()].some(k=>!['diagnosisId','intensity'].includes(k))||url.searchParams.getAll('diagnosisId').length!==1||url.searchParams.getAll('intensity').length!==1)return fail(400,'INVALID_INPUT','Informe apenas diagnosisId e intensity.')
@@ -1476,7 +1490,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
           const all = scenarios.list(at), selectedId = selectedScenario(options.atendimentos.db,at,all.some(s=>s.id===selected)?selected:undefined)
           const items = commercial.list(at,selectedId), parts = components.list(at), configured = pricing.get(), state = pricing.settings(at), catalog = commercial.catalogs().items
           const calculations=all.map(s=>calculate(items,parts,catalog,s,configured.config,state.settings))
-          return { scenarios: all, selectedId, items, revision: state.revision, components: parts, settings: state.settings, configurationRevision: configured.revision,
+          return { negotiationReference:referenceFor(calculations.find(c=>c.scenarioId===selectedId),items), scenarios: all, selectedId, items, revision: state.revision, components: parts, settings: state.settings, configurationRevision: configured.revision,
             calculations, pieceCategoryTotals:Object.fromEntries(calculations.map(c=>[c.scenarioId,pieceFinancialSummary(c,items.map(item=>item.id))])) }
         }
         if (req.method === 'GET' && !id) return send(200,workspace(url.searchParams.get('scenarioId') ?? undefined))

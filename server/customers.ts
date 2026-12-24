@@ -1,4 +1,4 @@
-import {canonicalSegment,identityView,preferContact} from './r2-schema.ts'
+import {canonicalSegment,identityView,preferContact,r2Ready} from './r2-schema.ts'
 import {listEntitySegments} from './entity-registry.ts'
 import {capturePrincipalChoices,hasPrincipalEntity,updatePrincipalChoices} from './primary-entity-v51.ts'
 import {checkNewPhone,confirmedPhones} from './phone-confirmation.ts'
@@ -69,6 +69,23 @@ export class CustomerRepository {
     const indexedPhone=!storedPhoneText&&catalog==='customer_catalog'&&r.kind==='contact'?r.phone_normalized:null
     return {...data,text:data.civilPhone??indexedPhone??data.text??'',id:String(r.id),kind:r.kind,revision:Number(r.revision),conversationId:r.conversation_id,entityId:r.entity_id}
   }
+  // Resolve homonyms without loading every channel or exposing contact history.
+  withDisplayPhones(items:CustomerRecord[]):CustomerRecord[] {
+    if(!items.length)return items
+    const owner=contactOwnerColumn(this.db)
+    const primary=r2Ready(this.db)?'id IN (SELECT contact_id FROM entity_current_preference WHERE entity_id=?) DESC,':''
+    const lookup=this.db.prepare(`SELECT id FROM ${contactCatalog(this.db)}
+      WHERE kind='contact' AND ${owner}=? AND ${inactiveRegistrySql}
+        AND json_extract(data,'$.canonicalContactId') IS NULL AND json_extract(data,'$.retiredContact') IS NULL
+        AND json_extract(data,'$.ownershipEndedAt') IS NULL
+        AND coalesce(nullif(json_extract(data,'$.civilPhone'),''),nullif(phone_normalized,''),nullif(json_extract(data,'$.text'),'')) IS NOT NULL
+      ORDER BY ${primary} rowid LIMIT 1`)
+    return items.map(item=>{
+      if(item.kind!=='entity')return item
+      const found=primary?lookup.get(item.id,item.id):lookup.get(item.id)
+      return found?{...item,displayPhone:this.record(String(found.id)).text}:item
+    })
+  }
   search(kind:string,q:string):CustomerRecord[] {
     if(!['entity','vehicle','contact'].includes(kind)||q.length>150)invalid()
     if(kind==='entity'&&phoneSearchFragment(q)){
@@ -79,6 +96,10 @@ export class CustomerRepository {
         if(!owner.registryInactiveAt)owners.set(owner.id,owner)
       }
       if(owners.size)return [...owners.values()]
+    }
+    if(kind==='vehicle'&&validPlate(normalizedVehiclePlate(q))){
+      const exact=this.vehiclesByPlate(normalizedVehiclePlate(q)).filter(r=>!r.registryInactiveAt)
+      if(exact.length)return exact.slice(0,20)
     }
     const phone=kind==='contact'?this.cadastralPhone(q):null
     if(phone)return this.phoneMatches(phone).filter(record=>!record.registryInactiveAt).slice(0,20)

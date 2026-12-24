@@ -40,7 +40,7 @@ export type CustomerRecord = CustomerReference & {
   registryCanonicalId?: string|null
   registryPredecessorContactId?: string
   registrySuccessorContactId?: string
-  /** Display only for unnamed entities in search results. */
+  /** Display only to disambiguate search results. Never copy into the entity name. */
   displayPhone?: string
   nickname?: string
   entityId?: string | null

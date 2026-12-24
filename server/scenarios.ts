@@ -130,9 +130,18 @@ export class ScenarioRepository {
         this.db.prepare('UPDATE scenarios SET name=? WHERE id=?').run(data.name.trim(),id)
       }
       if(data.negotiationDraft!==undefined){
-        const draft=inputObject(data.negotiationDraft,['mode','value'])
+        const draft=inputObject(data.negotiationDraft,['mode','value','payment'])
         if(!['none','discount','discount_percent','adjust'].includes(String(draft.mode))||typeof draft.value!=='string'||draft.value.length>100)invalid('Rascunho de negociação inválido.')
-        this.db.prepare('UPDATE scenarios SET negotiation_draft_json=? WHERE id=?').run(JSON.stringify({mode:draft.mode,value:draft.value}),id)
+        let payment
+        if(draft.payment!==undefined){
+          const {deposit,installments}=inputObject(draft.payment,['deposit','installments'])
+          if(draft.mode!=='adjust'||!/^\d{1,12}\.\d{2}$/.test(draft.value)||typeof deposit!=='string'||!/^\d{1,12}\.\d{2}$/.test(deposit)||
+             typeof installments!=='number'||!Number.isInteger(installments)||installments<0||installments>12||
+             (!installments&&deposit!=='0.00'))invalid('Condição de pagamento inválida.')
+          if(BigInt(draft.value.replace('.',''))-BigInt(deposit.replace('.',''))<BigInt(installments||1))invalid('Saldo insuficiente para esta condição.')
+          payment={deposit,installments}
+        }
+        this.db.prepare('UPDATE scenarios SET negotiation_draft_json=? WHERE id=?').run(JSON.stringify({mode:draft.mode,value:draft.value,payment}),id)
       }
       if(data.deadline!==undefined){
         const deadline=inputObject(data.deadline,['mode','manualDays'])

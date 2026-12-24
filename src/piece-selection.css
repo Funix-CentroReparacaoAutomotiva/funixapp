@@ -38,3 +38,13 @@
 .diagnosis-swipe-shell[data-revealed=true] .swipe-delete{visibility:visible}
 .diagnosis-swipe-shell .swipe-delete svg{width:18px;height:18px}
 @media(prefers-reduced-motion:reduce){.diagnosis-swipe-shell .diagnosis-row{transition:none}}
+
+.assessment-filters { display:grid; gap:.45rem; margin-block:.6rem; }
+.assessment-filters div { display:flex; flex-wrap:wrap; gap:.35rem; }
+.assessment-filters :is(input,button) {
+  border:1px solid var(--central-control-border); border-radius:.45rem;
+  background:var(--central-surface); color:var(--central-control-text);
+  min-height:40px; padding:.4rem .65rem; font:inherit; font-size:.84rem;
+}
+.assessment-filters input { width:100%; min-width:0; font-size:1rem; }
+.assessment-filters button[aria-pressed=true] { background:var(--central-nav-surface); color:white; }

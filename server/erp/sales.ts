@@ -167,10 +167,13 @@ export function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=l
   }
   const lane=(record:Atendimento)=>pending.has(record.id)?'em-negociacao':
     operationalOnly.has(record.id)||record.purpose==='non_commercial'?'rejeitados':record.stage
+  const workday=query.get('view')==='workday'
+  const today=localDay.format(now)
   const available=source.filter(r=>{
     if(query.get('stage')==='rejeitados')return lane(r)==='rejeitados'
     if(lane(r)==='rejeitados')return false
     const next=contexts.get(r.id)?.nextContactAt
+    if(workday&&next&&Date.parse(next)>now)return localDay.format(Date.parse(next))===today
     return query.get('view')==='scheduled'?!!next&&Date.parse(next)>now:!next||Date.parse(next)<=now
   })
   const availableContexts=available.map(r=>contexts.get(r.id)??blankContext)
@@ -187,10 +190,15 @@ export function funnel(db:DatabaseSync,query:URLSearchParams,now:number,source=l
     const active=stage.minutes!==null&&currentLane!=='rejeitados'
     const complementaryLastContact=complement?db.prepare('SELECT max(occurred_at) AS at FROM atendimento_contact_events WHERE atendimento_id=?').get(record.id)?.at:null
     const totals=complement?.totals.sort((a,b)=>Q.from(a).cmp(Q.from(b)))??[]
+    const timing=deadline(lastActivityAt,active?stage.minutes:null,active?context.nextContactAt:null,now)
     return {record:complement?{...record,lastContactAt:complementaryLastContact?String(complementaryLastContact):null,commercialValue:totals.length?{min:totals[0]!,max:totals.at(-1)!}:null}:record,context,lane:currentLane,lastActivityAt,
       ...(identity?{identity}:{}),
       ...(complement?{complementary:{experienceId:complement.experienceId,budgetIds:complement.budgetIds}}:{}),
-      ...deadline(lastActivityAt,active?stage.minutes:null,active?context.nextContactAt:null,now)}
+      ...timing,
+      ...(workday?{
+        scheduledLater:!!context.nextContactAt&&Date.parse(context.nextContactAt)>now,
+        dueToday:!!timing.nextContactAt&&Number.isFinite(Date.parse(timing.nextContactAt))&&localDay.format(Date.parse(timing.nextContactAt))===today,
+      }:{})}
   }).sort((a,b)=>datesInOrder(a.nextContactAt,b.nextContactAt)||a.record.createdAt.localeCompare(b.record.createdAt)||a.record.id.localeCompare(b.record.id))
   return {stages,cards,owners:[...new Set(availableContexts.map(c=>c.owner).filter(Boolean))].sort(),channels:[...new Set(availableContexts.map(c=>c.channel).filter(Boolean))].sort(),origins:[...new Set(availableContexts.map(c=>c.origin).filter(Boolean))].sort()}
 }

@@ -77,3 +77,9 @@ export function readVehicleRegistration(record:{vehicle:string;model:string;bran
  const year=extractVehicleYear(description,model)
  return {name:model||(!year?description:''),year,legacy:false}
 }
+
+// Only expand a typed suffix. Full years from stored records and paste retain their century.
+export function fabricationYearInput(digits:string){
+ if(!digits)return ''
+ return (Number(digits[0])>=4?'19':'20')+digits
+}

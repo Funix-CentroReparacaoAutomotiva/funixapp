@@ -306,3 +306,59 @@
 .erp-sales .erp-funnel-chip .erp-funnel-phone { font-size: .78rem; }
 .erp-funnel-chip .erp-funnel-vehicle { font-size: .72rem; }
 .erp-sales-card-top .erp-funnel-name { flex: 1 1 10rem; }
+
+/* O mesmo agrupamento mantém a leitura por etapa e por prazo. */
+.funnel-heading,.diary-controls,.journey-links {
+  display:flex; align-items:center; flex-wrap:wrap; gap:.5rem;
+}
+.erp-sales .funnel-heading h1,.diary-controls h2 { margin:0; font-size:1.2rem; }
+.funnel-heading { margin-bottom:.6rem; }
+.funnel-heading>span { color:var(--sales-muted); font-size:.9rem; }
+.funnel-heading>button { margin-inline-start:auto; }
+.erp-sales .erp-funnel-stages {
+  grid-template-columns:repeat(7,minmax(0,1fr));
+}
+.erp-sales .erp-funnel-stages button {
+  display:flex; align-items:center; justify-content:center; gap:.4rem;
+  font-size:.83rem; line-height:1.15; font-weight:650; padding:.25rem;
+}
+.erp-funnel-stages svg { flex-shrink:0; }
+.erp-funnel-board { gap:.8rem; }
+.erp-funnel-board .erp-sales-lane {
+  border:0; border-inline-start:4px solid var(--erp-phase); border-radius:.25rem;
+  background:var(--central-surface); padding:.7rem;
+}
+.erp-funnel-board .erp-sales-lane h2 { justify-content:start; align-items:center; gap:.65rem; }
+.erp-funnel-board h2 small { background:var(--central-canvas); padding:.15rem .5rem; border-radius:1rem; }
+.erp-funnel-board .erp-funnel-arrow { display:none; }
+.erp-funnel-cards,.funnel-detail-grid {
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr)); gap:.5rem; align-items:start;
+}
+.funnel-detail-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,19rem),1fr)); }
+.erp-sales .erp-funnel-chip {
+  max-width:none; min-width:0; padding:.55rem .7rem; border-radius:.35rem; line-height:1.45;
+  background:color-mix(in srgb,var(--funnel-urgency,#9daabb) 8%,white);
+}
+.erp-funnel-chip span.erp-sales-alert { color:#982326; font-weight:650; }
+.erp-sales :is(.erp-funnel-chip,.erp-sales-card):hover { outline:1px solid var(--central-link); }
+.erp-sales button.sales-indicator {
+  border-radius:1.4rem; color:var(--central-control-text); font-size:.88rem;
+  padding-inline:.85rem; border-color:var(--central-control-border);
+}
+.sales-indicator strong { margin-inline-start:.35rem; }
+.erp-sales button.sales-indicator.vencidos { color:#982326; }
+.erp-sales button.sales-indicator[aria-pressed=true] { background:var(--central-nav-surface); color:white; }
+.journey-links { margin-bottom:.75rem; }
+.sales-record .journey-links button,.erp-sales .diary-search input {
+  border-color:var(--central-control-border); color:var(--central-control-text); min-height:42px; font-size:.9rem;
+}
+.sales-record .journey-links button:hover { background:var(--central-canvas); }
+.diary-controls { justify-content:space-between; }
+.erp-sales .diary-search { font-size:.85rem; margin:.85rem 0; }
+.sales-comments .erp-sales-events li[hidden] { display:none; }
+@media(max-width:760px) {
+  .erp-sales .erp-funnel-stages button { min-width:0; }
+  .erp-sales .erp-funnel-stages button { font-size:.77rem; }
+  .erp-funnel-stages button span { display:none; }
+  .journey-links { display:grid; grid-template-columns:1fr 1fr; }
+}

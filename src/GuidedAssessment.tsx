@@ -1,62 +1,126 @@
 import {useState} from 'react'
-import type {CatalogItem, DiagnosisItem} from '../shared/commercial'
+import {catalogItemUsable,type CatalogItem,type DiagnosisItem,type DiagnosisIntensity,type DiagnosisRecommendation} from '../shared/commercial'
 import {serviceDisplayName} from '../shared/commercial-curation'
-import {guideOptions, guidedPatch, samples} from './guided-assessment'
+import {guideRegions,type Sizing} from '../shared/guide-regions'
+import {guideOptions,guidedComposition,reviewSuggestions} from './guided-assessment'
+import {api} from './api'
+import './guided.css'
 
 type Props = {piece:DiagnosisItem; catalog:CatalogItem[]; onApply:(patch:Partial<DiagnosisItem>)=>void}
+type Line = {serviceId:string;dimensionId:string;selected:boolean;source:string}
+const sketches:Record<string,string[]>={
+  corpo:['M38 31Q120 12 202 31L194 72Q120 89 46 72Z','M38 31L15 14L20 62L46 72Z M202 31L225 14L220 62L194 72Z','M44 18h18v8H44Z M178 18h18v8h-18Z'],
+  lente:['M35 35Q73 15 196 34L168 70Q94 85 35 53Z','M35 35Q73 15 196 34L207 19Q74 0 35 35Z','M23 32h12v21H23Z M183 53h18v12h-18Z'],
+  capo:['M46 19Q120 30 194 19L208 82Q120 99 32 82Z','M59 21L81 89L93 90L74 22Z M181 21L159 89L147 90L166 22Z','M48 8H67V21H48Z M173 8H192V21H173Z'],
+  plano:['M38 48H204L195 89H38Z M38 39L79 9H194L204 39Z M60 35H190L186 16H82Z','M38 39H204V48H38Z','M25 39H38V52H25Z M25 68H38V82H25Z'],
+  arco:['M22 30Q106 2 213 32V83H190Q120-8 50 83H22Z','M50 83Q120-8 190 83H171Q120 24 69 83Z','M10 32H22V52H10Z M213 32H225V52H213Z'],
+  teto:['M52 24H188V81H52Z','M32 13H208V92H32Z M52 24V81H188V24Z','M20 16H32V30H20Z M208 16H220V30H208Z']
+}
 
-export function GuidedAssessment({piece,catalog,onApply}:Props) {
-  const [sample,setSample] = useState<typeof samples[number] | null>(null)
-  const [service,setService] = useState('')
-  const [dimension,setDimension] = useState('')
-  const [diagnosis,setDiagnosis] = useState('')
-  if (!sample) return <details>
-    <summary style={{cursor:'pointer'}}>Avaliação guiada · exemplo sintético</summary>
-    <p>Qual sinal deseja simular? Os itens são escolhidos pela ordem do catálogo, sem relação técnica com a peça.</p>
-    <div style={{display:"flex",gap:16}}>{samples.map(s => <button key={s.name} type="button" className="suggestion-link" onClick={()=>setSample(s)}>{s.name}</button>)}</div>
-  </details>
+export function GuidedAssessment(props:Props) {
+  const [open,setOpen]=useState(false)
+  const part=props.catalog.find(c=>c.kind==='peca'&&c.id===props.piece.pieceId&&catalogItemUsable(c))
+  const code=part?.code??''
+  const regions=guideRegions.get(code)
+  if(!regions)return null
+  if(!props.piece.enabled||props.piece.pieceReviewPending)return <p>Confira a identificação e habilite a peça para avaliar com o guia.</p>
+  return open?<Inspection {...props} regions={regions} code={code} cancel={()=>setOpen(false)}/>:
+    <button type="button" className="guide-trigger" onClick={()=>setOpen(true)}>Avaliação guiada · {part?.name}</button>
+}
 
-  const {services,dimensions,diagnoses} = guideOptions(piece,catalog)
-  const pick = (items:CatalogItem[]) => items[sample.slot]?.id ?? items[0]?.id ?? ''
-  const diagnosisId = piece.diagnosisId || diagnosis || pick(diagnoses)
-  const serviceId = service || pick(services)
-  const sizes = dimensions.filter(d => d.serviceId === serviceId)
-  const dimensionId = dimension || pick(sizes)
-  const intensity = piece.intensity ?? sample.intensity
-  const ready = diagnoses.some(d => d.id === diagnosisId) && services.some(s => s.id === serviceId)
-    && sizes.some(d => d.id === dimensionId) && piece.services.length < 50
-  function cancel() {
-    setSample(null)
-    setService('')
-    setDimension('')
-    setDiagnosis('')
+function Inspection({piece,catalog,onApply,regions,code,cancel}:Props&{regions:string[];code:string;cancel:()=>void}) {
+  const {services,dimensions,diagnoses}=guideOptions(piece,catalog)
+  const [zones,setZones]=useState<string[]>([])
+  const [diagnosisId,setDiagnosis]=useState(piece.diagnosisId??'')
+  const [intensity,setIntensity]=useState<DiagnosisIntensity|''>(piece.intensity??'')
+  const [access,setAccess]=useState('')
+  const [lines,setLines]=useState<Line[]|null>(null)
+  const [sizing,setSizing]=useState<Sizing|null>(null)
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const shape=code==='capo'?'capo':regions.includes('arco')?'arco':code==='teto_chapa'?'teto':regions[0]
+  const toggle=(zone:string)=>!busy&&setZones(old=>old.includes(zone)?old.filter(z=>z!==zone):[...old,zone])
+  const askAccess=zones.some(z=>['plano','corpo','carcaça','arco','vinco'].includes(z))
+  const available=services.filter(s=>!lines?.some(l=>l.serviceId===s.id))
+  const selected=lines?.filter(l=>l.selected)??[]
+  const ready=!!intensity&&diagnoses.some(d=>d.id===diagnosisId)&&!!zones.length&&(!askAccess||!!access)
+  async function review(){
+    if(!ready)return
+    setBusy(true)
+    setError('')
+    try{
+      const [rules,estimate]=await Promise.allSettled([
+        api<{items:DiagnosisRecommendation[]}>('/api/recomendacoes?'+new URLSearchParams({diagnosisId,intensity})),
+        askAccess&&access!=='unknown'?api<{sizing:Sizing|null}>('/api/avaliacao/dimensionamento?'+new URLSearchParams({code,intensity,zones:zones.join(','),access})):Promise.resolve({sizing:null})
+      ])
+      if(rules.status==='rejected'){setError('Não foi possível consultar as recomendações. Tente novamente ou use a avaliação livre.');return}
+      const result=estimate.status==='fulfilled'?estimate.value.sizing:null
+      setSizing(result)
+      setLines(reviewSuggestions(services,dimensions,rules.value.items,result))
+    }finally{setBusy(false)}
   }
-  return <div style={{display:'grid',gap:8,marginBlock:12,gridTemplateColumns:'minmax(0,1fr)'}}>
-    <strong>{sample.name} · simulação sintética</strong>
-    <span>Sem validade técnica. Use em Atendimento de teste. Aplicar salva na composição e pode alterar o preço.</span>
-    {ready ? <>
-      <label>Diagnóstico {piece.diagnosisId ? '(mantido)' : '(sugerido)'}
-        <select value={diagnosisId} disabled={!!piece.diagnosisId} onChange={e=>setDiagnosis(e.target.value)}>
-          {diagnoses.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
+  function update(id:string,changes:Partial<Line>){
+    setLines(old=>old?.map(l=>l.serviceId===id?{...l,...changes}:l)??null)
+  }
+  function apply(){
+    if(!intensity||!ready)return
+    const patch=guidedComposition(piece,catalog,selected.map(({serviceId,dimensionId})=>({diagnosisId,intensity,serviceId,dimensionId,quantity:'1'})))
+    if(!patch){setError('Confira dimensões, serviços disponíveis e o limite de 50 serviços.');return}
+    cancel()
+    onApply(patch)
+  }
+  return <div className="guided">
+    <div className="guide-row"><strong>{lines?'2 · Revisar composição':'1 · Inspecionar a peça'}</strong><button type="button" onClick={cancel}>Cancelar</button></div>
+    {!lines?<>
+      <span>Onde há dano? Marque uma ou mais regiões no esquema.</span>
+      <svg className="guide-svg" viewBox="0 0 240 100" aria-label="Regiões da peça">
+        {sketches[shape].map((d,i)=><path d={d} key={regions[i]} role="button" tabIndex={0} aria-label={regions[i]} aria-pressed={zones.includes(regions[i])} onClick={()=>toggle(regions[i])} onKeyDown={e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();toggle(regions[i])}}}><title>{regions[i]}</title></path>)}
+      </svg>
+      <div className="guide-options">{regions.map(z=><button key={z} type="button" disabled={busy} aria-pressed={zones.includes(z)} onClick={()=>toggle(z)}>{z}</button>)}</div>
+      {zones.some(z=>['suportes','guias','fixações','dobradiças'].includes(z))&&<span>Confira pontos de montagem, folgas e encaixe com as peças vizinhas antes de definir o reparo.</span>}
+      {zones.includes('lente')&&<span>Confira também a vedação e os suportes do conjunto óptico.</span>}
+      {askAccess&&<label>Como é o acesso interno?
+        <select disabled={busy} value={access} onChange={e=>setAccess(e.target.value)}><option value="">Selecionar…</option><option value="free">Livre</option><option value="restricted">Restrito por reforço ou obstáculo</option><option value="unknown">A verificar</option></select>
+      </label>}
+      <label>Diagnóstico {piece.diagnosisId&&'· mantido'}
+        <select value={diagnosisId} disabled={busy||!!piece.diagnosisId} onChange={e=>setDiagnosis(e.target.value)}>
+          <option value="">Selecionar…</option>{diagnoses.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
       </label>
-      <span>Intensidade {piece.intensity ? 'mantida' : 'sugerida'}: {intensity}</span>
-      <label>Serviço a acrescentar
-        <select value={serviceId} onChange={e=>{setService(e.target.value);setDimension('')}}>
-          {services.map(s=><option key={s.id} value={s.id}>{serviceDisplayName(s.id,s.name)}</option>)}
+      <label>Intensidade {piece.intensity&&'· mantida'}
+        <select value={intensity} disabled={busy||!!piece.intensity} onChange={e=>setIntensity(e.target.value as DiagnosisIntensity)}>
+          <option value="">Selecionar…</option><option value="leve">Leve · localizado</option><option value="moderado">Moderado · extensão intermediária</option><option value="severo">Severo · dano amplo ou profundo</option>
         </select>
       </label>
-      <label>Dimensão sugerida
-        <select value={dimensionId} onChange={e=>setDimension(e.target.value)}>
-          {sizes.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
+      {intensity==='severo'&&<span>Verifique reparabilidade e danos nas peças adjacentes. A intensidade isolada não determina a troca.</span>}
+      <button className="guide-apply" type="button" disabled={!ready||busy} onClick={()=>void review()}>{busy?'Consultando…':'Revisar serviços'}</button>
+    </>:<>
+      <span>{diagnoses.find(d=>d.id===diagnosisId)?.name} · {intensity} · {zones.join(', ')}</span>
+      <span>{lines.length?'Confira as recomendações por diagnóstico e intensidade.':'Sem novas recomendações para esta combinação.'} Selecione apenas trabalhos pertinentes à peça.</span>
+      {lines.map(l=>{
+        const service=services.find(s=>s.id===l.serviceId)!
+        const effort=sizing?.results.find(r=>r.serviceId===service.id)
+        return <div className="guide-service" key={service.id}>
+          <label><input type="checkbox" checked={l.selected} onChange={e=>update(service.id,{selected:e.target.checked})}/>{serviceDisplayName(service.id,service.name)} · {l.source}</label>
+          {l.selected&&<label>Dimensão · quantidade 1
+            <select value={l.dimensionId} onChange={e=>update(service.id,{dimensionId:e.target.value})}>
+              <option value="">Selecionar…</option>
+              {dimensions.filter(d=>d.serviceId===service.id).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </label>}
+          {effort&&<span>Esforço · {effort.raw} pts, após limite {effort.limited}, classe {effort.standard} pts ({dimensions.find(d=>d.id===effort.dimensionId)?.name}). Versão {sizing?.version}.</span>}
+        </div>
+      })}
+      {available.length>0&&<label>Acrescentar serviço do catálogo
+        <select value="" onChange={e=>{if(e.target.value)setLines([...lines,{serviceId:e.target.value,dimensionId:'',selected:true,source:'Manual'}])}}>
+          <option value="">Selecionar…</option>{available.map(s=><option key={s.id} value={s.id}>{serviceDisplayName(s.id,s.name)}</option>)}
         </select>
-      </label>
-      <span>Quantidade sugerida: {sample.quantity}. Edite livremente após aplicar.</span>
-      <button type="button" className="suggestion-link" onClick={()=>{
-        const patch = guidedPatch(piece,catalog,{diagnosisId,intensity,serviceId,dimensionId,quantity:sample.quantity})
-        if (patch) {cancel(); onApply(patch)}
-      }}>Aplicar à avaliação e salvar</button>
-    </> : <p>Sem combinação disponível. Confira o diagnóstico, o limite de serviços e se há um serviço novo com dimensão ativa.</p>}
-    <button type="button" className="suggestion-link" onClick={cancel}>Cancelar simulação</button>
+      </label>}
+      {!sizing?.results.length&&<span>Sem pontuação disponível. Confira a dimensão no catálogo.</span>}
+      <span>Aplicar salva e pode alterar o preço. A composição continua editável.</span>
+      <button className="guide-apply" type="button" disabled={!selected.length||selected.some(l=>!l.dimensionId)} onClick={apply}>Aplicar à avaliação e salvar ({selected.length})</button>
+      <button type="button" onClick={()=>{setLines(null);setError('')}}>Voltar à inspeção</button>
+    </>}
+    {error&&<span role="alert">{error}</span>}
   </div>
 }

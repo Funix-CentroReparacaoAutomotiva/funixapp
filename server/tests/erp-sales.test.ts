@@ -52,6 +52,13 @@ test('Regras do Funil só usam atividade relevante e respeitam retorno programad
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM erp_experience_diary').get()!.n,1)
     request(route+'/context',{owner:'Vendedor teste',channel:'WhatsApp',origin:'Indicação',nextContactAt:stamp(1440),nextAction:'Enviar atualização',additionalService:'',revision:0},60)
     assert.equal(card(record.id,90),undefined)
+    const workday=(minute:number,filter='')=>(request('/funnel',undefined,minute,'view=workday'+filter) as {cards:{scheduledLater:boolean;dueToday:boolean;overdue:boolean}[]}).cards
+    assert.equal(workday(839).length,0) // 23:59 in São Paulo
+    assert.equal(workday(840,'&owner=Outra').length,0)
+    assert.equal(workday(840)[0]?.scheduledLater,true)
+    assert.equal(workday(840)[0]?.dueToday,true)
+    assert.equal(workday(1440)[0]?.scheduledLater,false)
+    assert.equal(workday(1440)[0]?.overdue,true)
     assert.equal(card(record.id,1441).overdue,true)
     assert.equal((request('/funnel',undefined,90,'owner=Outra') as {cards:FunnelCard[]}).cards.length,0)
     assert.equal((request('/funnel',undefined,1441,'owner=Vendedor+teste&channel=WhatsApp') as {cards:FunnelCard[]}).cards.length,1)

@@ -1,3 +1,4 @@
+import {schedule} from '../shared/negotiation-map.ts'
 import {formatPhoneDisplay} from '../shared/phone-display.ts'
 import{pdfExpression,pdfDiagnosis}from'./pdf-text.ts'
 import{technicalGroups,categoryCents}from'./stage-allocation.ts'
@@ -30,7 +31,7 @@ export function toJsreportData(version:BudgetVersion,terms:JsreportTerms=frozenT
  if(included.some(l=>l.billing!=='not_billed'&&(l.total==null||l.finalUnit==null)))throw Error('Linha de orçamento incompleta.')
  const technical=technicalGroups(s)
  if(technical.errors.some(error=>!optionalTechnicalWarning(error)))throw Error(technical.errors.filter(error=>!optionalTechnicalWarning(error)).join(' '))
- const diagnostics=technical.groups.map(group=>{
+ const diagnostics:JsreportDocument['diagnosticos']=technical.groups.map(group=>{
   const rows=group.rows,item=s.composition.items.find(i=>i.id===group.pieceId)
   const rawDiagnosis=s.composition.catalog.find(x=>x.id===group.diagnosisId)?.name??rows.find(x=>x.diagnosis)?.diagnosis??''
   const resumo=pdfDiagnosis(rawDiagnosis,item?.intensity)
@@ -44,6 +45,13 @@ export function toJsreportData(version:BudgetVersion,terms:JsreportTerms=frozenT
   if(components.length)clusters.push({tipo:'itens',nome:'Itens',valor:money(sumLines(components)),itensDetalhados:components.map(line=>({nome:line.name,valorUnitario:money(line.finalUnit),quantidade:line.quantity,valorTotal:money(line.total)}))})
   return{nome:pdfExpression(rows[0]!.pieceName),resumo,totalServicos:services.some(l=>l.billing!=='not_billed')?money(sumLines(services)):'',totalComponentes:components.length?money(sumLines(components)):'',clusters}
  })
+ // The supplied template has four fixed alternative plans. Use its last
+ // repeating row for the selected terms, outside the technical calculation.
+ if(s.offer&&!s.fixedPriceRevision){
+  const {payment}=s.offer
+  diagnostics.push({nome:'Condição negociada',resumo:'Prevalece sobre as opções padrão',totalServicos:'',totalComponentes:'',
+    clusters:[{tipo:'pagamento',nome:schedule(payment),valor:money(payment.total)}]})
+ }
  return{
   meta:{id:s.fixedPriceRevision?version.documentNumber+" · ESCOPO TÉCNICO SEM COBRANÇA ADICIONAL":version.documentNumber,dataCriacao:new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date(version.createdAt))},
   cliente:{nome:s.atendimento.name,contato:formatPhoneDisplay(s.atendimento.phone)},

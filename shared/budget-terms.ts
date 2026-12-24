@@ -20,7 +20,7 @@ export interface JsreportDocument{
  meta:{id:string;dataCriacao:string}
  cliente:{nome:string;contato:string}
  veiculo:{modelo:string;placa:string}
- diagnosticos:{nome:string;resumo:string;totalServicos:string;totalComponentes:string;clusters:({tipo:'servico';nome:string;valor:string;descricaoTexto:string[]}|{tipo:'itens';nome:'Itens';valor:string;itensDetalhados:{nome:string;valorUnitario:string;quantidade:string;valorTotal:string}[]})[]}[]
+ diagnosticos:{nome:string;resumo:string;totalServicos:string;totalComponentes:string;clusters:({tipo:'pagamento';nome:string;valor:string}|{tipo:'servico';nome:string;valor:string;descricaoTexto:string[]}|{tipo:'itens';nome:'Itens';valor:string;itensDetalhados:{nome:string;valorUnitario:string;quantidade:string;valorTotal:string}[]})[]}[]
  condicoes:{prazo:string}
  parcelamento:JsreportTerms['parcelamento']
  financeiro:{servicos:string;pecas:string;desconto:string;totalVista:string}

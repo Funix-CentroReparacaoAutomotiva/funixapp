@@ -1,3 +1,4 @@
+import {GuidedMap} from "./GuidedMap"
 import {ProductionPanel} from './ProductionPanel'
 import type{VoiceCaptureContext}from'../shared/voice-input'
 import { createPortal } from 'react-dom'
@@ -50,10 +51,12 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
   const dealSaveLock=useRef(false),dealScenario=useRef('')
   const dealSavedRef=useRef<{scenarioId:string;signature:string}|null>(null)
   const dealDraftSignatureRef=useRef('')
+  const [pieceFilter,setPieceFilter]=useState('')
+  const [scope,setScope]=useState('all')
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null), [items, setItems] = useState<DiagnosisItem[]>([])
   const [pricingConfiguration,setPricingConfiguration]=useState<PricingConfiguration|null>(null)
   const [workspace,setWorkspace] = useState<CommercialWorkspace|null>(null)
-  const draftSignature=JSON.stringify({mode:dealState.draft.mode,value:dealState.draft.value})
+  const draftSignature=JSON.stringify({mode:dealState.draft.mode,value:dealState.draft.value,payment:dealState.draft.payment})
   useLayoutEffect(()=>{dealDraftSignatureRef.current=draftSignature},[draftSignature])
   const negotiationDirty=Boolean(workspace&&dealSaved?.scenarioId===workspace.selectedId&&draftSignature!==dealSaved.signature)
   useEffect(()=>{onNegotiationDirty(negotiationDirty||Boolean(dealSaveError));return()=>onNegotiationDirty(false)},[negotiationDirty,dealSaveError,onNegotiationDirty])
@@ -176,7 +179,7 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
     if(!workspace||!dealSaved||dealSaved.scenarioId!==workspace.selectedId||!negotiationDirty||dealSaveLock.current||baseBusy||editorDirty||financeDirty||selectionState.phase!=='idle'||voiceReviewActive||refreshNeeded||scenarioGone)return
     const selected=workspace.scenarios.find(s=>s.id===workspace.selectedId)
     if(!selected)return
-    const sent={mode:dealState.draft.mode,value:dealState.draft.value},signature=JSON.stringify(sent)
+    const sent={mode:dealState.draft.mode,value:dealState.draft.value,payment:dealState.draft.payment},signature=JSON.stringify(sent)
     dealSaveLock.current=true;setDealSaving(true);setDealSaveError('')
     try{
       const saved=await api<Scenario>(`/api/atendimentos/${atendimentoId}/cenarios/${selected.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:selected.revision,negotiationDraft:sent})})
@@ -419,6 +422,25 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
     if(node){setQuick(null);mapOpener.current=`[data-region="${region}"]`;setRegionKey(region);setPath([node]);setQuery('');setDiscPage(0);setSelecting(true)}
   }
   const scenarioControl=<ScenarioMenu scenarios={scenarios} selected={scenarioId} busy={busy || refreshNeeded} comparing={matrix} onSelect={chooseScenario} onAdd={addScenario} onDelete={deleteScenario} onCompare={()=>onView('comparacao')}/>
+  const searchTerms=fold(pieceFilter.trim()).split(/\s+/)
+  const reviewRows=tab==='diagnosticos'?items.map(item=>{
+    const piece=byId(item.pieceId)
+    const included=piece?.code?selectedCode(piece.code):Boolean(active?.pieceFlags[item.id])
+    const relatedComponents=workspace?.components.filter(c=>c.pieceId===item.id)??[]
+    const pendingFields=piecePendingFields({...item,enabled:included,services:item.services.map(line=>({...line,enabled:Boolean(active?.serviceFlags[line.id])}))},
+      relatedComponents.map(c=>({...c,enabled:Boolean(active?.componentFlags[c.id])})))
+    const text=pieceFilter?fold([piece?.name,byId(item.diagnosisId)?.name,item.intensity,item.notes,
+      ...item.services.flatMap(line=>[byId(line.serviceId)?.name,byId(line.dimensionId)?.name]),
+      ...relatedComponents.map(c=>c.name)].join(' ')):''
+    return {item,included,relatedComponents,pendingFields,matches:searchTerms.every(term=>text.includes(term))}
+  }):[]
+  const scopes=[
+    {key:'all',label:'Todas',rows:reviewRows.filter(row=>row.matches)},
+    {key:'active',label:'Neste cenário',rows:reviewRows.filter(row=>row.matches&&row.included)},
+    {key:'pending',label:'Com pendência',rows:reviewRows.filter(row=>row.matches&&row.pendingFields.length)},
+    {key:'diagnosis',label:'Sem diagnóstico',rows:reviewRows.filter(row=>row.matches&&!row.item.diagnosisId)},
+  ]
+  const shown=scopes.find(group=>group.key===scope)!.rows
   return <div className="commercial-workspace">{removal&&<RemovalConfirmation review={removal} onAnswer={answerRemoval}/>}{scenarioSlot && createPortal(scenarioControl,scenarioSlot)}{tab==='resumo'&&!screen?<div className="detail-page data-page tab-surface">{data}<button type="button" className="fh-filter" disabled={busy} onClick={()=>onView('experiencia')}>Experiência do Atendimento</button></div>:tab==='chat'&&!screen?<div className="chat-with-scenarios tab-surface">{(failure || scenarioGone)&&<div className="chat-commercial-alert">{feedback}{scenarioGone&&<p role="alert">Cenário anterior excluído. Selecione um cenário no menu para continuar.</p>}</div>}{reauth&&<div className="commercial-reauth"><p>Entre novamente. Os campos em edição foram preservados.</p><Login session={{authenticated:false,configured:true}} error="" refresh={()=>{}} onSession={()=>setReauth(false)}/></div>}{chat}</div>:<div className={`detail-page commercial-page ${screen?'internal-page':'tab-surface'} ${tab === 'mapa' && !screen ? 'map-page' : ''}`}>
 
     <div className="diagnostics-body" ref={body} onScroll={e=>{if(loaded)scrollPositions.set(viewKey,{top:e.currentTarget.scrollTop,left:0})}}>
@@ -453,20 +475,23 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
           </PieceDialog>}
         </div> : <>
           <div className="diagnosis-heading"><h1>Diagnósticos</h1><span>{items.length} peça{items.length !== 1 ? 's' : ''}</span></div>
+          {workspace&&<GuidedMap key={scenarioId} catalog={catalog.items} items={workspace.items} disabled={busy||pieceLocked||selectionQueue.status!=="idle"} choose={code=>mapPiece([code])}/> }
           {!items.length && <p className="at-form-hint diagnosis-empty">Nenhum item adicionado. Use a busca de peças.</p>}
-          <div className="diagnosis-list">{items.map(item => {
-            const included = byId(item.pieceId)?.code?selectedCode(byId(item.pieceId)!.code!):Boolean(active?.pieceFlags[item.id])
-            const components = workspace?.components.filter(c => c.pieceId === item.id).length ?? 0
+          {!!items.length&&<section className="assessment-filters" aria-label="Revisar composição">
+            <input type="search" aria-label="Buscar na composição" placeholder="Peça, serviço, diagnóstico ou componente" value={pieceFilter} onChange={e=>setPieceFilter(e.target.value)}/>
+            <div>{scopes.map(group=><button key={group.key} type="button" aria-pressed={scope===group.key} onClick={()=>setScope(group.key)}>{group.label} · {group.rows.length}</button>)}</div>
+            {!shown.length&&<button type="button" onClick={()=>{setPieceFilter('');setScope('all')}}>Nenhuma peça nesta seleção. Limpar filtros</button>}
+          </section>}
+          <div className="diagnosis-list">{shown.map(({item,included,relatedComponents,pendingFields}) => {
+            const components=relatedComponents.length
             const name=byId(item.pieceId)?.name??'Peça'
             const summaryLabel=diagnosisListLabel(name,byId(item.diagnosisId)?.name??null,item.intensity)
-            const relatedComponents=workspace?.components.filter(c=>c.pieceId===item.id)??[]
             const enabledServices=included?item.services.filter(service=>Boolean(active?.serviceFlags[service.id])).length:0
             const enabledComponents=included?relatedComponents.filter(component=>Boolean(active?.componentFlags[component.id])).length:0
             const categoryTotals=workspace?.pieceCategoryTotals?.[scenarioId]?.[item.id]
             const totalsPending=selectionSaving||selectionBlocked||refreshNeeded||scenarioGone||parameterState!=='current'||editorDirty||financeDirty
             const serviceAmount=totalsPending?'Calculando…':!categoryTotals?'Valor indisponível':categoryTotals.serviceTotal===null?'Configuração pendente':categoryTotals.servicesNonBillableOnly?'Sem cobrança':money(categoryTotals.serviceTotal)
             const componentAmount=totalsPending?'Calculando…':!categoryTotals?'Valor indisponível':categoryTotals.componentTotal===null?'Configuração pendente':money(categoryTotals.componentTotal)
-            const pendingFields=piecePendingFields(item,(workspace?.components??[]).filter(c=>c.pieceId===item.id).map(c=>({...c,enabled:Boolean(active?.componentFlags[c.id])})))
             const remove=()=>{const code=byId(item.pieceId)?.code;if(code&&workspace)void selectionQueue.enqueueRemoval([code],workspace,pieceIdentities)}
             return <DiagnosisSwipeRow key={item.id} name={name} revealed={revealedPiece===item.id} onReveal={open=>setRevealedPiece(open?item.id:null)} onRemove={remove} disabled={busy||pieceLocked}><article className={`diagnosis-card diagnosis-row ${included ? '' : 'excluded'}`} key={item.id}>
               <button type="button" role="switch" className="piece-inclusion-toggle" aria-label={`Habilitar peça ${byId(item.pieceId)?.name} neste cenário`} aria-checked={byId(item.pieceId)?.code?selectedCode(byId(item.pieceId)!.code!):included} aria-describedby="piece-selection-status" data-pending={selectionState.intents.has(byId(item.pieceId)?.code??'')} disabled={pieceLocked||!active||!byId(item.pieceId)||(!included&&!usable(byId(item.pieceId)!))} onClick={()=>{const code=byId(item.pieceId)?.code;if(code)select([code])}}><ApprovedIcon name={(byId(item.pieceId)?.code?selectedCode(byId(item.pieceId)!.code!):included)?'toggle':'off'}/></button>

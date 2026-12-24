@@ -1,5 +1,5 @@
 import {ComponentPendencies} from './ComponentPendencies'
-import { useEffect, useState } from 'react'
+import { useEffect, useImperativeHandle, useState, type Ref } from 'react'
 import { taskStatuses, type Task } from '../../shared/erp-tasks'
 import {useAutoRefresh} from './useAutoRefresh'
 import { api } from '../api'
@@ -9,7 +9,7 @@ import { WorkspaceDialog, WorkspaceIcon } from './Navigation'
 const pendingTask = (task: Task) => task.status !== 'done' && task.status !== 'approved'
 const highPriority = (task: Task) => /^(alt[ao]|urgent[ea]|crític[ao]|imediat[ao]|p0|p1)$/i.test(task.priority.trim())
 
-export function TaskCenter({ recordId, openRecord, recordLinkLabel = 'Abrir Atendimento vinculado', openComponent }: { recordId?: string; openRecord: (id: string) => boolean | Promise<boolean>; recordLinkLabel?: string; openComponent?: (href:string)=>boolean | Promise<boolean> }) {
+export function TaskCenter({ journeyRef, recordId, openRecord, recordLinkLabel = 'Abrir Atendimento vinculado', openComponent }: { journeyRef?:Ref<()=>void>; recordId?: string; openRecord: (id: string) => boolean | Promise<boolean>; recordLinkLabel?: string; openComponent?: (href:string)=>boolean | Promise<boolean> }) {
   const [items, setItems] = useState<Task[] | null>(null)
   const [open, setOpen] = useState(false)
   const [view, setView] = useState('rapida')
@@ -17,6 +17,12 @@ export function TaskCenter({ recordId, openRecord, recordLinkLabel = 'Abrir Aten
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [request, setRequest] = useState(0)
+  useImperativeHandle(journeyRef,()=>()=>{
+    if(!recordId)return
+    setView('jornada')
+    setRequest(value=>value+1)
+    setOpen(true)
+  },[recordId])
   const polling=useAutoRefresh(!busy&&!editing)
   useEffect(() => {
     const controller = new AbortController()

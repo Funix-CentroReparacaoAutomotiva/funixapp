@@ -32,3 +32,9 @@
 .app-shell:has(.commercial-workspace)>.copilot-panel .notice{padding:0;min-height:0;text-align:left;font-size:12px}
 .app-shell:has(.commercial-workspace)>.copilot-panel .notice strong{font-size:12px}
 .app-shell:has(.commercial-workspace)>.copilot-panel .notice p{margin:4px 0;line-height:1.4}
+
+/* Keep the financial header and the review actions reachable together. */
+.workspace-shell:has(> .voice-panel) .commercial-workspace .approved-finance .body:has(.negotiation-map) {
+  max-height: min(28dvh, 240px);
+  overflow-y: auto;
+}
