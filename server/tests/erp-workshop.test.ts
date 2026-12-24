@@ -81,7 +81,7 @@ test('Pátio separa agendamento, presença, impedimento, saída e fechamento fin
     assert.throws(() => send('phase',blocked.revision,{phase:'disassembly'}),code(422))
     const quality = send('quality',blocked.revision,{note:'Qualidade registrada'})
     const unblocked = send('unblock',quality.revision,{note:'Peça recebida'})
-    assert.throws(() => send('phase',unblocked.revision,{phase:'finished'}),code(422))
+    assert.throws(() => send('phase',unblocked.revision,{phase:'finished'}),code(409))
     assert.throws(()=>send('phase',unblocked.revision,{phase:'finished',note:'Demais etapas não se aplicam ao serviço'}),code(409))
     authorize()
     const authorizedRevision=call<Yard>('/yard').vehicles.find(item=>item.experienceId===experienceId)!.revision
@@ -460,4 +460,28 @@ test('Entrega após saída física é explícita e permite fechamento separado m
       assert.equal(db.prepare('SELECT count(*) AS n FROM work_orders WHERE id=?').get(order.id)?.n,1)
     } finally {db.close()}
   }
+})
+
+test('Sem orçamento, a Oficina pode saltar, voltar e concluir sem criar OS',()=>{
+  const db=openDatabase(':memory:')
+  try {
+    const call=context(db),experienceId=schedule(db,'QA12345')
+    const move=(action:string,revision:number,phase?:string,requestId=randomUUID())=>
+      call<Yard['vehicles'][number]>('/movement',{experienceId,action,revision,phase,requestId,
+        operator:'Supervisor QA',...(action==='entry'?{entryPurpose:'repair'}:{})})
+    assert.throws(()=>move('phase',0,'paint'),code(422))
+    const entered=move('entry',0)
+    const id=randomUUID()
+    const paint=move('observe',entered.revision,'paint',id)
+    assert.equal(paint.phase,'paint')
+    assert.deepEqual(move('observe',entered.revision,'paint',id),paint)
+    assert.throws(()=>move('phase',entered.revision,'preparation'),code(409))
+    const back=move('phase',paint.revision,'disassembly')
+    assert.equal(back.phase,'disassembly')
+    const finished=move('phase',back.revision,'finished')
+    assert.equal(finished.present,true)
+    assert.deepEqual(db.prepare('SELECT phase FROM erp_workshop_events ORDER BY sequence').all().map(e=>e.phase),
+      ['entry-inspection','paint','disassembly','finished'])
+    assert.equal(db.prepare('SELECT count(*) n FROM work_orders').get()!.n,0)
+  } finally { db.close() }
 })

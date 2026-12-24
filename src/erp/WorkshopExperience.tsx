@@ -158,7 +158,7 @@ function ExperienceCalendar({vehicle,phases,plan,holidays=[]}:VehicleDetails){
 
 function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commercialActions,editIdentity}:{details:VehicleDetails;editIdentity?:()=>void;reload:()=>void;onBusy:(busy:boolean)=>void;onAuthRequired:()=>void;sales?:boolean;commercialActions?:ReactNode}){
   const {vehicle,events,identity,plan}=details
-  const needsOrder=['authorization','consolidation'].includes(plan.reason??'')
+  const needsOrder=vehicle.hasIssuedBudget!==false&&['authorization','consolidation'].includes(plan.reason??'')
   const [notesVersion,setNotesVersion]=useState(0)
   const [observing,setObserving]=useState(false)
   const observationKey=useRef(crypto.randomUUID())
@@ -195,7 +195,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
         </select></label>
         <label>Responsável<input name="operator" maxLength={120} required defaultValue={identity.supervisor} disabled={pending}/></label>
         <label>Observação (opcional)<input name="note" maxLength={1000} disabled={pending}/></label>
-        <div className="experience-actions"><button className="primary-btn" disabled={pending}>Atualizar e replanejar</button><button type="button" className="experience-secondary" onClick={()=>setObserving(false)} disabled={pending}>Cancelar</button></div>
+        <div className="experience-actions"><button className="primary-btn" disabled={pending}>{vehicle.hasIssuedBudget===false?'Atualizar etapa':'Atualizar e replanejar'}</button><button type="button" className="experience-secondary" onClick={()=>setObserving(false)} disabled={pending}>Cancelar</button></div>
       </form>}
       {!sales&&<ExperienceCalendar {...details}/>}
       {!sales&&details.planning?.original&&<details className="experience-legacy-control"><summary>Primeiro planejamento registrado e revisões</summary>
@@ -260,7 +260,7 @@ function ExperienceData({details,reload,onBusy,onAuthRequired,sales=false,commer
         <a className="experience-secondary" href={'/atendimentos/'+encodeURIComponent(vehicle.atendimentoId)+'?comercial=1&aba=resumo'}>
           {vehicle.phase==='scheduled'?'Registrar entrada em Vendas':vehicle.returnWithoutWorkEligible?'Registrar devolução em Vendas':'Registrar entrega em Vendas'}
         </a>}
-      {!sales&&vehicle.present&&!vehicle.blocked&&(vehicle.phase!=='finished'||vehicle.phaseProjected)&&!['authorization','consolidation'].includes(plan.reason??'')&&!action&&
+      {!sales&&vehicle.present&&!vehicle.blocked&&(vehicle.phase!=='finished'||vehicle.phaseProjected)&&!needsOrder&&!action&&
         <button className="experience-secondary" type="button" onClick={()=>setAction(true)}>Marcar serviço concluído</button>}
       {action&&<form className="experience-form" onSubmit={submit} onChange={()=>{key.current=crypto.randomUUID()}}>
         <strong>Confirmar conclusão do serviço na Oficina</strong>

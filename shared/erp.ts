@@ -32,6 +32,7 @@ export type WorkshopVehicle = {
   entryPurpose: import('./entry-inspection.ts').EntryPurpose|null
   deliveryDate: string | null
   phase: WorkshopPhase
+  hasIssuedBudget?:boolean
   phaseProjected?:boolean
   observedAt?:string
   awaitingStart?:boolean

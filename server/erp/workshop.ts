@@ -159,17 +159,15 @@ function movement({ db, body, now, participate, actor }: ErpRequest) {
       case 'awaiting-start': {
         if (!current.present || nextPhase==='finished' || (action==='observe' && (!isWorkshopPhase(phase) || ['scheduled','finished','departed'].includes(phase))))
           throw workshopError('Informe uma etapa de acompanhamento válida para um veículo presente e não finalizado.')
-        if(action==='observe'&&phase!=='entry-inspection')requireOperationalOrder()
+        if(current.hasIssuedBudget&&action==='observe'&&phase!=='entry-inspection')requireOperationalOrder()
         nextPhase=action==='awaiting-start'?'entry-inspection':phase as typeof nextPhase
         break
       }
       case 'phase': {
         if (!current.present || blocked || !isWorkshopPhase(phase) || phase === 'scheduled' || phase === 'departed')
           throw workshopError('A mudança exige presença confirmada, uma fase válida e a liberação de impedimentos.')
-        const step = phaseIds.indexOf(phase) - phaseIds.indexOf(nextPhase)
-        if (step === 0 || (step !== 1 && note.length < 5))
-          throw workshopError('Selecione outra fase. Para saltar ou voltar etapas, registre a justificativa.')
-        if(phase!=='entry-inspection')requireOperationalOrder()
+        if (phase===nextPhase) throw workshopError('Selecione outra fase.')
+        if(current.hasIssuedBudget&&phase!=='entry-inspection')requireOperationalOrder()
         nextPhase = phase
         break
       }

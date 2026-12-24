@@ -24,6 +24,7 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
       json_extract(e.customer_json,'$.text') AS customer,
       json_extract(e.payer_json,'$.text') AS payer,
       json_extract(e.vehicle_json,'$.modelYear') AS year,
+      EXISTS(SELECT 1 FROM budget_versions b WHERE b.atendimento_id=e.atendimento_id) AS has_budget,
       w.sequence,w.phase,w.blocked,w.entered_at,w.departed_at,w.commercial_closed_at,
       CASE WHEN physical.action='yard-exit' THEN physical.happened_at END AS yard_exit_recorded_at,
       CASE WHEN physical.action='yard-exit' THEN json_extract(physical.request_json,'$[#-1].departedOn') END AS yard_departed_on,
@@ -42,6 +43,7 @@ export function listWorkshopVehicles(db: DatabaseSync, now=Date.now()): YardVehi
   `).all().map(row => ({
     experienceId: String(row.id), atendimentoId: String(row.atendimento_id),
     scheduledEntry: String(row.scheduled_entry), deliveryDate: row.delivery_date as string|null,
+    hasIssuedBudget:row.has_budget===1,
     entryPurpose:parseEntryPurpose(row.purpose??undefined)??null,
     model: String(row.model ?? ''), plate: String(row.plate ?? ''), customer: String(row.customer ?? ''),
     payer: String(row.payer ?? ''), phase: (row.phase ?? 'scheduled') as WorkshopPhase,
