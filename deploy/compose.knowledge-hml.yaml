@@ -1,0 +1,13 @@
+# Override exclusively for the existing HML stack. Put FUNIX_REVIEW_PASSWORD
+# in HML's private runtime.env. Mount the export directory, never the source.
+services:
+  api:
+    environment:
+      FUNIX_REVIEW_HTML: /run/funix-review/review.html
+    volumes:
+      - type: bind
+        source: ${FUNIX_REVIEW_DIR:?Configure o diretório de revisão da HML}
+        target: /run/funix-review
+        read_only: true
+        bind:
+          create_host_path: false

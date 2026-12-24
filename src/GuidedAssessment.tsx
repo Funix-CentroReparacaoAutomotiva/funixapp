@@ -6,7 +6,8 @@ import {guideOptions,guidedComposition,reviewSuggestions,uniqueDimension} from '
 import {api} from './api'
 import './guided.css'
 
-type Props = {piece:DiagnosisItem; catalog:CatalogItem[]; onApply:(patch:Partial<DiagnosisItem>)=>void}
+type Preview=(input:{code:string;diagnosisId:string;intensity:DiagnosisIntensity;zones:string[];access:string})=>{items:DiagnosisRecommendation[];sizing:Sizing}
+type Props = {preview?:Preview;piece:DiagnosisItem; catalog:CatalogItem[]; onApply:(patch:Partial<DiagnosisItem>)=>void}
 type Line = {serviceId:string;dimensionId:string;selected:boolean;source:string}
 const sketches:Record<string,string[]>={
   corpo:['M38 31Q120 12 202 31L194 72Q120 89 46 72Z','M38 31L15 14L20 62L46 72Z M202 31L225 14L220 62L194 72Z','M44 18h18v8H44Z M178 18h18v8h-18Z'],
@@ -28,7 +29,7 @@ export function GuidedAssessment(props:Props) {
     <button type="button" className="guide-trigger" onClick={()=>setOpen(true)}>Avaliação guiada · {part?.name}</button>
 }
 
-function Inspection({piece,catalog,onApply,regions,code,cancel}:Props&{regions:string[];code:string;cancel:()=>void}) {
+function Inspection({preview,piece,catalog,onApply,regions,code,cancel}:Props&{regions:string[];code:string;cancel:()=>void}) {
   const {services,dimensions,diagnoses}=guideOptions(piece,catalog)
   const [zones,setZones]=useState<string[]>([])
   const [diagnosisId,setDiagnosis]=useState(piece.diagnosisId??'')
@@ -55,6 +56,12 @@ function Inspection({piece,catalog,onApply,regions,code,cancel}:Props&{regions:s
     setBusy(true)
     setError('')
     try{
+      if(preview){
+        const sample=preview({code,diagnosisId,intensity,zones:detailed?zones:[],access:detailed&&askAccess?access:''})
+        setSizing(sample.sizing)
+        setLines(reviewSuggestions(services,dimensions,sample.items,sample.sizing))
+        return
+      }
       const [rules,estimate]=await Promise.allSettled([
         api<{items:DiagnosisRecommendation[]}>('/api/recomendacoes?'+new URLSearchParams({diagnosisId,intensity})),
         detailed&&askAccess&&!!access&&access!=='unknown'?api<{sizing:Sizing|null}>('/api/avaliacao/dimensionamento?'+new URLSearchParams({code,intensity,zones:zones.join(','),access})):Promise.resolve({sizing:null})
@@ -134,8 +141,8 @@ function Inspection({piece,catalog,onApply,regions,code,cancel}:Props&{regions:s
         </select>
       </label>}
       {!sizing?.results.length&&<span>Sem pontuação disponível. Confira a dimensão no catálogo.</span>}
-      <span>Aplicar salva e pode alterar o preço. A composição continua editável.</span>
-      <button className="guide-apply" type="button" disabled={!selected.length||selected.some(l=>!l.dimensionId)} onClick={apply}>Aplicar à avaliação e salvar ({selected.length})</button>
+      <span>{preview?'Homologação local • sem gravação. Sem detalhes, exemplo de uma região sem adicional de acesso.':'Aplicar salva e pode alterar o preço. A composição continua editável.'}</span>
+      <button className="guide-apply" type="button" disabled={!selected.length||selected.some(l=>!l.dimensionId)} onClick={apply}>{preview?'Aplicar ao exemplo':'Aplicar à avaliação e salvar'} ({selected.length})</button>
       <button type="button" onClick={()=>{setEditing(true);setLines(null);setError('')}}>Rever diagnóstico ou detalhar regiões</button>
     </>}
     {error&&<span role="alert">{error}</span>}
