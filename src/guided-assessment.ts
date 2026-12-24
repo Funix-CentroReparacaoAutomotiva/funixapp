@@ -12,6 +12,11 @@ export function guideOptions(piece: DiagnosisItem, catalog: CatalogItem[]) {
   return {diagnoses:usable.filter(c => c.kind === 'diagnostico'), services, dimensions}
 }
 
+export function uniqueDimension(dimensions:CatalogItem[],serviceId:string) {
+  const options=dimensions.filter(d=>d.serviceId===serviceId)
+  return options.length===1?options[0].id:''
+}
+
 export type Proposal = {
   diagnosisId:string
   intensity:DiagnosisIntensity

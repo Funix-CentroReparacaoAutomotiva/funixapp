@@ -1,3 +1,4 @@
+import {knowledgeReview} from './knowledge-review.ts'
 import {guidePreview} from './guide-effort.ts'
 import {referenceFor} from './negotiation-reference.ts'
 import {ATENDIMENTO_STAGES} from '../shared/contracts.ts'
@@ -192,6 +193,7 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
   const configured = Boolean(options.password && options.password.length >= 12 && options.password.length <= 256)
   const salt = randomBytes(16)
   const expected = scryptSync(configured ? options.password! : randomBytes(32).toString('hex'), salt, 32)
+  const review=knowledgeReview(origin,options.password,now)
   const sessions = new Map<string, number>()
   const attempts = new Map<string, { count: number; expires: number }>()
   const trustedLoginProxies = options.trustedLoginProxies ?? parseTrustedLoginProxies(process.env.FUNIX_LOGIN_TRUSTED_PROXY_IPS)
@@ -371,10 +373,11 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
       }
 
       if (url.pathname === '/api/session') {
-        if (req.method === 'GET') return send(200, { authenticated, configured })
+        if (req.method === 'GET') return send(200, { authenticated, configured, ...(authenticated&&review?{knowledge:true}:{}) })
         if (!['POST', 'DELETE'].includes(req.method ?? '')) return fail(405, 'METHOD_NOT_ALLOWED', 'Método não permitido.')
         if (req.headers.origin !== origin) return fail(403, 'ORIGIN_REJECTED', 'Origem da solicitação não autorizada.')
         if (req.method === 'DELETE') {
+          review?.revoke(cookie)
           sessions.delete(cookie)
           res.setHeader('Set-Cookie', `${cookieName}=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0${secure ? '; Secure' : ''}`)
           return send(200, { authenticated: false, configured })
@@ -402,10 +405,30 @@ export function createRequestHandler(options: AppOptions, startBatchWorker?: (ti
         const token = randomBytes(32).toString('hex')
         sessions.set(token, now() + duration)
         res.setHeader('Set-Cookie', `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=${duration / 1000}${secure ? '; Secure' : ''}`)
-        return send(200, { authenticated: true, configured })
+        return send(200, { authenticated: true, configured, ...(review?{knowledge:true}:{}) })
       }
 
       if (!authenticated) return fail(401, 'AUTH_REQUIRED', 'Entre no aplicativo para consultar os registros.')
+      if(url.pathname==='/api/conhecimento'){
+        if(!review||url.search)return fail(404,'NOT_FOUND','Indisponível.')
+        if(req.method==='POST'){
+          if(req.headers.origin!==origin||!req.headers['content-type']?.startsWith('application/json'))return fail(403,'FORBIDDEN','Origem inválida.')
+          const body=await readJson(req,1024)
+          if((sessions.get(cookie)??0)<=now())return fail(401,'AUTH_REQUIRED','Sessão encerrada.')
+          const status=review.unlock(cookie,body&&typeof body==='object'&&'password' in body?body.password:null)
+          return status===200?send(200,{ok:true}):fail(status,'FORBIDDEN',status===429?'Aguarde 15 minutos.':'Acesso administrativo negado.')
+        }
+        if(req.method!=='GET')return fail(405,'METHOD_NOT_ALLOWED','Método não permitido.')
+        try{
+          const html=review.read(cookie)
+          if(!html)return fail(403,'FORBIDDEN','Acesso administrativo necessário.')
+          res.setHeader('Content-Type','text/html; charset=utf-8')
+          res.setHeader('Content-Security-Policy',"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+          res.setHeader('Cross-Origin-Opener-Policy','same-origin')
+          res.end(html)
+          return
+        }catch{return fail(503,'UNAVAILABLE','Revisão indisponível.')}
+      }
       if(url.pathname==='/api/central-validacao-cilia'||url.pathname==='/api/central-validacao-cilia/memorizar'||url.pathname==='/api/central-validacao-cilia/criar-cenario'){
         const create=url.pathname.endsWith('/criar-cenario')
         const remember=url.pathname.endsWith('/memorizar')

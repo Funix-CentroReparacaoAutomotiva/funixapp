@@ -12,6 +12,8 @@ export function GuidedMap({catalog,items,disabled,choose}:{
 }) {
   const dialog=useRef<HTMLDialogElement>(null)
   const [regions,setRegions]=useState<string[]>([])
+  const [query,setQuery]=useState('')
+  const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'')
   const [visible,setVisible]=useState(false)
   const toggle=(name:string)=>setRegions(old=>old.includes(name)?old.filter(r=>r!==name):[...old,name])
   function select(target:EventTarget) {
@@ -19,15 +21,18 @@ export function GuidedMap({catalog,items,disabled,choose}:{
     const region=areas.find(([,key])=>key===id)
     if(region)toggle(region[0])
   }
-  const pieces=mapSpecification.pieces.filter(p=>guideRegions.has(p.code)&&regions.includes(p.path[0])).flatMap(p=>{
+  const pieces=mapSpecification.pieces.filter(p=>guideRegions.has(p.code)&&(!regions.length||regions.includes(p.path[0]))).flatMap(p=>{
     const item=catalog.find(c=>c.kind==='peca'&&c.code===p.code&&catalogItemUsable(c))
-    return item?[{...p,item,existing:items.find(i=>i.pieceId===item.id)}]:[]
+    return item&&normalize([item.name,...p.path,p.code].join(" ")).includes(normalize(query))?[{...p,item,existing:items.find(i=>i.pieceId===item.id)}]:[]
   })
   return <>
     <button className="guide-trigger" type="button" disabled={disabled} onClick={()=>{setVisible(true);dialog.current?.showModal()}}>Avaliação guiada · escolher regiões</button>
     <dialog className="guided-dialog" aria-label="Regiões de intervenção" ref={dialog} onClose={()=>setVisible(false)}>
       {visible&&<div className="guided">
         <div className="guide-row"><strong>Regiões de intervenção</strong><button type="button" onClick={()=>dialog.current?.close()}>Fechar</button></div>
+        <label>Buscar peça ou lado
+          <input type="search" placeholder="Ex. capô ou motorista" value={query} onChange={e=>setQuery(e.target.value)}/>
+        </label>
         <div className="guide-layout">
           <div className="interactive-map" onClick={e=>select(e.target)} onKeyDown={e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();select(e.target)}}}
             dangerouslySetInnerHTML={{__html:diagram.replace(/data-region="([^"]+)"/g,(original,key)=>original+' aria-pressed="'+areas.some(([name,id])=>key===id&&regions.includes(name))+'"')}}/>
@@ -36,8 +41,8 @@ export function GuidedMap({catalog,items,disabled,choose}:{
             {areas.map(([name])=><button key={name} type="button" aria-pressed={regions.includes(name)} onClick={()=>toggle(name)}>{name}</button>)}
           </div>
         </div>
-        <span>Selecione regiões. Inclua as peças desejadas no cenário e abra cada uma para avaliar.</span>
-        {regions.length>0&&!pieces.length&&<span>Sem cobertura guiada nestas regiões. Use o mapa livre.</span>}
+        <span>Escolha apenas a peça com dano. Para restringir a lista, marque regiões no mapa.</span>
+        {!pieces.length&&<span>Nenhuma peça encontrada. Revise os filtros ou use o mapa livre.</span>}
         {pieces.map(({code,item,existing,path})=><button type="button" className="guide-row" key={code} disabled={disabled} onClick={()=>{
           if(existing)dialog.current?.close()
           choose(code)

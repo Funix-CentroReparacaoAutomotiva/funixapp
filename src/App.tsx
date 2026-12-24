@@ -400,6 +400,7 @@ function App() {
         </header>
         {accountOpen && <WorkspaceDialog label="Minha conta" className="workspace-picker" close={() => setAccountOpen(false)}>
           <div className="workspace-dialog-heading"><h2>Minha conta</h2><button className="workspace-icon" aria-label="Fechar conta" onClick={() => setAccountOpen(false)}><WorkspaceIcon name="close" /></button></div>
+          {session?.knowledge&&<KnowledgeAccess/>}
           <button className="workspace-account-exit" onClick={() => void logout()}><WorkspaceIcon name="sair" /> Sair</button>
           {failure && <p role="alert">{failure}</p>}
         </WorkspaceDialog>}
@@ -515,3 +516,23 @@ function App() {
   </div>
 }
 export default App
+
+function KnowledgeAccess(){
+  const [message,setMessage]=useState('')
+  return <details><summary>Conhecimento · homologação</summary>
+    <form onSubmit={async event=>{
+      event.preventDefault()
+      const form=event.currentTarget
+      const password=new FormData(form).get('password')
+      form.reset()
+      try{
+        await api('/api/conhecimento',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})})
+        window.location.assign('/api/conhecimento')
+      }catch(error){setMessage((error as Error).message)}
+    }}>
+      <label>Senha administrativa <input required type="password" name="password" autoComplete="off"/></label>
+      <button type="submit">Abrir revisão privada</button>
+      {message&&<p role="alert">{message}</p>}
+    </form>
+  </details>
+}
