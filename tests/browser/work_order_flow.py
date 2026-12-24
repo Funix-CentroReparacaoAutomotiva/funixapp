@@ -68,8 +68,10 @@ if(process.argv[3]==='mobile390') {
  const production=new ProductionRepository(db)
  for(const id of [emitted.id,rejected.id])production.confirmCommercialConsent(f.at.id,id,{confirmed:true})
 }
+import {CustomerRepository} from './server/customers.ts'
+new CustomerRepository(db).save({kind:'entity',text:'Retirada QA'})
 const walkIn=f.atendimentos.create({plate:'QAO1S02',purpose:'commercial',references:{
- person:[{id:null,text:'Cliente avaliação QA'}],vehicle:[{id:null,text:'Veículo avaliação QA',plate:'QAO1S02'}],contact:[],payer:[]
+ person:[{id:null,text:'Cliente avaliação QA'}],vehicle:[{id:null,text:'Veículo avaliação QA',plate:'QAO1S02'}],contact:[{id:null,text:'11987654567'}],payer:[]
 }},false,true)
 const excluded=emitted.snapshot.calculation.lines.filter(l=>!l.included)
 if(!excluded.length)throw new Error('The fixture must contain excluded work')
@@ -139,12 +141,12 @@ db.close()
         assert count_orders() == 0
         await history.get_by_role("button", name="Agendar", exact=True).click()
         production = page.get_by_role("region", name="Experiência do Atendimento")
-        await production.get_by_role("button", name="Criar Experiência").click()
+        await production.get_by_role("button", name="Agendar", exact=True).click()
         schedule = production.get_by_role("form", name="Agendamento")
         for field in ["Cliente", "Veículo", "Pagador"]:
             await expect(schedule.get_by_role("combobox", name=field, exact=True)).to_have_count(0)
-        await schedule.get_by_label("Finalidade da entrada").select_option("repair")
-        await schedule.get_by_label("Data agendada (opcional)", exact=True).fill("2026-11-20")
+        await expect(schedule.get_by_label("Finalidade da entrada")).to_have_count(0)
+        await schedule.get_by_label("Data agendada", exact=True).fill("2026-11-20")
         if label != "mobile390":
             await schedule.get_by_label("Horário da entrada", exact=False).fill("10:30")
         if label != "mobile390":
@@ -154,7 +156,7 @@ db.close()
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert await schedule.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         await shot("01-agendamento")
-        await schedule.get_by_role("button", name="Salvar Experiência").click()
+        await schedule.get_by_role("button", name="Confirmar agendamento").click()
         # Initial scheduling now opens the dedicated Sales Experience.
         # Validate the committed state AND the resulting route, not a transient notice.
         await page.wait_for_url(re.compile(r"/vendas/experiencias/[^/?]+\?aba=dados$"))
@@ -177,7 +179,7 @@ db.close()
         await page.goto(original_url)
         await history.get_by_role("button", name="Agendar", exact=True).click()
         await production.get_by_role("button", name="Editar Experiência ou incluir orçamentos").click()
-        await schedule.get_by_label("Data agendada (opcional)", exact=True).fill("2026-11-21")
+        await schedule.get_by_label("Data agendada", exact=True).fill("2026-11-21")
         await schedule.get_by_label("Horário da entrada", exact=False).fill("11:30")
         await schedule.get_by_role("button", name="Salvar Experiência").click()
         await expect(production.get_by_text("21/11/2026 às 11:30")).to_be_visible()
@@ -201,7 +203,8 @@ db.close()
         await expect(reception.get_by_text("Entrada registrada em")).to_be_visible()
         if label == "mobile390":
             await expect(reception.get_by_text("Previsão de entrega pendente.")).to_be_visible()
-        await expect(reception.get_by_role("button", name="Registrar entrega")).to_have_count(0)
+        await expect(reception.get_by_role("button", name="Registrar entrega")).to_be_visible()
+        await h.switch_role(ctx, True)
         await page.goto(workshop_url + "?aba=dados")
         await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Inspeção de entrada")
         await page.get_by_role("button", name="Vistorias", exact=True).click()
@@ -240,12 +243,13 @@ db.close()
             mark("reenvio após resposta perdida retorna a OS do primeiro commit")
         else:
             await authorize.click()
-        await expect(page.get_by_text("OS-000001 emitida.", exact=False)).to_be_visible()
+        await expect(page.get_by_text("OS-000001 R01 emitida.", exact=False)).to_be_visible()
         await page.get_by_role("button", name="OSs", exact=True).click()
-        await expect(page.get_by_role("heading", name="OS-000001", exact=True)).to_be_visible()
+        await expect(page.get_by_role("heading", name="OS-000001 · R01", exact=True)).to_be_visible()
         await expect(page.get_by_text("Vigente", exact=True)).to_be_visible()
         assert count_orders() == 1
         await shot("01b-experiencia")
+        await h.switch_role(ctx)
         await page.goto(original_url)
         await expect(order_row.locator(".budget-action-os")).to_have_class(re.compile("budget-action-issued"))
         mark("autorização técnica emite uma OS vinculada e permite consultá-la")
@@ -340,6 +344,7 @@ db.close()
         await shot("01c-financeiro")
         mark("XP abre recebível preenchido, baixas parciais e estorno persistem, despesa avulsa pode ser quitada")
 
+        await h.switch_role(ctx, True)
         await page.goto(workshop_url + "?aba=dados")
         future = await page.evaluate("new Date(Date.now()+7*86400000).toISOString().slice(0,10)")
         await page.get_by_label("Data prevista de entrega", exact=True).fill(future)
@@ -353,24 +358,27 @@ db.close()
         await expect(page.locator('.experience-calendar td[data-delivery="true"]')).to_have_attribute("data-date", future)
         assert (await get("/api/atendimentos/" + ids["at"]))["deliveryDate"] == future
         assert (await get(base + "/os")) == order
-        await page.get_by_role("button", name="Marcar serviço concluído").click()
+        await page.get_by_role("button", name="Atualizar etapa atual").click()
+        await page.get_by_label("Etapa real").select_option("finished")
         await page.get_by_label("Responsável", exact=True).fill("Supervisor QA")
-        await page.get_by_role("button", name="Confirmar", exact=True).click()
-        await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Finalizado")
+        await page.get_by_role("button", name="Atualizar etapa", exact=True).click()
+        await expect(page.locator(".experience-tracker li[aria-current=step]")).to_contain_text("Aguardando entrega")
+        await h.switch_role(ctx)
         await expect(page.get_by_text("Na oficina", exact=True)).to_be_visible()
         await page.get_by_role("link", name="Registrar entrega em Vendas").click()
         reception = page.get_by_role("region", name="Recepção e entrega")
-        await expect(reception.get_by_text("Pronto para entrega", exact=True)).to_be_visible()
+        await expect(reception.get_by_role("button", name="Registrar entrega")).to_be_visible()
         await reception.get_by_role("button", name="Registrar entrega").click()
         await reception.get_by_label("Responsável do Comercial").fill("Entrega QA")
+        await reception.get_by_label("Entidade que retirou").select_option(label="Retirada QA")
         await reception.get_by_role("button", name="Confirmar entrega").click()
         await expect(reception.get_by_text("Entregue ao cliente em")).to_be_visible()
         await page.goto(workshop_url + "?aba=dados")
-        await expect(page.get_by_text("Saiu", exact=True).first).to_be_visible()
+        await expect(page.get_by_text("Entregue", exact=True).first).to_be_visible()
         await page.goto(ORIGIN + "/operacao")
         await expect(page.get_by_role("heading", name="Em operação", exact=True)).to_have_count(0)
         await page.goto(original_url)
-        mark("Comercial registra presença e entrega, Oficina registra conclusão; previsão recalcula as fases")
+        mark("Comercial registra presença e entrega, Oficina registra conclusão; programação preservada")
 
         pdf = await ctx.request.get(ORIGIN + base + "/os/pdf")
         assert pdf.status == 200
@@ -455,7 +463,7 @@ db.close()
         delivery_label = "/".join(reversed(expected_date.split("-"))) if expected_date else "—"
         delivery_fields = re.findall(r"(?m)^Data prevista de entrega:\s*([^\n]+)", pdf_text(pdf_bytes))
         assert [value.strip() for value in delivery_fields] == [delivery_label], delivery_fields
-        assert "R01" not in pdf_text(pdf_bytes)
+        assert "R01" in pdf_text(pdf_bytes) and "R02" not in pdf_text(pdf_bytes)
         assert count_orders() == 1
         assert len(await get(base + "/os/revisoes")) == 1
         assert (await (await ctx.request.get(ORIGIN + base + "/os/pdf")).body()) == pdf_bytes
@@ -496,20 +504,17 @@ db.close()
 
         await page.goto(ORIGIN + "/atendimentos/" + ids["walkInId"] + "?aba=resumo")
         await page.get_by_role("button", name="Experiência do Atendimento").click()
-        await production.get_by_role("button", name="Criar Experiência").click()
-        await schedule.get_by_label("Finalidade da entrada").select_option("evaluation")
-        await schedule.get_by_role("button", name="Salvar Experiência").click()
+        await production.get_by_role("button", name="Dar entrada").click()
+        await schedule.get_by_label("Responsável pela entrada").fill("Recepção QA")
+        await schedule.get_by_role("button", name="Confirmar entrada").click()
         await page.wait_for_url(re.compile(r"/vendas/experiencias/[^/?]+\?aba=dados$"))
         url = "/api/atendimentos/" + ids["walkInId"] + "/experiencia"
         walk_in = await get(url)
         assert walk_in["budgets"] == [] and walk_in["experience"]["scheduledEntry"] == ""
-        assert walk_in["experience"]["inOperation"] is False
+        assert walk_in["experience"]["inOperation"] is True
         handoff = page.get_by_role("region", name="Recepção e entrega")
-        await handoff.get_by_role("button", name="Registrar entrada").click()
-        await handoff.get_by_label("Responsável do Comercial").fill("Recepção QA")
-        await handoff.get_by_role("button", name="Confirmar entrada").click()
         await expect(handoff).to_contain_text("Entrada registrada em")
-        await expect(handoff).to_contain_text("Finalidade da entrada · Avaliação")
+        assert walk_in["experience"]["entryPurpose"] is None
         await expect(handoff).not_to_contain_text("Aguardando orçamento com aceite comercial")
         assert (await get(url))["experience"]["inOperation"] is True
         assert count_orders() == 1

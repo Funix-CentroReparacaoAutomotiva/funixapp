@@ -30,7 +30,7 @@ test('Delegação: matriz de rotinas, escopos e gates existentes, sem lote ou he
     assert.equal(operationAllowed(supervisor,op),false)
   }
   for(const op of routineWrites){
-    assert.equal(operationAllowed(base,op),true,op)
+    assert.equal(operationAllowed(base,op),!['oficina.saida_historica','oficina.impedir'].includes(op),op)
     assert.equal(canBatchWrite(base,op),false,op)
     assert.equal(operationAllowed({...base,scopes:['read','operate-read','delegate']},op),false,op)
     assert.equal(operationAllowed({...base,delegation:{id:'revoked',operations:[]}},op),false,op)

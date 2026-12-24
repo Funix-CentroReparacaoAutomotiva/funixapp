@@ -138,7 +138,7 @@ export class ProductionRepository {
       history.set(version,events)
     }
     return {
-      ...(row?{lifecycle:lifecycle(this.db,String(row.id),at),commercial:commercialState(this.db,String(row.id))}:{}),
+      ...(row&&this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='entity_registry'").get()?{lifecycle:lifecycle(this.db,String(row.id),at),commercial:commercialState(this.db,String(row.id))}:{}),
       experience: row ? experienceFrom(row,deliveryDate) : null,
       atendimentoRevision: record.revision, deliveryDate, references: {person,vehicle,payer},
       budgets: this.budgets.list(at).map(item=>{
