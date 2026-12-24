@@ -32,3 +32,9 @@
 .app-shell:has(.commercial-workspace)>.copilot-panel .notice{padding:0;min-height:0;text-align:left;font-size:12px}
 .app-shell:has(.commercial-workspace)>.copilot-panel .notice strong{font-size:12px}
 .app-shell:has(.commercial-workspace)>.copilot-panel .notice p{margin:4px 0;line-height:1.4}
+
+/* Reserve an independent review area when the commercial map expands. */
+#root .workspace-shell:has(.workspace-record-context):has(.negotiation-map) > .copilot-panel.voice-panel {
+  bottom: min(calc(var(--finance-height,48px) + 62px), 26dvh);
+  max-height: min(420px, 60dvh);
+}

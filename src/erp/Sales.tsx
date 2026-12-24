@@ -126,7 +126,7 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory}:Commen
       else void write.save(endpoint+'/records/'+id+'/comment',{requestId,kind,comment:field(form,'comment')})
     }}>
       {experienceId&&<label className="experience-comment-author">Seu nome<input name="author" value={author} onChange={event=>setAuthor(event.target.value)} required maxLength={100} autoComplete="name"/></label>}
-      <label className="sales-comment-field"><span className="sr-only">{note?'Anotação':'Mensagem interna'}</span><textarea ref={editor} name="comment" value={drafts[kind]} onChange={event=>setDrafts({...drafts,[kind]:event.target.value})} disabled={write.busy} placeholder={note?'Adicionar anotação…':'Mensagem para a equipe…'} required maxLength={experienceId?2000:8000} rows={2}/></label>
+      <label className="sales-comment-field"><span className="sr-only">{note?'Anotação':'Mensagem interna'}</span><textarea aria-label={note?'Anotação':'Mensagem interna'} ref={editor} name="comment" value={drafts[kind]} onChange={event=>setDrafts({...drafts,[kind]:event.target.value})} disabled={write.busy} placeholder={note?'Adicionar anotação…':'Mensagem para a equipe…'} required maxLength={experienceId?2000:8000} rows={2}/></label>
       <button disabled={write.busy}>{note?'Registrar anotação':'Registrar mensagem interna'}</button><WriteStatus write={write}/>
     </form>
     <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>
@@ -265,7 +265,7 @@ function Funnel({openRecord,openComplement,search,updateFilters}:{openRecord:(id
         <option value="">Manter etapa atual</option>
         {otherStages.map(lane=><option key={lane.id} value={lane.id}>{lane.label}</option>)}</select></label>
       <button type="submit">Aplicar filtros</button>
-      <button type="button" onClick={()=>{updateFilters({owner:'',channel:'',origin:'',stage:'',prazo:''});setShowFilters(false)}}>Limpar filtros</button>
+      <button type="button" onClick={()=>{updateFilters({owner:'',channel:'',origin:'',prazo:''});setShowFilters(false)}}>Limpar filtros</button>
     </form>}
     <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>
     {read.data&&<>{lanes.length>0&&<ol className="erp-funnel-board" role="list" aria-label="Fluxo comercial">{lanes.map((lane,index)=>

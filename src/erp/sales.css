@@ -316,7 +316,7 @@
 .funnel-heading>span { color:var(--sales-muted); font-size:.9rem; }
 .funnel-heading>button { margin-inline-start:auto; }
 .erp-sales .erp-funnel-stages {
-  grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr));
+  grid-template-columns:repeat(7,minmax(0,1fr));
 }
 .erp-sales .erp-funnel-stages button {
   display:flex; align-items:center; justify-content:center; gap:.4rem;
@@ -357,8 +357,8 @@
 .erp-sales .diary-search { font-size:.85rem; margin:.85rem 0; }
 .sales-comments .erp-sales-events li[hidden] { display:none; }
 @media(max-width:760px) {
-  .erp-sales .erp-funnel-stages { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .erp-sales .erp-funnel-stages button { min-width:0; }
   .erp-sales .erp-funnel-stages button { font-size:.77rem; }
-  .erp-funnel-stages svg { display:none; }
+  .erp-funnel-stages button span { display:none; }
   .journey-links { display:grid; grid-template-columns:1fr 1fr; }
 }
