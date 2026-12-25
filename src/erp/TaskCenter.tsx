@@ -69,10 +69,11 @@ export function TaskCenter({ inline = false, journeyRef, recordId, openRecord, r
           <button type="button" key={id} aria-pressed={view === id} onClick={() => setView(id)}>{title}</button>)}
       </div>}
       {view === 'rapida' || view === 'jornada' ? <>
+        {inline&&<h2 className="journey-pane-heading">Tarefas <small>{visible.filter(pendingTask).length} pendentes</small></h2>}
         {!inline&&<button className="primary-btn" onClick={() => setEditing(contextual ? {...newTask(), atendimentoId:recordId} : newTask())}>Nova tarefa</button>}
         {error && <p role="alert">{error} <button onClick={() => setRequest(value => value + 1)}>Atualizar</button></p>}
         {!items && !error && <p role="status">Carregando tarefas…</p>}
-        {items && !visible.length && <p className={inline?'journey-task-empty':undefined}>{contextual ? 'Nenhuma tarefa nesta jornada.' : 'Nenhuma tarefa manual pendente.'}</p>}
+        {items && !visible.length && (inline?<div className="journey-task-empty"><span className="journey-empty-icon"><WorkspaceIcon name="tarefas"/></span><strong>Nenhuma tarefa nesta jornada</strong><small>Organize as próximas ações do atendimento.</small></div>:<p>{contextual ? 'Nenhuma tarefa nesta jornada.' : 'Nenhuma tarefa manual pendente.'}</p>)}
         {!contextual && <ComponentPendencies onOpen={openComponent?async href=>{if(await openComponent(href)){close();return true}return false}:undefined}/>}
         <ul className="workspace-task-list">{[...visible].sort((a, b) => Number(highPriority(b)) - Number(highPriority(a))).map(task =>
           <li key={task.id}><div><button className="workspace-task-record" type="button" onClick={() => setEditing(task)}>{task.title}</button>
