@@ -26,7 +26,7 @@ export async function downloadIssuedPdf(at:string,version:Pick<BudgetVersion,'id
  }finally{setTimeout(()=>URL.revokeObjectURL(url),5000)}
 }
 
-export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,externalBusy,versionId,onTitle,onOpenVersion,onOpenProduction,inConfirmation}:{inConfirmation:boolean;at:string;refresh:number;onScheduleSaved:()=>void;onBusy:(v:boolean)=>void;onAuthRequired:()=>void;externalBusy:boolean;versionId:string|null;onOpenProduction:()=>void;onOpenVersion:(id:string)=>void;onTitle:(title:string)=>void}){
+export function BudgetPanel({hideSchedule=false,at,refresh,onScheduleSaved,onBusy,onAuthRequired,externalBusy,versionId,onTitle,onOpenVersion,onOpenProduction,inConfirmation}:{hideSchedule?:boolean;inConfirmation:boolean;at:string;refresh:number;onScheduleSaved:()=>void;onBusy:(v:boolean)=>void;onAuthRequired:()=>void;externalBusy:boolean;versionId:string|null;onOpenProduction:()=>void;onOpenVersion:(id:string)=>void;onTitle:(title:string)=>void}){
  const [status,setStatus]=useState<ProductionOverview|null>(null)
  const [versions,setVersions]=useState<VersionMeta[]>([]),[version,setVersion]=useState<BudgetVersion|null>(null),[order,setOrder]=useState<WorkOrder|null>(null),[checkingOrder,setCheckingOrder]=useState(false),[error,setError]=useState(''),[ownBusy,setBusy]=useState(false)
  const [orderHistory,setOrderHistory]=useState<WorkOrder[]>([]),[deliveryPrompt,setDeliveryPrompt]=useState<{id:string;atRevision:number;revision:number}|null>(null),[deliveryDraft,setDeliveryDraft]=useState('')
@@ -184,7 +184,7 @@ export function BudgetPanel({at,refresh,onScheduleSaved,onBusy,onAuthRequired,ex
   </div>{lifecycle(v)}{consentButton(v)}
  </div>)}
  </section>)}{!versions.length&&<p className="at-form-hint">Nenhuma versão emitida.</p>}
- <section className="confirmation-close"><div className="confirmation-actions"><button type="button" className="confirmation-schedule-button" disabled={busy} onClick={onOpenProduction}>Agendar</button></div></section>
+ {!hideSchedule&&<section className="confirmation-close"><div className="confirmation-actions"><button type="button" className="confirmation-schedule-button" disabled={busy} onClick={onOpenProduction}>Agendar</button></div></section>}
  </>}{versionId&&<div className="confirmation-close confirmation-actions"><button type="button" className="confirmation-schedule-button" disabled={busy} onClick={onOpenProduction}>Agendar</button></div>}
  </section>
 }
