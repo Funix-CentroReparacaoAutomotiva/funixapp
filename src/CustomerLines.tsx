@@ -10,7 +10,6 @@ import {api} from './api'
 import {WorkspaceIcon} from './erp/Navigation'
 import {VehicleFields} from './VehicleFields'
 import './customer-lines.css'
-const titles:Record<ReferenceKind,string>={person:'Pessoas',contact:'Contatos',vehicle:'Veículo',payer:'Pagadores'}
 const registryKind=(kind:ReferenceKind)=>kind==='person'||kind==='payer'?'entity':kind
 type SaveState='saved'|'pending'|'saving'|'error'
 type IdentityModalState={kind:'vehicle';mode:'choice'|'edit'|'replace';row:CustomerReference}|{kind:'person';mode:'choice'|'edit'|'replace';key:string;person:CustomerReference}
@@ -79,7 +78,6 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
       change({...current,contact:[...current.contact.filter(c=>c.participantKey!==key),...phones.map(contact=>({id:contact.id,text:contact.text,entityId:entity.id,participantKey:key}))]})
     }).catch(()=>{})
  }
- function add(kind:ReferenceKind){change({...value,[kind]:[...value[kind],{id:null,text:''}]})}
  function remove(kind:ReferenceKind,index:number,participantKey?:string){
   const grouped=kind==='person'||kind==='contact'?groupedCustomerReferences(value):value
   if(kind==='person'&&participantKey){
