@@ -19,10 +19,21 @@ export function ensureR2(db:DatabaseSync){
         CASE WHEN p.entity_id IS NULL THEN a.contact_id ELSE e.contact_id END contact_id,
         CASE WHEN p.entity_id IS NULL THEN a.phone_normalized ELSE e.phone_normalized END phone_normalized
       FROM atendimento_principal_identity a LEFT JOIN entity_current_preference p ON p.entity_id=a.entity_id
-      LEFT JOIN eligible_atendimento_contacts e ON e.atendimento_id=a.id AND e.contact_id=p.contact_id AND e.owner_entity_id=p.entity_id;`)
+      LEFT JOIN eligible_atendimento_contacts e ON e.atendimento_id=a.id AND e.contact_id=p.contact_id AND e.owner_entity_id=p.entity_id;
+    CREATE VIEW IF NOT EXISTS entity_atendimento_identity_current AS
+      SELECT a.id,a.entity_id,a.name,a.needs_entity,0 AS legacy_primary,
+        c.id AS contact_id,c.phone_normalized
+      FROM atendimento_principal_identity a
+      LEFT JOIN entity_current_preference p ON p.entity_id=a.entity_id
+      LEFT JOIN contacts c ON c.id=coalesce(p.contact_id,
+        (SELECT n.id FROM contacts n WHERE n.owner_entity_id=a.entity_id AND n.ownership_ended_at IS NULL
+          AND n.phone_normalized IS NOT NULL
+          AND json_extract(n.data,'$.retiredContact') IS NULL AND json_extract(n.data,'$.canonicalContactId') IS NULL
+          AND json_extract(n.data,'$.registryInactiveAt') IS NULL ORDER BY n.rowid LIMIT 1))
+        AND c.owner_entity_id=a.entity_id; `)
 }
 export const r2Ready=(db:DatabaseSync)=>!!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='entity_atendimento_identity'").get()
-export const identityView=(db:DatabaseSync)=>r2Ready(db)?'entity_atendimento_identity':'atendimento_principal_identity'
+export const identityView=(db:DatabaseSync)=>r2Ready(db)?(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='entity_atendimento_identity_current'").get()?'entity_atendimento_identity_current':'entity_atendimento_identity'):'atendimento_principal_identity'
 
 export function preferContact(db:DatabaseSync,owner:string,id:unknown){
   if(typeof id!=='string'||!r2Ready(db)||!db.prepare(`SELECT 1 FROM contacts WHERE id=? AND owner_entity_id=?
