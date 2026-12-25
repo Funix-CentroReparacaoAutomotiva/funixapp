@@ -109,7 +109,7 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
   const list=(type:CommentEntry['kind'],empty:string)=>{
     const entries=read.data?.items.filter(entry=>entry.kind===type)??[]
     return entries.length?<ol className="erp-sales-events">{entries.map(entry=><li key={entry.id} hidden={!matches(entry)}>
-      {historyOnly?<details className="history-event"><summary>{entry.body}</summary><small>{dateLabel(entry.occurredAt)} · {commentSource[entry.source]??entry.source}{entry.author?" · "+entry.author:""}</small></details>:<><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time><small> · {commentSource[entry.source]??entry.source}{entry.author?' · '+entry.author:''}{entry.relatedId!==id&&' · '+entry.relatedId}</small><p>{entry.body}</p></>
+      {historyOnly?<details className="history-event"><summary>{entry.body}</summary><small>{dateLabel(entry.occurredAt)} · {commentSource[entry.source]??entry.source}{entry.author?" · "+entry.author:""}</small></details>:<><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time><small> · {commentSource[entry.source]??entry.source}{entry.author?' · '+entry.author:''}{entry.relatedId!==id&&' · '+entry.relatedId}</small><p>{entry.body}</p></>}
       {entry.kind==='note' && <NoteRevision key={entry.revision} entry={entry} atendimentoId={id} onSave={onSave}/>}
       {entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}
     </li>)}</ol>:read.data&&!read.error&&<p className="sales-comments-empty">{empty}</p>
