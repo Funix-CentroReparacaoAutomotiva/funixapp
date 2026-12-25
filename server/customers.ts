@@ -241,22 +241,16 @@ export class CustomerRepository {
     return {name:person?.text??'',phone:(selected?.id?this.record(selected.id).text:selected?.text)??'',...vehicleFields}
   }
   commercialRecipient(atendimentoId:string) {
-    const refs=this.references(atendimentoId,false)
-    const candidates=new Map(refs.contact.flatMap(contact=>{
-      if(!contact.id||!contact.entityId||contact.ownershipEndedAt||!this.normalizeContactPhone(contact.text,true))return []
-      const person=refs.person.find(person=>person.id===contact.entityId&&
-        (!contact.participantKey||person.participantKey===contact.participantKey))
-      if(!person?.id)return []
-      return [[contact.id,{entityId:person.id,contactId:contact.id,name:person.text,phone:contact.text,
-        explicit:!!contact.commercialRecipient}]] as const
-    }))
-    const options=[...candidates.values()]
-    const chosen=options.find(recipient=>recipient.explicit)
-    const namedParticipants=new Set(refs.person.filter(p=>p.id||p.text.trim())
-      .map(p=>p.id??p.text.trim()))
-    if(!chosen&&(options.length>1||!options.length&&(namedParticipants.size>1||refs.contact.some(c=>c.ownershipEndedAt))))
-      throw new ServiceError(422,'COMMERCIAL_RECIPIENT_REQUIRED','Selecione o destinatário do orçamento nos dados do Atendimento.')
-    return chosen??options[0]??null
+    const refs=this.references(atendimentoId)
+    const person=refs.person.find(p=>p.principalEntity)??refs.person[0]
+    if(!person?.id)return null
+    const contacts=refs.contact.filter(c=>c.id&&c.entityId===person.id&&!c.ownershipEndedAt&&this.normalizeContactPhone(c.text,true))
+    const chosen=contacts.find(c=>c.primaryContact)??(contacts.length===1?contacts[0]:undefined)
+    if(!chosen?.id){
+      if(contacts.length>1)throw new ServiceError(422,'COMMERCIAL_RECIPIENT_REQUIRED','Defina o contato principal da entidade principal.')
+      return null
+    }
+    return {entityId:person.id,contactId:chosen.id,name:person.text,phone:chosen.text,explicit:false}
   }
 
   /** Revoke working context, retaining auditable N:N links and all messages. */
