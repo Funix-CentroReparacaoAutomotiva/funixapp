@@ -129,3 +129,16 @@
 .entity-context-menu{position:absolute;right:0;top:100%;z-index:10;display:grid;min-width:170px;padding:4px;background:white;border:1px solid #d8e2ef;border-radius:8px;box-shadow:0 4px 14px #172d4320}
 .entity-context-menu button{width:100%;text-align:left;border:0;background:transparent;padding:9px 12px;white-space:nowrap}
 .entity-context-menu button:hover,.entity-context-menu button:focus-visible{background:#eef3f8}
+
+/* R3 — compact contextual entity editor and cards */
+.contextual-card-phone,.contextual-phone-row{display:flex;align-items:center;gap:9px;min-width:0}
+.contextual-card-phone{min-height:30px}.contextual-card-phone .identity-contact-value{flex:1}
+.customer-lines .contact-bookmark,.entity-editor .contact-bookmark{display:inline-grid;place-items:center;flex:0 0 30px;width:30px;min-height:34px;border:0;background:transparent;color:#8493a0;padding:0;cursor:pointer}
+.contact-bookmark[aria-pressed=true]{color:#315e97}.contact-bookmark[aria-pressed=true] svg{fill:currentColor}
+.contact-bookmark:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.contact-wa{color:#8493a0;flex:none}.contact-wa.confirmed{color:#16854b}
+.contextual-entity-editor{display:grid;gap:12px;min-width:0}.contextual-phones{display:grid;gap:6px}.contextual-phones>strong{font-size:13px}
+.contextual-phone-row>.entity-phone-field{flex:1;min-width:0;margin:0}.contextual-entity-editor .entity-number{display:flex;align-items:center;gap:8px;min-width:0}.contextual-entity-editor .entity-number label{flex:1;min-width:0;margin:0}.contextual-entity-editor .entity-number input{width:100%;min-width:0;margin:0;box-sizing:border-box}
+.contextual-entity-editor .entity-number>button{flex:none;border:0;background:transparent;color:#526984;padding:4px;margin:0;min-width:28px}.contextual-entity-editor .contextual-add-phone{justify-self:start;background:transparent;border:0;color:#315e97;padding:5px 0;margin:0}
+.contextual-fields{border-top:1px solid #d7e3ef}.contextual-fields details{border-bottom:1px solid #d7e3ef}.contextual-fields summary{display:flex;align-items:center;gap:6px;padding:12px 0;font-size:12px;font-weight:650;list-style:none;cursor:pointer}.contextual-fields summary::-webkit-details-marker{display:none}.contextual-fields summary span{margin-left:auto;text-align:right;min-width:0;max-width:45%;overflow-wrap:anywhere;font-weight:400;color:#526984}.contextual-fields summary::after{content:'';width:7px;height:7px;flex:none;border:solid #526984;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 4px 4px 4px}.contextual-fields details[open]>summary::after{transform:rotate(225deg);margin-bottom:0}
+.contextual-options{display:grid;gap:6px;padding-bottom:10px}.contextual-options label:has(>input[type=radio]),.contextual-options label:has(>input[type=checkbox]){display:flex;align-items:center;gap:8px;margin:0}.contextual-options input[type=radio],.contextual-options input[type=checkbox]{width:18px;height:18px;min-height:0;margin:0;flex:none}.contextual-options button{text-align:left;background:transparent;border:0;padding:7px;margin:0;min-height:32px}.contextual-entity-editor .entity-actions{display:flex;gap:8px;position:sticky;bottom:0;background:#fff;padding-top:8px}.contextual-entity-editor .entity-actions button{flex:1}
