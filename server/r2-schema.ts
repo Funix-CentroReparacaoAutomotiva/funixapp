@@ -50,6 +50,7 @@ const clean=(s:string)=>s.trim().replace(/\s+/gu,' ').normalize('NFC')
 const key=(s:string)=>clean(s).toLocaleLowerCase('pt-BR')
 export function segmentCatalog(db:DatabaseSync,legacy:string[]){
   const labels=new Map<string,string>()
+  if(r2Ready(db))for(const name of ['Seguradora','Proteção veicular','Locadora','Gestão de frotas','Intermediação','Comércio de autopeças','Serviços automotivos','Comércio geral','Serviços gerais','Instituição financeira','Órgão público'])labels.set(key(name),name)
   for(const name of legacy)if(!labels.has(key(name)))labels.set(key(name),name)
   const archived:string[]=[]
   if(r2Ready(db))for(const row of db.prepare('SELECT * FROM entity_segments ORDER BY label').all()){
