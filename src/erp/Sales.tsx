@@ -513,7 +513,7 @@ function SalesHistory({id,revision,refresh,onSave,optOut,step,paused}:{id:string
   </details>
 }
 
-export function SalesRecord({tasks,id,openExperience,scrollNotes,onDirty,onBusy,onOpen,onAutoSaved,onMessage,onAuthRequired}:{tasks:ReactNode;id:string;openExperience:(id:string,tab:'dados'|'financeiro')=>void;scrollNotes?:boolean;onOpen:(id:string)=>void;onAutoSaved:(record:Atendimento,contactsChanged:boolean)=>void;onMessage:(conversationId:string)=>void;onAuthRequired:()=>void}&RecordEditCallbacks) {
+export function SalesRecord({view='dados',tasks,id,openExperience,scrollNotes,onDirty,onBusy,onOpen,onAutoSaved,onMessage,onAuthRequired}:{view?:'dados'|'comercial';tasks:ReactNode;id:string;openExperience:(id:string,tab:'dados'|'financeiro')=>void;scrollNotes?:boolean;onOpen:(id:string)=>void;onAutoSaved:(record:Atendimento,contactsChanged:boolean)=>void;onMessage:(conversationId:string)=>void;onAuthRequired:()=>void}&RecordEditCallbacks) {
   const [refresh,setRefresh]=useState(0)
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[moving,setMoving]=useState(false)
   const [journeyView,setJourneyView]=useState<'comment'|'tasks'|'event'>('comment')
@@ -526,13 +526,13 @@ export function SalesRecord({tasks,id,openExperience,scrollNotes,onDirty,onBusy,
   const editBusy=useCallback((value:boolean)=>{setSaving(value);onBusy(value)},[onBusy])
   return <main className="erp-sales sales-record"><ReadStatus read={{...read,loading:read.loading&&!data}}/>{data&&<>
     {data.record.origin==='rework'&&<span className="erp-sales-alert">Retrabalho</span>}{data.record.origin==='recurrence'&&<span className="sales-origin-tag">Recorrência</span>}
-    {data.tracking&&<div inert={editing||saving}>
+    {view==='comercial'&&data.tracking&&<div inert={editing||saving}>
       <CommercialHandoff card={data.tracking} refreshing={read.loading} onSave={invalidate} onBusy={value=>{setMoving(value);onBusy(value)}} onAuthRequired={onAuthRequired}/>
     </div>}
-    <div inert={moving}><AtendimentoForm key={id} record={data.record} inline={{context:data.context,stages:data.stages,scheduled:!!data.experienceId,stageLocked:data.stageLocked}} onSaved={record=>{onAutoSaved(record,false);invalidate()}}
+    <div inert={moving}><AtendimentoForm key={id} record={data.record} inline={{context:data.context,stages:data.stages,scheduled:!!data.experienceId,stageLocked:data.stageLocked,view}} onSaved={record=>{onAutoSaved(record,false);invalidate()}}
       onAutoSaved={(record,contactsChanged)=>{onAutoSaved(record,contactsChanged);invalidate()}}
       onDirty={editDirty} onBusy={editBusy} onMessage={onMessage} onAuthRequired={onAuthRequired}/></div>
-    <div className="sales-record-secondary" inert={editing||saving||moving}>
+    <div className="sales-record-secondary" hidden={view!=='comercial'} inert={editing||saving||moving}>
       {!data.experienceId&&!data.record.closedAt&&data.record.stage!=='rejeitados'&&<div className="experience-actions">
         <a className="experience-secondary" href={recordLink(id,'?comercial=1&aba=confirmacao&tela=experiencia')}>Agendar ou dar entrada</a>
       </div>}
@@ -544,10 +544,10 @@ export function SalesRecord({tasks,id,openExperience,scrollNotes,onDirty,onBusy,
       {!data.experienceId&&!data.record.closedAt&&data.record.stage!=='rejeitados'&&data.record.origin!=='rework'&&data.record.origin!=='recurrence'&&<LinkExistingAtendimento record={data.record} onSave={invalidate}/>}
       {data.experienceId&&<LinkedAtendimento experienceId={data.experienceId} onOpen={onOpen}/>}
     </div>
-    <nav className="journey-segments" aria-label="Recursos da jornada">{([['comment','Conversa'],['tasks','Tarefas'],['event','Histórico']] as const).map(([key,label])=><button key={key} type="button" aria-pressed={journeyView===key} onClick={()=>setJourneyView(key)}>{label}</button>)}</nav>
-    <div hidden={journeyView!=='comment'}><Comments conversationOnly id={id} refresh={refresh} onSave={invalidate}/></div>
-    {journeyView==='tasks'&&tasks}
-    {journeyView==='event'&&<><Comments historyOnly id={id} refresh={refresh} onSave={invalidate}/>      <SalesHistory id={id} revision={data.record.revision} refresh={refresh} onSave={invalidate} optOut={data.followup.optOut} paused={data.followup.paused}
+    <nav hidden={view!=='comercial'} className="journey-segments" aria-label="Recursos da jornada">{([['comment','Conversa'],['tasks','Tarefas']] as const).map(([key,label])=><button key={key} type="button" aria-pressed={journeyView===key} onClick={()=>setJourneyView(key)}>{label}</button>)}</nav>
+    <div hidden={view!=='comercial'||journeyView!=='comment'}><Comments conversationOnly id={id} refresh={refresh} onSave={invalidate}/></div>
+    {view==='comercial'&&journeyView==='tasks'&&tasks}
+    {view==='dados'&&<><Comments historyOnly id={id} refresh={refresh} onSave={invalidate}/>      <SalesHistory id={id} revision={data.record.revision} refresh={refresh} onSave={invalidate} optOut={data.followup.optOut} paused={data.followup.paused}
         step={!data.followup.scheduled&&!data.stageLocked&&!data.record.rejectionReason&&data.followup.step===data.record.stage?data.record.stage:null}/>
 </>}
   </>}</main>
