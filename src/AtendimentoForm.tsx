@@ -263,7 +263,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
                 <span aria-hidden="true" style={{zIndex:1,width:fields.stage===s.id?18:12,height:fields.stage===s.id?18:12,borderRadius:'50%',background:fields.stage===s.id?'#25466b':'#fff',border:'2px solid '+(fields.stage===s.id?'#25466b':'#b8c5d5'),boxShadow:fields.stage===s.id?'0 0 0 5px #e5ebf3':'none'}}/>
               </button>)}
             </div>
-            <button type="button" onClick={()=>setClosing(!closing)}>{closing?'Cancelar':'Encerrar atendimento'}</button>
+            <button type="button" onClick={()=>setClosing(!closing)}>{closing?'Cancelar':'Encerrar'}</button>
             {closing&&<>
               {reasonGroups.map(group=><fieldset key={group.kind+group.name}><legend>{group.name}</legend>
                 {group.items.map(item=><label key={item}><input type="checkbox" checked={causes.includes(item)}
