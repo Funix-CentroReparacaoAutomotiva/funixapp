@@ -61,8 +61,8 @@ const editorFields: { key: keyof TaskFields; label: string; max?: number; inputM
   { key: 'dueDate', label: 'Prazo', type: 'date' },
 ]
 
-export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId, includeSector = false }: {
-  initial: Task; onClose: () => void; onSaved: (task: Task) => void; quick?: boolean; recordId?: string; includeSector?: boolean
+export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId, includeSector = false, simple = false }: {
+  initial: Task; onClose: () => void; onSaved: (task: Task) => void; quick?: boolean; recordId?: string; includeSector?: boolean; simple?: boolean
 }) {
   const [draft, setDraft] = useState(initial)
   const [failure, setFailure] = useState('')
@@ -86,7 +86,7 @@ export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId,
     setFailure('')
     setBusy(true)
     try {
-      onSaved(await saveTask(draft))
+      onSaved(await saveTask(simple ? {...draft,title:(draft.description.trim()||draft.title).slice(0,250),description:draft.description||draft.title} : draft))
     } catch (cause) {
       setFailure((cause as Error).message)
     } finally {
@@ -95,17 +95,17 @@ export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId,
     }
   }
 
-  return <dialog ref={dialog} className="tasks-editor" aria-labelledby="task-editor-heading" onCancel={event => {
+  return <dialog ref={dialog} className={'tasks-editor'+(simple?' simple-task-editor':'')} aria-labelledby="task-editor-heading" onCancel={event => {
     event.preventDefault()
     if (!pending.current) onClose()
   }}>
     <form onSubmit={save}>
-      <h2 id="task-editor-heading">{initial.revision ? 'Editar tarefa' : 'Cadastrar tarefa'}</h2>
+      {simple?<header className="simple-task-heading"><h2 id="task-editor-heading">{initial.revision?"Editar tarefa":"Nova tarefa"}</h2>{recordId&&<label className="simple-task-link"><input type="checkbox" checked={initial.linkedIds ? draft.linkChange?.linked ?? initial.linkedIds.includes(recordId) : draft.atendimentoId===recordId} onChange={event=>setDraft(previous=>({...previous,...(initial.linkedIds?{linkChange:{id:recordId,linked:event.target.checked}}:{atendimentoId:event.target.checked?recordId:null})}))}/>Vincular</label>}</header>:<h2 id="task-editor-heading">{initial.revision ? 'Editar tarefa' : 'Cadastrar tarefa'}</h2>}
       <fieldset className="tasks-editor-fields" disabled={busy}>
-        {editorFields.filter(field => !quick || (['title','owner','priority','dueDate'].includes(field.key) || includeSector && field.key==='sector')).map(({ key, label, max, inputMode, type }) =>
+        {!simple&&editorFields.filter(field => !quick || (['title','owner','priority','dueDate'].includes(field.key) || includeSector && field.key==='sector')).map(({ key, label, max, inputMode, type }) =>
           <label key={key}>{label}<input required={key === 'title'} type={type} inputMode={inputMode}
             maxLength={max} value={draft[key]} onChange={event => update(key, event.target.value)} /></label>)}
-        {!quick && <><label>Situação<select value={draft.status} onChange={event => update('status', event.target.value)}>
+        {!simple&&!quick && <><label>Situação<select value={draft.status} onChange={event => update('status', event.target.value)}>
           {statuses.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select></label>
         {(['reach', 'impact', 'confidence'] as const).map((key, index) =>
@@ -117,8 +117,8 @@ export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId,
               </option>)}
             </select>
           </label>)}</>}
-        {initial.linkedIds && <p className="tasks-description">Atendimentos vinculados · {initial.linkedIds.length}</p>}
-        {recordId && initial.linkedIds && <label className="tasks-description tasks-reference">
+        {!simple&&initial.linkedIds && <p className="tasks-description">Atendimentos vinculados · {initial.linkedIds.length}</p>}
+        {!simple&&recordId && initial.linkedIds && <label className="tasks-description tasks-reference">
           <input type="checkbox" checked={draft.linkChange?.linked ?? initial.linkedIds.includes(recordId)}
             onChange={event => setDraft({...draft,linkChange:{id:recordId,linked:event.target.checked}})} />
           Vincular ao Atendimento consultado
@@ -128,7 +128,7 @@ export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId,
             onChange={event => setDraft(previous => ({ ...previous, atendimentoId: event.target.checked ? recordId : null }))} />
           Vincular ao Atendimento consultado
         </label>}
-        <label className="tasks-description">Descrição<textarea maxLength={4000} rows={3} value={draft.description} onChange={event => update('description', event.target.value)} /></label>
+        <label className="tasks-description">Descrição<textarea required={simple} placeholder={simple?"O que precisa ser feito?":undefined} maxLength={4000} rows={simple?5:3} value={simple&&!draft.description&&initial.revision?draft.title:draft.description} onChange={event => update('description', event.target.value)} /></label>
       </fieldset>
       {failure && <p role="alert" className="form-error">{failure}</p>}
       <footer><button type="button" disabled={busy} onClick={onClose}>Cancelar</button>
