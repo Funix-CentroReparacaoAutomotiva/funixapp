@@ -167,7 +167,7 @@ export function BudgetPanel({hideSchedule=false,at,refresh,onScheduleSaved,onBus
  </div>:versionId?<p className="at-form-hint">{error?'Versão indisponível. Use Voltar para retornar.':'Carregando documento…'}</p>:<>
  {budgetHistory(versions).map(group=><section key={group.id} className="budget-history-group" aria-label={group.name}>
  <h2>{group.name}</h2>
- {group.versions.map(v=><div className={`budget-history-row${v.cancelledAt?' is-cancelled':''}`} key={v.id}>
+ {group.versions.map(v=><div className={`budget-history-row${v.cancelledAt?' is-cancelled':''}${stateOf(v)==='negotiating'?' is-negotiating':''}`} key={v.id}>
   <button className="budget-history-open" disabled={busy} onClick={()=>onOpenVersion(v.id)} aria-label={`Consultar orçamento ${v.documentNumber??v.label}, versão ${v.scenarioVersion}`}>
    <span className={`budget-history-letter${v.cancelledAt?' is-cancelled':''}`}>{v.scenarioVersion}</span>
    <span className="budget-history-identity">
@@ -183,7 +183,7 @@ export function BudgetPanel({hideSchedule=false,at,refresh,onScheduleSaved,onBus
    <DocumentButton kind="cancel" onClick={()=>void cancelBudget(v.id)} disabled={busy||!!v.cancelledAt} title={v.cancelledAt?'Orçamento já cancelado':'Cancelar orçamento e OS'}/>
   </div>{lifecycle(v)}{consentButton(v)}
  </div>)}
- </section>)}{!versions.length&&<p className="at-form-hint">Nenhuma versão emitida.</p>}
+ </section>)}{!versions.length&&<p className="at-form-hint budget-empty">Nenhuma versão emitida</p>}
  {!hideSchedule&&<section className="confirmation-close"><div className="confirmation-actions"><button type="button" className="confirmation-schedule-button" disabled={busy} onClick={onOpenProduction}>Agendar</button></div></section>}
  </>}{versionId&&<div className="confirmation-close confirmation-actions"><button type="button" className="confirmation-schedule-button" disabled={busy} onClick={onOpenProduction}>Agendar</button></div>}
  </section>
