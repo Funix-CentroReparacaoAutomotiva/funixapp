@@ -122,7 +122,7 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
       setKind(event.target.value==='comment'?'comment':'note')
     }}><option value="note">Anotações</option><option value="comment">Conversa interna</option></select></label></div>}
     {drafts[note?'comment':'note']&&<small>Rascunho em {note?'Conversa interna':'Anotações'} nesta tela.</small>}
-    {conversationOnly&&list('comment','')}
+    {conversationOnly&&<div className="chat-message-scroll">{[...(read.data?.items.filter(e=>e.kind==='comment')??[])].sort((a,b)=>a.occurredAt.localeCompare(b.occurredAt)).map((entry,i,entries)=><div key={entry.id}>{(i===0||entry.occurredAt.slice(0,10)!==entries[i-1].occurredAt.slice(0,10))&&<div className="chat-day">{new Date(entry.occurredAt).toLocaleDateString('pt-BR')}</div>}<article className="chat-bubble"><strong>{entry.author||'Autor não identificado'}</strong><p>{entry.body}</p>{entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}<time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</time></article></div>)}</div>}
     <form className={'erp-sales-form'+(conversationOnly?' conversation-composer':'')} key={requestId} onSubmit={event=>{
       event.preventDefault();const form=formData(event)
       if(experienceId)void write.save('/api/erp/experiences/diario',{atendimentoId:id,source:'experiencia',relatedId:experienceId,kind,requestId,body:field(form,'comment'),author:field(form,'author')})
@@ -130,7 +130,7 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
     }}>
       {experienceId&&<label className="experience-comment-author">Seu nome<input name="author" value={author} onChange={event=>setAuthor(event.target.value)} required maxLength={100} autoComplete="name"/></label>}
       <label className="sales-comment-field"><span className="sr-only">{note?'Anotação':'Mensagem interna'}</span><textarea aria-label={note?'Anotação':'Mensagem interna'} ref={editor} name="comment" value={drafts[kind]} onChange={event=>setDrafts({...drafts,[kind]:event.target.value})} disabled={write.busy} placeholder={note?'Adicionar anotação…':'Mensagem…'} required maxLength={experienceId?2000:8000} rows={conversationOnly?1:2}/></label>
-      <button disabled={write.busy||(conversationOnly&&!drafts[kind].trim())} aria-label={note?'Registrar anotação':'Enviar mensagem'}>{conversationOnly?<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/></svg>:note?'Registrar anotação':'Enviar'}</button><WriteStatus write={write}/>
+      <button disabled={write.busy||(conversationOnly&&!drafts[kind].trim())} aria-label={note?'Registrar anotação':'Enviar mensagem'}>{conversationOnly?<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/></svg>:note?'Registrar anotação':'Enviar'}</button><WriteStatus write={conversationOnly?{...write,status:''}:write}/>
     </form>
     <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>
     {!conversationOnly&&<label className="diary-search">Buscar no diário<input type="search" value={search} placeholder="Texto, autor, origem ou data" onChange={event=>setSearch(event.target.value)}/></label>}
@@ -518,6 +518,7 @@ export function SalesRecord({commercialContent,view='dados',tasks,id,openExperie
   const [refresh,setRefresh]=useState(0)
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[moving,setMoving]=useState(false)
   const [journeyView,setJourneyView]=useState<'comment'|'tasks'>('comment')
+  const [journeySize,setJourneySize]=useState<'normal'|'expanded'|'collapsed'>('normal')
   const [actionSlot,setActionSlot]=useState<HTMLDivElement|null>(null)
   const update=useAutoRefresh(!editing&&!saving&&!moving)
   const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;followup:{step:string|null;scheduled:boolean;paused:boolean;optOut:boolean};stageLocked:boolean;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
@@ -527,6 +528,7 @@ export function SalesRecord({commercialContent,view='dados',tasks,id,openExperie
   const editDirty=useCallback((value:boolean)=>{setEditing(value);onDirty(value)},[onDirty])
   const editBusy=useCallback((value:boolean)=>{setSaving(value);onBusy(value)},[onBusy])
   return <main className={'erp-sales sales-record'+(view==='comercial'?' commercial-record':'')}><ReadStatus read={{...read,loading:read.loading&&!data}}/>{data&&<>
+    <div className={view==='comercial'?'commercial-scroll-content':undefined}>
     {data.record.origin==='rework'&&<span className="erp-sales-alert">Retrabalho</span>}{data.record.origin==='recurrence'&&<span className="sales-origin-tag">Recorrência</span>}
     {view==='comercial'&&data.tracking&&<div inert={editing||saving}>
       <CommercialHandoff card={data.tracking} refreshing={read.loading} onSave={invalidate} onBusy={value=>{setMoving(value);onBusy(value)}} onAuthRequired={onAuthRequired}/>
@@ -535,7 +537,6 @@ export function SalesRecord({commercialContent,view='dados',tasks,id,openExperie
       onAutoSaved={(record,contactsChanged)=>{onAutoSaved(record,contactsChanged);invalidate()}}
       onDirty={editDirty} onBusy={editBusy} onMessage={onMessage} onAuthRequired={onAuthRequired}/></div>
     {view==='comercial'&&commercialContent}
-    {view==='comercial'&&<div className="commercial-action-row" inert={editing||saving||moving}><div ref={setActionSlot}/>{!data.experienceId&&!data.record.closedAt&&data.record.stage!=='rejeitados'&&<a className="commercial-confirm" href={recordLink(id,'?comercial=1&aba=confirmacao&tela=experiencia')}>Confirmar</a>}</div>}
     <div className="sales-record-secondary" hidden={view!=='comercial'} inert={editing||saving||moving}>
 
       {data.experienceId&&<div className="experience-actions">
@@ -546,9 +547,11 @@ export function SalesRecord({commercialContent,view='dados',tasks,id,openExperie
       {!data.experienceId&&!data.record.closedAt&&data.record.stage!=='rejeitados'&&data.record.origin!=='rework'&&data.record.origin!=='recurrence'&&<LinkExistingAtendimento record={data.record} onSave={invalidate}/>}
       {data.experienceId&&<LinkedAtendimento experienceId={data.experienceId} onOpen={onOpen}/>}
     </div>
-    <footer className="commercial-journey-footer" hidden={view!=='comercial'}><nav hidden={view!=='comercial'} className="journey-segments" aria-label="Recursos da jornada">{([['comment','Conversa'],['tasks','Tarefas']] as const).map(([key,label])=><button key={key} type="button" aria-pressed={journeyView===key} onClick={()=>setJourneyView(key)}>{label}</button>)}</nav>
-    <div hidden={view!=='comercial'||journeyView!=='comment'}><Comments conversationOnly id={id} refresh={refresh} onSave={invalidate}/></div>
-    {view==='comercial'&&journeyView==='tasks'&&tasks}</footer>
+    </div>
+    {view==='comercial'&&<div className="commercial-action-row" inert={editing||saving||moving}><div ref={setActionSlot}/>{!data.experienceId&&!data.record.closedAt&&data.record.stage!=='rejeitados'&&<a className="commercial-confirm" href={recordLink(id,'?comercial=1&aba=confirmacao&tela=experiencia')}>Confirmar</a>}</div>}
+    <footer data-size={journeySize} className="commercial-journey-footer" hidden={view!=='comercial'}><button type="button" className="journey-resize" aria-label="Alterar altura da conversa e tarefas" onClick={()=>setJourneySize(s=>s==='normal'?'expanded':s==='expanded'?'collapsed':'normal')}><span/></button><nav hidden={view!=='comercial'} className="journey-segments" aria-label="Recursos da jornada">{([['comment','Conversa'],['tasks','Tarefas']] as const).map(([key,label])=><button key={key} type="button" aria-pressed={journeyView===key} onClick={()=>{setJourneyView(key);if(journeySize==='collapsed')setJourneySize('normal')}}>{label}</button>)}</nav>
+    <div className="journey-pane" hidden={view!=='comercial'||journeyView!=='comment'||journeySize==='collapsed'}><Comments conversationOnly id={id} refresh={refresh} onSave={invalidate}/></div>
+    {view==='comercial'&&journeyView==='tasks'&&journeySize!=='collapsed'&&<div className="journey-pane">{tasks}</div>}</footer>
     {view==='dados'&&<><Comments historyOnly id={id} refresh={refresh} onSave={invalidate}/>      
 </>}
   </>}</main>
