@@ -516,7 +516,7 @@ function SalesHistory({id,revision,refresh,onSave,optOut,step,paused}:{id:string
 export function SalesRecord({view='dados',tasks,id,openExperience,scrollNotes,onDirty,onBusy,onOpen,onAutoSaved,onMessage,onAuthRequired}:{view?:'dados'|'comercial';tasks:ReactNode;id:string;openExperience:(id:string,tab:'dados'|'financeiro')=>void;scrollNotes?:boolean;onOpen:(id:string)=>void;onAutoSaved:(record:Atendimento,contactsChanged:boolean)=>void;onMessage:(conversationId:string)=>void;onAuthRequired:()=>void}&RecordEditCallbacks) {
   const [refresh,setRefresh]=useState(0)
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[moving,setMoving]=useState(false)
-  const [journeyView,setJourneyView]=useState<'comment'|'tasks'|'event'>('comment')
+  const [journeyView,setJourneyView]=useState<'comment'|'tasks'>('comment')
   const update=useAutoRefresh(!editing&&!saving&&!moving)
   const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;followup:{step:string|null;scheduled:boolean;paused:boolean;optOut:boolean};stageLocked:boolean;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
   const data=read.data, invalidate=()=>setRefresh(count=>count+1)
@@ -534,7 +534,7 @@ export function SalesRecord({view='dados',tasks,id,openExperience,scrollNotes,on
       onDirty={editDirty} onBusy={editBusy} onMessage={onMessage} onAuthRequired={onAuthRequired}/></div>
     <div className="sales-record-secondary" hidden={view!=='comercial'} inert={editing||saving||moving}>
       {!data.experienceId&&!data.record.closedAt&&data.record.stage!=='rejeitados'&&<div className="experience-actions">
-        <a className="experience-secondary" href={recordLink(id,'?comercial=1&aba=confirmacao&tela=experiencia')}>Agendar ou dar entrada</a>
+        <a className="experience-secondary" href={recordLink(id,'?comercial=1&aba=confirmacao&tela=experiencia')}>Confirmar</a>
       </div>}
       {data.experienceId&&<div className="experience-actions">
         <button type="button" onClick={()=>openExperience(data.experienceId!,'dados')}>Experiência</button>
