@@ -86,9 +86,9 @@ export function TaskCenter({ inline = false, journeyRef, recordId, openRecord, r
           {pendingTask(task) && <button type="button" disabled={Boolean(busy)} aria-label={`Concluir ${task.title}`} onClick={() => void complete(task)}>
             {busy === task.id ? 'Salvando…' : 'Concluir'}
           </button>}</li>)}</ul>
-        {inline&&<div className="journey-task-add"><button className="primary-btn" onClick={()=>setEditing({...newTask(),atendimentoId:recordId})}>＋ Nova tarefa</button></div>}
+        {inline&&<div className="journey-task-add"><button className="primary-btn" onClick={()=>setEditing({...newTask(),atendimentoId:recordId})}>Nova tarefa</button></div>}
       </> : <Tasks key={view} view={view} recordId={recordId} />}
-      {editing && <TaskEditor initial={editing} quick={!editing.revision} recordId={recordId} onClose={() => setEditing(null)} onSaved={() => setEditing(null)} />}
+      {editing && <TaskEditor simple={inline} initial={editing} quick={!editing.revision} recordId={recordId} onClose={() => setEditing(null)} onSaved={() => setEditing(null)} />}
   </>
   if(inline)return <section className="journey-inline-tasks">{body}</section>
   return <><button className="workspace-icon workspace-task-button" type="button" aria-haspopup="dialog" aria-label="Central de tarefas" onClick={()=>{setView('rapida');setRequest(value=>value+1);setOpen(true)}}><WorkspaceIcon name="tarefas"/>{items&&!error&&priority>0&&<span className="workspace-task-count" aria-hidden="true">{priority}</span>}</button>{open&&<WorkspaceDialog className="workspace-task-dialog" label="Central de tarefas" close={close}>{body}</WorkspaceDialog>}</>
