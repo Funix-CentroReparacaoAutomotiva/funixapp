@@ -250,10 +250,10 @@ export class CustomerRepository {
       return null
     }
     const eligible=(c:CustomerReference)=>!!c.id&&!c.ownershipEndedAt&&!!this.normalizeContactPhone(c.text,true)
-    const contacts=refs.contact.filter(c=>eligible(c)&&(c.entityId===person.id||(!c.entityId&&refs.person.length===1)))
+    const contacts=r2Ready(this.db)?this.contacts(person.id).filter(eligible):refs.contact.filter(c=>eligible(c)&&(c.entityId===person.id||(!c.entityId&&refs.person.length===1)))
     const preferred=r2Ready(this.db)?this.db.prepare('SELECT contact_id FROM entity_current_preference WHERE entity_id=?').get(person.id)?.contact_id:null
     const global=preferred?this.contacts(person.id).find(c=>c.id===preferred&&!c.ownershipEndedAt&&this.normalizeContactPhone(c.text,true)):undefined
-    const chosen=global??contacts.find(c=>c.primaryContact)??(contacts.length===1?contacts[0]:undefined)
+    const chosen=global??(r2Ready(this.db)?contacts[0]:contacts.find(c=>c.primaryContact)??(contacts.length===1?contacts[0]:undefined))
     if(!chosen?.id){
       if(contacts.length>1)ambiguous()
       return null
@@ -544,7 +544,17 @@ export class CustomerRepository {
     for(const kind of kinds){const rows=stored.filter(r=>r.kind===kind);if(rows.length)refs[kind]=rows.map(r=>{const data=JSON.parse(String(r.data));if(!r.record_id)return kind==='contact'?{id:null,text:'',...data}:data;const found=this.record(String(r.record_id));return {id:found.id,text:found.text,...(data.participantKey?{participantKey:data.participantKey}:{}),...(kind==='payer'&&data.payerType?{payerType:data.payerType}:{}),...(kind==='contact'&&found.entityId?{entityId:found.entityId}:{}),...(kind==='contact'&&data.email?{email:data.email}:{}),...(kind==='contact'&&data.commercialRecipient===true?{commercialRecipient:true as const}:{}),...(kind==='contact'&&found.ownershipEndedAt?{ownershipEndedAt:found.ownershipEndedAt}:{}),...(kind==='vehicle'?{brand:found.brand,model:found.model,plate:found.plate,fabricationYear:found.fabricationYear,modelYear:found.modelYear,vehicleRevision:found.revision}:{})}})}
     if(projectPrimary&&Object.hasOwn(row,'primary_entity_id')){
       for(const person of refs.person)if(person.id&&person.id===row.primary_entity_id)person.principalEntity=true
-      const eligible=new Set(this.db.prepare('SELECT contact_id FROM eligible_atendimento_contacts WHERE atendimento_id=? AND owner_entity_id=?').all(at,row.primary_entity_id!).map(c=>c.contact_id))
+      if(r2Ready(this.db)){
+        // Current cadastral contacts are a projection of entity ownership. Stored
+        // links remain available to historical/channel reconciliation callers.
+        for(const person of refs.person)if(person.id){
+          for(const contact of this.contacts(person.id))if(!refs.contact.some(c=>c.id===contact.id))
+            refs.contact.push({id:contact.id,text:contact.text,entityId:person.id,...(person.participantKey?{participantKey:person.participantKey}:{})})
+        }
+      }
+      const eligible=new Set(r2Ready(this.db)
+        ?refs.contact.filter(c=>c.id&&c.entityId===row.primary_entity_id&&!c.ownershipEndedAt).map(c=>c.id)
+        :this.db.prepare('SELECT contact_id FROM eligible_atendimento_contacts WHERE atendimento_id=? AND owner_entity_id=?').all(at,row.primary_entity_id!).map(c=>c.contact_id))
       for(const contact of refs.contact)if(eligible.has(contact.id))contact.primaryEligible=true
       const identity=this.db.prepare(`SELECT * FROM ${identityView(this.db)} WHERE id=?`).get(at)
       const primary=refs.contact.find(c=>c.primaryEligible&&c.id===identity?.contact_id)
