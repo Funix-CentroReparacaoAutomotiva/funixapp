@@ -77,6 +77,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
   const inFlight=useRef(false)
   const dirty = JSON.stringify(fields) !== JSON.stringify(baseline)
   const [closing,setClosing]=useState(false)
+  const [contactEditing,setContactEditing]=useState(false)
   const [causes,setCauses]=useState<string[]>([])
   const [detail,setDetail]=useState('')
   const [notice,setNotice]=useState('')
@@ -95,7 +96,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
         rejectionReason:saved.rejectionReason,explicitRefusal:saved.explicitRefusal}
       setFields(fresh);fieldsRef.current=fresh;setBaseline(fresh)
       setClosing(false);setCauses([]);setDetail('')
-      setNotice(stage==='rejeitados'?'Encerramento salvo.':'Etapa salva.')
+      setNotice(stage==='rejeitados'?'Encerramento salvo.':'')
       onAutoSaved?.(saved,false)
     }catch(e){
       setFailure((e as Error).message);setConflict((e as RequestFailure).code==='VERSION_CONFLICT')
@@ -257,12 +258,11 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
             <p style={{whiteSpace:'pre-line'}}>{fields.rejectionReason}</p>
             <button type="button" onClick={()=>void transition('em-negociacao')}>Retornar à negociação</button>
           </>:<>
-            <div style={{textAlign:'center',color:'#25466b',fontSize:'1.1rem',fontWeight:600}}>{(inline?.stages??ATENDIMENTO_STAGES.map(s=>({id:s.id,label:s.name}))).find(s=>s.id===fields.stage)?.label}</div>
             <div role="group" aria-label="Selecionar etapa" style={{display:'flex',alignItems:'center',gap:0}}>
               {(inline?.stages??ATENDIMENTO_STAGES.map(s=>({id:s.id,label:s.name}))).filter(s=>s.id!=='rejeitados').map((s,i,stages)=><button key={s.id} type="button" title={s.label} aria-label={s.label} aria-pressed={fields.stage===s.id} onClick={()=>{if(fields.stage!==s.id)void transition(s.id as Atendimento['stage'])}} style={{flex:1,minWidth:0,minHeight:44,padding:0,border:0,background:'transparent',display:'grid',placeItems:'center',position:'relative',gridTemplateRows:'24px 32px'}}>
                 <span aria-hidden="true" style={{position:'absolute',top:11,height:2,background:'#dce2ea',left:i===0?'50%':0,right:i===stages.length-1?'50%':0}}/>
                 <span aria-hidden="true" style={{zIndex:1,width:fields.stage===s.id?18:12,height:fields.stage===s.id?18:12,borderRadius:'50%',background:fields.stage===s.id?'#25466b':'#fff',border:'2px solid '+(fields.stage===s.id?'#25466b':'#b8c5d5'),boxShadow:fields.stage===s.id?'0 0 0 5px #e5ebf3':'none'}}/>
-                <span style={{fontSize:10,lineHeight:1.1,textAlign:'center',color:fields.stage===s.id?'#25466b':'#526174'}}>{s.label}</span>
+                <span style={{fontSize:11,lineHeight:1.15,fontWeight:fields.stage===s.id?650:400,textAlign:'center',color:fields.stage===s.id?'#25466b':'#526174'}}>{s.label}</span>
               </button>)}
             </div>
             {inline?.view==='comercial'?(inline.actionSlot&&createPortal(<fieldset className="commercial-close-controls" disabled={busy||dirty||conflict}>            <button type="button" onClick={()=>setClosing(!closing)}>{closing?'Cancelar':'Encerrar'}</button>
@@ -292,7 +292,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
 </>}
           </>}
         </fieldset>}
-        {inline&&inline.view!=='dados'&&<div className="at-field"><label htmlFor="at-next-contact">Próximo contato</label><input id="at-next-contact" type="datetime-local" value={fields.nextContactAt??''} onChange={e=>update('nextContactAt',e.target.value)} /></div>}
+        {inline&&inline.view!=='dados'&&<div className="next-contact-block"><button type="button" className="next-contact-card" aria-expanded={contactEditing} onClick={()=>setContactEditing(v=>!v)}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M12 13v4l3 1"/></svg><span><small>Próximo contato</small><strong className={fields.nextContactAt&&fields.nextContactAt<localDateTime.format(new Date()).replace(' ','T')?'contact-overdue':''}>{fields.nextContactAt?(fields.nextContactAt<localDateTime.format(new Date()).replace(' ','T')?'Atrasado · ':fields.nextContactAt.slice(0,10)===localDateTime.format(new Date()).slice(0,10)?'Hoje · ':'')+fields.nextContactAt.slice(0,10).split('-').reverse().join('/')+' às '+fields.nextContactAt.slice(11,16):'Não agendado'}</strong></span><b>{fields.nextContactAt?'Alterar':'Definir'}</b><span aria-hidden="true">›</span></button>{contactEditing&&<div className="next-contact-editor"><label htmlFor="at-next-contact">Data e horário</label><input id="at-next-contact" type="datetime-local" value={fields.nextContactAt??''} onChange={e=>update('nextContactAt',e.target.value)}/><div><button type="button" onClick={()=>{update('nextContactAt','');setContactEditing(false)}}>Remover</button><button type="button" onClick={()=>setContactEditing(false)}>Concluir</button></div></div>}</div>}
         {notice&&<p role="status">{notice}</p>}
         {!inline&&<div className="at-field"><label htmlFor="at-notes">Anotações</label><textarea id="at-notes" value={fields.notes} onChange={event => update('notes', event.target.value)} maxLength={8000} rows={3} disabled={busy && !record} /></div>}
       </section>
