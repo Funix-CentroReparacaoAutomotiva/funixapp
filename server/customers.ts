@@ -242,12 +242,19 @@ export class CustomerRepository {
   }
   commercialRecipient(atendimentoId:string) {
     const refs=this.references(atendimentoId)
-    const person=refs.person.find(p=>p.principalEntity)??refs.person[0]
-    if(!person?.id)return null
-    const contacts=refs.contact.filter(c=>c.id&&c.entityId===person.id&&!c.ownershipEndedAt&&this.normalizeContactPhone(c.text,true))
-    const chosen=contacts.find(c=>c.primaryContact)??(contacts.length===1?contacts[0]:undefined)
+    const person=refs.person.find(p=>p.principalEntity)??(refs.person.length===1?refs.person[0]:undefined)
+    const ambiguous=()=>{throw new ServiceError(422,'COMMERCIAL_RECIPIENT_REQUIRED','Selecione o destinatário: defina a entidade e o contato principal.')}
+    if(!person?.id){
+      if(refs.person.filter(p=>p.id||p.text.trim()).length>1)ambiguous()
+      return null
+    }
+    const eligible=(c:CustomerReference)=>!!c.id&&!c.ownershipEndedAt&&!!this.normalizeContactPhone(c.text,true)
+    const contacts=refs.contact.filter(c=>eligible(c)&&(c.entityId===person.id||(!c.entityId&&refs.person.length===1)))
+    const preferred=r2Ready(this.db)?this.db.prepare('SELECT contact_id FROM entity_current_preference WHERE entity_id=?').get(person.id)?.contact_id:null
+    const global=preferred?this.contacts(person.id).find(c=>c.id===preferred&&!c.ownershipEndedAt&&this.normalizeContactPhone(c.text,true)):undefined
+    const chosen=global??contacts.find(c=>c.primaryContact)??(contacts.length===1?contacts[0]:undefined)
     if(!chosen?.id){
-      if(contacts.length>1)throw new ServiceError(422,'COMMERCIAL_RECIPIENT_REQUIRED','Defina o contato principal da entidade principal.')
+      if(contacts.length>1)ambiguous()
       return null
     }
     return {entityId:person.id,contactId:chosen.id,name:person.text,phone:chosen.text,explicit:false}
