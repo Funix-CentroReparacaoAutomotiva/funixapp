@@ -9,10 +9,10 @@ import { WorkspaceDialog, WorkspaceIcon } from './Navigation'
 const pendingTask = (task: Task) => task.status !== 'done' && task.status !== 'approved'
 const highPriority = (task: Task) => /^(alt[ao]|urgent[ea]|crític[ao]|imediat[ao]|p0|p1)$/i.test(task.priority.trim())
 
-export function TaskCenter({ journeyRef, recordId, openRecord, recordLinkLabel = 'Abrir Atendimento vinculado', openComponent }: { journeyRef?:Ref<()=>void>; recordId?: string; openRecord: (id: string) => boolean | Promise<boolean>; recordLinkLabel?: string; openComponent?: (href:string)=>boolean | Promise<boolean> }) {
+export function TaskCenter({ inline = false, journeyRef, recordId, openRecord, recordLinkLabel = 'Abrir Atendimento vinculado', openComponent }: { inline?:boolean; journeyRef?:Ref<()=>void>; recordId?: string; openRecord: (id: string) => boolean | Promise<boolean>; recordLinkLabel?: string; openComponent?: (href:string)=>boolean | Promise<boolean> }) {
   const [items, setItems] = useState<Task[] | null>(null)
   const [open, setOpen] = useState(false)
-  const [view, setView] = useState('rapida')
+  const [view, setView] = useState(inline?'jornada':'rapida')
   const [editing, setEditing] = useState<Task | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -61,19 +61,13 @@ export function TaskCenter({ journeyRef, recordId, openRecord, recordLinkLabel =
     setEditing(null)
   }
 
-  return <>
-    <button className="workspace-icon workspace-task-button" type="button" aria-haspopup="dialog"
-      aria-label={items && !error ? `Central de tarefas · ${priority} prioritárias pendentes` : 'Central de tarefas'}
-      onClick={() => { setView('rapida'); setRequest(value => value + 1); setOpen(true) }}>
-      <WorkspaceIcon name="tarefas" />{items && !error && priority > 0 && <span className="workspace-task-count" aria-hidden="true">{priority}</span>}
-    </button>
-    {open && <WorkspaceDialog className="workspace-task-dialog" label="Central de tarefas" close={close}>
-      <div className="workspace-dialog-heading"><h2>Central de tarefas</h2>
-        <button className="workspace-icon" aria-label="Fechar central" onClick={close}><WorkspaceIcon name="close" /></button></div>
-      <div className="workspace-task-links" role="group" aria-label="Visões de tarefas">
+  const body = <>
+      {!inline && <div className="workspace-dialog-heading"><h2>Central de tarefas</h2>
+        <button className="workspace-icon" aria-label="Fechar central" onClick={close}><WorkspaceIcon name="close" /></button></div>}
+      {!inline && <div className="workspace-task-links" role="group" aria-label="Visões de tarefas">
         {[['rapida', 'Pendentes'], ...(recordId ? [['jornada', 'Nesta jornada']] : []), ['painel', 'Painel'], ['catalogo', 'Catálogo']].map(([id, title]) =>
           <button type="button" key={id} aria-pressed={view === id} onClick={() => setView(id)}>{title}</button>)}
-      </div>
+      </div>}
       {view === 'rapida' || view === 'jornada' ? <>
         <button className="primary-btn" onClick={() => setEditing(contextual ? {...newTask(), atendimentoId:recordId} : newTask())}>Nova tarefa</button>
         {error && <p role="alert">{error} <button onClick={() => setRequest(value => value + 1)}>Atualizar</button></p>}
@@ -93,6 +87,7 @@ export function TaskCenter({ journeyRef, recordId, openRecord, recordLinkLabel =
           </button>}</li>)}</ul>
       </> : <Tasks key={view} view={view} recordId={recordId} />}
       {editing && <TaskEditor initial={editing} quick={!editing.revision} recordId={recordId} onClose={() => setEditing(null)} onSaved={() => setEditing(null)} />}
-    </WorkspaceDialog>}
   </>
+  if(inline)return <section className="journey-inline-tasks">{body}</section>
+  return <><button className="workspace-icon workspace-task-button" type="button" aria-haspopup="dialog" aria-label="Central de tarefas" onClick={()=>{setView('rapida');setRequest(value=>value+1);setOpen(true)}}><WorkspaceIcon name="tarefas"/>{items&&!error&&priority>0&&<span className="workspace-task-count" aria-hidden="true">{priority}</span>}</button>{open&&<WorkspaceDialog className="workspace-task-dialog" label="Central de tarefas" close={close}>{body}</WorkspaceDialog>}</>
 }
