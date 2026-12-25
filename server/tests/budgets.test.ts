@@ -152,7 +152,7 @@ test('real PDF paginates long accented observations without dropping the final d
 })
 
 test('new budgets capture the selected telephone of the first participant and prior PDFs stay frozen',async()=>{
- const db=openDatabase(':memory:')
+ const db=openDatabase(':memory:',54)
  try{
   const f=commercialFixture(db),repo=new BudgetRepository(db)
   const customers=new CustomerRepository(db)
