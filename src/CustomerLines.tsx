@@ -137,7 +137,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
  }
 
  return <div className="customer-lines">
- <section aria-label="Pessoas">
+ <section aria-label="Pessoas"><details open={!committed?.person.some(p=>p.id)}><summary>Cliente <span>{value.person.map(p=>p.text).filter(Boolean).join(", ")}</span></summary>
   <header><strong>Cliente</strong><button type="button" disabled={disabled} className="customer-inline-add" onClick={addPerson}>+ Adicionar cliente</button></header>
   {(groups.length?groups:[{person:{id:null,text:''} as CustomerReference,index:0,key:'legacy:0',contacts:[]}]).map(g=>{
     const closed=!!g.person.id
@@ -185,20 +185,20 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
       </div>)}
   </details>}
   {groupError&&<p role="alert">{groupError}</p>}
- </section>
- <section aria-label="Veículo">
+ </details></section>
+ <section aria-label="Veículo"><details open={!closedVehicle}><summary>Veículo <span>{value.vehicle[0]?vehicleLabel(value.vehicle[0]):""}</span></summary>
   <header><strong>Veículo</strong>{closedVehicle&&<button type="button" disabled={!modalReady} aria-label="Editar veículo" title="Editar ou trocar veículo" onClick={()=>setIdentity({kind:'vehicle',mode:'choice',row:committed!.vehicle[0]!})}>✎</button>}</header>
   {closedVehicle?<div className="vehicle-read-card"><strong className="vehicle-plate-label">{committed!.vehicle[0]!.plate}</strong><div><strong>{vehicleLabel(committed!.vehicle[0]!)}</strong><span className="identity-muted">{vehicleYears(committed!.vehicle[0]!)}</span></div></div>:line('vehicle',value.vehicle[0]??emptyVehicle(),0)}
   {value.vehicle.length>1&&<details className="customer-secondary"><summary>Revisar veículos adicionais antigos ({value.vehicle.length-1})</summary>
     <p>Cada Atendimento possui um veículo. Os vínculos anteriores foram preservados para revisão.</p>
     {value.vehicle.slice(1).map((row,index)=><div className="legacy-vehicle-reference" key={index}><span>{[row.text,row.plate].filter(Boolean).join(' · ')||'Veículo não identificado'}</span><button type="button" disabled={disabled} onClick={()=>remove('vehicle',index+1)}>Retirar vínculo</button></div>)}
   </details>}
- </section>
- <section aria-label="Pagador"><header><strong>Pagador</strong><button type="button" className="customer-inline-add" disabled={!modalReady} onClick={()=>choosePayer(value.payer.length)}>+ Adicionar pagador</button></header>
+ </details></section>
+ <section aria-label="Pagador"><details open={!committed}><summary>Pagador <span>{value.payer.map(p=>p.text||p.payerType).filter(Boolean).join(", ")||"Não informado"}</span></summary><header><strong>Pagador</strong><button type="button" className="customer-inline-add" disabled={!modalReady} onClick={()=>choosePayer(value.payer.length)}>+ Adicionar pagador</button></header>
  {!value.payer.some(r=>r.id||r.text.trim())?<label>Quem irá pagar?<select aria-label="Quem irá pagar?" value={value.payer.find(r=>r.payerType)?.payerType??''} disabled={disabled} onChange={e=>{
  const payerType=e.target.value as CustomerReference['payerType'];change({...value,payer:payerType?[{id:null,text:'',payerType}]:[]})
  }}><option value="">Não informado</option>{payerTypes.map(type=><option key={type}>{type}</option>)}</select></label>:value.payer.map((row,index)=>row.id||row.text.trim()?<div className="payer-reference" key={row.id??index}>{line('payer',row,index)}</div>:null)}
- </section>
+ </details></section>
  {identity&&identityOpen&&<dialog className="customer-record-dialog identity-modal" ref={identityDialog} aria-label={identity.mode==='choice'?'Editar ou trocar '+(identity.kind==='vehicle'?'veículo':'entidade'):identity.kind==='vehicle'?(identity.mode==='edit'?'Editar veículo':'Trocar veículo'):identity.mode==='edit'?'Editar cadastro selecionado':'Trocar entidade'} onKeyDown={e=>{e.stopPropagation();if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}} onCancel={e=>{e.preventDefault();if(identity.mode==='choice')setIdentity(null)}}>
   {identity.mode==='choice'?<>
    <header><h3>{identity.kind==='vehicle'?'Veículo':'Entidade'}</h3><button type="button" aria-label="Cancelar" onClick={()=>setIdentity(null)}>×</button></header>
