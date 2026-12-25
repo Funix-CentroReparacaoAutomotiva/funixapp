@@ -161,12 +161,12 @@ function App() {
   }
   function openRecord(item: Atendimento) {
     const returnTo = isDetail ? window.history.state?.returnTo : routeKey
-    navigate(`/atendimentos/${encodeURIComponent(item.id)}?aba=chat`, false, { returnTo })
+    navigate(`/atendimentos/${encodeURIComponent(item.id)}?aba=confirmacao`, false, { returnTo })
     setCopilotOpen(false)
   }
   function openCommercial(id:string) {
     const returnTo=isDetail?window.history.state?.returnTo||'/vendas/funil':window.location.pathname+window.location.search
-    if(navigate('/atendimentos/'+encodeURIComponent(id)+'?comercial=1&aba=resumo',false,{returnTo}))setCopilotOpen(false)
+    if(navigate('/atendimentos/'+encodeURIComponent(id)+'?comercial=1&aba=confirmacao',false,{returnTo}))setCopilotOpen(false)
   }
   function openSalesExperience(id:string,componentKey?:string) {
     const search=new URLSearchParams({aba:componentKey?'componentes':'dados'})
