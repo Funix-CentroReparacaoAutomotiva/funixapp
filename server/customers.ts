@@ -681,8 +681,8 @@ export class CustomerRepository {
   }
 
   save(raw:unknown,id?:string,participate=false) {
-    const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts','retireContacts','registration','preferredContactId','confirmedPhones'])
-    const {contacts,retireContacts,registration,preferredContactId,confirmedPhones:confirmation,...record}=input
+    const input=inputObject(raw,['kind','text','brand','model','plate','fabricationYear','modelYear','revision','nickname','entityId','contacts','retireContacts','registration','preferredContactId','preferredPhone','confirmedPhones'])
+    const {contacts,retireContacts,registration,preferredContactId,preferredPhone,confirmedPhones:confirmation,...record}=input
     const confirmed=confirmedPhones(confirmation)
     const v51=hasPrincipalEntity(this.db)
     if(registration!==undefined&&(id?this.record(id).kind:record.kind)!=='entity')invalid()
@@ -763,7 +763,13 @@ export class CustomerRepository {
         if(this.contacts(saved.id).length>50)throw new ServiceError(400,'CONTACT_LIMIT','Limite de 50 números por cadastro.')
       }
       if(saved.kind==='entity')this.requireNameOrContact(saved)
-      if(preferredContactId!==undefined)preferContact(this.db,saved.id,preferredContactId)
+      if(preferredPhone!==undefined){
+        if(typeof preferredPhone!=='string'||preferredContactId!==undefined||saved.kind!=='entity')return invalid()
+        const phone=this.cadastralPhone(preferredPhone)
+        const matches=this.contacts(saved.id).filter(c=>phone?this.cadastralPhone(c.text)===phone:c.text.trim()===preferredPhone.trim())
+        if(matches.length!==1)throw new ServiceError(400,'INVALID_PRIMARY_CONTACT','Selecione um contato ativo da entidade.')
+        preferContact(this.db,saved.id,matches[0]!.id)
+      }else if(preferredContactId!==undefined)preferContact(this.db,saved.id,preferredContactId)
       return saved
     },participate)
   }
