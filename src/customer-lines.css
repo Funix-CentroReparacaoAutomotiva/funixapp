@@ -124,3 +124,8 @@
 .customer-lines .participant-contacts>div:has(>.preference-star)>:not(.preference-star){flex:1;min-width:0}
 .entity-editor .entity-number{align-items:flex-end}
 .entity-editor .entity-number>button{display:inline-flex;align-items:center;justify-content:center;min-height:36px}
+
+.identity-card-heading{position:relative}
+.entity-context-menu{position:absolute;right:0;top:100%;z-index:10;display:grid;min-width:170px;padding:4px;background:white;border:1px solid #d8e2ef;border-radius:8px;box-shadow:0 4px 14px #172d4320}
+.entity-context-menu button{width:100%;text-align:left;border:0;background:transparent;padding:9px 12px;white-space:nowrap}
+.entity-context-menu button:hover,.entity-context-menu button:focus-visible{background:#eef3f8}
