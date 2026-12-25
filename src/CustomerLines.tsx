@@ -22,6 +22,7 @@ const vehicleYears=(row:CustomerReference)=>[row.fabricationYear||'—',row.mode
 export function CustomerLines({principal,value,onChange,disabled,onMessage,editableVehicleId,committed,saveState='saved',saveError='',onDiscard}:{principal?:PrincipalIdentity;value:CustomerReferences;editableVehicleId?:string|null;committed?:CustomerReferences;saveState?:SaveState;saveError?:string;onDiscard?:()=>void;onChange:(v:CustomerReferences)=>void;disabled:boolean;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
  const [editing,setEditing]=useState<CustomerRecord|null>(null)
  const [creating,setCreating]=useState(false)
+ const [payerTarget,setPayerTarget]=useState<number|null>(null)
  const [entityRecords,setEntityRecords]=useState<Record<string,EntityRecord>>({})
  const dialog=useRef<HTMLDialogElement>(null)
  const identityDialog=useRef<HTMLDialogElement>(null)
@@ -87,10 +88,12 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
       contact:grouped.contact.filter(c=>c.participantKey!==participantKey)})
   }else change({...grouped,[kind]:grouped[kind].filter((_,n)=>n!==index)})
  }
- function addPerson(){setCreating(true);setEditing({id:'',kind:'entity',text:'',revision:0})}
+ function addPerson(){setPayerTarget(null);setCreating(true);setEditing({id:'',kind:'entity',text:'',revision:0})}
+ function choosePayer(index:number){setPayerTarget(index);setCreating(true);setEditing({id:'',kind:'entity',text:'',revision:0})}
  function attachEntity(record:EntityRecord){
   const grouped=groupedCustomerReferences(latest.current)
-  if(grouped.person.some(p=>p.id===record.id)){setGroupError('Esta entidade já está no Atendimento.');return}
+  if(payerTarget!==null){const payer=[...grouped.payer];const old=payer[payerTarget];payer[payerTarget]={id:record.id,text:record.text,...(old?.payerType?{payerType:old.payerType}:{})};change({...grouped,payer});setEditing(null);setCreating(false);setPayerTarget(null);return}
+  if(grouped.person.some(p=>p.id===record.id)){setGroupError('Esta entidade já está no Atendimento.');setEditing(null);setCreating(false);return}
   const empty=grouped.person.find(p=>!p.id&&!p.text.trim()&&!grouped.contact.some(c=>c.participantKey===p.participantKey&&(c.id||c.text.trim())))
   const key=empty?.participantKey??crypto.randomUUID()
   const person={id:record.id,text:record.text,participantKey:key}
@@ -199,7 +202,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
      const type=e.target.value as CustomerReference['payerType'];const next={...row};if(type)next.payerType=type;else delete next.payerType
      update('payer',index,next)
    }}><option value="">Não informado</option>{payerTypes.map(type=><option key={type}>{type}</option>)}</select></label>
-   <div><label className="customer-field-label">Nome / Pagante</label>{(!row.payerType&&!row.id&&!row.text.trim())?<input aria-label="Pagador" disabled placeholder="Selecionar entidade"/>:line('payer',row,index)}</div>
+   <div><label className="customer-field-label">Nome / Pagante</label>{(!row.payerType&&!row.id&&!row.text.trim())?<input aria-label="Pagador" disabled placeholder="Selecionar entidade"/>:row.id?line('payer',row,index):<button type="button" disabled={!modalReady} onClick={()=>choosePayer(index)}>Selecionar ou cadastrar entidade</button>}</div>
  </div>)}
  <button type="button" disabled={disabled||!value.payer.some(r=>r.payerType||r.id||r.text.trim())} onClick={()=>add('payer')}>+ Adicionar pagante</button>
  </section>
@@ -211,7 +214,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
    {identity.kind==='person'&&groups.length>1&&<button type="button" onClick={()=>{if(window.confirm('Retirar somente o vínculo desta pessoa e dos seus contatos deste Atendimento?')){const group=groups.find(g=>g.key===identity.key);if(group)remove('person',group.index,group.key);setIdentity(null)}}}>Remover pessoa do Atendimento</button>}
   </>:identity.kind==='vehicle'?<VehicleModal key={identity.mode} original={identity.row} mode={identity.mode} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={row=>update('vehicle',0,row)}/>:identity.mode==='edit'?<EntityEditModal key={identity.key} person={identity.person} onClose={()=>setIdentity(null)} onSaved={record=>editSavedPerson(identity.key,record)}/>:<EntitySwapModal cadastralOnly={!!principal} key={identity.key} original={identity.person} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={(person,contacts)=>replacePerson(identity.key,person,contacts)}/>}
  </dialog>}
- {editing&&<dialog className="customer-record-dialog" onKeyDown={e=>e.stopPropagation()} ref={dialog} aria-label="Editar cadastro selecionado" onClose={()=>{setEditing(null);setCreating(false)}}><header><h3>{creating?"Nova entidade":"Editar cadastro"}</h3><button type="button" aria-label="Fechar" onClick={()=>{setEditing(null);setCreating(false)}}>×</button></header><EntityEditor contextual key={editing.id} record={editing} onInspect={creating?async id=>{try{attachEntity(await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(id)))}catch(e){setGroupError((e as Error).message)}}:undefined} onClose={()=>{setEditing(null);setCreating(false)}} onSaved={record=>{
+ {editing&&<dialog className="customer-record-dialog" onKeyDown={e=>e.stopPropagation()} ref={dialog} aria-label="Editar cadastro selecionado" onClose={()=>{setEditing(null);setCreating(false);setPayerTarget(null)}}><header><h3>{creating?"Nova entidade":"Editar cadastro"}</h3><button type="button" aria-label="Fechar" onClick={()=>{setEditing(null);setCreating(false);setPayerTarget(null)}}>×</button></header><EntityEditor contextual key={editing.id} record={editing} onInspect={creating?async id=>{try{const existing=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(id));const registration=existing.registration??{personType:null,taxId:null,roles:[]};const selected=registration.roles.includes('cliente')?existing:await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:existing.revision,registration:{...registration,roles:[...registration.roles,'cliente']}})});attachEntity(selected)}catch(e){setGroupError((e as Error).message)}}:undefined} onClose={()=>{setEditing(null);setCreating(false);setPayerTarget(null)}} onSaved={record=>{
   if(creating){attachEntity(record);return}
   const next=groupedCustomerReferences(latest.current)
   const index=next.person.findIndex(r=>r.id===record.id)
