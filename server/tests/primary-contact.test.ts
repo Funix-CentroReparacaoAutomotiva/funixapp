@@ -51,7 +51,7 @@ test('V50 backfills only the sole eligible contact and leaves V49 cadastral valu
   } finally {f.db.close()}
 })
 
-test('first contact wins automatically, subsequent additions retain it, and an explicit switch leaves the commercial recipient intact',async()=>{
+test('first contact wins automatically, subsequent additions retain it, and an explicit switch preserves issued documents and updates the derived recipient',async()=>{
   const f=fixture()
   try {
     const record=f.create([])
@@ -75,7 +75,7 @@ test('first contact wins automatically, subsequent additions retain it, and an e
     assert.equal(f.primary(record.id),f.b.id)
     assert.deepEqual(storedLinks(),before)
     assert.deepEqual(documents(),issued)
-    assert.equal(f.customers.commercialRecipient(record.id)?.contactId,f.a.id)
+    assert.equal(f.customers.commercialRecipient(record.id)?.contactId,f.b.id)
     assert.throws(()=>f.update(record.id,[recipient],added.revision),/outra edição/)
     f.update(record.id,[f.c,recipient,f.b])
     assert.equal(f.primary(record.id),f.b.id)
