@@ -165,6 +165,7 @@ export function BudgetPanel({hideSchedule=false,at,refresh,onScheduleSaved,onBus
     {orderHistory.length>1&&<details><summary>Histórico de emissões da OS</summary>{orderHistory.map((item,index)=><p key={item.revision??1}><a href={orderUrl(selected.id,item.revision??1)} target="_blank" rel="noopener noreferrer">R{String(item.revision??1).padStart(2,'0')} · {deliveryDateLabel(item.scope.deliveryDate)}</a> · {item.cancellation?'Cancelada':index===0?selectedMeta?.workOrderNeedsReissue?'Desatualizada':'Vigente':'Substituída'}</p>)}</details>}
   </>}
  </div>:versionId?<p className="at-form-hint">{error?'Versão indisponível. Use Voltar para retornar.':'Carregando documento…'}</p>:<>
+ {hideSchedule&&<div className="budget-count">{versions.length} emitidos</div>}
  {budgetHistory(versions).map(group=><section key={group.id} className="budget-history-group" aria-label={group.name}>
  <h2>{group.name}</h2>
  {group.versions.map(v=><div className={`budget-history-row${v.cancelledAt?' is-cancelled':''}${stateOf(v)==='negotiating'?' is-negotiating':''}`} key={v.id}>
@@ -183,7 +184,7 @@ export function BudgetPanel({hideSchedule=false,at,refresh,onScheduleSaved,onBus
    <DocumentButton kind="cancel" onClick={()=>void cancelBudget(v.id)} disabled={busy||!!v.cancelledAt} title={v.cancelledAt?'Orçamento já cancelado':'Cancelar orçamento e OS'}/>
   </div>{lifecycle(v)}{consentButton(v)}
  </div>)}
- </section>)}{!versions.length&&<p className="at-form-hint budget-empty">Nenhuma versão emitida</p>}
+ </section>)}{!versions.length&&<div className="budget-empty refined-budget-empty"><span className="journey-empty-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 9h6M9 13h6"/></svg></span><strong>Nenhum orçamento emitido</strong></div>}
  {!hideSchedule&&<section className="confirmation-close"><div className="confirmation-actions"><button type="button" className="confirmation-schedule-button" disabled={busy} onClick={onOpenProduction}>Agendar</button></div></section>}
  </>}{versionId&&<div className="confirmation-close confirmation-actions"><button type="button" className="confirmation-schedule-button" disabled={busy} onClick={onOpenProduction}>Agendar</button></div>}
  </section>
