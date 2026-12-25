@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom'
 import {closureKind,reasonGroups} from '../shared/closure'
 import {PhoneWarning} from './PhoneWarning'
 import {CustomerLines} from './CustomerLines'
@@ -14,7 +15,7 @@ import {validVehicleYear} from './vehicle-registration'
 import { salesChannels } from '../shared/sales'
 import type { SalesContext, SalesStage } from '../shared/sales'
 
-type InlineData = {context:SalesContext;stages:SalesStage[];scheduled:boolean;stageLocked?:boolean;view?:'dados'|'comercial'}
+type InlineData = {context:SalesContext;stages:SalesStage[];scheduled:boolean;stageLocked?:boolean;view?:'dados'|'comercial';actionSlot?:HTMLElement|null}
 type Draft = AtendimentoInput & {nextContactAt?:string}
 const localDateTime = new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
 import './vehicle-registration.css'
@@ -264,7 +265,7 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
                 <span style={{fontSize:10,lineHeight:1.1,textAlign:'center',color:fields.stage===s.id?'#25466b':'#526174'}}>{s.label}</span>
               </button>)}
             </div>
-            <button type="button" onClick={()=>setClosing(!closing)}>{closing?'Cancelar':'Encerrar'}</button>
+            {inline?.view==='comercial'?(inline.actionSlot&&createPortal(<fieldset className="commercial-close-controls" disabled={busy||dirty||conflict}>            <button type="button" onClick={()=>setClosing(!closing)}>{closing?'Cancelar':'Encerrar'}</button>
             {closing&&<>
               {reasonGroups.map(group=><fieldset key={group.kind+group.name}><legend>{group.name}</legend>
                 {group.items.map(item=><label key={item}><input type="checkbox" checked={causes.includes(item)}
@@ -276,6 +277,19 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
                 Confirmar encerramento
               </button>
             </>}
+</fieldset>,inline.actionSlot)):<>            <button type="button" onClick={()=>setClosing(!closing)}>{closing?'Cancelar':'Encerrar'}</button>
+            {closing&&<>
+              {reasonGroups.map(group=><fieldset key={group.kind+group.name}><legend>{group.name}</legend>
+                {group.items.map(item=><label key={item}><input type="checkbox" checked={causes.includes(item)}
+                  onChange={e=>setCauses(e.target.checked?[...causes,item]:causes.filter(c=>c!==item))}/>{item}</label>)}
+              </fieldset>)}
+              <label>Outros<input value={detail} maxLength={1500} onChange={e=>setDetail(e.target.value)}/></label>
+              {!closureKind(reason)&&<p>Selecione motivos compatíveis. Outros exige um motivo categorizado.</p>}
+              <button type="button" disabled={!closureKind(reason)} onClick={()=>void transition('rejeitados',reason)}>
+                Confirmar encerramento
+              </button>
+            </>}
+</>}
           </>}
         </fieldset>}
         {inline&&inline.view!=='dados'&&<div className="at-field"><label htmlFor="at-next-contact">Próximo contato</label><input id="at-next-contact" type="datetime-local" value={fields.nextContactAt??''} onChange={e=>update('nextContactAt',e.target.value)} /></div>}
