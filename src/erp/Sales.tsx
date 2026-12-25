@@ -83,12 +83,14 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
   const [kind,setKind]=useState<'note'|'comment'>(conversationOnly?'comment':'note')
   const [drafts,setDrafts]=useState({note:'',comment:''})
   const [search,setSearch]=useState('')
+  const [composing,setComposing]=useState(false)
   const editor=useRef<HTMLTextAreaElement>(null)
   const events=useRef<HTMLDetailsElement>(null)
   const write=useWrite(()=>{
     setDrafts(previous=>({...previous,[kind]:''}))
     setSearch('')
     setRequestId(crypto.randomUUID())
+    setComposing(false)
     onSave()
   })
   useImperativeHandle(jump,()=>target=>{
@@ -109,7 +111,7 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
   const list=(type:CommentEntry['kind'],empty:string)=>{
     const entries=read.data?.items.filter(entry=>entry.kind===type&&(!notesOnly||entry.relatedId===id))??[]
     return entries.length?<ol className="erp-sales-events">{entries.map(entry=><li key={entry.id} hidden={!matches(entry)}>
-      {historyOnly?<details className="history-event"><summary><span>{entry.body}</span><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time></summary><small>{dateLabel(entry.occurredAt)} · {commentSource[entry.source]??entry.source}{entry.author?" · "+entry.author:""}</small></details>:<><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time><small> · {commentSource[entry.source]??entry.source}{entry.author?' · '+entry.author:''}{entry.relatedId!==id&&' · '+entry.relatedId}</small><p>{entry.body}</p></>}
+      {historyOnly?<details className="history-event"><summary><span>{entry.body}</span><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time></summary><small>{dateLabel(entry.occurredAt)} · {commentSource[entry.source]??entry.source}{entry.author?" · "+entry.author:""}</small></details>:notesOnly?<><div className="note-identity"><span className="note-avatar">{(entry.author||'?').slice(0,2).toUpperCase()}</span><div><strong>{entry.author||'Autor não identificado'}</strong><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time></div></div><p>{entry.body}</p></>:<><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time><small> · {commentSource[entry.source]??entry.source}{entry.author?' · '+entry.author:''}{entry.relatedId!==id&&' · '+entry.relatedId}</small><p>{entry.body}</p></>}
       {entry.kind==='note' && <NoteRevision key={entry.revision} entry={entry} atendimentoId={id} onSave={onSave}/>}
       {entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}
     </li>)}</ol>:read.data&&!read.error&&empty&&<p className="sales-comments-empty">{empty}</p>
@@ -123,7 +125,7 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
     }}><option value="note">Anotações</option><option value="comment">Conversa interna</option></select></label></div>}
     {drafts[note?'comment':'note']&&<small>Rascunho em {note?'Conversa interna':'Anotações'} nesta tela.</small>}
     {conversationOnly&&<div className="chat-message-scroll">{[...(read.data?.items.filter(e=>e.kind==='comment')??[])].sort((a,b)=>a.occurredAt.localeCompare(b.occurredAt)).map((entry,i,entries)=><div key={entry.id}>{(i===0||entry.occurredAt.slice(0,10)!==entries[i-1].occurredAt.slice(0,10))&&<div className="chat-day">{new Date(entry.occurredAt).toLocaleDateString('pt-BR')}</div>}<article className="chat-bubble"><strong>{entry.author||'Autor não identificado'}</strong><p>{entry.body}</p>{entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}<time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</time></article></div>)}</div>}
-    <form className={'erp-sales-form'+(conversationOnly?' conversation-composer':'')} key={requestId} onSubmit={event=>{
+    <form hidden={notesOnly&&!composing} className={'erp-sales-form'+(conversationOnly?' conversation-composer':'')} key={requestId} onSubmit={event=>{
       event.preventDefault();const form=formData(event)
       if(experienceId)void write.save('/api/erp/experiences/diario',{atendimentoId:id,source:'experiencia',relatedId:experienceId,kind,requestId,body:field(form,'comment'),author:field(form,'author')})
       else void write.save(endpoint+'/records/'+id+'/comment',{requestId,kind,comment:field(form,'comment')})
@@ -134,8 +136,9 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
     </form>
     <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>
     {!conversationOnly&&!notesOnly&&<label className="diary-search">Buscar no diário<input type="search" value={search} placeholder="Texto, autor, origem ou data" onChange={event=>setSearch(event.target.value)}/></label>}
-    {!conversationOnly&&<><h2 aria-label="Anotações">Anotações · {count('note')}</h2>
+    {!conversationOnly&&<><h2 className={notesOnly?'journey-pane-heading':undefined} aria-label="Anotações">Anotações {notesOnly?<small>{count('note')??0} registros</small>:<>· {count('note')}</>}</h2>
     {list('note','Nenhuma anotação registrada.')}</>}
+    {notesOnly&&<div className="journey-note-add"><button type="button" className="primary-btn" onClick={()=>setComposing(v=>!v)}>{composing?'Fechar edição':'＋ Nova anotação'}</button></div>}
     {!conversationOnly&&!notesOnly&&<h2 aria-label="Conversa interna">Conversa interna · {count('comment')}</h2>}
     {!conversationOnly&&!notesOnly&&list('comment','Nenhuma mensagem interna.')}
     {!conversationOnly&&!notesOnly&&!!read.data?.legacyNotes.length&&<details><summary>Campos anteriores</summary>
@@ -517,7 +520,7 @@ export function SalesHistory({id,revision,refresh,onSave,optOut,step,paused}:{id
 export function SalesRecord({commercialContent,view='dados',tasks,id,openExperience,scrollNotes,onDirty,onBusy,onOpen,onAutoSaved,onMessage,onAuthRequired}:{commercialContent?:ReactNode;view?:'dados'|'comercial';tasks:ReactNode;id:string;openExperience:(id:string,tab:'dados'|'financeiro')=>void;scrollNotes?:boolean;onOpen:(id:string)=>void;onAutoSaved:(record:Atendimento,contactsChanged:boolean)=>void;onMessage:(conversationId:string)=>void;onAuthRequired:()=>void}&RecordEditCallbacks) {
   const [refresh,setRefresh]=useState(0)
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[moving,setMoving]=useState(false)
-  const [journeyView,setJourneyView]=useState<'negotiation'|'notes'|'tasks'>('negotiation')
+  const [journeyView,setJourneyView]=useState<'negotiation'|'notes'|'tasks'|'history'>('negotiation')
   const [actionSlot,setActionSlot]=useState<HTMLDivElement|null>(null)
   const update=useAutoRefresh(!editing&&!saving&&!moving)
   const read=useRead<{record:Atendimento;context:SalesContext;stages:SalesStage[];experienceId:string|null;followup:{step:string|null;scheduled:boolean;paused:boolean;optOut:boolean};stageLocked:boolean;tracking:TrackingCard|null}>(endpoint+'/records/'+id+'/summary',refresh+update)
@@ -527,7 +530,7 @@ export function SalesRecord({commercialContent,view='dados',tasks,id,openExperie
   const editDirty=useCallback((value:boolean)=>{setEditing(value);onDirty(value)},[onDirty])
   const editBusy=useCallback((value:boolean)=>{setSaving(value);onBusy(value)},[onBusy])
   return <main className={'erp-sales sales-record'+(view==='comercial'?' commercial-record':' data-record')}><ReadStatus read={{...read,loading:read.loading&&!data}}/>{data&&<>
-    {view==='comercial'&&<nav className="commercial-top-tabs journey-segments" aria-label="Recursos do atendimento">{([['negotiation','Negociação'],['notes','Anotações'],['tasks','Tarefas']] as const).map(([key,label])=><button key={key} type="button" aria-pressed={journeyView===key} onClick={()=>setJourneyView(key)}>{label}</button>)}</nav>}
+    {view==='comercial'&&<nav className="commercial-top-tabs journey-segments" aria-label="Recursos do atendimento">{([['negotiation','Negociação'],['notes','Anotações'],['tasks','Tarefas'],['history','Histórico']] as const).map(([key,label])=><button key={key} type="button" aria-pressed={journeyView===key} onClick={()=>setJourneyView(key)}>{label}</button>)}</nav>}
     <div hidden={view==='comercial'&&journeyView!=='negotiation'} className={view==='comercial'?'commercial-scroll-content':undefined}>
     {data.record.origin==='rework'&&<span className="erp-sales-alert">Retrabalho</span>}{data.record.origin==='recurrence'&&<span className="sales-origin-tag">Recorrência</span>}
     {view==='comercial'&&data.tracking&&<div inert={editing||saving}>
@@ -552,8 +555,7 @@ export function SalesRecord({commercialContent,view='dados',tasks,id,openExperie
     {view==='comercial'&&<div className="commercial-full-pane notes-pane" hidden={journeyView!=='notes'}><Comments notesOnly id={id} refresh={refresh} onSave={invalidate}/></div>}
     {view==='comercial'&&journeyView==='tasks'&&<div className="commercial-full-pane tasks-pane">{tasks}</div>}
 
-    {view==='dados'&&<><Comments historyOnly id={id} refresh={refresh} onSave={invalidate}/>      
-</>}
+    {view==='comercial'&&journeyView==='history'&&<div className="commercial-full-pane history-pane"><Comments historyOnly id={id} refresh={refresh} onSave={invalidate}/></div>}
   </>}</main>
 }
 
