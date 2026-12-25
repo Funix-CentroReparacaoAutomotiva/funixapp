@@ -138,7 +138,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
 
  return <div className="customer-lines">
  <section aria-label="Pessoas">
-  <header><strong>Cliente</strong><button type="button" disabled={disabled} className="customer-inline-add" onClick={addPerson}>+ Adicionar entidade</button></header>
+  <header><strong>Cliente</strong><button type="button" disabled={disabled} className="customer-inline-add" onClick={addPerson}>+ Adicionar cliente</button></header>
   {(groups.length?groups:[{person:{id:null,text:''} as CustomerReference,index:0,key:'legacy:0',contacts:[]}]).map(g=>{
     const closed=!!g.person.id
     const preferred=g.person.id?preferences[g.person.id]:null
