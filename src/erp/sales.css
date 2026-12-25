@@ -362,3 +362,5 @@
   .erp-funnel-stages button span { display:none; }
   .journey-links { display:grid; grid-template-columns:1fr 1fr; }
 }
+
+.journey-segments{display:flex;gap:4px;padding:4px;border-radius:999px;background:rgba(128,128,128,.12);margin:16px 0 8px}.journey-segments button{flex:1;min-width:0;border:0;border-radius:999px;background:transparent;color:inherit;padding:10px 4px;font:inherit;cursor:pointer}.journey-segments button[aria-pressed="true"]{background:var(--surface,#fff);color:var(--text,#222);box-shadow:0 1px 4px #0002;font-weight:600}.journey-inline-tasks{padding:12px 0}.sales-record [hidden]{display:none!important}
