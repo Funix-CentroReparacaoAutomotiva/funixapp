@@ -1,4 +1,4 @@
-import {useId} from 'react'
+import {useId,useState} from 'react'
 import type {CustomerReference} from '../shared/customer'
 import {fabricationYearInput, montadoraSuggestions, vehicleSuggestions} from './vehicle-registration'
 
@@ -64,9 +64,13 @@ export function VehicleFields({row,onChange,disabled,onFocus,onBlur}:{
  onFocus?:()=>void
  onBlur?:()=>void
 }){
+ const [plateHelp,setPlateHelp]=useState(false)
+ const plateValid=/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/i.test(row.plate??'')
+ const plateMessage=plateValid?'Formato de placa válido. Não confirma a existência do veículo.':'Formato de placa inválido ou incompleto. Confira os caracteres.'
+ const helpId=useId()
  return <div className="smart-free vehicle-fields">
-   <label>Placa<input aria-label="Placa" placeholder="ABC1D23" value={row.plate??''} disabled={disabled}
-     maxLength={12} autoCapitalize="characters" onFocus={onFocus} onBlur={onBlur} onChange={e=>onChange({...row,plate:e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,7)})}/></label>
+   <div className="vehicle-plate-field"><label>Placa<span className="vehicle-plate-input"><input aria-label="Placa" placeholder="ABC1D23" value={row.plate??''} disabled={disabled}
+     maxLength={12} autoCapitalize="characters" onFocus={onFocus} onBlur={onBlur} onChange={e=>onChange({...row,plate:e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,7)})}/></span></label>{row.plate&&<button type="button" className={'plate-format-indicator '+(plateValid?'valid':'invalid')} aria-label={plateMessage} aria-expanded={plateHelp} aria-controls={helpId} onClick={()=>setPlateHelp(v=>!v)} onMouseEnter={()=>setPlateHelp(true)} onMouseLeave={()=>setPlateHelp(false)} onBlur={()=>setPlateHelp(false)}>{plateValid?'✓':'ⓘ'}</button>}{row.plate&&plateHelp&&<span id={helpId} role="status" className="plate-format-help">{plateMessage}</span>}</div>
    <div className="vehicle-model-fields"><VehicleIdentityFields row={row} onChange={onChange} disabled={disabled} onFocus={onFocus} onBlur={onBlur}/></div>
    <div className="smart-years"><VehicleYear label="Ano de fabricação" year={row.fabricationYear} disabled={disabled} onChange={year=>onChange({...row,fabricationYear:year,modelYear:validModelYear(year,row.modelYear)?row.modelYear:null})}/><ModelYearChoice fabrication={row.fabricationYear} year={row.modelYear} disabled={disabled} onChange={year=>onChange({...row,modelYear:year})}/></div>
  </div>
