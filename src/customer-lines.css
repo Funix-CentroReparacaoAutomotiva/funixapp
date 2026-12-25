@@ -112,3 +112,15 @@
   flex: none;
   margin: 0;
 }
+
+/* R3 contextual preferences */
+.customer-lines .preference-star{display:inline-flex;align-items:center;justify-content:center;flex:0 0 32px;min-height:36px;padding:0;border:0;background:transparent;color:#8493a0;font-size:20px;line-height:1;cursor:pointer}
+.customer-lines .preference-star[aria-pressed="true"]{color:#b98530}
+.customer-lines .preference-star:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.customer-lines .identity-card-heading{display:flex;align-items:center;gap:8px}
+.customer-lines .identity-card-heading strong{flex:1;min-width:0}
+.customer-lines .participant-contacts .preference-star{font-size:16px}
+.customer-lines .participant-contacts>div:has(>.preference-star){display:flex;align-items:center;gap:4px;flex-direction:row-reverse}
+.customer-lines .participant-contacts>div:has(>.preference-star)>:not(.preference-star){flex:1;min-width:0}
+.entity-editor .entity-number{align-items:flex-end}
+.entity-editor .entity-number>button{display:inline-flex;align-items:center;justify-content:center;min-height:36px}
