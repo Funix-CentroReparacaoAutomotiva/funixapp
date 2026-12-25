@@ -1,6 +1,6 @@
 import {PhoneWarning} from './PhoneWarning'
 import type {RequestFailure} from './api'
-import {formatPhoneDisplay} from './phone-mask'
+import {formatPhoneDisplay,formatPhoneDraft} from './phone-mask'
 import {useCustomerSuggestions} from './useCustomerSuggestions'
 import {ConversationLinksPanel} from './chat/ConversationLinksPanel'
 import {useId,useEffect,useRef,useState,type ReactNode} from 'react'
@@ -92,13 +92,16 @@ export function ContactChatDialog({chat,contacts,onSwitch,onClose,drafts}:{chat:
  return <dialog ref={ref} className="contact-chat-dialog" aria-label="WhatsApp do Contato" onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>e.stopPropagation()}><header><label>Número da conversa<select aria-label="Número da conversa" disabled={sending} value={chat.contact.id} onChange={e=>{const c=contacts.find(c=>c.id===e.target.value);if(c)onSwitch(c)}}>{contacts.map(c=><option key={c.id} value={c.id}>{readOnlyConversation(c)?formatPhoneDisplay(c.whatsapp.observedPhone)||contactNumber(c):contactNumber(c)}</option>)}</select></label><button type="button" aria-label="Fechar Chat do Contato" disabled={sending} onClick={close}>×</button></header>{chat.linksEnabled&&<details onToggle={event=>setShowLinks(event.currentTarget.open)}><summary>Atendimentos desta conversa</summary>{showLinks&&<ConversationLinksPanel key={chat.conversationId} conversationId={chat.linksConversationId??chat.conversationId} nativeContactId={chat.nativePeriod?chat.contact.id:undefined} onUnauthorized={unavailable}/>}</details>}<EvolutionAtendimentoChat key={chat.contact.id+chat.conversationId} atendimentoId="" contactId={chat.readOnly&&!chat.contact.whatsapp.historyIsolated?undefined:chat.contact.id} readOnly={chat.readOnly} contactLinksEnabled={chat.linksEnabled} conversationId={chat.conversationId} onUnauthorized={unavailable} drafts={drafts} onSendBusy={setSending}>{null}</EvolutionAtendimentoChat></dialog>
 }
 /** One person/organization editor shared by Conversas and Atendimento. Saving is explicit. */
-export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect}:{record:CustomerRecord;onInspect?:(id:string)=>void;onSaved:(r:EntityRecord,addedContactIds:string[])=>void;onClose:()=>void;onLoaded?:(r:EntityRecord)=>void}) {
+export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect,contextual=false}:{contextual?:boolean;record:CustomerRecord;onInspect?:(id:string)=>void;onSaved:(r:EntityRecord,addedContactIds:string[])=>void;onClose:()=>void;onLoaded?:(r:EntityRecord)=>void}) {
  const [entity,setEntity]=useState<EntityRecord>({...record,contacts:[]}),[numbers,setNumbers]=useState<EntityContactInput[]>([{text:''}]),[busy,setBusy]=useState(!!record.id),[failure,setFailure]=useState(''),[loaded,setLoaded]=useState(!record.id),[retired,setRetired]=useState<Array<{id:string;revision:number}>>([])
  useEffect(()=>{if(!record.id)return;const c=new AbortController();void api<EntityRecord>('/api/customer-records/'+record.id,{signal:c.signal}).then(r=>{if(!c.signal.aborted){setEntity(r);setNumbers(r.contacts.length?r.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})):[{text:''}]);setLoaded(true);onLoaded?.(r)}}).catch(e=>{if(!c.signal.aborted)setFailure((e as Error).message)}).finally(()=>{if(!c.signal.aborted)setBusy(false)});return()=>c.abort()},[record.id,onLoaded])
- const registration=entity.registration??{personType:null,taxId:null,roles:[]}
+ const registration=entity.registration??{personType:null,taxId:null,roles:contextual&&!record.id?['cliente']:[]}
  const updateRegistration=(changes:Partial<NonNullable<EntityRecord['registration']>>)=>
    setEntity(previous=>({...previous,registration:{...registration,...changes}}))
  const [preferred,setPreferred]=useState('')
+ const [preferredIndex,setPreferredIndex]=useState<number|null>(null)
+ const [segmentQuery,setSegmentQuery]=useState('')
+ const [segmentOpen,setSegmentOpen]=useState(false)
  const [archived,setArchived]=useState<string[]>()
  const [segmentName,setSegmentName]=useState('')
  async function manage(name:string,active:boolean){
@@ -138,10 +141,10 @@ export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect}:{record
    try{
      const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{
        method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},
-       body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,registration,contacts:numbers.filter(n=>n.id||n.text.trim()),...(preferred?{preferredContactId:preferred}:{}),
+       body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,registration,contacts:numbers.filter(n=>n.id||n.text.trim()),...(contextual&&preferredIndex!==null&&numbers[preferredIndex]?.text.trim()?{preferredPhone:numbers[preferredIndex]!.text}:preferred?{preferredContactId:preferred}:{}),
          ...(accepted.length?{confirmedPhones:accepted}:{}),...(retired.length?{retireContacts:retired}:{})}),
      })
-     setEntity(saved);setPreferred('');setRetired([]);setConfirmed([])
+     setEntity(saved);setPreferred('');setPreferredIndex(null);setRetired([]);setConfirmed([])
      setNumbers(saved.contacts.map(c=>({id:c.id,text:c.text,revision:c.revision})))
      onSaved(saved,saved.contacts.filter(c=>!entity.contacts.some(old=>old.id===c.id)).map(c=>c.id))
    }catch(cause){
@@ -152,7 +155,10 @@ export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect}:{record
  }
 
  const similar=useCustomerSuggestions('entity',entity.text,!record.id&&!busy)
- return <div className="entity-editor" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label>
+ const activeIndex=preferredIndex??Math.max(0,numbers.findIndex(n=>n.id===entity.preferredContactId))
+ const selectedRoles=roleOptions.filter(r=>registration.roles.includes(r.code)).map(r=>r.label).join(', ')||'Não informado'
+ const removeNumber=(index:number)=>{const number=numbers[index]!;const old=entity.contacts.find(c=>c.id===number.id);if(old){if(!window.confirm('Retirar este telefone do cadastro ao salvar?'))return;setRetired(previous=>[...previous,{id:old.id,revision:number.revision!}])}setNumbers(previous=>previous.length===1?[{text:''}]:previous.filter((_,i)=>i!==index));setPreferredIndex(activeIndex===index?0:activeIndex>index?activeIndex-1:activeIndex)}
+ return <div className={"entity-editor"+(contextual?" contextual-entity-editor":"")} onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}><label>Nome<input aria-label="Nome da Entidade" value={entity.text} maxLength={250} disabled={busy||!loaded} onChange={e=>setEntity({...entity,text:e.target.value})}/></label>
  {similar.length>0&&<details className="directory-matches" open>
    <summary>Confira possíveis cadastros existentes antes de criar</summary>
    {similar.slice(0,5).map(item=><p key={item.id}>
@@ -160,14 +166,14 @@ export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect}:{record
      {onInspect&&<button type="button" onClick={()=>onInspect(item.id)}>Abrir cadastro</button>}
    </p>)}
  </details>}
- {entity.preferredContactId!==undefined&&entity.contacts.length>0&&<label>Contato principal da entidade
+ {!contextual&&entity.preferredContactId!==undefined&&entity.contacts.length>0&&<label>Contato principal da entidade
    <select value={preferred||entity.preferredContactId||''} disabled={busy} onChange={e=>setPreferred(e.target.value)}>
      <option disabled value="">Escolher telefone cadastrado</option>
      {entity.contacts.filter(c=>numbers.some(n=>n.id===c.id)).map(c=><option key={c.id} value={c.id}>{contactNumber(c)}</option>)}
    </select>
    Vale para todos os Atendimentos vinculados. Salve novos números antes de escolhê-los.
  </label>}
- <div aria-label="Números da Entidade">
+ {contextual?<div className="contextual-phones"><strong>Telefones</strong>{numbers.map((number,index)=>{const old=entity.contacts.find(c=>c.id===number.id);const confirmed=old?.whatsapp.state==='available'&&formatPhoneDisplay(old.text)===formatPhoneDisplay(number.text);return <div className="contextual-phone-row" key={number.id??'new-'+index}>{numbers.length>1&&<button type="button" className="contact-bookmark" aria-label="Contato principal" aria-pressed={activeIndex===index} disabled={busy} onClick={()=>setPreferredIndex(index)}><BookmarkIcon/></button>}<EntityPhoneField contextual number={number} index={index} disabled={busy||!loaded} onRemove={()=>removeNumber(index)} onChange={next=>setNumbers(previous=>previous.map((n,i)=>i===index?next:n))} presence={confirmed} onSelect={old?undefined:contact=>{if(numbers.some(n=>n.id===contact.id)){setFailure('Este telefone já está na ficha.');return}if(contact.entityId&&!window.confirm('Transferir este telefone do titular atual ao salvar?'))return;setNumbers(previous=>previous.map((n,i)=>i===index?{id:contact.id,text:contact.text,revision:contact.revision,...(contact.entityId?{transferFrom:contact.entityId}:{})}:n))}}/></div>})}</div>:<div aria-label="Números da Entidade">
  <EntityContacts contacts={entity.contacts.filter(c=>numbers.some(n=>n.id===c.id))}
    onRefresh={()=>void refresh().catch(e=>setFailure((e as Error).message))}
    renderNumber={contact=>{
@@ -192,9 +198,9 @@ export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect}:{record
        setNumbers(previous=>previous.map((n,i)=>i===index?{id:contact.id,text:contact.text,revision:contact.revision,
          ...(contact.entityId?{transferFrom:contact.entityId}:{})}:n))
      }}/>)}
- </div>
- <button type="button" disabled={busy||!loaded||numbers.length>=50} onClick={()=>setNumbers([...numbers,{text:''}])}>Adicionar telefone</button>
- <fieldset className="directory-optional" disabled={busy||!loaded}>
+ </div>}
+ <button type="button" className={contextual?"contextual-add-phone":undefined} disabled={busy||!loaded||numbers.length>=50} onClick={()=>setNumbers([...numbers,{text:''}])}>{contextual?"+ Adicionar telefone":"Adicionar telefone"}</button>
+ {contextual?<div className="contextual-fields"><details><summary>Tipo de pessoa <span>{registration.personType==='PF'?'Pessoa física':registration.personType==='PJ'?'Pessoa jurídica':'Não informado'}</span></summary><div className="contextual-options">{([[null,'Não informado'],['PF','Pessoa física'],['PJ','Pessoa jurídica']] as const).map(([value,label])=><label key={label}><input type="radio" name={segmentList+"-nature"} checked={registration.personType===value} disabled={busy} onChange={()=>updateRegistration({personType:value,taxId:null})}/>{label}</label>)}{registration.personType&&<label>{registration.personType==='PF'?'CPF':'CNPJ'}<input value={registration.taxId??''} maxLength={24} disabled={busy} onChange={e=>updateRegistration({taxId:e.target.value||null})}/></label>}</div></details><details><summary>Segmento de atuação <span>{registration.segment||'Não informado'}</span></summary><div className="contextual-options"><input aria-label="Pesquisar segmento" placeholder="Pesquisar ou adicionar" maxLength={100} value={segmentQuery} disabled={busy} onFocus={()=>setSegmentOpen(true)} onChange={e=>{setSegmentQuery(e.target.value);setSegmentOpen(true)}}/>{(segmentOpen?segments.filter(n=>n.toLocaleLowerCase('pt-BR').includes(segmentQuery.toLocaleLowerCase('pt-BR'))):segments).map(n=><button type="button" key={n} disabled={busy} onClick={()=>{updateRegistration({segment:n});setSegmentQuery('');setSegmentOpen(false)}}>{n}{registration.segment===n?' ✓':''}</button>)}{segmentQuery.trim()&&!segments.some(n=>n.trim().toLocaleLowerCase('pt-BR')===segmentQuery.trim().toLocaleLowerCase('pt-BR'))&&<button type="button" disabled={busy} onClick={()=>{updateRegistration({segment:segmentQuery.trim()});setSegmentQuery('');setSegmentOpen(false)}}>+ Adicionar {segmentQuery.trim()}</button>}<button type="button" disabled={busy} onClick={()=>updateRegistration({segment:null})}>Não informado</button></div></details><details><summary>Relacionamentos institucionais <span>{selectedRoles}</span></summary><div className="contextual-options">{roleOptions.filter(r=>r.code!=='socio').map(({code,label})=><label key={code}><input type="checkbox" checked={registration.roles.includes(code)} disabled={busy} onChange={e=>updateRegistration({roles:e.target.checked?[...registration.roles,code]:registration.roles.filter(r=>r!==code)})}/>{label}</label>)}</div></details></div>:<fieldset className="directory-optional" disabled={busy||!loaded}>
    <label>Tipo de pessoa<select value={registration.personType??''} onChange={event=>{
      const value=event.target.value
      updateRegistration({personType:value==='PF'||value==='PJ'?value:null,taxId:null})
@@ -215,7 +221,7 @@ export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect}:{record
    <strong>Relacionamentos institucionais</strong><div className="directory-roles">
    {roleOptions.map(({code:role,label})=><label className="entity-relationship" key={role}><input type="checkbox" checked={registration.roles.includes(role)}
      onChange={event=>updateRegistration({roles:event.target.checked?[...registration.roles,role]:registration.roles.filter(value=>value!==role)})}/>{role==='funcionario'&&label==='Funcionário'?'Colaborador':label}</label>)}
- </div></fieldset>
+ </div></fieldset>}
  {failure&&<p role="alert">{failure}</p>}<div className="entity-actions"><button type="button" disabled={busy} onClick={onClose}>Cancelar</button><button type="button" disabled={busy||!loaded} onClick={()=>{if(!entity.text.trim()&&!numbers.some(n=>n.text.trim())){setFailure('Informe um nome ou telefone.');return}void savePhones()}}>{busy?'Salvando…':'Salvar'}</button></div>
  {warning&&<PhoneWarning onRevise={()=>setWarning(false)} onAccept={()=>{
    const accepted=numbers.filter(n=>n.text.trim()&&!entity.contacts.some(c=>c.id===n.id&&c.text===n.text)).map(n=>n.text.trim())
@@ -224,7 +230,10 @@ export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect}:{record
 
  </div>
 }
-function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSelect}:{
+export function BookmarkIcon(){return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4z"/></svg>}
+export function ContactWhatsAppIcon({confirmed}:{confirmed:boolean}){return <svg className={"contact-wa "+(confirmed?"confirmed":"")} width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-label={confirmed?"WhatsApp confirmado":"WhatsApp não confirmado"} role="img"><path d="M12 2a9.7 9.7 0 0 0-8.5 14.4L2 22l5.8-1.5A9.8 9.8 0 1 0 12 2zm0 1.8a8 8 0 1 1-3.9 15l-.4-.2-3.2.8.9-3.1-.3-.5A8 8 0 0 1 12 3.8z"/><path d="M8.3 7.2c-.7-.2-1.6.7-1.6 2 0 2.7 3.7 6.7 6.9 7.4 1.5.3 3-.5 3.3-1.8.1-.4-.2-.6-.8-2-1c-.4-.2-.6 0-.9.4l-.6.7c-.2.3-1.2-.2-2.5-1.3-1.2-.9-1.6-2-1.5-2.6l.6-.8c.2-.3.2-.5.1-.9l-.9-1.6z"/></svg>}
+function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSelect,contextual=false,presence=false}:{
+ contextual?:boolean;presence?:boolean;
  number:EntityContactInput;index:number;disabled:boolean;readOnly?:boolean;
  onChange:(value:EntityContactInput)=>void;onRemove?:()=>void;onSelect?:(c:CustomerRecord & {ownerName?:string})=>void
 }){
@@ -234,10 +243,11 @@ function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSe
    if(!event.currentTarget.contains(event.relatedTarget))setFocused(false)
  }}>
    <div className="entity-number">
-     <label>Telefone {index+1}
-       <input aria-label={'Telefone da Entidade '+(index+1)} inputMode="tel" placeholder="+55…" value={focused&&!readOnly?number.text:formatPhoneDisplay(number.text)}
-         disabled={disabled} readOnly={readOnly||!!onSelect&&!!number.id} onChange={e=>onChange({...number,text:e.target.value})}/>
+     <label>{!contextual&&`Telefone ${index+1}`}
+       <input aria-label={'Telefone da Entidade '+(index+1)} inputMode="tel" placeholder={contextual?"(00) 00000-0000":"+55…"} value={contextual?(focused?formatPhoneDraft(number.text):formatPhoneDisplay(number.text)):focused&&!readOnly?number.text:formatPhoneDisplay(number.text)}
+         disabled={disabled} readOnly={readOnly||!!onSelect&&!!number.id} onChange={e=>onChange({...number,text:contextual?formatPhoneDraft(e.target.value):e.target.value})}/>
      </label>
+     {contextual&&<ContactWhatsAppIcon confirmed={presence}/>}
      {onRemove&&<button type="button" disabled={disabled} aria-label={'Remover telefone '+(index+1)} onClick={onRemove}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button>}
    </div>
    {number.transferFrom&&<small>Transferência pendente até salvar.</small>}
