@@ -112,7 +112,7 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
       {historyOnly?<details className="history-event"><summary>{entry.body}</summary><small>{dateLabel(entry.occurredAt)} · {commentSource[entry.source]??entry.source}{entry.author?" · "+entry.author:""}</small></details>:<><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time><small> · {commentSource[entry.source]??entry.source}{entry.author?' · '+entry.author:''}{entry.relatedId!==id&&' · '+entry.relatedId}</small><p>{entry.body}</p></>}
       {entry.kind==='note' && <NoteRevision key={entry.revision} entry={entry} atendimentoId={id} onSave={onSave}/>}
       {entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}
-    </li>)}</ol>:read.data&&!read.error&&<p className="sales-comments-empty">{empty}</p>
+    </li>)}</ol>:read.data&&!read.error&&empty&&<p className="sales-comments-empty">{empty}</p>
   }
   const note=kind==='note'
   if(historyOnly)return <section className="sales-comments compact-history"><h2>Histórico</h2><ReadStatus read={{...read,loading:read.loading&&!read.data}}/>{list('event','Nenhum evento registrado.')}</section>
@@ -122,21 +122,22 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
       setKind(event.target.value==='comment'?'comment':'note')
     }}><option value="note">Anotações</option><option value="comment">Conversa interna</option></select></label></div>}
     {drafts[note?'comment':'note']&&<small>Rascunho em {note?'Conversa interna':'Anotações'} nesta tela.</small>}
-    <form className="erp-sales-form" key={requestId} onSubmit={event=>{
+    {conversationOnly&&list('comment','')}
+    <form className={'erp-sales-form'+(conversationOnly?' conversation-composer':'')} key={requestId} onSubmit={event=>{
       event.preventDefault();const form=formData(event)
       if(experienceId)void write.save('/api/erp/experiences/diario',{atendimentoId:id,source:'experiencia',relatedId:experienceId,kind,requestId,body:field(form,'comment'),author:field(form,'author')})
       else void write.save(endpoint+'/records/'+id+'/comment',{requestId,kind,comment:field(form,'comment')})
     }}>
       {experienceId&&<label className="experience-comment-author">Seu nome<input name="author" value={author} onChange={event=>setAuthor(event.target.value)} required maxLength={100} autoComplete="name"/></label>}
-      <label className="sales-comment-field"><span className="sr-only">{note?'Anotação':'Mensagem interna'}</span><textarea aria-label={note?'Anotação':'Mensagem interna'} ref={editor} name="comment" value={drafts[kind]} onChange={event=>setDrafts({...drafts,[kind]:event.target.value})} disabled={write.busy} placeholder={note?'Adicionar anotação…':'Mensagem para a equipe…'} required maxLength={experienceId?2000:8000} rows={2}/></label>
-      <button disabled={write.busy}>{note?'Registrar anotação':'Enviar'}</button><WriteStatus write={write}/>
+      <label className="sales-comment-field"><span className="sr-only">{note?'Anotação':'Mensagem interna'}</span><textarea aria-label={note?'Anotação':'Mensagem interna'} ref={editor} name="comment" value={drafts[kind]} onChange={event=>setDrafts({...drafts,[kind]:event.target.value})} disabled={write.busy} placeholder={note?'Adicionar anotação…':'Mensagem…'} required maxLength={experienceId?2000:8000} rows={conversationOnly?1:2}/></label>
+      <button disabled={write.busy||(conversationOnly&&!drafts[kind].trim())} aria-label={note?'Registrar anotação':'Enviar mensagem'}>{conversationOnly?<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/></svg>:note?'Registrar anotação':'Enviar'}</button><WriteStatus write={write}/>
     </form>
     <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>
-    <label className="diary-search">Buscar no diário<input type="search" value={search} placeholder="Texto, autor, origem ou data" onChange={event=>setSearch(event.target.value)}/></label>
+    {!conversationOnly&&<label className="diary-search">Buscar no diário<input type="search" value={search} placeholder="Texto, autor, origem ou data" onChange={event=>setSearch(event.target.value)}/></label>}
     {!conversationOnly&&<><h2 aria-label="Anotações">Anotações · {count('note')}</h2>
     {list('note','Nenhuma anotação registrada.')}</>}
     {!conversationOnly&&<h2 aria-label="Conversa interna">Conversa interna · {count('comment')}</h2>}
-    {list('comment','Nenhuma mensagem interna.')}
+    {!conversationOnly&&list('comment','Nenhuma mensagem interna.')}
     {!conversationOnly&&!!read.data?.legacyNotes.length&&<details><summary>Campos anteriores</summary>
       <ul>{read.data.legacyNotes.map((item,index)=><li key={index}>{commentSource[item.source]??item.source} · {item.body}</li>)}</ul>
     </details>}
@@ -525,7 +526,7 @@ export function SalesRecord({commercialContent,view='dados',tasks,id,openExperie
   useTaskRecord(id)
   const editDirty=useCallback((value:boolean)=>{setEditing(value);onDirty(value)},[onDirty])
   const editBusy=useCallback((value:boolean)=>{setSaving(value);onBusy(value)},[onBusy])
-  return <main className="erp-sales sales-record"><ReadStatus read={{...read,loading:read.loading&&!data}}/>{data&&<>
+  return <main className={'erp-sales sales-record'+(view==='comercial'?' commercial-record':'')}><ReadStatus read={{...read,loading:read.loading&&!data}}/>{data&&<>
     {data.record.origin==='rework'&&<span className="erp-sales-alert">Retrabalho</span>}{data.record.origin==='recurrence'&&<span className="sales-origin-tag">Recorrência</span>}
     {view==='comercial'&&data.tracking&&<div inert={editing||saving}>
       <CommercialHandoff card={data.tracking} refreshing={read.loading} onSave={invalidate} onBusy={value=>{setMoving(value);onBusy(value)}} onAuthRequired={onAuthRequired}/>
