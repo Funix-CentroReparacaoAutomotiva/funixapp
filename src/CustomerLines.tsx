@@ -25,7 +25,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
  const identityDialog=useRef<HTMLDialogElement>(null)
  const [identity,setIdentity]=useState<IdentityModalState|null>(null)
  const latest=useRef(value)
- const identityOpen=!!identity
+ const identityOpen=!!identity&&!(identity.kind==='person'&&identity.mode==='choice')
  useEffect(()=>{if(identityOpen&&!identityDialog.current?.open)identityDialog.current?.showModal()},[identityOpen])
  useLayoutEffect(()=>{latest.current=value},[value])
  useEffect(()=>{if(editing&&!dialog.current?.open)dialog.current?.showModal()},[editing])
@@ -162,7 +162,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
   {(groups.length?groups:[{person:{id:null,text:''} as CustomerReference,index:0,key:'legacy:0',contacts:[]}]).map(g=>{
     const closed=!!g.person.id
     return <div className="customer-primary participant-block" key={g.key} role="group" aria-label={'Pessoa '+(g.index+1)}>
-      {closed?<div className="identity-card-heading">{entities.length>1&&<button type="button" className="preference-star" aria-label="Entidade principal" aria-pressed={primaryEntity?.id===g.person.id} disabled={!modalReady} onClick={()=>selectEntity(g.person.id!)}>{primaryEntity?.id===g.person.id?"★":"☆"}</button>}<strong>{g.person.text||formatPhoneDisplay(g.contacts.find(c=>!c.contact.ownershipEndedAt)?.contact.text??'')||'Entidade sem nome'}</strong><button type="button" disabled={!modalReady} aria-label="Editar cadastro selecionado" title="Editar ou trocar entidade" onClick={()=>setIdentity({kind:'person',mode:'choice',key:g.key,person:g.person})}>✎</button></div>:<div><label className="customer-field-label">Nome</label>{line('person',g.person,g.index,g.key)}</div>}
+      {closed?<div className="identity-card-heading">{entities.length>1&&<button type="button" className="preference-star" aria-label="Entidade principal" aria-pressed={primaryEntity?.id===g.person.id} disabled={!modalReady} onClick={()=>selectEntity(g.person.id!)}>{primaryEntity?.id===g.person.id?"★":"☆"}</button>}<strong>{g.person.text||formatPhoneDisplay(g.contacts.find(c=>!c.contact.ownershipEndedAt)?.contact.text??'')||'Entidade sem nome'}</strong><button type="button" disabled={!modalReady} aria-label="Editar cadastro selecionado" title="Editar ou trocar entidade" onClick={()=>setIdentity(identity?.kind==='person'&&identity.key===g.key&&identity.mode==='choice'?null:{kind:'person',mode:'choice',key:g.key,person:g.person})}>✎</button>{identity?.kind==='person'&&identity.key===g.key&&identity.mode==='choice'&&<div className="entity-context-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setIdentity(current=>current?.mode==='choice'?null:current)}}><button type="button" onClick={()=>setIdentity({...identity,mode:'edit'})}>Editar cadastro</button><button type="button" onClick={()=>setIdentity({...identity,mode:'replace'})}>Trocar entidade</button>{groups.length>1&&<button type="button" onClick={()=>{if(window.confirm('Retirar o vínculo desta entidade do Atendimento?')){remove('person',g.index,g.key);setIdentity(null)}}}>Remover vínculo</button>}</div>}</div>:<div><label className="customer-field-label">Nome</label>{line('person',g.person,g.index,g.key)}</div>}
       <div className="participant-contacts" role="region" aria-label="Contatos">{!closed&&<label className="customer-field-label">Contato</label>}
         {g.contacts.length?g.contacts.map(({contact,index})=><div key={index} className={contact===primary?'primary-contact-row':undefined}>
           {line('contact',contact,index,g.key,closed)}
@@ -221,7 +221,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
  </div>)}
  <button type="button" disabled={disabled||!value.payer.some(r=>r.payerType||r.id||r.text.trim())} onClick={()=>add('payer')}>+ Adicionar pagante</button>
  </section>
- {identity&&<dialog className="customer-record-dialog identity-modal" ref={identityDialog} aria-label={identity.mode==='choice'?'Editar ou trocar '+(identity.kind==='vehicle'?'veículo':'entidade'):identity.kind==='vehicle'?(identity.mode==='edit'?'Editar veículo':'Trocar veículo'):identity.mode==='edit'?'Editar cadastro selecionado':'Trocar entidade'} onKeyDown={e=>{e.stopPropagation();if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}} onCancel={e=>{e.preventDefault();if(identity.mode==='choice')setIdentity(null)}}>
+ {identity&&identityOpen&&<dialog className="customer-record-dialog identity-modal" ref={identityDialog} aria-label={identity.mode==='choice'?'Editar ou trocar '+(identity.kind==='vehicle'?'veículo':'entidade'):identity.kind==='vehicle'?(identity.mode==='edit'?'Editar veículo':'Trocar veículo'):identity.mode==='edit'?'Editar cadastro selecionado':'Trocar entidade'} onKeyDown={e=>{e.stopPropagation();if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}} onCancel={e=>{e.preventDefault();if(identity.mode==='choice')setIdentity(null)}}>
   {identity.mode==='choice'?<>
    <header><h3>{identity.kind==='vehicle'?'Veículo':'Entidade'}</h3><button type="button" aria-label="Cancelar" onClick={()=>setIdentity(null)}>×</button></header>
 
