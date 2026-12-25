@@ -15,7 +15,7 @@ import { api, type RequestFailure } from '../api'
 import { currency, todayInSaoPaulo } from '../finance-format'
 import { workshopApi } from './workshop-client'
 import { money as formatMoney } from '../money'
-import { WorkspaceIcon } from './Navigation'
+import { WorkspaceDialog, WorkspaceIcon } from './Navigation'
 import { useAutoRefresh } from './useAutoRefresh'
 import { contactUrgency, hoursSinceContact } from '../funnel-urgency'
 import './sales.css'
@@ -112,12 +112,20 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
     const entries=read.data?.items.filter(entry=>entry.kind===type&&(!notesOnly||entry.relatedId===id))??[]
     return entries.length?<ol className="erp-sales-events">{entries.map(entry=><li key={entry.id} hidden={!matches(entry)}>
       {historyOnly?<details className="history-event"><summary><span>{entry.body}</span><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time></summary><small>{dateLabel(entry.occurredAt)} · {commentSource[entry.source]??entry.source}{entry.author?" · "+entry.author:""}</small></details>:notesOnly?<><div className="note-identity"><span className="note-avatar">{(entry.author||'?').slice(0,2).toUpperCase()}</span><div><strong>{entry.author||'Autor não identificado'}</strong><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time></div></div><p>{entry.body}</p></>:<><time dateTime={entry.occurredAt}>{dateLabel(entry.occurredAt)}</time><small> · {commentSource[entry.source]??entry.source}{entry.author?' · '+entry.author:''}{entry.relatedId!==id&&' · '+entry.relatedId}</small><p>{entry.body}</p></>}
-      {entry.kind==='note' && <NoteRevision key={entry.revision} entry={entry} atendimentoId={id} onSave={onSave}/>}
+      {entry.kind==='note' && <NoteRevision simple={notesOnly} key={entry.revision} entry={entry} atendimentoId={id} onSave={onSave}/>}
       {entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}
     </li>)}</ol>:read.data&&!read.error&&empty&&<p className="sales-comments-empty">{empty}</p>
   }
   const note=kind==='note'
-  if(historyOnly)return <section className="sales-comments compact-history"><h2>Histórico</h2><ReadStatus read={{...read,loading:read.loading&&!read.data}}/>{list('event','Nenhum evento registrado.')}</section>
+  if(historyOnly){
+    const dayFormat=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'long'})
+    const hourFormat=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'})
+    const groups=new Map<string,CommentEntry[]>()
+    for(const entry of [...(read.data?.items??[])].filter(e=>e.kind==='event').sort((a,b)=>b.occurredAt.localeCompare(a.occurredAt))){
+      const day=dayFormat.format(new Date(entry.occurredAt));groups.set(day,[...(groups.get(day)??[]),entry])
+    }
+    return <section className="sales-comments compact-history"><h2 className="journey-pane-heading">Histórico</h2><ReadStatus read={{...read,loading:read.loading&&!read.data}}/><div className="history-groups">{[...groups].map(([day,entries])=><section key={day}><h3>{day}</h3><ol className="history-timeline">{entries.map(entry=><li key={entry.id}><details><summary><span><strong>{entry.body.startsWith('Etapa comercial: ')?entry.body.slice(17):entry.body}</strong>{entry.body.startsWith('Etapa comercial: ')&&<small>Alteração de etapa comercial</small>}</span><time dateTime={entry.occurredAt}>{hourFormat.format(new Date(entry.occurredAt))}</time></summary><p>{dateLabel(entry.occurredAt)} · {commentSource[entry.source]??entry.source}{entry.author?' · '+entry.author:''}</p>{entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}</details></li>)}</ol></section>)}{read.data&&!groups.size&&<p>Nenhum evento registrado.</p>}</div></section>
+  }
   return <><section className={'sales-comments'+(experienceId?' experience-section experience-comments':'')}>
     {!conversationOnly&&!notesOnly&&<div className="diary-controls"><h2>Diário da jornada</h2>
     <label>Registrar em <select disabled={write.busy} value={kind} onChange={event=>{
@@ -125,7 +133,7 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
     }}><option value="note">Anotações</option><option value="comment">Conversa interna</option></select></label></div>}
     {drafts[note?'comment':'note']&&<small>Rascunho em {note?'Conversa interna':'Anotações'} nesta tela.</small>}
     {conversationOnly&&<div className="chat-message-scroll">{[...(read.data?.items.filter(e=>e.kind==='comment')??[])].sort((a,b)=>a.occurredAt.localeCompare(b.occurredAt)).map((entry,i,entries)=><div key={entry.id}>{(i===0||entry.occurredAt.slice(0,10)!==entries[i-1].occurredAt.slice(0,10))&&<div className="chat-day">{new Date(entry.occurredAt).toLocaleDateString('pt-BR')}</div>}<article className="chat-bubble"><strong>{entry.author||'Autor não identificado'}</strong><p>{entry.body}</p>{entry.attachments.map((file,index)=><a key={index} download={file.name} href={`data:${file.type};base64,${file.data}`}>{file.name}</a>)}<time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</time></article></div>)}</div>}
-    <form hidden={notesOnly&&!composing} className={'erp-sales-form'+(conversationOnly?' conversation-composer':'')} key={requestId} onSubmit={event=>{
+    {!notesOnly&&<form className={'erp-sales-form'+(conversationOnly?' conversation-composer':'')} key={requestId} onSubmit={event=>{
       event.preventDefault();const form=formData(event)
       if(experienceId)void write.save('/api/erp/experiences/diario',{atendimentoId:id,source:'experiencia',relatedId:experienceId,kind,requestId,body:field(form,'comment'),author:field(form,'author')})
       else void write.save(endpoint+'/records/'+id+'/comment',{requestId,kind,comment:field(form,'comment')})
@@ -133,12 +141,13 @@ function JourneyEntries({jump,id,refresh,onSave,experienceId,showHistory,convers
       {experienceId&&<label className="experience-comment-author">Seu nome<input name="author" value={author} onChange={event=>setAuthor(event.target.value)} required maxLength={100} autoComplete="name"/></label>}
       <label className="sales-comment-field"><span className="sr-only">{note?'Anotação':'Mensagem interna'}</span><textarea aria-label={note?'Anotação':'Mensagem interna'} ref={editor} name="comment" value={drafts[kind]} onChange={event=>setDrafts({...drafts,[kind]:event.target.value})} disabled={write.busy} placeholder={note?'Adicionar anotação…':'Mensagem…'} required maxLength={experienceId?2000:8000} rows={conversationOnly?1:2}/></label>
       <button disabled={write.busy||(conversationOnly&&!drafts[kind].trim())} aria-label={note?'Registrar anotação':'Enviar mensagem'}>{conversationOnly?<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/></svg>:note?'Registrar anotação':'Enviar'}</button><WriteStatus write={conversationOnly?{...write,status:''}:write}/>
-    </form>
+    </form>}
+    {notesOnly&&composing&&<WorkspaceDialog label="Nova anotação" className="tasks-editor simple-note-editor" close={()=>{if(!write.busy)setComposing(false)}}><form onSubmit={event=>{event.preventDefault();void write.save(endpoint+'/records/'+id+'/comment',{requestId,kind:'note',comment:drafts.note})}}><h2>Nova anotação</h2><label>Descrição<textarea autoFocus required rows={5} maxLength={8000} placeholder="Escreva sua anotação…" value={drafts.note} onChange={event=>setDrafts(previous=>({...previous,note:event.target.value}))} disabled={write.busy}/></label>{write.failure&&<p role="alert">{write.failure}</p>}<footer><button type="button" disabled={write.busy} onClick={()=>setComposing(false)}>Cancelar</button><button className="primary-btn" disabled={write.busy||!drafts.note.trim()}>Salvar</button></footer></form></WorkspaceDialog>}
     <ReadStatus read={{...read,loading:read.loading&&!read.data}}/>
     {!conversationOnly&&!notesOnly&&<label className="diary-search">Buscar no diário<input type="search" value={search} placeholder="Texto, autor, origem ou data" onChange={event=>setSearch(event.target.value)}/></label>}
     {!conversationOnly&&<><h2 className={notesOnly?'journey-pane-heading':undefined} aria-label="Anotações">Anotações {notesOnly?<small>{count('note')??0} registros</small>:<>· {count('note')}</>}</h2>
     {list('note','Nenhuma anotação registrada.')}</>}
-    {notesOnly&&<div className="journey-note-add"><button type="button" className="primary-btn" onClick={()=>setComposing(v=>!v)}>{composing?'Fechar edição':'＋ Nova anotação'}</button></div>}
+    {notesOnly&&<div className="journey-note-add"><button type="button" className="primary-btn" onClick={()=>setComposing(true)}>Nova anotação</button></div>}
     {!conversationOnly&&!notesOnly&&<h2 aria-label="Conversa interna">Conversa interna · {count('comment')}</h2>}
     {!conversationOnly&&!notesOnly&&list('comment','Nenhuma mensagem interna.')}
     {!conversationOnly&&!notesOnly&&!!read.data?.legacyNotes.length&&<details><summary>Campos anteriores</summary>
