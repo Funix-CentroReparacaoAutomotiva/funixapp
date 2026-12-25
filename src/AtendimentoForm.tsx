@@ -14,7 +14,7 @@ import {validVehicleYear} from './vehicle-registration'
 import { salesChannels } from '../shared/sales'
 import type { SalesContext, SalesStage } from '../shared/sales'
 
-type InlineData = {context:SalesContext;stages:SalesStage[];scheduled:boolean;stageLocked?:boolean}
+type InlineData = {context:SalesContext;stages:SalesStage[];scheduled:boolean;stageLocked?:boolean;view?:'dados'|'comercial'}
 type Draft = AtendimentoInput & {nextContactAt?:string}
 const localDateTime = new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
 import './vehicle-registration.css'
@@ -243,14 +243,14 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
         setPhoneWarning(null);setPhoneRevisionRequired(false)
         if(!record)void createAtendimento()
       }}/>}
-      <CustomerLines principal={principal} onDiscard={discardIdentityDraft} committed={record?baseline.references:undefined} saveState={failure||conflict||phoneRevisionRequired?'error':busy?'saving':dirty?'pending':'saved'} saveError={failure} editableVehicleId={record?baseline.references?.vehicle[0]?.id:undefined} value={fields.references!} disabled={busy&&!record} onMessage={record?async(cid,index)=>{if(dirty||busy){setFailure('Aguarde o salvamento antes de abrir a conversa.');return}void cid;try{const result=await api<{conversationId:string}>(`/api/atendimentos/${record.id}/prepare-conversation`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contactIndex:index,revision:revisionRef.current})});onMessage?.(result.conversationId)}catch(e){setFailure((e as Error).message)}}:undefined} onChange={(references:CustomerReferences)=>setDraft(previous=>({...previous,references,name:references.person[0]?.text??'',phone:participantGroups(references).groups[0]?.contacts[0]?.contact.text??'',vehicle:references.vehicle[0]?.text??'',brand:references.vehicle[0]?.brand??'',model:references.vehicle[0]?.model??'',plate:references.vehicle[0]?.plate??'',fabricationYear:references.vehicle[0]?.fabricationYear??'',modelYear:references.vehicle[0]?.modelYear??''}))}/>
+      {inline?.view!=='comercial'&&<CustomerLines principal={principal} onDiscard={discardIdentityDraft} committed={record?baseline.references:undefined} saveState={failure||conflict||phoneRevisionRequired?'error':busy?'saving':dirty?'pending':'saved'} saveError={failure} editableVehicleId={record?baseline.references?.vehicle[0]?.id:undefined} value={fields.references!} disabled={busy&&!record} onMessage={record?async(cid,index)=>{if(dirty||busy){setFailure('Aguarde o salvamento antes de abrir a conversa.');return}void cid;try{const result=await api<{conversationId:string}>(`/api/atendimentos/${record.id}/prepare-conversation`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contactIndex:index,revision:revisionRef.current})});onMessage?.(result.conversationId)}catch(e){setFailure((e as Error).message)}}:undefined} onChange={(references:CustomerReferences)=>setDraft(previous=>({...previous,references,name:references.person[0]?.text??'',phone:participantGroups(references).groups[0]?.contacts[0]?.contact.text??'',vehicle:references.vehicle[0]?.text??'',brand:references.vehicle[0]?.brand??'',model:references.vehicle[0]?.model??'',plate:references.vehicle[0]?.plate??'',fabricationYear:references.vehicle[0]?.fabricationYear??'',modelYear:references.vehicle[0]?.modelYear??''}))}/>}
       <section className="at-customer-context" aria-label="Dados comerciais">
-        <h3>Dados comerciais</h3>
-        <div className="at-field"><label htmlFor="at-channel">Canal de aquisição</label><select id="at-channel" value={fields.channel??''} disabled={busy} onChange={event=>update('channel',event.target.value)}>
+        
+        {inline?.view!=='comercial'&&<div className="at-field"><label htmlFor="at-channel">Canal de aquisição</label><select id="at-channel" value={fields.channel??''} disabled={busy} onChange={event=>update('channel',event.target.value)}>
           <option value="">A definir</option>{[...new Set([...salesChannels.filter(channel=>channel!=='Recorrência'),fields.channel??''])].filter(Boolean).map(channel=><option key={channel}>{channel}</option>)}
-        </select></div>
-        {inline&&<div className="at-field"><label htmlFor="at-next-contact">Próximo contato</label><input id="at-next-contact" type="datetime-local" value={fields.nextContactAt??''} onChange={e=>update('nextContactAt',e.target.value)} /></div>}
-        {record&&!inline?.stageLocked&&<fieldset disabled={busy||dirty||conflict}>
+        </select></div>}
+        {inline&&inline.view!=='dados'&&<div className="at-field"><label htmlFor="at-next-contact">Próximo contato</label><input id="at-next-contact" type="datetime-local" value={fields.nextContactAt??''} onChange={e=>update('nextContactAt',e.target.value)} /></div>}
+        {record&&inline?.view!=='dados'&&!inline?.stageLocked&&<fieldset disabled={busy||dirty||conflict}>
           {fields.stage==='rejeitados'?<>
             <strong>Finalizado</strong>
             <p style={{whiteSpace:'pre-line'}}>{fields.rejectionReason}</p>
