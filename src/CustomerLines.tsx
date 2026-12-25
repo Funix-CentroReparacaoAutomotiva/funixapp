@@ -1,7 +1,7 @@
 import type {PrincipalIdentity} from '../shared/contracts'
 import {formatPhoneDisplay} from './phone-mask'
 import {useCustomerSuggestions} from './useCustomerSuggestions'
-import {EntityEditor} from './EntityEditor'
+import {EntityEditor,BookmarkIcon,ContactWhatsAppIcon} from './EntityEditor'
 import type {EntityRecord,EntityContact} from '../shared/customer'
 import {groupedCustomerReferences,participantGroups,payerTypes} from '../shared/customer'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
@@ -21,6 +21,8 @@ const vehicleLabel=(row:CustomerReference)=>[row.brand,row.model].filter(Boolean
 const vehicleYears=(row:CustomerReference)=>[row.fabricationYear||'—',row.modelYear||'—'].join('/')
 export function CustomerLines({principal,value,onChange,disabled,onMessage,editableVehicleId,committed,saveState='saved',saveError='',onDiscard}:{principal?:PrincipalIdentity;value:CustomerReferences;editableVehicleId?:string|null;committed?:CustomerReferences;saveState?:SaveState;saveError?:string;onDiscard?:()=>void;onChange:(v:CustomerReferences)=>void;disabled:boolean;onMessage?:(conversationId:string|null,contactIndex?:number)=>void}){
  const [editing,setEditing]=useState<CustomerRecord|null>(null)
+ const [creating,setCreating]=useState(false)
+ const [entityRecords,setEntityRecords]=useState<Record<string,EntityRecord>>({})
  const dialog=useRef<HTMLDialogElement>(null)
  const identityDialog=useRef<HTMLDialogElement>(null)
  const [identity,setIdentity]=useState<IdentityModalState|null>(null)
@@ -40,8 +42,8 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
   let active=true
   void Promise.all(entityIds.split('|').filter(Boolean).map(async id=>{
    const entity=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(id))
-   return [id,entity.preferredContactId??null] as const
-  })).then(entries=>{if(active)setPreferences(Object.fromEntries(entries))}).catch(e=>{if(active)setGroupError((e as Error).message)})
+   return [id,entity] as const
+  })).then(entries=>{if(active){setEntityRecords(Object.fromEntries(entries));setPreferences(Object.fromEntries(entries.map(([id,e])=>[id,e.preferredContactId??e.contacts[0]?.id??null])))}}).catch(e=>{if(active)setGroupError((e as Error).message)})
   return ()=>{active=false}
  },[entityIds,committed])
  async function prefer(entityId:string,contactId:string){
@@ -49,7 +51,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
    const entity=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(entityId))
    const saved=await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(entityId),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:entity.revision,preferredContactId:contactId})})
    setPreferences(previous=>({...previous,[entityId]:saved.preferredContactId??contactId}))
-   if(entityId===primaryEntity?.id)change({...latest.current,contact:latest.current.contact.map(({makePrimary:_,...c})=>c.id===contactId?{...c,makePrimary:true}:c)})
+   setEntityRecords(previous=>({...previous,[entityId]:saved}))
   }catch(e){setGroupError((e as Error).message)}
  }
 
@@ -85,9 +87,16 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
       contact:grouped.contact.filter(c=>c.participantKey!==participantKey)})
   }else change({...grouped,[kind]:grouped[kind].filter((_,n)=>n!==index)})
  }
- function addPerson(){
-  const grouped=groupedCustomerReferences(value)
-  change({...grouped,person:[...grouped.person,{id:null,text:'',participantKey:crypto.randomUUID()}]})
+ function addPerson(){setCreating(true);setEditing({id:'',kind:'entity',text:'',revision:0})}
+ function attachEntity(record:EntityRecord){
+  const grouped=groupedCustomerReferences(latest.current)
+  if(grouped.person.some(p=>p.id===record.id)){setGroupError('Esta entidade já está no Atendimento.');return}
+  const empty=grouped.person.find(p=>!p.id&&!p.text.trim()&&!grouped.contact.some(c=>c.participantKey===p.participantKey&&(c.id||c.text.trim())))
+  const key=empty?.participantKey??crypto.randomUUID()
+  const person={id:record.id,text:record.text,participantKey:key}
+  const people=empty?grouped.person.map(p=>p===empty?person:p):[...grouped.person,person]
+  change({...grouped,person:people,contact:[...grouped.contact.filter(c=>c.participantKey!==key),...record.contacts.filter(c=>!c.ownershipEndedAt).map(c=>({id:c.id,text:c.text,entityId:record.id,participantKey:key}))]})
+  setEntityRecords(old=>({...old,[record.id]:record}));setPreferences(old=>({...old,[record.id]:record.preferredContactId??record.contacts[0]?.id??null}));setEditing(null);setCreating(false)
  }
  function addPhone(key:string){
   const grouped=groupedCustomerReferences(value)
@@ -104,15 +113,12 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
   const payer=grouped.payer.map(p=>p.id===nextPerson.id?{...p,text:nextPerson.text}:p)
   change({...grouped,person:people,contact:contacts,payer})
  }
- function editSavedPerson(key:string,record:EntityRecord,added:string[],removed:Set<string>){
+ function editSavedPerson(key:string,record:EntityRecord){
   const grouped=groupedCustomerReferences(latest.current)
   const person=grouped.person.find(p=>p.participantKey===key)
   if(!person||person.id!==record.id){setGroupError('O vínculo da entidade mudou; confira a ficha antes de continuar.');return}
-  const selected=grouped.contact.filter(c=>c.participantKey===key&&!removed.has(c.id??'')).map(c=>{
-   const updated=record.contacts.find(n=>n.id===c.id)
-   return updated?{...c,text:updated.text,entityId:record.id}:c
-  })
-  for(const c of record.contacts)if(added.includes(c.id)&&!selected.some(n=>n.id===c.id))selected.push({id:c.id,text:c.text,entityId:record.id,participantKey:key})
+  const selected=record.contacts.filter(c=>!c.ownershipEndedAt).map(c=>({id:c.id,text:c.text,entityId:record.id,participantKey:key}))
+  setEntityRecords(old=>({...old,[record.id]:record}));setPreferences(old=>({...old,[record.id]:record.preferredContactId??record.contacts[0]?.id??null}))
   replacePerson(key,{...person,text:record.text},selected)
   setIdentity(null)
  }
@@ -135,12 +141,14 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
   {(groups.length?groups:[{person:{id:null,text:''} as CustomerReference,index:0,key:'legacy:0',contacts:[]}]).map(g=>{
     const closed=!!g.person.id
     const preferred=g.person.id?preferences[g.person.id]:null
+    const current=g.person.id?entityRecords[g.person.id]:undefined
+    const currentPhones=current?.contacts.filter(c=>!c.ownershipEndedAt)??[]
     return <div className="customer-primary participant-block" key={g.key} role="group" aria-label={'Pessoa '+(g.index+1)}>
       {closed?<div className="identity-card-heading">{entities.length>1&&<button type="button" className="preference-star" aria-label="Entidade principal" aria-pressed={primaryEntity?.id===g.person.id} disabled={!modalReady} onClick={()=>selectEntity(g.person.id!)}>{primaryEntity?.id===g.person.id?"★":"☆"}</button>}<strong>{g.person.text||formatPhoneDisplay(g.contacts.find(c=>!c.contact.ownershipEndedAt)?.contact.text??'')||'Entidade sem nome'}</strong><button type="button" disabled={!modalReady} aria-label="Editar cadastro selecionado" title="Editar ou trocar entidade" onClick={()=>setIdentity(identity?.kind==='person'&&identity.key===g.key&&identity.mode==='choice'?null:{kind:'person',mode:'choice',key:g.key,person:g.person})}>✎</button>{identity?.kind==='person'&&identity.key===g.key&&identity.mode==='choice'&&<div className="entity-context-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setIdentity(current=>current?.mode==='choice'?null:current)}}><button type="button" onClick={()=>setIdentity({...identity,mode:'edit'})}>Editar cadastro</button><button type="button" onClick={()=>setIdentity({...identity,mode:'replace'})}>Trocar entidade</button>{groups.length>1&&<button type="button" onClick={()=>{if(window.confirm('Retirar o vínculo desta entidade do Atendimento?')){remove('person',g.index,g.key);setIdentity(null)}}}>Remover vínculo</button>}</div>}</div>:<div><label className="customer-field-label">Nome</label>{line('person',g.person,g.index,g.key)}</div>}
       <div className="participant-contacts" role="region" aria-label="Contatos">{!closed&&<label className="customer-field-label">Contato</label>}
-        {g.contacts.length?g.contacts.map(({contact,index})=><div key={index} className={contact.id===preferred?'primary-contact-row':undefined}>
+        {closed&&current?<>{currentPhones.length?currentPhones.map(contact=><div key={contact.id} className="contextual-card-phone">{currentPhones.length>1&&<button type="button" className="contact-bookmark" aria-label="Contato principal" aria-pressed={contact.id===preferred} disabled={!modalReady} onClick={()=>void prefer(g.person.id!,contact.id)}><BookmarkIcon/></button>}<span className="identity-contact-value">{formatPhoneDisplay(contact.text)||"Telefone não informado"}</span><ContactWhatsAppIcon confirmed={contact.whatsapp.state==='available'}/></div>):<span className="identity-muted">Sem telefone</span>}</>:g.contacts.length?g.contacts.map(({contact,index})=><div key={index} className={contact.id===preferred?'primary-contact-row':undefined}>
           {line('contact',contact,index,g.key,closed)}
-          {g.contacts.filter(c=>c.contact.id&&!c.contact.ownershipEndedAt).length>1&&!contact.ownershipEndedAt&&contact.id&&g.person.id&&<button type="button" className="preference-star" aria-label="Contato principal" aria-pressed={contact.id===preferred} disabled={!modalReady} onClick={()=>void prefer(g.person.id!,contact.id!)}>{contact.id===preferred?"★":"☆"}</button>}
+          {g.contacts.filter(c=>c.contact.id&&!c.contact.ownershipEndedAt).length>1&&!contact.ownershipEndedAt&&contact.id&&g.person.id&&<button type="button" className="contact-bookmark" aria-label="Contato principal" aria-pressed={contact.id===preferred} disabled={!modalReady} onClick={()=>void prefer(g.person.id!,contact.id!)}><BookmarkIcon/></button>}
         </div>):
           closed?<span className="identity-muted">Sem telefone</span>:<input className="first-contact-input" aria-label="Telefone" placeholder="Telefone" inputMode="tel" value="" disabled={disabled} onChange={e=>{
             const grouped=groupedCustomerReferences(value)
@@ -201,9 +209,10 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
 
    <div className="identity-choice"><button type="button" onClick={()=>setIdentity({...identity,mode:'edit'})}>{identity.kind==='vehicle'?'Editar este veículo':'Editar cadastro'}</button><button type="button" onClick={()=>setIdentity({...identity,mode:'replace'})}>{identity.kind==='vehicle'?'Trocar de veículo':'Trocar entidade'}</button></div>
    {identity.kind==='person'&&groups.length>1&&<button type="button" onClick={()=>{if(window.confirm('Retirar somente o vínculo desta pessoa e dos seus contatos deste Atendimento?')){const group=groups.find(g=>g.key===identity.key);if(group)remove('person',group.index,group.key);setIdentity(null)}}}>Remover pessoa do Atendimento</button>}
-  </>:identity.kind==='vehicle'?<VehicleModal key={identity.mode} original={identity.row} mode={identity.mode} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={row=>update('vehicle',0,row)}/>:identity.mode==='edit'?<EntityEditModal key={identity.key} person={identity.person} contacts={groups.find(g=>g.key===identity.key)?.contacts.map(c=>c.contact)??[]} onClose={()=>setIdentity(null)} onSaved={(record,added,removed)=>editSavedPerson(identity.key,record,added,removed)}/>:<EntitySwapModal cadastralOnly={!!principal} key={identity.key} original={identity.person} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={(person,contacts)=>replacePerson(identity.key,person,contacts)}/>}
+  </>:identity.kind==='vehicle'?<VehicleModal key={identity.mode} original={identity.row} mode={identity.mode} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={row=>update('vehicle',0,row)}/>:identity.mode==='edit'?<EntityEditModal key={identity.key} person={identity.person} onClose={()=>setIdentity(null)} onSaved={record=>editSavedPerson(identity.key,record)}/>:<EntitySwapModal cadastralOnly={!!principal} key={identity.key} original={identity.person} persisted={!!committed} saveState={saveState} saveError={saveError} onDiscard={discardModal} onClose={()=>setIdentity(null)} onConfirm={(person,contacts)=>replacePerson(identity.key,person,contacts)}/>}
  </dialog>}
- {editing&&<dialog className="customer-record-dialog" onKeyDown={e=>e.stopPropagation()} ref={dialog} aria-label="Editar cadastro selecionado" onClose={()=>setEditing(null)}><EntityEditor key={editing.id} record={editing} onClose={()=>setEditing(null)} onSaved={record=>{
+ {editing&&<dialog className="customer-record-dialog" onKeyDown={e=>e.stopPropagation()} ref={dialog} aria-label="Editar cadastro selecionado" onClose={()=>{setEditing(null);setCreating(false)}}><header><h3>{creating?"Nova entidade":"Editar cadastro"}</h3><button type="button" aria-label="Fechar" onClick={()=>{setEditing(null);setCreating(false)}}>×</button></header><EntityEditor contextual key={editing.id} record={editing} onInspect={creating?async id=>{try{attachEntity(await api<EntityRecord>('/api/customer-records/'+encodeURIComponent(id)))}catch(e){setGroupError((e as Error).message)}}:undefined} onClose={()=>{setEditing(null);setCreating(false)}} onSaved={record=>{
+  if(creating){attachEntity(record);return}
   const next=groupedCustomerReferences(latest.current)
   const index=next.person.findIndex(r=>r.id===record.id)
   if(index>=0){
@@ -287,14 +296,8 @@ function VehicleModal({onDiscard,original,mode,persisted,saveState,saveError,onC
  {(error||submitted&&saveState==='error')&&<p role="alert">{error||saveError||'Não foi possível salvar.'}</p>}
  <div className="identity-choice"><button type="button" disabled={checking||pending} onClick={submitted?onDiscard:onClose}>{submitted?'Descartar rascunho':'Cancelar'}</button><button type="button" disabled={checking||pending} onClick={()=>void confirm()}>{pending?'Salvando…':mode==='edit'?'Salvar veículo':'Confirmar troca de veículo'}</button></div></>
 }
-function EntityEditModal({person,contacts,onClose,onSaved}:{person:CustomerReference;contacts:CustomerReference[];onClose:()=>void;onSaved:(r:EntityRecord,added:string[],removed:Set<string>)=>void}){
- const [removed,setRemoved]=useState<Set<string>>(()=>new Set())
- const [loadedEntity,setLoadedEntity]=useState<EntityRecord|null>(null)
- const [selectedNew,setSelectedNew]=useState<string[]>([])
- return <><p className="identity-muted">Corrige o cadastro existente. Os telefones com histórico do WhatsApp mantêm sua identidade.</p>
- {!!contacts.filter(c=>c.id).length&&<details><summary>Contatos vinculados a este Atendimento</summary>{contacts.filter(c=>c.id).map(c=><label key={c.id} className="identity-contact-checkbox"><input type="checkbox" checked={!removed.has(c.id!)} onChange={e=>setRemoved(previous=>{const next=new Set(previous);if(e.target.checked)next.delete(c.id!);else next.add(c.id!);return next})}/>{formatPhoneDisplay(c.text)||'Telefone não informado'}</label>)}<small>Desmarcar retira somente o vínculo desta ficha ao salvar.</small></details>}
- {!!loadedEntity?.contacts.some(c=>!contacts.some(n=>n.id===c.id))&&<details><summary>Vincular outros contatos já cadastrados</summary>{loadedEntity.contacts.filter(c=>!contacts.some(n=>n.id===c.id)).map(c=><label key={c.id} className="identity-contact-checkbox"><input type="checkbox" checked={selectedNew.includes(c.id)} onChange={e=>setSelectedNew(previous=>e.target.checked?[...previous,c.id]:previous.filter(id=>id!==c.id))}/>{formatPhoneDisplay(c.text)||'Telefone não informado'}</label>)}</details>}
- <EntityEditor record={{id:person.id!,kind:'entity',text:person.text,revision:0}} onClose={onClose} onLoaded={setLoadedEntity} onSaved={(r,added)=>onSaved(r,[...added,...selectedNew],removed)}/></>
+function EntityEditModal({person,onClose,onSaved}:{person:CustomerReference;onClose:()=>void;onSaved:(r:EntityRecord)=>void}){
+ return <><header><h3>Editar cadastro</h3><button type="button" aria-label="Fechar" onClick={onClose}>×</button></header><EntityEditor contextual record={{id:person.id!,kind:'entity',text:person.text,revision:0}} onClose={onClose} onSaved={onSaved}/></>
 }
 function EntitySwapModal({cadastralOnly,onDiscard,original,persisted,saveState,saveError,onClose,onConfirm}:{cadastralOnly:boolean;original:CustomerReference;persisted:boolean;saveState:SaveState;saveError:string;onDiscard:()=>void;onClose:()=>void;onConfirm:(person:CustomerReference,contacts:CustomerReference[])=>void}){
  const [person,setPerson]=useState<CustomerReference>({id:null,text:''}),[contact,setContact]=useState<CustomerReference>({id:null,text:''})
