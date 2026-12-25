@@ -141,7 +141,7 @@ export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect,contextu
    try{
      const saved=await api<EntityRecord>('/api/customer-records'+(entity.id?'/'+entity.id:''),{
        method:entity.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},
-       body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,registration,contacts:numbers.filter(n=>n.id||n.text.trim()),...(contextual&&preferredIndex!==null&&numbers[preferredIndex]?.text.trim()?{preferredPhone:numbers[preferredIndex]!.text}:preferred?{preferredContactId:preferred}:{}),
+       body:JSON.stringify({kind:'entity',text:entity.text,revision:entity.revision,registration,contacts:numbers.filter(n=>n.id||n.text.trim()),...(contextual&&numbers[activeIndex]?.text.trim()&&(preferredIndex!==null||!entity.preferredContactId)?{preferredPhone:numbers[activeIndex]!.text}:preferred?{preferredContactId:preferred}:{}),
          ...(accepted.length?{confirmedPhones:accepted}:{}),...(retired.length?{retireContacts:retired}:{})}),
      })
      setEntity(saved);setPreferred('');setPreferredIndex(null);setRetired([]);setConfirmed([])
@@ -163,7 +163,7 @@ export function EntityEditor({record,onSaved,onClose,onLoaded,onInspect,contextu
    <summary>Confira possíveis cadastros existentes antes de criar</summary>
    {similar.slice(0,5).map(item=><p key={item.id}>
      {[item.text,formatPhoneDisplay(item.displayPhone??'')].filter(Boolean).join(' · ')}
-     {onInspect&&<button type="button" onClick={()=>onInspect(item.id)}>Abrir cadastro</button>}
+     {onInspect&&<button type="button" onClick={()=>onInspect(item.id)}>{contextual?'Vincular cadastro':'Abrir cadastro'}</button>}
    </p>)}
  </details>}
  {!contextual&&entity.preferredContactId!==undefined&&entity.contacts.length>0&&<label>Contato principal da entidade
@@ -244,7 +244,7 @@ function EntityPhoneField({number,index,disabled,readOnly,onChange,onRemove,onSe
  }}>
    <div className="entity-number">
      <label>{!contextual&&`Telefone ${index+1}`}
-       <input aria-label={'Telefone da Entidade '+(index+1)} inputMode="tel" placeholder={contextual?"(00) 00000-0000":"+55…"} value={contextual?(focused?formatPhoneDraft(number.text):formatPhoneDisplay(number.text)):focused&&!readOnly?number.text:formatPhoneDisplay(number.text)}
+       <input aria-label={'Telefone da Entidade '+(index+1)} inputMode="tel" placeholder={contextual?"(00) 00000-0000":"+55…"} value={contextual?(focused?formatPhoneDraft(formatPhoneDisplay(number.text)||number.text):formatPhoneDisplay(number.text)):focused&&!readOnly?number.text:formatPhoneDisplay(number.text)}
          disabled={disabled} readOnly={readOnly||!!onSelect&&!!number.id} onChange={e=>onChange({...number,text:contextual?formatPhoneDraft(e.target.value):e.target.value})}/>
      </label>
      {contextual&&<ContactWhatsAppIcon confirmed={presence}/>}
