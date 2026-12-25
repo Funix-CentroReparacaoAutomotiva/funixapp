@@ -242,7 +242,8 @@ export class CustomerRepository {
   }
   commercialRecipient(atendimentoId:string) {
     const refs=this.references(atendimentoId)
-    const person=refs.person.find(p=>p.principalEntity)??(refs.person.length===1?refs.person[0]:undefined)
+    const legacyContact=!hasPrincipalEntity(this.db)?refs.contact.find(c=>c.primaryContact):undefined
+    const person=refs.person.find(p=>p.principalEntity)??refs.person.find(p=>!!legacyContact?.entityId&&p.id===legacyContact.entityId)??(refs.person.length===1?refs.person[0]:undefined)??(refs.person.every(p=>!!p.id)?refs.person[0]:undefined)
     const ambiguous=()=>{throw new ServiceError(422,'COMMERCIAL_RECIPIENT_REQUIRED','Selecione o destinatário: defina a entidade e o contato principal.')}
     if(!person?.id){
       if(refs.person.filter(p=>p.id||p.text.trim()).length>1)ambiguous()
