@@ -140,7 +140,7 @@ export function CustomerLines({principal,value,onChange,disabled,onMessage,edita
       <div className="participant-contacts" role="region" aria-label="Contatos">{!closed&&<label className="customer-field-label">Contato</label>}
         {g.contacts.length?g.contacts.map(({contact,index})=><div key={index} className={contact.id===preferred?'primary-contact-row':undefined}>
           {line('contact',contact,index,g.key,closed)}
-          {g.contacts.filter(c=>c.contact.id&&!c.contact.ownershipEndedAt).length>1&&!contact.ownershipEndedAt&&contact.id&&g.person.id&&<button type="button" className="preference-star" aria-label="Contato principal" aria-pressed={contact===primary} disabled={!modalReady} onClick={()=>void prefer(g.person.id!,contact.id!)}>{contact===primary?"★":"☆"}</button>}
+          {g.contacts.filter(c=>c.contact.id&&!c.contact.ownershipEndedAt).length>1&&!contact.ownershipEndedAt&&contact.id&&g.person.id&&<button type="button" className="preference-star" aria-label="Contato principal" aria-pressed={contact.id===preferred} disabled={!modalReady} onClick={()=>void prefer(g.person.id!,contact.id!)}>{contact.id===preferred?"★":"☆"}</button>}
         </div>):
           closed?<span className="identity-muted">Sem telefone</span>:<input className="first-contact-input" aria-label="Telefone" placeholder="Telefone" inputMode="tel" value="" disabled={disabled} onChange={e=>{
             const grouped=groupedCustomerReferences(value)
