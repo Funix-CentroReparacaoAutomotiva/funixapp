@@ -256,10 +256,13 @@ export function AtendimentoForm({ record, conversationId, onSaved, onAutoSaved, 
             <p style={{whiteSpace:'pre-line'}}>{fields.rejectionReason}</p>
             <button type="button" onClick={()=>void transition('em-negociacao')}>Retornar à negociação</button>
           </>:<>
-            <label htmlFor="at-stage">Etapa comercial</label>
-            <select id="at-stage" value={fields.stage} onChange={event=>void transition(event.target.value as Atendimento['stage'])}>
-              {(inline?.stages??ATENDIMENTO_STAGES.map(s=>({id:s.id,label:s.name}))).filter(s=>s.id!=='rejeitados').map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
+            <div style={{textAlign:'center',color:'#25466b',fontSize:'1.1rem',fontWeight:600}}>{(inline?.stages??ATENDIMENTO_STAGES.map(s=>({id:s.id,label:s.name}))).find(s=>s.id===fields.stage)?.label}</div>
+            <div role="group" aria-label="Selecionar etapa" style={{display:'flex',alignItems:'center',gap:0}}>
+              {(inline?.stages??ATENDIMENTO_STAGES.map(s=>({id:s.id,label:s.name}))).filter(s=>s.id!=='rejeitados').map((s,i,stages)=><button key={s.id} type="button" title={s.label} aria-label={s.label} aria-pressed={fields.stage===s.id} onClick={()=>{if(fields.stage!==s.id)void transition(s.id as Atendimento['stage'])}} style={{flex:1,minWidth:0,minHeight:44,padding:0,border:0,background:'transparent',display:'grid',placeItems:'center',position:'relative'}}>
+                <span aria-hidden="true" style={{position:'absolute',height:2,background:'#dce2ea',left:i===0?'50%':0,right:i===stages.length-1?'50%':0}}/>
+                <span aria-hidden="true" style={{zIndex:1,width:fields.stage===s.id?18:12,height:fields.stage===s.id?18:12,borderRadius:'50%',background:fields.stage===s.id?'#25466b':'#fff',border:'2px solid '+(fields.stage===s.id?'#25466b':'#b8c5d5'),boxShadow:fields.stage===s.id?'0 0 0 5px #e5ebf3':'none'}}/>
+              </button>)}
+            </div>
             <button type="button" onClick={()=>setClosing(!closing)}>{closing?'Cancelar':'Encerrar atendimento'}</button>
             {closing&&<>
               {reasonGroups.map(group=><fieldset key={group.kind+group.name}><legend>{group.name}</legend>
