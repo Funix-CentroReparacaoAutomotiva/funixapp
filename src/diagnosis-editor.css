@@ -139,3 +139,12 @@
 .approved-editor .diagnosis-pending-fields{padding:7px;margin-bottom:8px}
 .approved-editor .diagnosis-pending-fields button{min-height:28px;padding:3px}
 @media(max-width:360px){.approved-editor .content{padding:6px}.approved-editor .service-table-heading,.approved-editor .service{gap:2px;padding:4px;grid-template-columns:26px minmax(0,1fr) minmax(42px,.65fr) 29px minmax(43px,.55fr) 32px}.approved-editor .service .trash{width:32px}.approved-editor .service .select-box select{font-size:11px}}
+
+/* Keep the approved service grid and header stable during autosave. */
+.approved-editor .service .calculated{align-self:center;display:flex;align-items:center;justify-content:flex-end;padding:0;min-height:36px;line-height:1.2}
+.approved-editor .service-table-heading>span:nth-child(5){text-align:right}
+.approved-editor .service-table-heading>span:nth-child(4){text-align:center}
+.approved-editor .service .calculated strong[data-state=pending]{font-size:10px;overflow-wrap:normal;word-break:normal}
+.piece-header-content .piece-search-trigger:disabled,.approved-editor .diagnosis-actions .suggestion-link:disabled,.approved-editor .diagnosis-actions .piece-guide:disabled{opacity:1;cursor:wait}
+.approved-editor .diagnosis-actions>.intensity-select{grid-column:3;grid-row:1}
+.approved-editor .diagnosis-actions>.suggestion-link{grid-column:4;grid-row:1}
