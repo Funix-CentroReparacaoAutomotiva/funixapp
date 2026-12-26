@@ -7,7 +7,7 @@ import {api} from './api'
 import './guided.css'
 
 type Preview=(input:{code:string;diagnosisId:string;intensity:DiagnosisIntensity;zones:string[];access:string})=>{items:DiagnosisRecommendation[];sizing:Sizing}
-type Props = {compact?:boolean;preview?:Preview;piece:DiagnosisItem; catalog:CatalogItem[]; onApply:(patch:Partial<DiagnosisItem>)=>void}
+type Props = {compact?:boolean;disabled?:boolean;preview?:Preview;piece:DiagnosisItem; catalog:CatalogItem[]; onApply:(patch:Partial<DiagnosisItem>)=>void}
 type Line = {serviceId:string;dimensionId:string;selected:boolean;source:string}
 const sketches:Record<string,string[]>={
   corpo:['M38 31Q120 12 202 31L194 72Q120 89 46 72Z','M38 31L15 14L20 62L46 72Z M202 31L225 14L220 62L194 72Z','M44 18h18v8H44Z M178 18h18v8h-18Z'],
@@ -25,7 +25,7 @@ export function GuidedAssessment(props:Props) {
   const regions=guideRegions.get(code)
   if(!regions)return props.compact?<button type="button" className="piece-guide" disabled title="Guia indisponível para esta peça">Guia</button>:null
   if(!props.piece.enabled||props.piece.pieceReviewPending)return props.compact?<button type="button" className="piece-guide" disabled title="Habilite e confira a peça">Guia</button>:<p>Confira a identificação e habilite a peça para avaliar com o guia.</p>
-  if(props.compact)return <><button type="button" className="piece-guide" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><path d="M8 5h8a4 4 0 0 1 0 8H8a3 3 0 0 0 0 6h8"/></svg>Guia</button>{open&&<div className="piece-guide-panel"><Inspection {...props} regions={regions} code={code} cancel={()=>setOpen(false)}/></div>}</>
+  if(props.compact)return <><button type="button" className="piece-guide" disabled={props.disabled} aria-expanded={open} onClick={()=>setOpen(v=>!v)}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><path d="M8 5h8a4 4 0 0 1 0 8H8a3 3 0 0 0 0 6h8"/></svg>Guia</button>{open&&!props.disabled&&<div className="piece-guide-panel"><Inspection {...props} regions={regions} code={code} cancel={()=>setOpen(false)}/></div>}</>
   return open?<Inspection {...props} regions={regions} code={code} cancel={()=>setOpen(false)}/>:
     <button type="button" className="guide-trigger" onClick={()=>setOpen(true)}>Avaliação guiada · {part?.name}</button>
 }
