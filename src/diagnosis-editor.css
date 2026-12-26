@@ -79,3 +79,23 @@
 :is(.approved-editor,.piece-header-content) .piece-search-option[aria-selected=true]{font-weight:700}
 :is(.approved-editor,.piece-header-content) .piece-search-empty{padding:12px;color:#4d5e74;font-size:13px;font-weight:400}
 @media(max-width:390px){:is(.approved-editor,.piece-header-content) .piece-search-trigger{font-size:14px}:is(.approved-editor,.piece-header-content) .piece-search-options{max-height:min(38vh,260px)}}
+
+/* Compact piece editor, approved HML refinement. */
+.internal-page:has(.approved-editor) .diagnostics-body{display:flex;flex-direction:column;overflow:hidden!important;min-height:0}
+.internal-page .approved-editor{display:flex;flex-direction:column;flex:1;min-height:0;background:#f1f4f8}
+.approved-editor .head{flex:none;background:#25466b;padding:8px}
+.approved-editor .diagnosis-actions{grid-template-columns:32px minmax(0,1fr) minmax(78px,.65fr) 44px;gap:4px}
+.approved-editor .diagnosis-actions>.piece-toggle{width:32px;color:#b9dcff}
+.approved-editor .diagnosis-actions .top-select select{background:#25466b;border:1px solid #8499b1;border-radius:7px;padding:0 19px 0 6px;font-size:12px;height:40px}
+.approved-editor .diagnosis-actions .chev{right:4px}
+.approved-editor .diagnosis-actions .suggestion-link{display:flex;align-items:center;justify-content:center;gap:3px;min-height:40px;border:1px solid #8499b1;border-radius:7px;background:transparent;color:#fff;text-decoration:none;padding:3px;font-size:12px}
+.approved-editor .head .suggestion-controls{margin:0;color:#fff;max-height:35dvh;overflow:auto}
+.approved-editor .head .suggestion-list{border-color:#8499b1}.approved-editor .head .suggestion-option small{color:#dce7f4}
+.approved-editor .content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px}
+.approved-editor .piece-summary-bar{background:white;border-radius:9px;padding:9px;margin-bottom:6px}
+.approved-editor .piece-summary-heading{align-items:center;justify-content:space-between}.approved-editor .piece-summary-heading .title{display:flex;align-items:center;gap:6px}.approved-editor .piece-summary-heading .title .icon{color:#25466b}
+.approved-editor .piece-empty{background:white;border-radius:8px;text-align:center;color:#64748b;padding:22px 8px;margin:0 0 12px}
+.approved-editor .service,.approved-editor .component{background:white;border-radius:8px;padding:10px}
+.approved-editor .piece-fixed-actions{flex:none;display:flex;gap:8px;padding:8px 76px 8px 10px;background:#fff;border-top:1px solid #dce3ed}
+.approved-editor .piece-fixed-actions button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border:0;border-radius:8px;background:#25466b;color:#fff}
+.approved-editor .piece-fixed-actions button:disabled{opacity:.5}
