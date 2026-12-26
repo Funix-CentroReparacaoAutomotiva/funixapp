@@ -1,3 +1,4 @@
+import{applySuggestedServices}from'./apply-recommendations.ts'
 import {DIAGNOSIS_INTENSITIES}from'../shared/commercial.ts'
 import type{DiagnosisIntensity}from'../shared/commercial.ts'
 import{newServiceSelectionIssue,servicePolicy,executionScope}from'../shared/commercial-curation.ts'
@@ -124,6 +125,9 @@ export class CommercialRepository {
         if (inserted.changes) {
           this.db.prepare('UPDATE scenario_piece_flags SET enabled=1 WHERE scenario_id=? AND piece_id=?').run(scenarioId,id)
           touchComposition(this.db,atendimentoId)
+          if(initialDiagnosisId&&initialIntensity){
+            applySuggestedServices(this.db,atendimentoId,id,{revision:1,scenarioId,scenarioRevision:Number(this.db.prepare('SELECT revision FROM scenarios WHERE id=?').get(scenarioId)!.revision),diagnosisId:initialDiagnosisId,intensity:initialIntensity,mode:'automatic',idempotencyKey:randomUUID()},true)
+          }
         }
       }
       return this.list(atendimentoId,scenarioId)
