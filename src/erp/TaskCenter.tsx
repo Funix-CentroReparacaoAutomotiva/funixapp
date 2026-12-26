@@ -77,7 +77,7 @@ export function TaskCenter({ inline = false, journeyRef, recordId, openRecord, r
         {!contextual && <ComponentPendencies onOpen={openComponent?async href=>{if(await openComponent(href)){close();return true}return false}:undefined}/>}
         <ul className="workspace-task-list">{[...visible].sort((a, b) => Number(highPriority(b)) - Number(highPriority(a))).map(task =>
           <li key={task.id}><div><button className="workspace-task-record" type="button" onClick={() => setEditing(task)}>{task.title}</button>
-            {(task.priority || task.owner) && <small>{[task.priority, task.owner].filter(Boolean).join(' · ')}</small>}
+            {!inline&&(task.priority || task.owner) && <small>{[task.priority, task.owner].filter(Boolean).join(' · ')}</small>}
             {contextual && <small>{taskStatuses[task.status]}</small>}
             {!contextual && task.atendimentoId && <button className="workspace-task-record" type="button" disabled={Boolean(busy)} onClick={() => {
               if (task.atendimentoId) void openLinked(task.atendimentoId)
