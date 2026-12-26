@@ -3,9 +3,10 @@ import {removalRequest,removalReview} from '../shared/piece-removal.ts'
 import type {RemovalReview} from '../shared/piece-removal.ts'
 export type SelectionPhase='idle'|'saving'|'blocked'
 export interface SelectionState {phase:SelectionPhase;intents:ReadonlyMap<string,boolean>;error:unknown|null;deleting?:boolean}
+export type InitialDiagnosis={initialDiagnosisId:string;initialIntensity:'moderado'}
 export interface PieceSelectionTransport {
  read(scenario:string):Promise<CommercialWorkspace>
- add(codes:string[],scenario:string,revision:number):Promise<DiagnosisItem[]>
+ add(codes:string[],scenario:string,revision:number,initial?:InitialDiagnosis):Promise<DiagnosisItem[]>
  setEnabled(scenario:string,revision:number,flags:Record<string,boolean>):Promise<Scenario>
  remove(request:PieceRemoval):Promise<{removedIds:string[]}>
  confirmRemoval(review:RemovalReview):Promise<boolean>
@@ -16,6 +17,7 @@ export const emptySelectionState=():SelectionState=>({phase:'idle',intents:new M
 // Serial intentions: add absent masters, otherwise change only active-scenario flags.
 // Global removal is an explicit, separately confirmed command in the same queue.
 export class PieceSelectionQueue {
+ private initial=new Map<string,InitialDiagnosis>()
  private intents=new Map<string,boolean>()
  private codes=new Map<string,string>()
  private deleting=new Set<string>()
@@ -45,10 +47,10 @@ export class PieceSelectionQueue {
  desired(code:string,confirmed:boolean){return this.intents.get(code)??confirmed}
  private item(code:string,w=this.workspace!){return w.items.find(p=>p.pieceId===this.codes.get(code))}
  private enabled(code:string){const p=this.item(code);return Boolean(p&&this.scene().pieceFlags[p.id])}
- private reconcile(){for(const [code,on]of this.intents)if(this.deleting.has(code)?!this.item(code):this.enabled(code)===on){this.intents.delete(code);this.deleting.delete(code);this.consent.delete(code);this.batches.delete(code)}}
- enqueue(codes:string[],enabled:boolean,w:CommercialWorkspace,identities:ReadonlyMap<string,string>){return this.enqueueIntent(codes,enabled,w,identities,false)}
+ private reconcile(){for(const [code,on]of this.intents)if(this.deleting.has(code)?!this.item(code):this.enabled(code)===on){this.intents.delete(code);this.deleting.delete(code);this.consent.delete(code);this.batches.delete(code);this.initial.delete(code)}}
+ enqueue(codes:string[],enabled:boolean,w:CommercialWorkspace,identities:ReadonlyMap<string,string>,initial?:InitialDiagnosis){return this.enqueueIntent(codes,enabled,w,identities,false,initial)}
  enqueueRemoval(codes:string[],w:CommercialWorkspace,identities:ReadonlyMap<string,string>){return this.enqueueIntent(codes,false,w,identities,true)}
- private async enqueueIntent(codes:string[],enabled:boolean,w:CommercialWorkspace,identities:ReadonlyMap<string,string>,removing:boolean){
+ private async enqueueIntent(codes:string[],enabled:boolean,w:CommercialWorkspace,identities:ReadonlyMap<string,string>,removing:boolean,initial?:InitialDiagnosis){
   if(!this.active||this.phase==='blocked'||this.deleting.size||(removing&&this.phase!=='idle'))return false
   try{
    if(this.phase==='idle'){
@@ -67,7 +69,7 @@ export class PieceSelectionQueue {
     if(!this.active||epoch!==this.epoch||this.status==='blocked'||unique.some(c=>this.requests.get(c)!==sequence))return false
     for(const code of unique)this.consent.set(code,signatures.get(code)!)
    }
-   for(const code of unique){this.intents.set(code,enabled);if(removing)this.deleting.add(code);this.batches.set(code,unique)}
+   for(const code of unique){this.intents.set(code,enabled);if(initial&&!this.item(code))this.initial.set(code,initial);if(removing)this.deleting.add(code);this.batches.set(code,unique)}
    this.phase='saving';this.error=null;this.emit();queueMicrotask(()=>{void this.drain()});return true
   }catch(error){this.phase='blocked';this.error=error;this.emit();return false}
  }
@@ -85,7 +87,7 @@ export class PieceSelectionQueue {
   if(!candidates.length)return []
   const first=candidates[0]!,group=this.batches.get(first)??[first]
   const owned=(codes:string[])=>codes.filter(c=>candidates.includes(c)&&this.batches.get(c)===codes)
-  if(group.length>2)return [first]
+  if(this.initial.has(first)||group.length>2)return [first]
   if(owned(group).length>1)return owned(group)
   // Consolidate independent taps, but never split a pending Ambos to fill another batch.
   return[first,...candidates.slice(1).filter(c=>owned(this.batches.get(c)??[c]).length<=1)].slice(0,2)
@@ -99,7 +101,7 @@ export class PieceSelectionQueue {
     let expectedFlags:Record<string,boolean>|undefined
     const missing=this.batch([...this.intents].filter(([code,on])=>on&&!this.item(code)).map(([code])=>code))
     if(missing.length){
-     const result=await this.io.add(missing,scenario,this.scene().revision)
+     const result=await this.io.add(missing,scenario,this.scene().revision,this.initial.get(missing[0]!))
      if(!Array.isArray(result)||missing.some(code=>!result.some(p=>p.atendimentoId===this.at&&p.pieceId===this.codes.get(code)&&typeof p.id==='string'&&typeof p.enabled==='boolean')))throw Error('Inclusão sem confirmação legível. Confira o estado salvo antes de retomar.')
      expectedFlags=Object.fromEntries(missing.map(code=>{const item=result.find(p=>p.pieceId===this.codes.get(code))!;return[item.id,item.enabled]}))
     }else if([...this.intents].some(([code,on])=>!this.deleting.has(code)&&this.item(code)&&this.enabled(code)!==on)){
@@ -141,7 +143,7 @@ export class PieceSelectionQueue {
   if(this.phase==='saving')await this.drain()
   return this.status==='idle'
  }
- discard(){if(this.running)return false;this.intents.clear();this.deleting.clear();this.consent.clear();this.removing.clear();this.requests.clear();this.batches.clear();this.epoch++;this.workspace=null;this.phase='idle';this.error=null;this.emit();return true}
+ discard(){if(this.running)return false;this.intents.clear();this.initial.clear();this.deleting.clear();this.consent.clear();this.removing.clear();this.requests.clear();this.batches.clear();this.epoch++;this.workspace=null;this.phase='idle';this.error=null;this.emit();return true}
  suspend(){this.active=false;this.epoch++}
  resume(){this.active=true;this.emit()}
 }
