@@ -51,9 +51,8 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
   const dealSaveLock=useRef(false),dealScenario=useRef('')
   const dealSavedRef=useRef<{scenarioId:string;signature:string}|null>(null)
   const dealDraftSignatureRef=useRef('')
-  const [moreInclusion,setMoreInclusion]=useState(false)
-  const [paintRegions,setPaintRegions]=useState([true,false,false])
-  const paintDialog=useRef<HTMLDialogElement>(null)
+  const [moreInclusion,setMoreInclusion]=useState<boolean|null>(null)
+  const [paintRegions,setPaintRegions]=useState([false,false,false])
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null), [items, setItems] = useState<DiagnosisItem[]>([])
   const [pricingConfiguration,setPricingConfiguration]=useState<PricingConfiguration|null>(null)
   const [workspace,setWorkspace] = useState<CommercialWorkspace|null>(null)
@@ -432,6 +431,8 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
     return {item,included,relatedComponents,pendingFields}
   }):[]
   const started=reviewRows.some(({item,included})=>included&&fold(byId(item.pieceId)?.name??'').trim()!=='veiculo completo')
+  const inclusionOpen=moreInclusion??!started
+  const batchSelected=inclusionOpen&&paintRegions.some(Boolean)
   const paintFamilies=[
     ['para_choque_dianteiro','para_choque_traseiro','capo','para_lama','para_lama_dianteiro','tampa_porta_malas','porta_dianteira','porta_traseira','lateral_traseira','portinhola_combustivel','teto_chapa'],
     ['interno_porta_dianteira','interno_porta_traseira'],
@@ -489,18 +490,18 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
               <button type="button" className="piece-delete" aria-label={`Excluir peça ${byId(item.pieceId)?.name} de todos os cenários`} disabled={busy||pieceLocked} onClick={remove}><ApprovedIcon name="trash"/></button>
             </article></DiagnosisSwipeRow>
           })}</div>
-          <button ref={sheetOpener} aria-haspopup="dialog" className="codex-add add-piece" disabled={baseBusy} aria-expanded={selecting} onClick={() => {if(!selecting){setPath([]);setQuery('');setDiscPage(0)}setSelecting(v=>!v)}}>+ Adicionar peça</button>
-          {started&&<button type="button" className="inclusion-more" aria-expanded={moreInclusion} onClick={()=>setMoreInclusion(v=>!v)}>Outras formas de inclusão {moreInclusion?'⌃':'⌄'}</button>}
-          <div className="inclusion-options" hidden={started&&!moreInclusion}>
-            <button type="button" disabled={busy||pieceLocked} onClick={()=>{setPaintRegions([true,false,false]);paintDialog.current?.showModal()}}>Pintura completa</button>
-            {workspace&&<GuidedMap key={scenarioId} catalog={catalog.items} items={workspace.items} disabled={busy||pieceLocked||selectionQueue.status!=="idle"} choose={code=>mapPiece([code])}/>}
-          </div>
-          <dialog ref={paintDialog} className="paint-inclusion-dialog" aria-label="Pintura completa">
-            <h2>Pintura completa</h2><p>Selecione as regiões para incluir peças.</p>
-            {['Externo','Interno das portas','Interno veicular'].map((label,i)=><button type="button" key={label} aria-pressed={paintRegions[i]} onClick={()=>setPaintRegions(old=>old.map((v,j)=>i===j?!v:v))}>{label}<span>{paintRegions[i]?'✓':'○'}</span></button>)}
-            <details><summary>{paintCodes.length} peças novas previstas · conferir lista</summary><ul>{paintCodes.map(code=><li key={code}>{catalog.items.find(p=>p.code===code)?.name}</li>)}</ul></details>
-            <footer><button type="button" onClick={()=>paintDialog.current?.close()}>Cancelar</button><button type="button" disabled={!paintCodes.length||busy||pieceLocked} onClick={()=>{select(paintCodes,true);paintDialog.current?.close()}}>Adicionar peças</button></footer>
-          </dialog>
+          <section className="diagnosis-inclusion-footer">
+            <div className="diagnosis-inclusion-menu" hidden={!inclusionOpen}>
+              <strong>Pintura completa</strong>
+              {['Pintura externa','Interno das portas','Interno veicular'].map((label,i)=><button type="button" key={label} disabled={busy||pieceLocked} aria-pressed={paintRegions[i]} onClick={()=>setPaintRegions(old=>old.map((v,j)=>i===j?!v:v))}>{label}<span aria-hidden="true">{paintRegions[i]?'✓':'○'}</span></button>)}
+              {batchSelected&&<details><summary>{paintCodes.length} peças novas · conferir lista</summary><ul>{paintCodes.map(code=><li key={code}>{catalog.items.find(p=>p.code===code)?.name}</li>)}</ul></details>}
+              {workspace&&<GuidedMap key={scenarioId} catalog={catalog.items} items={workspace.items} disabled={busy||pieceLocked||selectionQueue.status!=="idle"} choose={code=>mapPiece([code])}/>}
+            </div>
+            <div className="diagnosis-split-action">
+              <button type="button" ref={sheetOpener} aria-haspopup={batchSelected?undefined:"dialog"} disabled={baseBusy||pieceLocked||(batchSelected&&(!paintCodes.length||busy||selectionQueue.status!=="idle"))} onClick={()=>{if(batchSelected){select(paintCodes,true);setPaintRegions([false,false,false]);setMoreInclusion(false);return}if(!selecting){setPath([]);setQuery('');setDiscPage(0)}setSelecting(v=>!v)}}>{batchSelected?'Adicionar selecionadas':'Adicionar peça'}</button>
+              <button type="button" aria-label="Outras formas de inclusão" aria-expanded={inclusionOpen} onClick={()=>{setMoreInclusion(!inclusionOpen);if(inclusionOpen)setPaintRegions([false,false,false])}}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d={inclusionOpen?"m6 9 6 6 6-6":"m6 15 6-6 6 6"}/></svg></button>
+            </div>
+          </section>
           {sheetSelecting&&<PieceSheet busy={baseBusy} onClose={()=>setSelecting(false)} returnFocus={returnSheetFocus}>{feedback}{picker}</PieceSheet>}
 
         </>}
