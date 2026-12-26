@@ -86,7 +86,7 @@ export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId,
     setFailure('')
     setBusy(true)
     try {
-      onSaved(await saveTask(simple ? {...draft,title:(draft.description.trim()||draft.title).slice(0,250),description:draft.description||draft.title} : draft))
+      onSaved(await saveTask(draft))
     } catch (cause) {
       setFailure((cause as Error).message)
     } finally {
@@ -100,7 +100,7 @@ export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId,
     if (!pending.current) onClose()
   }}>
     <form onSubmit={save}>
-      {simple?<header className="simple-task-heading"><h2 id="task-editor-heading">{initial.revision?"Editar tarefa":"Nova tarefa"}</h2>{recordId&&<label className="simple-task-link"><input type="checkbox" checked={initial.linkedIds ? draft.linkChange?.linked ?? initial.linkedIds.includes(recordId) : draft.atendimentoId===recordId} onChange={event=>setDraft(previous=>({...previous,...(initial.linkedIds?{linkChange:{id:recordId,linked:event.target.checked}}:{atendimentoId:event.target.checked?recordId:null})}))}/>Vincular</label>}</header>:<h2 id="task-editor-heading">{initial.revision ? 'Editar tarefa' : 'Cadastrar tarefa'}</h2>}
+      {simple?<header className="simple-task-heading"><h2 id="task-editor-heading">{initial.revision?"Editar tarefa":"Nova tarefa"}</h2></header>:<h2 id="task-editor-heading">{initial.revision ? 'Editar tarefa' : 'Cadastrar tarefa'}</h2>}
       <fieldset className="tasks-editor-fields" disabled={busy}>
         {!simple&&editorFields.filter(field => !quick || (['title','owner','priority','dueDate'].includes(field.key) || includeSector && field.key==='sector')).map(({ key, label, max, inputMode, type }) =>
           <label key={key}>{label}<input required={key === 'title'} type={type} inputMode={inputMode}
@@ -123,16 +123,16 @@ export function TaskEditor({ initial, onClose, onSaved, quick = false, recordId,
             onChange={event => setDraft({...draft,linkChange:{id:recordId,linked:event.target.checked}})} />
           Vincular ao Atendimento consultado
         </label>}
-        {recordId && !initial.revision && <label className="tasks-description tasks-reference">
+        {!simple&&recordId && !initial.revision && <label className="tasks-description tasks-reference">
           <input type="checkbox" checked={draft.atendimentoId === recordId}
             onChange={event => setDraft(previous => ({ ...previous, atendimentoId: event.target.checked ? recordId : null }))} />
           Vincular ao Atendimento consultado
         </label>}
-        <label className="tasks-description">Descrição<textarea required={simple} placeholder={simple?"O que precisa ser feito?":undefined} maxLength={4000} rows={simple?5:3} value={simple&&!draft.description&&initial.revision?draft.title:draft.description} onChange={event => update('description', event.target.value)} /></label>
+        {simple&&<label>Título<input required maxLength={250} value={draft.title} placeholder="O que precisa ser feito?" onChange={event=>update('title',event.target.value)}/></label>}<label className="tasks-description">Descrição<textarea placeholder={simple?"Informações complementares (opcional)":undefined} maxLength={4000} rows={simple?5:3} value={draft.description} onChange={event => update('description', event.target.value)} /></label>
       </fieldset>
       {failure && <p role="alert" className="form-error">{failure}</p>}
       <footer><button type="button" disabled={busy} onClick={onClose}>Cancelar</button>
-        <button className="primary-btn" disabled={busy}>{busy ? 'Salvando…' : 'Salvar tarefa'}</button></footer>
+        <button className="primary-btn" disabled={busy}>{busy ? 'Salvando…' : simple?'Salvar':'Salvar tarefa'}</button></footer>
     </form>
   </dialog>
 }
