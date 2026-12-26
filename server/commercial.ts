@@ -105,18 +105,22 @@ export class CommercialRepository {
   }
   add(atendimentoId: string, input: unknown) {
     new AtendimentoRepository(this.db).get(atendimentoId)
-    const data = object(input, ['pieceCodes','scenarioId','scenarioRevision'])
+    const data = object(input, ['pieceCodes','scenarioId','scenarioRevision','initialDiagnosisId','initialIntensity'])
+    const initialDiagnosisId = data.initialDiagnosisId === undefined ? null : text(data.initialDiagnosisId,100,true)
+    const initialIntensity = data.initialIntensity === undefined ? null : data.initialIntensity
+    if ((initialDiagnosisId===null)!==(initialIntensity===null) || (initialIntensity!==null&&!DIAGNOSIS_INTENSITIES.includes(initialIntensity as DiagnosisIntensity))) invalid('Diagnóstico inicial inválido.')
     if (!Array.isArray(data.pieceCodes) || !data.pieceCodes.length || data.pieceCodes.length > 2 || data.pieceCodes.some(v => typeof v !== 'string' || v.length > 150)) invalid('Selecione uma peça ou os dois lados.')
     const codes = [...new Set(data.pieceCodes as string[])]
     return this.transaction(() => {
       const scenarioId = selectedScenario(this.db,atendimentoId,data.scenarioId,data.scenarioRevision)
+      if(initialDiagnosisId) this.usable(initialDiagnosisId,'diagnostico')
       for (const code of codes) {
         const row = this.db.prepare("SELECT * FROM catalog_items WHERE code=? AND kind='peca'").get(code)
         if (!row) invalid('Peça sem código cadastrado. Identifique a peça no catálogo antes de compor o diagnóstico.')
         const piece = this.usable(String(row.id), 'peca')
         const now = new Date().toISOString()
         const id = randomUUID()
-        const inserted = this.db.prepare('INSERT INTO diagnosis_items(id,atendimento_id,piece_id,created_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(atendimento_id,piece_id) DO NOTHING').run(id, atendimentoId, piece.id, now, now)
+        const inserted = this.db.prepare('INSERT INTO diagnosis_items(id,atendimento_id,piece_id,created_at,updated_at,diagnosis_id,intensity) VALUES (?,?,?,?,?,?,?) ON CONFLICT(atendimento_id,piece_id) DO NOTHING').run(id, atendimentoId, piece.id, now, now, initialDiagnosisId, initialIntensity as DiagnosisIntensity|null)
         if (inserted.changes) {
           this.db.prepare('UPDATE scenario_piece_flags SET enabled=1 WHERE scenario_id=? AND piece_id=?').run(scenarioId,id)
           touchComposition(this.db,atendimentoId)
