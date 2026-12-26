@@ -26,7 +26,7 @@ export function GuidedMap({catalog,items,disabled,choose}:{
     return item&&normalize([item.name,...p.path,p.code].join(" ")).includes(normalize(query))?[{...p,item,existing:items.find(i=>i.pieceId===item.id)}]:[]
   })
   return <>
-    <button className="guide-trigger" type="button" disabled={disabled} onClick={()=>{setVisible(true);dialog.current?.showModal()}}>Avaliação guiada · escolher regiões</button>
+    <button className="guide-trigger" type="button" disabled={disabled} onClick={()=>{setVisible(true);dialog.current?.showModal()}}>Avaliação guiada</button>
     <dialog className="guided-dialog" aria-label="Regiões de intervenção" ref={dialog} onClose={()=>setVisible(false)}>
       {visible&&<div className="guided">
         <div className="guide-row"><strong>Regiões de intervenção</strong><button type="button" onClick={()=>dialog.current?.close()}>Fechar</button></div>
