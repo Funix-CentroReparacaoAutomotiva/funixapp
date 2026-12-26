@@ -433,12 +433,12 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
   const started=reviewRows.some(({item,included})=>included&&fold(byId(item.pieceId)?.name??'').trim()!=='veiculo completo')
   const inclusionOpen=moreInclusion??!started
   const batchSelected=inclusionOpen&&paintRegions.some(Boolean)
-  const paintFamilies=[
-    ['para_choque_dianteiro','para_choque_traseiro','capo','para_lama','para_lama_dianteiro','tampa_porta_malas','porta_dianteira','porta_traseira','lateral_traseira','portinhola_combustivel','teto_chapa'],
-    ['interno_porta_dianteira','interno_porta_traseira'],
-    ['interno_porta_malas','painel_lateral_interno','assoalho_porta_malas','bojo_estepe','cofre_motor_dianteiro']
+  const paintGroups=[
+    ['para_choque_dianteiro','para_lama_dianteiro__motorista','porta_dianteira__motorista','porta_traseira__motorista','caixa_de_ar__motorista','coluna_a__motorista','coluna_b__motorista','lateral_traseira__motorista','para_choque_traseiro','tampa_porta_malas','lateral_traseira__passageiro','coluna_b__passageiro','coluna_a__passageiro','caixa_de_ar__passageiro','porta_traseira__passageiro','porta_dianteira__passageiro','para_lama_dianteiro__passageiro','capo','teto_chapa'],
+    ['interno_porta_dianteira__motorista','interno_porta_traseira__motorista','interno_porta_traseira__passageiro','interno_porta_dianteira__passageiro'],
+    (catalog?.items??[]).filter(p=>p.code&&['interno_porta_malas','painel_lateral_interno','assoalho_porta_malas','bojo_estepe','cofre_motor_dianteiro'].includes(p.code.split('__')[0])).map(p=>p.code!)
   ]
-  const paintCodes=(catalog?.items??[]).filter(p=>p.kind==='peca'&&usable(p)&&p.code&&paintFamilies.some((families,i)=>paintRegions[i]&&families.includes(p.code!.split('__')[0]))&&!workspace?.items.some(item=>item.pieceId===p.id)).map(p=>p.code!)
+  const paintCodes=[...new Set(paintGroups.flatMap((codes,i)=>paintRegions[i]?codes:[]))].filter(code=>(catalog?.items??[]).some(p=>p.code===code&&p.kind==='peca'&&usable(p)&&!workspace?.items.some(item=>item.pieceId===p.id)))
   return <div className={'commercial-workspace'+(tab==='confirmacao'&&!versionId&&!production?' commercial-overview':'')}>{removal&&<RemovalConfirmation review={removal} onAnswer={answerRemoval}/>}{scenarioSlot && tab!=='resumo' && tab!=='diagnosticos' && tab!=='confirmacao' && createPortal(scenarioControl,scenarioSlot)}{tab==='resumo'&&!screen?<div className="detail-page data-page tab-surface">{data()}</div>:tab==='chat'&&!screen?<div className="chat-with-scenarios tab-surface">{(failure || scenarioGone)&&<div className="chat-commercial-alert">{feedback}{scenarioGone&&<p role="alert">Cenário anterior excluído. Selecione um cenário no menu para continuar.</p>}</div>}{reauth&&<div className="commercial-reauth"><p>Entre novamente. Os campos em edição foram preservados.</p><Login session={{authenticated:false,configured:true}} error="" refresh={()=>{}} onSession={()=>setReauth(false)}/></div>}{chat}</div>:<div className={`detail-page commercial-page ${screen?'internal-page':'tab-surface'} ${tab === 'mapa' && !screen ? 'map-page' : ''}`}>
 
     <div className="diagnostics-body" ref={body} onScroll={e=>{if(loaded)scrollPositions.set(viewKey,{top:e.currentTarget.scrollTop,left:0})}}>
