@@ -10,7 +10,7 @@ import {deliveryDateLabel,validDeliveryDate} from '../shared/delivery-date'
 import {api} from './api'
 import type {RequestFailure} from './api'
 import {money} from './money'
-import{budgetHistory}from'../shared/budget-history'
+import{budgetHistory,versionLabel}from'../shared/budget-history'
 import './budget-experience.css'
 import './os-delivery-dialog.css'
 import {DocumentButton} from './BudgetDocumentActions'
@@ -134,7 +134,7 @@ export function BudgetPanel({hideSchedule=false,at,refresh,onScheduleSaved,onBus
  const formatDate=(date:string)=>new Date(date).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'})
  const selectedMeta=versions.find(v=>v.id===versionId)
  return <section aria-label="Orçamentos emitidos">{error&&!deliveryPrompt&&<p role="alert" className="form-error">{error}</p>}
- <div className="confirmation-heading"><h2>{versionId?"Orçamento":"Orçamentos"}</h2></div>
+ <div className={hideSchedule?"confirmation-heading compact-budget-heading":"confirmation-heading"}><h2>{versionId?"Orçamento":"Orçamentos"}</h2>{hideSchedule&&<span>{versions.length} {versions.length===1?"emitido":"emitidos"}</span>}</div>
  {deliveryPrompt&&<dialog ref={dialogRef} className="os-delivery-dialog" aria-labelledby="os-delivery-title" onCancel={event=>{event.preventDefault();if(!busy)setDeliveryPrompt(null)}}>
   <h2 id="os-delivery-title">Emitir nova revisão da OS</h2>
   <p>Confirme a autorização de execução. Informe a data prevista de entrega, caso já esteja definida.</p>
@@ -165,10 +165,9 @@ export function BudgetPanel({hideSchedule=false,at,refresh,onScheduleSaved,onBus
     {orderHistory.length>1&&<details><summary>Histórico de emissões da OS</summary>{orderHistory.map((item,index)=><p key={item.revision??1}><a href={orderUrl(selected.id,item.revision??1)} target="_blank" rel="noopener noreferrer">R{String(item.revision??1).padStart(2,'0')} · {deliveryDateLabel(item.scope.deliveryDate)}</a> · {item.cancellation?'Cancelada':index===0?selectedMeta?.workOrderNeedsReissue?'Desatualizada':'Vigente':'Substituída'}</p>)}</details>}
   </>}
  </div>:versionId?<p className="at-form-hint">{error?'Versão indisponível. Use Voltar para retornar.':'Carregando documento…'}</p>:<>
- {hideSchedule&&<div className="budget-count">{versions.length} emitidos</div>}
  {budgetHistory(versions).map(group=><section key={group.id} className="budget-history-group" aria-label={group.name}>
- <h2>{group.name}</h2>
- {group.versions.map(v=><div className={`budget-history-row${v.cancelledAt?' is-cancelled':''}${stateOf(v)==='negotiating'?' is-negotiating':''}`} key={v.id}>
+ <h2>{hideSchedule&&Number.isFinite(group.order)?"Cenário "+versionLabel(group.order):group.name}</h2>
+ {group.versions.map((v,index)=>hideSchedule?<div key={v.id} className={"compact-budget-row"+(v.cancelledAt?" is-cancelled":"")}><strong className="compact-budget-code">{Number.isFinite(group.order)?versionLabel(group.order)+(index+1):v.scenarioVersion}</strong><div className="compact-budget-identity"><span>{v.documentNumber??v.label}</span><strong>{money(v.total)}</strong><time dateTime={v.createdAt}>{formatDate(v.createdAt)}</time>{v.cancelledAt&&<small>Cancelado</small>}</div><a className="compact-budget-pdf" href={budgetUrl(v.id)} target="_blank" rel="noopener noreferrer" aria-label={"Visualizar orçamento "+(v.documentNumber??v.label)}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg><span>OR</span></a><button type="button" className="compact-budget-cancel" disabled={busy||!!v.cancelledAt} onClick={()=>void cancelBudget(v.id)} aria-label="Cancelar orçamento"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg></button></div>:<div className={`budget-history-row${v.cancelledAt?' is-cancelled':''}${stateOf(v)==='negotiating'?' is-negotiating':''}`} key={v.id}>
   <button className="budget-history-open" disabled={busy} onClick={()=>onOpenVersion(v.id)} aria-label={`Consultar orçamento ${v.documentNumber??v.label}, versão ${v.scenarioVersion}`}>
    <span className={`budget-history-letter${v.cancelledAt?' is-cancelled':''}`}>{v.scenarioVersion}</span>
    <span className="budget-history-identity">
