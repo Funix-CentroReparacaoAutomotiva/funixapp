@@ -51,8 +51,9 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
   const dealSaveLock=useRef(false),dealScenario=useRef('')
   const dealSavedRef=useRef<{scenarioId:string;signature:string}|null>(null)
   const dealDraftSignatureRef=useRef('')
-  const [pieceFilter,setPieceFilter]=useState('')
-  const [scope,setScope]=useState('all')
+  const [moreInclusion,setMoreInclusion]=useState(false)
+  const [paintRegions,setPaintRegions]=useState([true,false,false])
+  const paintDialog=useRef<HTMLDialogElement>(null)
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null), [items, setItems] = useState<DiagnosisItem[]>([])
   const [pricingConfiguration,setPricingConfiguration]=useState<PricingConfiguration|null>(null)
   const [workspace,setWorkspace] = useState<CommercialWorkspace|null>(null)
@@ -422,25 +423,21 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
     if(node){setQuick(null);mapOpener.current=`[data-region="${region}"]`;setRegionKey(region);setPath([node]);setQuery('');setDiscPage(0);setSelecting(true)}
   }
   const scenarioControl=<ScenarioMenu scenarios={scenarios} selected={scenarioId} busy={busy || refreshNeeded} comparing={matrix} onSelect={chooseScenario} onAdd={addScenario} onDelete={deleteScenario} onCompare={()=>onView('comparacao')}/>
-  const searchTerms=fold(pieceFilter.trim()).split(/\s+/)
   const reviewRows=tab==='diagnosticos'?items.map(item=>{
     const piece=byId(item.pieceId)
     const included=piece?.code?selectedCode(piece.code):Boolean(active?.pieceFlags[item.id])
     const relatedComponents=workspace?.components.filter(c=>c.pieceId===item.id)??[]
     const pendingFields=piecePendingFields({...item,enabled:included,services:item.services.map(line=>({...line,enabled:Boolean(active?.serviceFlags[line.id])}))},
       relatedComponents.map(c=>({...c,enabled:Boolean(active?.componentFlags[c.id])})))
-    const text=pieceFilter?fold([piece?.name,byId(item.diagnosisId)?.name,item.intensity,item.notes,
-      ...item.services.flatMap(line=>[byId(line.serviceId)?.name,byId(line.dimensionId)?.name]),
-      ...relatedComponents.map(c=>c.name)].join(' ')):''
-    return {item,included,relatedComponents,pendingFields,matches:searchTerms.every(term=>text.includes(term))}
+    return {item,included,relatedComponents,pendingFields}
   }):[]
-  const scopes=[
-    {key:'all',label:'Todas',rows:reviewRows.filter(row=>row.matches)},
-    {key:'active',label:'Neste cenário',rows:reviewRows.filter(row=>row.matches&&row.included)},
-    {key:'pending',label:'Com pendência',rows:reviewRows.filter(row=>row.matches&&row.pendingFields.length)},
-    {key:'diagnosis',label:'Sem diagnóstico',rows:reviewRows.filter(row=>row.matches&&!row.item.diagnosisId)},
+  const started=reviewRows.some(({item,included})=>included&&fold(byId(item.pieceId)?.name??'').trim()!=='veiculo completo')
+  const paintFamilies=[
+    ['para_choque_dianteiro','para_choque_traseiro','capo','para_lama','para_lama_dianteiro','tampa_porta_malas','porta_dianteira','porta_traseira','lateral_traseira','portinhola_combustivel','teto_chapa'],
+    ['interno_porta_dianteira','interno_porta_traseira'],
+    ['interno_porta_malas','painel_lateral_interno','assoalho_porta_malas','bojo_estepe','cofre_motor_dianteiro']
   ]
-  const shown=scopes.find(group=>group.key===scope)!.rows
+  const paintCodes=(catalog?.items??[]).filter(p=>p.kind==='peca'&&usable(p)&&p.code&&paintFamilies.some((families,i)=>paintRegions[i]&&families.includes(p.code!.split('__')[0]))&&!workspace?.items.some(item=>item.pieceId===p.id)).map(p=>p.code!)
   return <div className={'commercial-workspace'+(tab==='confirmacao'&&!versionId&&!production?' commercial-overview':'')}>{removal&&<RemovalConfirmation review={removal} onAnswer={answerRemoval}/>}{scenarioSlot && tab!=='resumo' && tab!=='diagnosticos' && tab!=='confirmacao' && createPortal(scenarioControl,scenarioSlot)}{tab==='resumo'&&!screen?<div className="detail-page data-page tab-surface">{data()}</div>:tab==='chat'&&!screen?<div className="chat-with-scenarios tab-surface">{(failure || scenarioGone)&&<div className="chat-commercial-alert">{feedback}{scenarioGone&&<p role="alert">Cenário anterior excluído. Selecione um cenário no menu para continuar.</p>}</div>}{reauth&&<div className="commercial-reauth"><p>Entre novamente. Os campos em edição foram preservados.</p><Login session={{authenticated:false,configured:true}} error="" refresh={()=>{}} onSession={()=>setReauth(false)}/></div>}{chat}</div>:<div className={`detail-page commercial-page ${screen?'internal-page':'tab-surface'} ${tab === 'mapa' && !screen ? 'map-page' : ''}`}>
 
     <div className="diagnostics-body" ref={body} onScroll={e=>{if(loaded)scrollPositions.set(viewKey,{top:e.currentTarget.scrollTop,left:0})}}>
@@ -475,14 +472,7 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
           </PieceDialog>}
         </div> : <>
           <div className="diagnosis-heading"><h1>Diagnósticos</h1><span>{items.length} peça{items.length !== 1 ? 's' : ''}</span>{scenarioControl}</div>
-          {workspace&&<GuidedMap key={scenarioId} catalog={catalog.items} items={workspace.items} disabled={busy||pieceLocked||selectionQueue.status!=="idle"} choose={code=>mapPiece([code])}/> }
-          {!items.length && <p className="at-form-hint diagnosis-empty">Nenhum item adicionado. Use a busca de peças.</p>}
-          {!!items.length&&<section className="assessment-filters" aria-label="Revisar composição">
-            <input type="search" aria-label="Buscar na composição" placeholder="Peça, serviço, diagnóstico ou componente" value={pieceFilter} onChange={e=>setPieceFilter(e.target.value)}/>
-            <div>{scopes.map(group=><button key={group.key} type="button" aria-pressed={scope===group.key} onClick={()=>setScope(group.key)}>{group.label} · {group.rows.length}</button>)}</div>
-            {!shown.length&&<button type="button" onClick={()=>{setPieceFilter('');setScope('all')}}>Nenhuma peça nesta seleção. Limpar filtros</button>}
-          </section>}
-          <div className="diagnosis-list">{shown.map(({item,included,relatedComponents,pendingFields}) => {
+          <div className="diagnosis-list">{reviewRows.map(({item,included,relatedComponents,pendingFields}) => {
             const components=relatedComponents.length
             const name=byId(item.pieceId)?.name??'Peça'
             const summaryLabel=diagnosisListLabel(name,byId(item.diagnosisId)?.name??null,item.intensity)
@@ -500,6 +490,17 @@ export function CommercialPanel({ atendimentoId, tab, onDirty, onBusy, scenarioC
             </article></DiagnosisSwipeRow>
           })}</div>
           <button ref={sheetOpener} aria-haspopup="dialog" className="codex-add add-piece" disabled={baseBusy} aria-expanded={selecting} onClick={() => {if(!selecting){setPath([]);setQuery('');setDiscPage(0)}setSelecting(v=>!v)}}>+ Adicionar peça</button>
+          {started&&<button type="button" className="inclusion-more" aria-expanded={moreInclusion} onClick={()=>setMoreInclusion(v=>!v)}>Outras formas de inclusão {moreInclusion?'⌃':'⌄'}</button>}
+          <div className="inclusion-options" hidden={started&&!moreInclusion}>
+            <button type="button" disabled={busy||pieceLocked} onClick={()=>{setPaintRegions([true,false,false]);paintDialog.current?.showModal()}}>Pintura completa</button>
+            {workspace&&<GuidedMap key={scenarioId} catalog={catalog.items} items={workspace.items} disabled={busy||pieceLocked||selectionQueue.status!=="idle"} choose={code=>mapPiece([code])}/>}
+          </div>
+          <dialog ref={paintDialog} className="paint-inclusion-dialog" aria-label="Pintura completa">
+            <h2>Pintura completa</h2><p>Selecione as regiões para incluir peças.</p>
+            {['Externo','Interno das portas','Interno veicular'].map((label,i)=><button type="button" key={label} aria-pressed={paintRegions[i]} onClick={()=>setPaintRegions(old=>old.map((v,j)=>i===j?!v:v))}>{label}<span>{paintRegions[i]?'✓':'○'}</span></button>)}
+            <details><summary>{paintCodes.length} peças novas previstas · conferir lista</summary><ul>{paintCodes.map(code=><li key={code}>{catalog.items.find(p=>p.code===code)?.name}</li>)}</ul></details>
+            <footer><button type="button" onClick={()=>paintDialog.current?.close()}>Cancelar</button><button type="button" disabled={!paintCodes.length||busy||pieceLocked} onClick={()=>{select(paintCodes,true);paintDialog.current?.close()}}>Adicionar peças</button></footer>
+          </dialog>
           {sheetSelecting&&<PieceSheet busy={baseBusy} onClose={()=>setSelecting(false)} returnFocus={returnSheetFocus}>{feedback}{picker}</PieceSheet>}
 
         </>}
