@@ -85,6 +85,7 @@ export class PieceSelectionQueue {
   if(!candidates.length)return []
   const first=candidates[0]!,group=this.batches.get(first)??[first]
   const owned=(codes:string[])=>codes.filter(c=>candidates.includes(c)&&this.batches.get(c)===codes)
+  if(group.length>2)return [first]
   if(owned(group).length>1)return owned(group)
   // Consolidate independent taps, but never split a pending Ambos to fill another batch.
   return[first,...candidates.slice(1).filter(c=>owned(this.batches.get(c)??[c]).length<=1)].slice(0,2)
