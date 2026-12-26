@@ -99,3 +99,43 @@
 .approved-editor .piece-fixed-actions{flex:none;display:flex;gap:8px;padding:8px 76px 8px 10px;background:#fff;border-top:1px solid #dce3ed}
 .approved-editor .piece-fixed-actions button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border:0;border-radius:8px;background:#25466b;color:#fff}
 .approved-editor .piece-fixed-actions button:disabled{opacity:.5}
+
+/* Approved single-row service table and integrated guide. */
+.piece-header-content{display:flex;align-items:center;min-width:0;gap:4px}
+.piece-header-content>.piece-search-picker{flex:1;min-width:0}
+.header-piece-toggle{border:0;padding:0;margin:0;flex:none;min-width:0}
+.header-piece-toggle .piece-toggle{background:transparent;border:0;color:#b9dcff;width:34px;height:44px;padding:4px}
+.header-piece-toggle .icon{width:26px;height:22px}
+.detail-header .diagnosis-note-slot .plain-action{background:#30435f;border-radius:8px}
+.approved-editor .diagnosis-actions{grid-template-columns:42px minmax(0,1fr) minmax(78px,.65fr) 44px;align-items:center}
+.approved-editor .diagnosis-actions>.top-select:nth-of-type(1){grid-column:2}
+.approved-editor .piece-guide{grid-column:1;grid-row:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;background:#fff;color:#25466b;border:0;border-radius:7px;height:40px;font-size:10px;font-weight:650}
+.approved-editor .piece-guide:disabled{opacity:.55}
+.approved-editor .piece-guide-panel{grid-column:1/-1;grid-row:2;max-height:42dvh;overflow:auto;background:#fff;color:#14233f;border-radius:8px;padding:8px}
+.approved-editor .piece-summary-bar{background:transparent;padding:8px 2px;margin:4px 0 6px;border:0}
+.approved-editor .piece-summary-heading>.title{font-size:17px;font-weight:700}
+.approved-editor .component-title{margin-top:18px}
+.approved-editor .service-table-heading,.approved-editor .service{display:grid;grid-template-columns:28px minmax(0,1fr) minmax(48px,.65fr) 34px minmax(48px,.55fr) 36px;gap:4px;align-items:center;padding:6px}
+.approved-editor .service-table-heading{background:#f7f9fc;color:#64748b;font-size:10px;border-radius:8px 8px 0 0}
+.approved-editor .service{background:#fff;border:0;border-bottom:1px solid #e5eaf0;border-radius:0;margin:0;min-height:48px}
+.approved-editor .service .field-line,.approved-editor .service .detail-line{display:contents}
+.approved-editor .service .toggle{grid-column:1;grid-row:1;width:28px;padding:0;min-height:44px}
+.approved-editor .service .field-line>.select-box:first-child{grid-column:2;grid-row:1}
+.approved-editor .service .field-line>.select-box:nth-child(2){grid-column:3;grid-row:1}
+.approved-editor .service .select-box{min-width:0;margin:0}
+.approved-editor .service .select-box select{width:100%;min-width:0;font-size:12px;padding:0 12px 0 2px;border:0;background:transparent;height:40px;text-overflow:ellipsis}
+.approved-editor .service .select-box .chev{right:0;pointer-events:none}
+.approved-editor .service .select-box .chev .icon{width:11px}
+.approved-editor .service .qty{grid-column:4;grid-row:1;min-width:0;width:100%;margin:0}
+.approved-editor .service .qty input{width:100%;min-width:0;padding:2px;text-align:center;font-size:12px;height:36px}
+.approved-editor .service .calculated{grid-column:5;grid-row:1;min-width:0;text-align:right;margin:0}
+.approved-editor .service .calculated strong{font-size:11px;white-space:normal;overflow-wrap:anywhere}
+.approved-editor .service .trash{grid-column:6;grid-row:1;width:36px;height:44px;padding:6px;justify-self:center}
+.approved-editor .service .activity-notice{grid-column:1/-1;margin:0}
+.approved-editor .component{padding:7px;margin:0;border:0;border-bottom:1px solid #e5eaf0;border-radius:0}
+.approved-editor .component-first-line,.approved-editor .component-values{gap:5px;margin:0}
+.approved-editor .component-values input,.approved-editor .component-first-line .name{min-height:36px;padding:4px;font-size:12px}
+.approved-editor .component .line-annotation{background:#e4edf7;border-radius:6px;color:#25466b;min-width:36px;min-height:36px}
+.approved-editor .diagnosis-pending-fields{padding:7px;margin-bottom:8px}
+.approved-editor .diagnosis-pending-fields button{min-height:28px;padding:3px}
+@media(max-width:360px){.approved-editor .content{padding:6px}.approved-editor .service-table-heading,.approved-editor .service{gap:2px;padding:4px;grid-template-columns:26px minmax(0,1fr) minmax(42px,.65fr) 29px minmax(43px,.55fr) 32px}.approved-editor .service .trash{width:32px}.approved-editor .service .select-box select{font-size:11px}}
