@@ -148,3 +148,5 @@
 .piece-header-content .piece-search-trigger:disabled,.approved-editor .diagnosis-actions .suggestion-link:disabled,.approved-editor .diagnosis-actions .piece-guide:disabled{opacity:1;cursor:wait}
 .approved-editor .diagnosis-actions>.intensity-select{grid-column:3;grid-row:1}
 .approved-editor .diagnosis-actions>.suggestion-link{grid-column:4;grid-row:1}
+
+.approved-editor .piece-note-editor{margin-top:8px}.approved-editor .piece-note-editor .piece-note{margin:0;width:100%;box-sizing:border-box}.approved-editor .piece-note-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;color:#e2edf9;font-size:11px}.approved-editor .piece-note-footer button{border:1px solid #a8bed7;background:transparent;color:#fff;border-radius:6px;padding:5px 12px;min-height:32px;font-size:12px}
