@@ -44,9 +44,11 @@ export class PricingConfigurationRepository {
    const tables=options('tables'),colors=options('colors'),risks=options('risks'), repo=new CommercialRepository(this.db)
    const previousServices=this.get().config.services
    const services=array(c.services).map(raw=>{
-    const s=inputObject(raw,['serviceId','base','dimensions','colorFactorEnabled','discountable','billable']),serviceId=string(s.serviceId,100)
+    const s=inputObject(raw,['serviceId','base','dimensions','colorFactorEnabled','discountable','billable','riskFactorEnabled']),serviceId=string(s.serviceId,100)
     const previous=previousServices.find(v=>v.serviceId===serviceId)
-    const flags:Pick<ServicePricing,'colorFactorEnabled'|'discountable'|'billable'>={}
+    const flags:Pick<ServicePricing,'colorFactorEnabled'|'discountable'|'billable'|'riskFactorEnabled'>={}
+    const riskEnabled=s.riskFactorEnabled??previous?.riskFactorEnabled
+    if(riskEnabled!==undefined){if(typeof riskEnabled!=='boolean')invalid('Incidência de FR inválida.');flags.riskFactorEnabled=riskEnabled as boolean}
     for(const key of ['colorFactorEnabled','discountable','billable'] as const){
      const value=s[key]===undefined?previous?.[key]:s[key]
      if(value===undefined)continue
