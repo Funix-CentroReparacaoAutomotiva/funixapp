@@ -49,7 +49,7 @@ export function calculate(items:DiagnosisItem[],components:ComponentItem[],catal
     if(special.length){unit=Q.from(special[0]!.unit).ceilUnit();line.path='special';line.factors={specialUnit:special[0]!.unit}}
     else {
      if(pricing?.colorFactorEnabled===null)throw new Error('Habilitação de FC do serviço pendente.')
-     const base=required(pricing?.base,'Preço base'),fd=required(dim?.fd,'FD'),fv=required(table?.factor,'FV'),fc=pricing?.colorFactorEnabled===false?Q.from('1'):required(color?.factor,'FC'),fr=required(risk?.factor,'FR')
+     const base=required(pricing?.base,'Preço base'),fd=required(dim?.fd,'FD'),fv=required(table?.factor,'FV'),fc=pricing?.colorFactorEnabled===false?Q.from('1'):required(color?.factor,'FC'),fr=pricing?.riskFactorEnabled===false?Q.from('1'):required(risk?.factor,'FR')
      unit=base.mul(fd).mul(fv).mul(fc).mul(fr).ceilUnit();line.path='normal';line.factors={base:base.toString(),FD:fd.toString(),FV:fv.toString(),FC:fc.toString(),FR:fr.toString()}
     }
     line.unit=unit.toString();line.finalUnit=line.unit;line.total=unit.mul(Q.from(service.quantity)).toString()
@@ -122,8 +122,8 @@ export function calculate(items:DiagnosisItem[],components:ComponentItem[],catal
     // its original unit and report the real residual for explicit acceptance.
     const minimum=exact(last.unit!),quantity=Q.from(last.quantity)
     if(desired.n>=0n){
-     const grid=desired.div(quantity).mul(new Q(20n)),low=grid.floor(),high=grid.ceil()
-     const choices=[minimum,...[low,high].filter(n=>n>=0n).map(n=>new Q(n,20n)).filter(n=>n.cmp(minimum)>=0)]
+     const grid=desired.div(quantity).mul(new Q(10n)),low=grid.floor(),high=grid.ceil()
+     const choices=[minimum,...[low,high].filter(n=>n>=0n).map(n=>new Q(n,10n)).filter(n=>n.cmp(minimum)>=0)]
      choices.sort((a,b)=>a.mul(quantity).sub(desired).abs().cmp(b.mul(quantity).sub(desired).abs()))
      last.finalUnit=choices[0]!.toString();last.total=choices[0]!.mul(quantity).toString()
     } else {last.finalUnit=minimum.toString();last.total=minimum.mul(quantity).toString()}
