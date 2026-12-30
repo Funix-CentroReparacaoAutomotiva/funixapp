@@ -16,7 +16,7 @@ export class Q {
   abs(){return new Q(this.n<0n?-this.n:this.n,this.d)}
   floor(){return this.n>=0n?this.n/this.d:-((-this.n+this.d-1n)/this.d)}
   ceil(){return -new Q(-this.n,this.d).floor()}
-  ceilUnit(){return new Q(this.mul(new Q(20n)).ceil(),20n)}
+  ceilUnit(){return new Q(this.mul(new Q(10n)).ceil(),10n)}
   toString(){
     let d=this.d,two=0,five=0
     while(d%2n===0n){d/=2n;two++}while(d%5n===0n){d/=5n;five++}
