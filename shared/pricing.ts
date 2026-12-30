@@ -6,7 +6,7 @@ export interface TechnicalStage { presentation?:StagePresentation; id: string; n
 export interface ServicePricing {
  serviceId: string; base: string | null
  // Missing FC keeps legacy V7 behavior (on); null is an explicit unresolved decision.
- colorFactorEnabled?: boolean | null; discountable?: boolean; billable?: boolean | null
+ riskFactorEnabled?: boolean; colorFactorEnabled?: boolean | null; discountable?: boolean; billable?: boolean | null
  dimensions: {dimensionId: string; fd: string | null; stages: TechnicalStage[]}[]
 }
 export interface PricingConfig {
