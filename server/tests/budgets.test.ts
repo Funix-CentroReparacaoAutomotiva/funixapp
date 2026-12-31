@@ -76,7 +76,7 @@ test('N immutable budget versions include 26 Z/27 AA; PDF bytes and snapshots su
   const preview=repo.preview(f.at.id,input);assert.equal(preview.canEmit,true)
   const firstPayload={...input,previewToken:preview.token,idempotencyKey:randomUUID()},first=(await repo.emit(f.at.id,firstPayload)),pdf=repo.pdf(f.at.id,first.id)
   assert.match(pdf.subarray(0,8).toString(),/^%PDF-1.7/);assert.match(pdf.toString('latin1'),/\/ToUnicode/);assert.match(pdf.toString('latin1'),/\/FontFile2/)
-  assert.equal(first.snapshot.calculation.total,'300.15')
+  assert.equal(first.snapshot.calculation.total,'300.3')
   for(let i=2;i<=27;i++){
    const p=repo.preview(f.at.id,input),v=(await repo.emit(f.at.id,{...input,previewToken:p.token,idempotencyKey:randomUUID()}))
    assert.equal(v.sequence,i);if(i===26)assert.equal(v.label,'Z');if(i===27)assert.equal(v.label,'AA')

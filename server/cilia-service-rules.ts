@@ -2,9 +2,9 @@ import {normalizeCiliaPieceTitle,suggestCiliaPiece} from './cilia-piece-rules.ts
 import {suggestCiliaRemovalSpecialty} from './cilia-removal-specialty.ts'
 import {CILIA_SPECIALTY_TITLE_REVIEW} from '../shared/cilia-preview.ts'
 
-export const CILIA_SERVICE_RULE_VERSION='cilia-service-candidates-v3'
+export const CILIA_SERVICE_RULE_VERSION='cilia-service-candidates-v4'
 const prefix='coda:2zsjI-nqWr:grid-lhdFxol6x-:'
-const ids={montagem:prefix+'i-vmJ3Org23i',funilaria:prefix+'i-q8IL0mnuIJ',pintura:prefix+'i-XDTMBmueos',degrade:prefix+'i-SW0n7TLbtf',reparo:prefix+'i-5zkNjBv-Zg',eletrica:prefix+'i-6FW6UIOr8H',mecanica:prefix+'i-RoaRcVLUCo',vidracaria:prefix+'i-6v-u7Wk73b',tapecaria:prefix+'i-kNfje5jSDQ'} as const
+const ids={montagem:prefix+'i-vmJ3Org23i',funilaria:prefix+'i-q8IL0mnuIJ',pintura:prefix+'i-XDTMBmueos',reparo:prefix+'i-5zkNjBv-Zg',eletrica:prefix+'i-6FW6UIOr8H',mecanica:prefix+'i-RoaRcVLUCo',vidracaria:prefix+'i-6v-u7Wk73b',tapecaria:prefix+'i-kNfje5jSDQ'} as const
 export type CiliaServiceSource={id:string;name:string;typeKind:string;scope:string;removalKind:string|null;netPrice:string|null;supplyKind:string;rawFlags:{troca:boolean};operations:readonly {kind:'T'|'RI'|'R'|'P';hours:string|null;rate:string|null;amount:string|null}[]}
 type Catalog=Parameters<typeof suggestCiliaPiece>[1]
 type Steering=Parameters<typeof suggestCiliaPiece>[2]
@@ -57,8 +57,8 @@ export function suggestCiliaServices<T extends CiliaServiceSource>(row:T,catalog
    keys=plastic.test(title)?['funilaria','reparo']:['funilaria']
    if(keys.length>1)extra.push('REPAIR_METHOD_REVIEW')
   }else if(op.kind==='P'){
-   keys=blend.has(title)?['degrade']:['pintura']
-   if(/\b(MICROPINTURA|POLIMENTO|PRIMER)\b/.test(title))extra.push('PAINT_SCOPE_REVIEW')
+   keys=['pintura']
+   if(blend.has(title)||/\b(MICROPINTURA|POLIMENTO|PRIMER)\b/.test(title))extra.push('PAINT_SCOPE_REVIEW')
   }
   return propose(row.id+':op-'+(index+1),op.kind,op.hours,op.rate,op.amount,keys,extra)
  })

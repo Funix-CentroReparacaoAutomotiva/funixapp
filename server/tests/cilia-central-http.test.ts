@@ -44,10 +44,10 @@ test('Central V52 authenticates, estimates, negotiates and recalculates without 
   assert.equal((await h.request(path,'POST',{},cookie)).status,422)
   const response=await h.request(path,'POST',file,cookie);assert.equal(response.status,200)
   const result=await response.json() as CiliaValidation,group=result.pieces[0]!.services[0]!
-  assert.equal(group.selection?.origin,'estimated');assert.equal(result.negotiation.original,'100.05');assert.equal(result.negotiation.final,'40')
+  assert.equal(group.selection?.origin,'estimated');assert.equal(result.negotiation.original,'100.1');assert.equal(result.negotiation.final,'40')
   const body={...file,evidenceSha256:result.evidenceSha256,context:result.context,dimensions:{[group.key]:{dimensionId:h.f.batchDimension,quantity:'2'}}}
   const edited=await h.request(path,'POST',body,cookie);assert.equal(edited.status,200)
-  const next=await edited.json() as CiliaValidation;assert.equal(next.negotiation.original,'200.1');assert.equal(next.negotiation.final,'40')
+  const next=await edited.json() as CiliaValidation;assert.equal(next.negotiation.original,'200.2');assert.equal(next.negotiation.final,'40')
   assert.equal((await h.request(path,'POST',{...body,evidenceSha256:'0'.repeat(64)},cookie)).status,409)
   assert.equal((await h.request(path,'PATCH',body,cookie)).status,405)
   assert.equal(h.fingerprint(),before)
@@ -75,7 +75,7 @@ test('Official production origin permits preview independently of dictionary and
   const response=await h.request(path,'POST',{...file,attendanceId:h.f.at.id},cookie)
   assert.equal(response.status,200)
   const result=await response.json() as CiliaValidation
-  assert.equal(result.negotiation.original,'100.05')
+  assert.equal(result.negotiation.original,'100.1')
   assert.equal(result.negotiation.final,'40')
   assert.equal(result.attendance?.plateComparison,'match')
   const body={...file,attendanceId:h.f.at.id,reviewAttendanceId:h.f.at.id,attendanceRevision:result.attendance!.revision,context:result.context,evidenceSha256:result.evidenceSha256,dictionaryRevision:0,reviewSteering:'left'}
@@ -176,7 +176,7 @@ test(`Linked Cilia simulation uses the actual attendance settings, rejects misma
   assert.equal(linked.attendance?.id,a.id)
   assert.equal(linked.attendance?.plateComparison,'match')
   assert.equal(linked.tableName,'Tabela vinculada QA')
-  assert.equal(linked.negotiation.original,'200.05')
+  assert.equal(linked.negotiation.original,'200.1')
   assert.equal(linked.context.settingsRevision,h.f.pricing.settings(a.id).revision)
   assert.equal((await h.request(path,'POST',{...upload('pdf',pdf(pdfReconciledLaborLines('AAA-1A11'))),attendanceId:a.id},cookie)).status,422)
   const token={...file,attendanceId:a.id,reviewAttendanceId:a.id,attendanceRevision:linked.attendance!.revision,context:linked.context,evidenceSha256:linked.evidenceSha256}

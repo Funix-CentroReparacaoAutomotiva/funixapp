@@ -8,7 +8,7 @@ test('totals come from the pricing engine and excluded lines are ignored',()=>{
  const f=calculationFixture()
  const calc=f.run()
  const result=pieceFinancialSummary(calc)
- assert.equal(result.p!.serviceTotal,'300.15')
+ assert.equal(result.p!.serviceTotal,'300.3')
  assert.equal(result.p!.componentTotal,'0')
  const extra:PricedLine={...calc.lines[0]!,id:'inactive',kind:'component',included:false,total:null}
  assert.deepEqual(pieceFinancialSummary({...calc,lines:[...calc.lines,extra]}),result)
@@ -49,7 +49,7 @@ test('scenario inclusion controls the total; the global discount is not distribu
  const f=calculationFixture()
  const {calculate}=await import('../pricing-engine.ts')
  const standard=f.run()
- assert.equal(pieceFinancialSummary(standard).p!.serviceTotal,'300.15')
+ assert.equal(pieceFinancialSummary(standard).p!.serviceTotal,'300.3')
  f.scenario.serviceFlags.l=false
  assert.equal(pieceFinancialSummary(f.run()).p!.serviceTotal,'0')
  f.scenario.serviceFlags.l=true
@@ -57,6 +57,6 @@ test('scenario inclusion controls the total; the global discount is not distribu
  assert.equal(pieceFinancialSummary(f.run()).p!.serviceTotal,'0')
  f.scenario.pieceFlags.p=true
  const discounted=calculate(f.items,f.components,f.catalog,f.scenario,f.config,f.settings,{mode:'discount',value:'10',acknowledgeResidual:false})
- assert.equal(discounted.total,'290.15')
- assert.equal(pieceFinancialSummary(discounted).p!.serviceTotal,'300.15')
+ assert.equal(discounted.total,'290.3')
+ assert.equal(pieceFinancialSummary(discounted).p!.serviceTotal,'300.3')
 })

@@ -46,7 +46,7 @@ test('Issue20 four FV factors and exact exception keep cents ceiling, quantities
  for(const [factor,unit,total] of [['1','21.5','5.375'],['0.8','17.2','4.3'],['0.6','12.9','3.225'],['0','0','0']]){f.config.tables[0]!.factor=factor!;const c=f.run();assert.equal(c.lines[0]!.unit,unit);assert.equal(c.total,total);assert.equal(c.energy,'1.25')}
  s.colorFactorEnabled=null;s.discountable=false;s.base=null;s.dimensions[0]!.fd=null;f.config.colors=[];f.config.risks=[];f.config.tables[0]!.factor=null
  f.config.specialPrices=[{tableId:'table',serviceId:'svc',dimensionId:'dim',unit:'5.01'}]
- const special=f.run();assert.deepEqual(special.errors,[]);assert.equal(special.lines[0]!.unit,'5.05');assert.equal(special.energy,'1.25')
+ const special=f.run();assert.deepEqual(special.errors,[]);assert.equal(special.lines[0]!.unit,'5.1');assert.equal(special.energy,'1.25')
  assert(calculate(f.items,[],f.catalog,f.scenario,f.config,f.settings,{mode:'discount',value:'0.01',acknowledgeResidual:false}).errors.some(e=>e.includes('descontáveis')))
  s.discountable=true;assert.deepEqual(calculate(f.items,[],f.catalog,f.scenario,f.config,f.settings,{mode:'discount',value:'0.01',acknowledgeResidual:false}).errors,[])
  f.config.specialPrices[0]!.tableId='other';assert(f.run().errors.some(e=>e.includes('Habilitação de FC')))

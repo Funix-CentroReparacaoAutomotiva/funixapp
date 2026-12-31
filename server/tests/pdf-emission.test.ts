@@ -131,7 +131,7 @@ test('PDF mapping: repeated service clusters, exact fractional components, curre
   const req={scenarioId:f.scenario.id,negotiation:{mode:'discount',value:'1',acknowledgeResidual:false}},p=f.b.preview(f.at.id,req),v=await f.b.emit(f.at.id,{...req,previewToken:p.token,idempotencyKey:randomUUID()}),doc=toJsreportData(v)
   assert.equal(doc.diagnosticos[0]!.clusters.length,2);assert.match(doc.diagnosticos[0]!.resumo,/Quebrado QA moderado/);const cluster=doc.diagnosticos[0]!.clusters[0]!;assert(cluster.tipo==='servico');assert(cluster.descricaoTexto.some(s=>s.includes('Etapa sintética')));assert(!cluster.descricaoTexto.some(s=>s.includes('0.25')||s.includes('Nota QA')))
   assert.equal(doc.financeiro.desconto,'R$ 1,00');assert.deepEqual(v.snapshot.calculation,p.snapshot.calculation)
-  const components=doc.diagnosticos[0]!.clusters[1]!;assert(components.tipo==='itens');assert.equal(components.itensDetalhados[0]!.quantidade,'0.25');assert.equal(components.itensDetalhados[0]!.valorUnitario,'R$ 20,05')
+  const components=doc.diagnosticos[0]!.clusters[1]!;assert(components.tipo==='itens');assert.equal(components.itensDetalhados[0]!.quantidade,'0.25');assert.equal(components.itensDetalhados[0]!.valorUnitario,'R$ 20,10')
  }finally{db.close()}
 })
 test('PDF V11→V12 upgrade keeps historical identities, snapshots/PDFs, all old fields and starts above existing serial',async()=>{

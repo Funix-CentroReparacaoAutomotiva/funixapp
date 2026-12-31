@@ -5,15 +5,15 @@ import{tmpdir}from'node:os'
 import{join}from'node:path'
 import{randomUUID}from'node:crypto'
 import{openDatabase}from'../database.ts'
-import{curationFixture}from'./fixtures/curation.ts'
+import{curationFixture,legacyTechnicalLine}from'./fixtures/curation.ts'
 import{BudgetRepository}from'./fixtures/budget-renderer.ts'
 import{CURATION_STAMP}from'../curation.ts'
 import{SERVICE_POLICIES,newServiceSelectionIssue,executionScope,codaServiceId,serviceDisplayName,servicePolicy}from'../../shared/commercial-curation.ts'
 const request=(scenarioId:string)=>({scenarioId,negotiation:{mode:'none'}})
 function errorCode(e:unknown,code:string){return(e as{code:string}).code===code}
 
-test('curation has 28 stable IDs, 2 hidden, 4 not billed, 5 conditional external and one blocked two-source activity',()=>{
- const all=Object.values(SERVICE_POLICIES);assert.equal(all.length,28);assert.equal(all.filter(p=>!p.visible).length,2);assert.equal(all.filter(p=>p.billing==='not_billed').length,4);assert.equal(all.filter(p=>p.execution==='external_confirmation').length,5);assert.equal(all.filter(p=>p.canonicalBlocked).length,2)
+test('curation has 28 stable IDs, 5 hidden, 3 not billed, 5 conditional external and one blocked two-source activity',()=>{
+ const all=Object.values(SERVICE_POLICIES);assert.equal(all.length,28);assert.equal(all.filter(p=>!p.visible).length,5);assert.equal(all.filter(p=>p.billing==='not_billed').length,3);assert.equal(all.filter(p=>p.execution==='external_confirmation').length,5);assert.equal(all.filter(p=>p.canonicalBlocked).length,2)
  assert(newServiceSelectionIssue(codaServiceId('i-unknown')));assert.equal(newServiceSelectionIssue('manual-operator-id'),null)
 })
 
@@ -33,20 +33,20 @@ test('hidden new lines and either canonical alias are blocked by backend; existi
 
 test('mixed not-billed activities never require price/FD/FC/FR or enter subtotal, discount or negotiation; energy and deadline still count',()=>{
  const db=openDatabase(':memory:')
- try{const f=curationFixture(db),cfg=f.pricing.get();const free=cfg.config.services.find(s=>s.serviceId===f.ids.free)!;free.base=null;free.dimensions[0]!.fd=null;f.pricing.save({revision:cfg.revision,config:cfg.config})
-  const item=f.commercial.updateDiagnosis(f.at.id,f.item.id,{revision:f.item.revision,services:[...f.item.services,{serviceId:f.ids.free,dimensionId:f.dimensions.free,quantity:'0.25'}]})
+ try{const f=curationFixture(db),cfg=f.pricing.get();const free=cfg.config.services.find(s=>s.serviceId===f.ids.technical)!;free.base=null;free.dimensions[0]!.fd=null;f.pricing.save({revision:cfg.revision,config:cfg.config})
+  const item=legacyTechnicalLine(db,f,f.item,true,'0.25')
   const repo=new BudgetRepository(db),p=repo.preview(f.at.id,request(f.scenario.id)),c=p.snapshot.calculation,l=c.lines.find(l=>l.id===item.services[1]!.id)!
-  assert(p.canEmit);assert.equal(c.total,'300.15');assert.equal(c.energy,'16.25');assert.equal(c.days,'5');assert.equal(l.billing,'not_billed');assert.equal(l.unit,null);assert.equal(l.finalUnit,null);assert.equal(l.total,null);assert.deepEqual(l.factors,{})
-  for(const mode of ['discount','adjust']as const){const result=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode,value:'10',acknowledgeResidual:true}}).snapshot.calculation;assert.equal(result.lines.find(l=>l.id===item.services[1]!.id)!.total,null);assert.equal(result.discountEligibleSubtotal,'300.15')}
+  assert(p.canEmit);assert.equal(c.total,'300.3');assert.equal(c.energy,'16.25');assert.equal(c.days,'5');assert.equal(l.billing,'not_billed');assert.equal(l.unit,null);assert.equal(l.finalUnit,null);assert.equal(l.total,null);assert.deepEqual(l.factors,{})
+  for(const mode of ['discount','adjust']as const){const result=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode,value:'10',acknowledgeResidual:true}}).snapshot.calculation;assert.equal(result.lines.find(l=>l.id===item.services[1]!.id)!.total,null);assert.equal(result.discountEligibleSubtotal,'300.3')}
  }finally{db.close()}
 })
 
 test('only not-billed activities may emit an actual zero-total budget, without synthetic unit prices; missing energy/capacity blocks safely and snapshot/PDF stay frozen',async ()=>{
  const db=openDatabase(':memory:')
- try{const f=curationFixture(db),item=f.commercial.updateDiagnosis(f.at.id,f.item.id,{revision:f.item.revision,services:[{serviceId:f.ids.free,dimensionId:f.dimensions.free,quantity:'1'}]}),cfg=f.pricing.get();cfg.config.tables=[];cfg.config.colors=[];cfg.config.risks=[];cfg.config.services.find(s=>s.serviceId===f.ids.free)!.base=null;cfg.config.services.find(s=>s.serviceId===f.ids.free)!.dimensions[0]!.fd=null;f.pricing.save({revision:cfg.revision,config:cfg.config});f.pricing.saveSettings(f.at.id,{revision:f.pricing.settings(f.at.id).revision,tableId:null,colorId:null,riskId:null,mrId:null})
+ try{const f=curationFixture(db),item=legacyTechnicalLine(db,f,f.item,false,'1'),cfg=f.pricing.get();cfg.config.tables=[];cfg.config.colors=[];cfg.config.risks=[];cfg.config.services.find(s=>s.serviceId===f.ids.technical)!.base=null;cfg.config.services.find(s=>s.serviceId===f.ids.technical)!.dimensions[0]!.fd=null;f.pricing.save({revision:cfg.revision,config:cfg.config});f.pricing.saveSettings(f.at.id,{revision:f.pricing.settings(f.at.id).revision,tableId:null,colorId:null,riskId:null,mrId:null})
   const b=new BudgetRepository(db),req=request(f.scenario.id),p=b.preview(f.at.id,req);assert(p.canEmit);assert.equal(p.snapshot.calculation.nonBillableOnly,true);assert.equal(p.snapshot.calculation.total,'0');assert.equal(p.snapshot.calculation.lines[0]!.unit,null);assert.equal(p.snapshot.calculation.energy,'5');assert.deepEqual(p.snapshot.commercialCuration,CURATION_STAMP)
   const key=randomUUID(),v=(await b.emit(f.at.id,{...req,previewToken:p.token,idempotencyKey:key})),pdf=b.pdf(f.at.id,v.id);assert.equal((await b.emit(f.at.id,{...req,previewToken:p.token,idempotencyKey:key})).id,v.id)
-  const conf=f.pricing.get();conf.config.services.find(s=>s.serviceId===f.ids.free)!.dimensions[0]!.stages=[];f.pricing.save({revision:conf.revision,config:conf.config});const blocked=b.preview(f.at.id,req);assert(!blocked.canEmit);assert.equal(blocked.snapshot.calculation.energy,'0');assert(blocked.snapshot.calculation.errors.some(e=>e.includes('Etapas técnicas')))
+  const conf=f.pricing.get();conf.config.services.find(s=>s.serviceId===f.ids.technical)!.dimensions[0]!.stages=[];f.pricing.save({revision:conf.revision,config:conf.config});const blocked=b.preview(f.at.id,req);assert(!blocked.canEmit);assert.equal(blocked.snapshot.calculation.energy,'0');assert(blocked.snapshot.calculation.errors.some(e=>e.includes('Etapas técnicas')))
   assert.deepEqual(b.get(f.at.id,v.id),v);assert.deepEqual(b.pdf(f.at.id,v.id),pdf);assert.equal(f.commercial.list(f.at.id)[0]!.services[0]!.id,item.services[0]!.id)
  }finally{db.close()}
 })

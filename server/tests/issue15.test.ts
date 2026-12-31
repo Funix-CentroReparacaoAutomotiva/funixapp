@@ -78,7 +78,7 @@ test('piece totals are exact backend outputs, honor parent/child flags, keep rea
  try{
   const f=commercialFixture(db),repo=new BudgetRepository(db),parts=new ComponentRepository(db)
   const p=component(f,db),input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
-  let c=repo.preview(f.at.id,input).snapshot.calculation;assert.equal(c.pieceTotals![0]!.total,'320.15')
+  let c=repo.preview(f.at.id,input).snapshot.calculation;assert.equal(c.pieceTotals![0]!.total,'320.3')
   let s=f.scenarios.list(f.at.id)[0]!
   s=f.scenarios.update(f.at.id,s.id,{revision:s.revision,serviceFlags:{[f.item.services[0]!.id]:false}})
   assert.equal(repo.preview(f.at.id,input).snapshot.calculation.pieceTotals![0]!.total,'20')
@@ -98,9 +98,9 @@ test('discount and whole-budget targets reduce or increase only services, never 
  try{
   const f=commercialFixture(db),repo=new BudgetRepository(db);component(f,db)
   const discount=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode:'discount',value:'10',acknowledgeResidual:false}})
-  assert.equal(discount.snapshot.calculation.total,'310.15');assert.equal(discount.snapshot.calculation.componentSubtotal,'20')
-  const low=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:totalDeal('310.15')})
-  assert.equal(low.snapshot.calculation.negotiation.mode,'adjust');assert.equal(low.snapshot.calculation.target,'290.15');assert.equal(low.snapshot.calculation.total,'310.15');assert.equal(low.snapshot.requestedTotal,'310.15')
+  assert.equal(discount.snapshot.calculation.total,'310.3');assert.equal(discount.snapshot.calculation.componentSubtotal,'20')
+  const low=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:totalDeal('310.3')})
+  assert.equal(low.snapshot.calculation.negotiation.mode,'adjust');assert.equal(low.snapshot.calculation.target,'290.3');assert.equal(low.snapshot.calculation.total,'310.3');assert.equal(low.snapshot.requestedTotal,'310.3')
   const high=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:totalDeal('380',true)})
   assert.equal(high.snapshot.calculation.componentSubtotal,'20');assert.equal(high.snapshot.calculation.total,'380');assert.equal(high.canEmit,true)
   assert.equal(repo.list(f.at.id).length,0)
@@ -114,8 +114,8 @@ test('whole-budget translation preserves generated fractional digits beyond six 
  try{
   const f=commercialFixture(db),repo=new BudgetRepository(db);f.pricing.save({revision:f.pricing.get().revision,config:{...f.config,resaleMultipliers:[{id:'mr',name:'MR sintético',factor:'1'}]}});component(f,db,{quantity:'0.000001',manualPrice:'0.05'})
   const preview=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:totalDeal('300')})
-  assert.equal(preview.snapshot.calculation.componentSubtotal,'0.00000005')
-  assert.equal(preview.snapshot.calculation.target,'299.99999995')
+  assert.equal(preview.snapshot.calculation.componentSubtotal,'0.0000001')
+  assert.equal(preview.snapshot.calculation.target,'299.9999999')
   assert.equal(preview.snapshot.calculation.total,'300');assert(preview.canEmit)
   const input={scenarioId:f.scenario.id,negotiation:totalDeal('300'),previewToken:preview.token,idempotencyKey:randomUUID()}
   const emitted=(await repo.emit(f.at.id,input));assert.equal(emitted.snapshot.composition.components[0]!.quantity,'0.000001')
@@ -133,7 +133,7 @@ test('residual and consent use effective preview total; excessive residual and m
   assert(accepted.canEmit);assert.notEqual(accepted.snapshot.calculation.total,'381.03')
   assert.equal(Q.from('381.03').sub(Q.from(accepted.snapshot.calculation.total!)).toString(),accepted.snapshot.calculation.residual)
   const old=f.commercial.list(f.at.id)[0]!;f.commercial.updateDiagnosis(f.at.id,old.id,{revision:old.revision,services:old.services.map(l=>({...l,quantity:'100'}))})
-  const excess=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:totalDeal('10027.5',true)})
+  const excess=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:totalDeal('10032.5',true)})
   assert.equal(excess.canEmit,false);assert(excess.snapshot.calculation.errors.some(e=>e.includes('superior a R$ 0,50')))
   new ComponentRepository(db).save(f.at.id,{...fields(p),manualPrice:null},p.id)
   assert.throws(()=>repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:totalDeal('381.03')}),/componentes pendente/)
@@ -144,13 +144,13 @@ test('whole-budget preview rejects stale components at emission; legacy adjust s
  const db=openDatabase(':memory:')
  try{
   const f=commercialFixture(db),repo=new BudgetRepository(db),p=component(f,db)
-  const request={scenarioId:f.scenario.id,negotiation:totalDeal('310.15')},preview=repo.preview(f.at.id,request)
+  const request={scenarioId:f.scenario.id,negotiation:totalDeal('310.3')},preview=repo.preview(f.at.id,request)
   const payload={...request,previewToken:preview.token,idempotencyKey:randomUUID()}
   new ComponentRepository(db).save(f.at.id,{...fields(p),manualPrice:'42'},p.id)
   await assert.rejects(async ()=>(await repo.emit(f.at.id,payload)),e=>(e as {code:string}).code==='VERSION_CONFLICT')
   assert.equal(repo.list(f.at.id).length,0)
-  const fresh=repo.preview(f.at.id,request);assert.equal(fresh.snapshot.calculation.total,'310.15');assert.equal(fresh.snapshot.calculation.target,'289.15')
-  const legacy=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode:'adjust',value:'289.15',acknowledgeResidual:false}})
-  assert.equal(legacy.snapshot.calculation.total,'310.15');assert.equal(legacy.snapshot.requestedTotal,undefined)
+  const fresh=repo.preview(f.at.id,request);assert.equal(fresh.snapshot.calculation.total,'310.3');assert.equal(fresh.snapshot.calculation.target,'289.3')
+  const legacy=repo.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode:'adjust',value:'289.3',acknowledgeResidual:false}})
+  assert.equal(legacy.snapshot.calculation.total,'310.3');assert.equal(legacy.snapshot.requestedTotal,undefined)
  }finally{db.close()}
 })

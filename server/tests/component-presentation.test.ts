@@ -15,7 +15,7 @@ function fixture(factor='1.2',price:string|null='100',quantity='2'){
  const workspace:CommercialWorkspace={scenarios,selectedId:scenarios[0]!.id,items,components,settings:parameters.settings,revision:parameters.revision,configurationRevision:2,calculations:scenarios.map(s=>calculate(items,components,f.commercial.catalogs().items,s,config,parameters.settings))}
  return{db,f,part,config,workspace,piece:items[0]!,draft:{...part,enabled:true},configuration:{config,revision:2,updatedAt:''}}
 }
-for(const [price,quantity,expected]of [['100','2','240'],['100.01','2','240.1'],['100.01','0.25','30.0125'],['0','3','0']]as const)test(`Etapa D renders official component total ${price} × MR × ${quantity}, including unit ceiling and zero`,()=>{
+for(const [price,quantity,expected]of [['100','2','240'],['100.01','2','240.2'],['100.01','0.25','30.025'],['0','3','0']]as const)test(`Etapa D renders official component total ${price} × MR × ${quantity}, including unit ceiling and zero`,()=>{
  const t=fixture('1.2',price,quantity)
  try{assert.equal(t.workspace.calculations[0]!.lines.find(l=>l.id===t.part.id)!.total,expected);assert.deepEqual(componentResult(t.draft,t.piece,t.workspace,'current',false),{state:'current',text:null,value:expected});assert.equal(componentMR(t.workspace,t.configuration).label,'+20%');assert.equal(componentMR(t.workspace,null).label,'+20%')}finally{t.db.close()}
 })

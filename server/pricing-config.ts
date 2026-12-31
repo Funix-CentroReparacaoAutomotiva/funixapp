@@ -1,9 +1,10 @@
+import{commercialRiskEnabled}from'../shared/commercial-curation.ts'
 import{clusterName,stagePresentation,clusterById,sourceStageCluster}from'./stage-presentation.ts'
 import type{StagePresentation}from'../shared/stage-clusters.ts'
 import{financialDefaults}from'../shared/financial-defaults.ts'
 import{canonicalPercent}from'../shared/mr.ts'
 import{initializeFinancialSettings}from'./financial-initialization.ts'
-import{CURATION_STAMP}from'./curation.ts'
+import{CURATION_STAMP,knownCurationStamp}from'./curation.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import type { PricingConfig, PricingConfiguration, PricingSettings, ServicePricing } from '../shared/pricing.ts'
 import { CommercialRepository } from './commercial.ts'
@@ -44,9 +45,11 @@ export class PricingConfigurationRepository {
    const tables=options('tables'),colors=options('colors'),risks=options('risks'), repo=new CommercialRepository(this.db)
    const previousServices=this.get().config.services
    const services=array(c.services).map(raw=>{
-    const s=inputObject(raw,['serviceId','base','dimensions','colorFactorEnabled','discountable','billable']),serviceId=string(s.serviceId,100)
+    const s=inputObject(raw,['serviceId','base','dimensions','colorFactorEnabled','discountable','billable','riskFactorEnabled']),serviceId=string(s.serviceId,100)
     const previous=previousServices.find(v=>v.serviceId===serviceId)
-    const flags:Pick<ServicePricing,'colorFactorEnabled'|'discountable'|'billable'>={}
+    const flags:Pick<ServicePricing,'colorFactorEnabled'|'discountable'|'billable'|'riskFactorEnabled'>={}
+    const riskEnabled=s.riskFactorEnabled??previous?.riskFactorEnabled
+    if(riskEnabled!==undefined){if(typeof riskEnabled!=='boolean')invalid('Incidência de FR inválida.');if(commercialRiskEnabled(serviceId,riskEnabled)!==riskEnabled)invalid('Incidência de FR incompatível com o serviço.');flags.riskFactorEnabled=riskEnabled}
     for(const key of ['colorFactorEnabled','discountable','billable'] as const){
      const value=s[key]===undefined?previous?.[key]:s[key]
      if(value===undefined)continue
@@ -89,7 +92,7 @@ export class PricingConfigurationRepository {
    const resaleMultipliers=c.resaleMultipliers===undefined ? this.get().config.resaleMultipliers : options('resaleMultipliers')
    const currentCuration=this.get().config.commercialCuration
    const requestedCuration=c.commercialCuration??currentCuration
-   if(requestedCuration!==undefined && (!requestedCuration||typeof requestedCuration!=='object'||Array.isArray(requestedCuration)||Object.keys(requestedCuration).length!==2||!('version'in requestedCuration)||requestedCuration.version!==CURATION_STAMP.version||!('digest'in requestedCuration)||requestedCuration.digest!==CURATION_STAMP.digest))invalid('Política de curadoria incompatível; configuração preservada.')
+   if(requestedCuration!==undefined && !knownCurationStamp(requestedCuration))invalid('Política de curadoria incompatível; configuração preservada.')
    const defaults=financialDefaults({...c,tables,colors,risks}as unknown as PricingConfig,this.get().config)
    const defaultData=inputObject(defaults,['tableId','colorId','riskId','mrPercent'])
    for(const key of ['tableId','colorId','riskId']as const)if(defaultData[key]!==null&&(typeof defaultData[key]!=='string'||!defaultData[key]||defaultData[key].length>100))invalid('Identidade de padrão financeiro inválida.')

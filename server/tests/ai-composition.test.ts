@@ -134,7 +134,7 @@ test('Operador IA compõe e calcula orçamento com revisão, recibo atômico e p
     const beforePreview = snapshot(), beforeReceipts = receipts().length
     const simulated = (await success('orcamento.previa', {atendimentoId: at, scenarioId: originalScenario})).data
     assert.deepEqual(simulated, budgets.preview(at, initial))
-    assert.equal(simulated.snapshot.calculation.total, '540.25')
+    assert.equal(simulated.snapshot.calculation.total, '540.5')
     assert.deepEqual(snapshot(), beforePreview)
     assert.equal(receipts().length, beforeReceipts)
     assert.deepEqual(budgets.get(at, issued.id), issued)

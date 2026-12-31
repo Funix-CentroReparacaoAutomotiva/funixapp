@@ -42,7 +42,7 @@ test('Fase2 resolves defaults by unique names, never values; persisted IDs survi
  const db=openDatabase(':memory:')
  try{
   const f=commercialFixture(db),config={...f.config,tables:[{id:'t',name:'Padrão',factor:null}],colors:[{id:'c',name:'C1',factor:'1.05'}],risks:[{id:'r',name:'R1',factor:null}]}
-  assert.deepEqual(financialDefaults(config),{tableId:'t',colorId:'c',riskId:'r',mrPercent:'20'})
+  assert.deepEqual(financialDefaults(config),{tableId:'t',colorId:'c',riskId:'r',mrPercent:'30'})
   assert.equal(financialDefaults({...config,colors:[{id:'wrong',name:'Outro',factor:'1.01'}]}).colorId,null)
   assert.equal(financialDefaults({...config,colors:[...config.colors,{id:'dup',name:'C1',factor:'1.01'}]}).colorId,null)
   assert.equal(financialDefaults({...config,defaults:{...financialDefaults(config),colorId:'c'},colors:[]}).colorId,'c')
@@ -68,14 +68,14 @@ test('Fase2 one-time legacy initialization preserves explicit null/zero/manual c
   assert.equal(f.pricing.settings(at.id).settings.mrId,'reduction');assert.equal(resolveMR(f.pricing.settings(at.id).settings,cfg.config).factor,'0.8')
  }finally{db.close()}
 })
-for(const[percent,unit,total]of[['20','120.05','30.0125'],['30','130.05','32.5125'],['0','100.05','25.0125'],['25.5','125.55','31.3875'],['0.000001','100.05','25.0125']]as const)test('Fase2 MR '+percent+'% exact unit ceiling before fractional quantity; shared scenarios and frozen emissions',async ()=>{
+for(const[percent,unit,total]of[['20','120.1','30.025'],['30','130.1','32.525'],['0','100.1','25.025'],['25.5','125.6','31.4'],['0.000001','100.1','25.025']]as const)test('Fase2 MR '+percent+'% exact unit ceiling before fractional quantity; shared scenarios and frozen emissions',async ()=>{
  const db=openDatabase(':memory:')
  try{
   const f=commercialFixture(db),parts=new ComponentRepository(db),b=new BudgetRepository(db),part=parts.save(f.at.id,{pieceId:f.item.id,name:'QA componente',quantity:'0.25',manualPrice:'100.01',notes:''})
   parts.save(f.at.id,{pieceId:f.item.id,name:'QA custo zero',quantity:'3',manualPrice:'0',notes:''})
   f.pricing.saveSettings(f.at.id,{revision:f.pricing.settings(f.at.id).revision,mrPercent:percent})
   const scene=f.scenarios.list(f.at.id)[0]!,two=f.scenarios.create(f.at.id,{name:'Outro',duplicateFrom:scene.id,sourceRevision:scene.revision}),req={scenarioId:scene.id,negotiation:{mode:'none'}},preview=b.preview(f.at.id,req),calc=preview.snapshot.calculation
-  assert(preview.canEmit);assert.equal(calc.componentSubtotal,total);assert.equal(calc.originalServiceSubtotal,'300.15');assert.equal(calc.lines.find(l=>l.id===part.id)!.unit,unit);assert.equal(calc.lines.find(l=>l.id===part.id)!.factors.MRPercent,percent)
+  assert(preview.canEmit);assert.equal(calc.componentSubtotal,total);assert.equal(calc.originalServiceSubtotal,'300.3');assert.equal(calc.lines.find(l=>l.id===part.id)!.unit,unit);assert.equal(calc.lines.find(l=>l.id===part.id)!.factors.MRPercent,percent)
   assert.equal(b.preview(f.at.id,{...req,scenarioId:two.id}).snapshot.calculation.componentSubtotal,total)
   const v=(await b.emit(f.at.id,{...req,previewToken:preview.token,idempotencyKey:randomUUID()})),pdf=b.pdf(f.at.id,v.id)
   assert.equal(v.snapshot.settings.mrPercent,percent)

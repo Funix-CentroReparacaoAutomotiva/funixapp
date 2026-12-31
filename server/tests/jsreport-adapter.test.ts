@@ -40,11 +40,11 @@ test('jsreport receives the documented FUNIX structure from the frozen snapshot,
   assert.equal(data.cliente.contato,'(31) 99876-5432')
   assert.equal(issued.snapshot.atendimento.phone,'+5531998765432')
   assert.equal(data.veiculo.placa,'QUM7553')
-  assert.equal(data.financeiro.totalVista,'R$ 300,15')
+  assert.equal(data.financeiro.totalVista,'R$ 300,30')
   assert.equal(data.condicoes.prazo,'7')
   assert.deepEqual(data.parcelamento,terms.parcelamento)
   assert.equal(data.diagnosticos[0]?.clusters[0]?.tipo,'servico')
-  assert.equal(data.diagnosticos[0]?.clusters[0]?.valor,'R$ 300,15')
+  assert.equal(data.diagnosticos[0]?.clusters[0]?.valor,'R$ 300,30')
   assert.throws(()=>toJsreportData(issued,{...terms,prazoDiasUteis:''}),/Prazo/)
   assert.throws(()=>toJsreportData(issued,{...terms,parcelamento:{...terms.parcelamento,doze:{valorParcela:'',total:''}}}),/parcelamento/)
  }finally{db.close()}

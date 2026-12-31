@@ -1,0 +1,559 @@
+{
+  "source": "https://github.com/Funix-CentroReparacaoAutomotiva/funix-conhecimento/blob/f2/arquitetura-conhecimento/technical/solution-economics-review.json",
+  "blob": "9330da15a47b3af4ed726e4b67e09e677072ddd9",
+  "scope": "Padrão C1; valores em BRL; referência, não configuração operacional",
+  "rows": [
+    {
+      "serviceCode": "funilaria",
+      "dimensionCode": "pp",
+      "R0": 84.8,
+      "R1": 99.7,
+      "R2": 124.7,
+      "R3": 159.6
+    },
+    {
+      "serviceCode": "funilaria",
+      "dimensionCode": "p",
+      "R0": 127.3,
+      "R1": 149.7,
+      "R2": 187.2,
+      "R3": 239.6
+    },
+    {
+      "serviceCode": "funilaria",
+      "dimensionCode": "m",
+      "R0": 339.8,
+      "R1": 399.7,
+      "R2": 499.7,
+      "R3": 639.6
+    },
+    {
+      "serviceCode": "funilaria",
+      "dimensionCode": "g",
+      "R0": 509.8,
+      "R1": 599.7,
+      "R2": 749.7,
+      "R3": 959.6
+    },
+    {
+      "serviceCode": "funilaria",
+      "dimensionCode": "gg",
+      "R0": 848.1,
+      "R1": 997.7,
+      "R2": 1247.2,
+      "R3": 1596.4
+    },
+    {
+      "serviceCode": "funilaria",
+      "dimensionCode": "3g",
+      "R0": 1691.3,
+      "R1": 1989.7,
+      "R2": 2487.2,
+      "R3": 3183.6
+    },
+    {
+      "serviceCode": "funilaria",
+      "dimensionCode": "4g",
+      "R0": 2541.3,
+      "R1": 2989.7,
+      "R2": 3737.2,
+      "R3": 4783.6
+    },
+    {
+      "serviceCode": "funilaria",
+      "dimensionCode": "5g",
+      "R0": 4241.3,
+      "R1": 4989.7,
+      "R2": 6237.2,
+      "R3": 7983.6
+    },
+    {
+      "serviceCode": "desmontagem_e_montagem",
+      "dimensionCode": "pp",
+      "R0": 42.3,
+      "R1": 49.7,
+      "R2": 62.2,
+      "R3": 79.6
+    },
+    {
+      "serviceCode": "desmontagem_e_montagem",
+      "dimensionCode": "p",
+      "R0": 83.1,
+      "R1": 97.7,
+      "R2": 122.2,
+      "R3": 156.4
+    },
+    {
+      "serviceCode": "desmontagem_e_montagem",
+      "dimensionCode": "m",
+      "R0": 167.8,
+      "R1": 197.4,
+      "R2": 246.8,
+      "R3": 315.9
+    },
+    {
+      "serviceCode": "desmontagem_e_montagem",
+      "dimensionCode": "g",
+      "R0": 335.6,
+      "R1": 394.8,
+      "R2": 493.5,
+      "R3": 631.7
+    },
+    {
+      "serviceCode": "desmontagem_e_montagem",
+      "dimensionCode": "gg",
+      "R0": 587.3,
+      "R1": 690.9,
+      "R2": 863.7,
+      "R3": 1105.5
+    },
+    {
+      "serviceCode": "pintura",
+      "dimensionCode": "parcial",
+      "R0": 417.9,
+      "R1": 491.6,
+      "R2": 614.5,
+      "R3": 786.6
+    },
+    {
+      "serviceCode": "pintura",
+      "dimensionCode": "completa",
+      "R0": 587.9,
+      "R1": 691.6,
+      "R2": 864.5,
+      "R3": 1106.6
+    },
+    {
+      "serviceCode": "pintura",
+      "dimensionCode": "pincelada",
+      "R0": 25.3,
+      "R1": 29.7,
+      "R2": 37.2,
+      "R3": 47.6
+    },
+    {
+      "serviceCode": "pintura",
+      "dimensionCode": "acessorios",
+      "R0": 212.3,
+      "R1": 249.7,
+      "R2": 312.2,
+      "R3": 399.6
+    },
+    {
+      "serviceCode": "pintura",
+      "dimensionCode": "bumper_coating",
+      "R0": 161.3,
+      "R1": 189.7,
+      "R2": 237.2,
+      "R3": 303.6
+    },
+    {
+      "serviceCode": "pintura",
+      "dimensionCode": "degrade",
+      "R0": 127.3,
+      "R1": 149.7,
+      "R2": 187.2,
+      "R3": 239.6
+    },
+    {
+      "serviceCode": "pintura",
+      "dimensionCode": "peca_grande",
+      "R0": 822.6,
+      "R1": 967.7,
+      "R2": 1209.7,
+      "R3": 1548.4
+    },
+    {
+      "serviceCode": "alinhamento",
+      "dimensionCode": "pp",
+      "R0": 42.3,
+      "R1": 49.7,
+      "R2": 62.2,
+      "R3": 79.6
+    },
+    {
+      "serviceCode": "alinhamento",
+      "dimensionCode": "p",
+      "R0": 83.1,
+      "R1": 97.7,
+      "R2": 122.2,
+      "R3": 156.4
+    },
+    {
+      "serviceCode": "alinhamento",
+      "dimensionCode": "m",
+      "R0": 167.8,
+      "R1": 197.4,
+      "R2": 246.8,
+      "R3": 315.9
+    },
+    {
+      "serviceCode": "alinhamento",
+      "dimensionCode": "g",
+      "R0": 335.6,
+      "R1": 394.8,
+      "R2": 493.5,
+      "R3": 631.7
+    },
+    {
+      "serviceCode": "alinhamento",
+      "dimensionCode": "gg",
+      "R0": 587.3,
+      "R1": 690.9,
+      "R2": 863.7,
+      "R3": 1105.5
+    },
+    {
+      "serviceCode": "pdr",
+      "dimensionCode": "p",
+      "R0": 424.8,
+      "R1": 499.7,
+      "R2": 624.7,
+      "R3": 799.6
+    },
+    {
+      "serviceCode": "pdr",
+      "dimensionCode": "m",
+      "R0": 637.3,
+      "R1": 749.7,
+      "R2": 937.2,
+      "R3": 1199.6
+    },
+    {
+      "serviceCode": "pdr",
+      "dimensionCode": "g",
+      "R0": 849.8,
+      "R1": 999.7,
+      "R2": 1249.7,
+      "R3": 1599.6
+    },
+    {
+      "serviceCode": "pdr",
+      "dimensionCode": "gg",
+      "R0": 1274.8,
+      "R1": 1499.7,
+      "R2": 1874.7,
+      "R3": 2399.6
+    },
+    {
+      "serviceCode": "polimento",
+      "dimensionCode": "peca",
+      "R0": 127.3,
+      "R1": 149.7,
+      "R2": 187.2,
+      "R3": 239.6
+    },
+    {
+      "serviceCode": "polimento",
+      "dimensionCode": "veiculo_p",
+      "R0": 756.3,
+      "R1": 889.7,
+      "R2": 1112.2,
+      "R3": 1423.6
+    },
+    {
+      "serviceCode": "polimento",
+      "dimensionCode": "veiculo_m",
+      "R0": 841.3,
+      "R1": 989.7,
+      "R2": 1237.2,
+      "R3": 1583.6
+    },
+    {
+      "serviceCode": "polimento",
+      "dimensionCode": "veiculo_g",
+      "R0": 1011.3,
+      "R1": 1189.7,
+      "R2": 1487.2,
+      "R3": 1903.6
+    },
+    {
+      "serviceCode": "lavagem",
+      "dimensionCode": "p",
+      "R0": 60,
+      "R1": 60,
+      "R2": 60,
+      "R3": 60
+    },
+    {
+      "serviceCode": "lavagem",
+      "dimensionCode": "m",
+      "R0": 70,
+      "R1": 70,
+      "R2": 70,
+      "R3": 70
+    },
+    {
+      "serviceCode": "lavagem",
+      "dimensionCode": "g",
+      "R0": 90,
+      "R1": 90,
+      "R2": 90,
+      "R3": 90
+    },
+    {
+      "serviceCode": "lavagem",
+      "dimensionCode": "gg",
+      "R0": 120,
+      "R1": 120,
+      "R2": 120,
+      "R3": 120
+    },
+    {
+      "serviceCode": "ducha",
+      "dimensionCode": "p",
+      "R0": 35,
+      "R1": 35,
+      "R2": 35,
+      "R3": 35
+    },
+    {
+      "serviceCode": "ducha",
+      "dimensionCode": "m",
+      "R0": 40,
+      "R1": 40,
+      "R2": 40,
+      "R3": 40
+    },
+    {
+      "serviceCode": "ducha",
+      "dimensionCode": "g",
+      "R0": 60,
+      "R1": 60,
+      "R2": 60,
+      "R3": 60
+    },
+    {
+      "serviceCode": "ducha",
+      "dimensionCode": "gg",
+      "R0": 90,
+      "R1": 90,
+      "R2": 90,
+      "R3": 90
+    },
+    {
+      "serviceCode": "vitrificacao",
+      "dimensionCode": "peca",
+      "R0": 467.3,
+      "R1": 549.7,
+      "R2": 687.2,
+      "R3": 879.6
+    },
+    {
+      "serviceCode": "vitrificacao",
+      "dimensionCode": "veiculo_p",
+      "R0": 1691.3,
+      "R1": 1989.7,
+      "R2": 2487.2,
+      "R3": 3183.6
+    },
+    {
+      "serviceCode": "vitrificacao",
+      "dimensionCode": "veiculo_m",
+      "R0": 1861.3,
+      "R1": 2189.7,
+      "R2": 2737.2,
+      "R3": 3503.6
+    },
+    {
+      "serviceCode": "vitrificacao",
+      "dimensionCode": "veiculo_g",
+      "R0": 2286.3,
+      "R1": 2689.7,
+      "R2": 3362.2,
+      "R3": 4303.6
+    },
+    {
+      "serviceCode": "limpeza_tecnica",
+      "dimensionCode": "p",
+      "R0": 841.3,
+      "R1": 989.7,
+      "R2": 1237.2,
+      "R3": 1583.6
+    },
+    {
+      "serviceCode": "limpeza_tecnica",
+      "dimensionCode": "m",
+      "R0": 926.3,
+      "R1": 1089.7,
+      "R2": 1362.2,
+      "R3": 1743.6
+    },
+    {
+      "serviceCode": "limpeza_tecnica",
+      "dimensionCode": "g",
+      "R0": 1096.3,
+      "R1": 1289.7,
+      "R2": 1612.2,
+      "R3": 2063.6
+    },
+    {
+      "serviceCode": "descontaminacao",
+      "dimensionCode": "completa",
+      "R0": 297.3,
+      "R1": 349.7,
+      "R2": 437.2,
+      "R3": 559.6
+    },
+    {
+      "serviceCode": "oxi_sanitizacao",
+      "dimensionCode": "completa",
+      "R0": 229.3,
+      "R1": 269.7,
+      "R2": 337.2,
+      "R3": 431.6
+    },
+    {
+      "serviceCode": "revitalizacao_de_couro",
+      "dimensionCode": "completa",
+      "R0": 399.3,
+      "R1": 469.7,
+      "R2": 587.2,
+      "R3": 751.6
+    },
+    {
+      "serviceCode": "plotagem",
+      "dimensionCode": "p",
+      "R0": 42.3,
+      "R1": 49.7,
+      "R2": 62.2,
+      "R3": 79.6
+    },
+    {
+      "serviceCode": "plotagem",
+      "dimensionCode": "m",
+      "R0": 59.3,
+      "R1": 69.7,
+      "R2": 87.2,
+      "R3": 111.6
+    },
+    {
+      "serviceCode": "plotagem",
+      "dimensionCode": "g",
+      "R0": 84.8,
+      "R1": 99.7,
+      "R2": 124.7,
+      "R3": 159.6
+    },
+    {
+      "serviceCode": "reparo",
+      "dimensionCode": "hh",
+      "R0": 168.1,
+      "R1": 197.7,
+      "R2": 247.2,
+      "R3": 316.4
+    },
+    {
+      "serviceCode": "reforco_estrutural",
+      "dimensionCode": "p",
+      "R0": 169.8,
+      "R1": 199.7,
+      "R2": 249.7,
+      "R3": 319.6
+    },
+    {
+      "serviceCode": "reforco_estrutural",
+      "dimensionCode": "m",
+      "R0": 212.3,
+      "R1": 249.7,
+      "R2": 312.2,
+      "R3": 399.6
+    },
+    {
+      "serviceCode": "reforco_estrutural",
+      "dimensionCode": "g",
+      "R0": 382.3,
+      "R1": 449.7,
+      "R2": 562.2,
+      "R3": 719.6
+    },
+    {
+      "serviceCode": "restauracao_optica",
+      "dimensionCode": "completa",
+      "R0": 297.3,
+      "R1": 349.7,
+      "R2": 437.2,
+      "R3": 559.6
+    },
+    {
+      "serviceCode": "pintura_de_roda",
+      "dimensionCode": "ate_15",
+      "R0": 297.3,
+      "R1": 349.7,
+      "R2": 437.2,
+      "R3": 559.6
+    },
+    {
+      "serviceCode": "pintura_de_roda",
+      "dimensionCode": "ate_17",
+      "R0": 339.8,
+      "R1": 399.7,
+      "R2": 499.7,
+      "R3": 639.6
+    },
+    {
+      "serviceCode": "pintura_de_roda",
+      "dimensionCode": "ate_19",
+      "R0": 382.3,
+      "R1": 449.7,
+      "R2": 562.2,
+      "R3": 719.6
+    },
+    {
+      "serviceCode": "pintura_de_roda",
+      "dimensionCode": "acima_19",
+      "R0": 450.3,
+      "R1": 529.7,
+      "R2": 662.2,
+      "R3": 847.6
+    },
+    {
+      "serviceCode": "eletrica",
+      "dimensionCode": "hh",
+      "R0": 127.3,
+      "R1": 149.7,
+      "R2": 187.2,
+      "R3": 239.6
+    },
+    {
+      "serviceCode": "mecanica",
+      "dimensionCode": "hh",
+      "R0": 168.1,
+      "R1": 197.7,
+      "R2": 247.2,
+      "R3": 316.4
+    },
+    {
+      "serviceCode": "tapecaria",
+      "dimensionCode": "hh",
+      "R0": 127.3,
+      "R1": 149.7,
+      "R2": 187.2,
+      "R3": 239.6
+    },
+    {
+      "serviceCode": "vidracaria",
+      "dimensionCode": "hh",
+      "R0": 127.3,
+      "R1": 149.7,
+      "R2": 187.2,
+      "R3": 239.6
+    },
+    {
+      "serviceCode": "diagnostico_tecnico",
+      "dimensionCode": "completa",
+      "R0": 0,
+      "R1": 0,
+      "R2": 0,
+      "R3": 0
+    },
+    {
+      "serviceCode": "inspecao_tecnica",
+      "dimensionCode": "completa",
+      "R0": 0,
+      "R1": 0,
+      "R2": 0,
+      "R3": 0
+    }
+  ]
+}
