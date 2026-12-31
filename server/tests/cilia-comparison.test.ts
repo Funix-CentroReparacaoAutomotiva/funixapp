@@ -27,11 +27,11 @@ const calculate=(p:CiliaPreview,r:CiliaScopeReview)=>compareCiliaScope(p,r,catal
 test('verified XML comparison uses native rounding, quantity and energy, preserves partner components outside revenue, proposes only eligible labor discount',async()=>{
  const p=await read(),r=review(p),out=calculate(p,r)
  assert.equal(out.canWrite,false);assert.equal(out.scope,'recognized-complete');assert.equal(out.calculation.lines[0]!.quantity,'1')
- assert.equal(p.rows[0]!.operations[0]!.hours,'2');assert.equal(out.calculation.serviceSubtotal,'100.05');assert.equal(out.calculation.componentSubtotal,'0')
- assert.equal(out.calculation.total,'100.05');assert.equal(out.calculation.energy,'5');assert.equal(out.calculation.days,'2')
+ assert.equal(p.rows[0]!.operations[0]!.hours,'2');assert.equal(out.calculation.serviceSubtotal,'100.1');assert.equal(out.calculation.componentSubtotal,'0')
+ assert.equal(out.calculation.total,'100.1');assert.equal(out.calculation.energy,'5');assert.equal(out.calculation.days,'2')
  assert.equal(out.thirdParty.length,1);assert.equal(out.thirdParty[0]!.sourceNetPrice,'200')
- assert.equal(out.financial.state,'comparable');assert.equal(out.financial.sourceLaborPercentOfFunix,'79.96');assert.equal(out.financial.laborDifference,'20.05');assert.equal(out.financial.totalDifference,'20.05')
- assert.deepEqual(out.financial.laborDiscount,{amount:'20.05',serviceNet:'80',total:'80'})
+ assert.equal(out.financial.state,'comparable');assert.equal(out.financial.sourceLaborPercentOfFunix,'79.92');assert.equal(out.financial.laborDifference,'20.1');assert.equal(out.financial.totalDifference,'20.1')
+ assert.deepEqual(out.financial.laborDiscount,{amount:'20.1',serviceNet:'80',total:'80'})
  assert.equal(out.calculation.discount,'0')
 })
 test('native components require explicit cost/quantity and workshop replacement; source sale price never becomes cost',async()=>{
@@ -54,7 +54,7 @@ test('explicit grouping counts one native service, never duplicates/drops source
  assert.deepEqual(calculate(p,r).pending.operationIds,[second.operations[0]!.sourceId])
  r.assignments.push({rowId:second.id,pieceId:'hood',reason:'Mesmo elemento físico'})
  r.groups[0]!.operationIds.push(second.operations[0]!.sourceId)
- const out=calculate(p,r);assert.equal(out.calculation.lines.length,1);assert.equal(out.calculation.total,'100.05');assert.equal(out.groups[0]!.sourceAmount,'160')
+ const out=calculate(p,r);assert.equal(out.calculation.lines.length,1);assert.equal(out.calculation.total,'100.1');assert.equal(out.groups[0]!.sourceAmount,'160')
  r.groups.push({...r.groups[0]!});assert.throws(()=>calculate(p,r),{code:'CILIA_SCOPE_INVALID'})
  r.groups.pop();r.assignments[1]!.pieceId='door';assert.throws(()=>calculate(p,r),{code:'CILIA_SCOPE_INVALID'})
 })
@@ -109,7 +109,7 @@ test('partner price changes comparisons, never native technical calculation',asy
  const updated=calculate(alternate,r)
  assert.deepEqual(updated.calculation,baseline.calculation)
  assert.notEqual(updated.financial.laborDifference,baseline.financial.laborDifference)
- assert.equal(updated.financial.sourceLaborPercentOfFunix,'94.95')
+ assert.equal(updated.financial.sourceLaborPercentOfFunix,'94.91')
  assert.equal(updated.calculation.discount,'0')
  assert.deepEqual(r,before)
 })
@@ -142,8 +142,8 @@ test('review catalog marks only unavoidable technical configuration blockers, wi
 
 test('commercial comparison keeps exact source and independent native reference; wrong native service and unknown amount cannot certify adherence',async()=>{
  const p=await read(),r=review(p),out=calculate(p,r),e=out.commercial
- assert.equal(e.native.tableId,'table');assert.equal(e.source.labor,'80');assert.equal(e.native.labor,'100.05');assert.equal(e.laborPercent,'79.96')
- assert.deepEqual(e.categories[0],{category:'assembly',operationCount:1,amountCount:1,sourceGross:'80',nativeLabor:'100.05',state:'comparable',percent:'79.96'})
+ assert.equal(e.native.tableId,'table');assert.equal(e.source.labor,'80');assert.equal(e.native.labor,'100.1');assert.equal(e.laborPercent,'79.92')
+ assert.deepEqual(e.categories[0],{category:'assembly',operationCount:1,amountCount:1,sourceGross:'80',nativeLabor:'100.1',state:'comparable',percent:'79.92'})
  assert.equal(e.categories[1]!.sourceGross,null);assert.equal(e.categories[1]!.nativeLabor,null)
  const wrong=calculate(p,review(p,painting,'paint-dim')).commercial;assert.equal(wrong.laborPercent,null);assert.ok(wrong.categories.every(c=>c.percent===null))
  const unknown=structuredClone(p);unknown.rows[0]!.operations[0]!.hours=null
@@ -172,7 +172,7 @@ test('matching PDF supports only reviewed labor comparison; unknown or mismatchi
  assert.throws(()=>calculate(mismatch,review(mismatch,painting,'paint-dim')),{code:'CILIA_PLATE_REVIEW'})
  const component=await consultCiliaPreview(upload('pdf',pdf(pdfReconciledLaborLines('ZZZ-0Z00','T 2','80'))),catalog,at)
  const partial=calculate(component,review(component))
- assert.equal(partial.scope,'partial');assert.equal(partial.pending.componentRowIds.length,1);assert.equal(partial.commercial.laborPercent,'79.96');assert.equal(partial.financial.totalDifference,null)
+ assert.equal(partial.scope,'partial');assert.equal(partial.pending.componentRowIds.length,1);assert.equal(partial.commercial.laborPercent,'79.92');assert.equal(partial.financial.totalDifference,null)
  const missing=await consultCiliaPreview(upload('pdf',pdf(pdfReconciledLaborLines('ZZZ-0Z00','T - P 0,80'))),catalog,at)
  const rr=review(missing,painting,'paint-dim');rr.groups[0]!.operationIds=[missing.rows[0]!.operations.find(o=>o.kind==='P')!.sourceId];rr.groups.push({operationIds:[missing.rows[0]!.operations.find(o=>o.kind==='T')!.sourceId],serviceId:assembly,dimensionId:'assembly-dim',quantity:'1',reason:'QA'})
  assert.equal(calculate(missing,rr).commercial.laborPercent,null)

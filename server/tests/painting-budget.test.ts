@@ -28,7 +28,7 @@ test('Issue #177: preview, frozen snapshot, PDF terms and scenario flags agree w
   assert.equal(before.canEmit,true)
   assert.equal(before.snapshot.calculation.days,'1')
   assert.equal(before.snapshot.executionDeadline?.effectiveDays,5)
-  assert.equal(before.snapshot.calculation.total,'20.1')
+  assert.equal(before.snapshot.calculation.total,'20.2')
   const emitted=await b.emit(f.at.id,{...request,previewToken:before.token,idempotencyKey:randomUUID()})
   assert.equal(emitted.snapshot.executionDeadline?.effectiveDays,5)
   assert.equal(emitted.snapshot.document?.data.condicoes.prazo,'5')

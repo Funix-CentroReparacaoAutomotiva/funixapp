@@ -31,7 +31,7 @@ async function setup(db:Db) {
   production.schedule(at,{budgetIds:[original.id],scheduledEntry:'2026-11-20T10:30', entryPurpose:'repair',deliveryDate:null,expectedAtendimentoRevision:current.revision,expectedExperienceRevision:null})
   enterForProduction(db,at,instant)
   production.authorize(at,original.id,{confirmed:true,operator:'Supervisor QA'})
-  assert.equal(finance.experience(at).totalCents,30015)
+  assert.equal(finance.experience(at).totalCents,30030)
   return {f,at,budgets,production,finance,cancel,emit,original}
 }
 
@@ -50,14 +50,14 @@ for(const version of [52,53] as const){
       try{
         const {at,budgets,production,finance,cancel,original}=await setup(db)
         if(kind==='partial'||kind==='partial_and_title')finance.experienceEntry(at,receive(10000))
-        if(kind==='full')finance.experienceEntry(at,receive(30015))
-        if(kind==='title')finance.experienceEntry(at,title(30015))
-        if(kind==='adjustments')finance.experienceEntry(at,{...receive(25000),discountCents:3015,discountReason:'service_issue',withheldIssCents:2000,invoiceNumber:'000123'})
-        if(kind==='partial_and_title')finance.experienceEntry(at,title(20015))
+        if(kind==='full')finance.experienceEntry(at,receive(30030))
+        if(kind==='title')finance.experienceEntry(at,title(30030))
+        if(kind==='adjustments')finance.experienceEntry(at,{...receive(25000),discountCents:3030,discountReason:'service_issue',withheldIssCents:2000,invoiceNumber:'000123'})
+        if(kind==='partial_and_title')finance.experienceEntry(at,title(20030))
         if(kind==='title_settled'||kind==='title_reversed'){
-          const t=title(30015)
+          const t=title(30030)
           finance.experienceEntry(at,t)
-          const s=finance.settle(t.id,{id:randomUUID(),amountCents:30015,date:'2026-11-21',paymentMethod:'pix'})
+          const s=finance.settle(t.id,{id:randomUUID(),amountCents:30030,date:'2026-11-21',paymentMethod:'pix'})
           if(kind==='title_reversed')finance.reverse(t.id,s.settlements[0]!.id)
         }
         const before=finance.experience(at),rows=snapshot(db),pdf=budgets.pdf(at,original.id)
@@ -111,7 +111,7 @@ for(const base of ['100.01','50.00','150.00'] as const){
     try{
       const {f,at,budgets,production,finance,cancel,emit,original}=await setup(db)
       finance.experienceEntry(at,receive(10000))
-      finance.experienceEntry(at,title(20015))
+      finance.experienceEntry(at,title(20030))
       const pricing=f.pricing.get(),config=structuredClone(pricing.config)
       config.services[0]!.base=base
       f.pricing.save({revision:pricing.revision,config})

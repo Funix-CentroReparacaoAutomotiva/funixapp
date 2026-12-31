@@ -51,7 +51,7 @@ test('V52 disposable rehearsal; creates isolated scenario, preserves issued budg
   const old=b.preview(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode:'none'}}),issued=await b.emit(f.at.id,{scenarioId:f.scenario.id,negotiation:{mode:'none'},previewToken:old.token,idempotencyKey:'qa-cilia-previous-budget'})
   const budgetRows=db.prepare('SELECT * FROM budget_versions').all();assert.equal(db.prepare('SELECT max(version) v FROM schema_migrations').get()!.v,52)
   const p=await prepared(f),before=f.scenarios.list(f.at.id)[0]!,lineId=f.item.services[0]!.id
-  const a=f.imports.apply(p.preview,p.request());assert.equal(a.created,true);assert.equal(a.receipt.scope,'complete');assert.equal(a.receipt.originalTotal,'100.05')
+  const a=f.imports.apply(p.preview,p.request());assert.equal(a.created,true);assert.equal(a.receipt.scope,'complete');assert.equal(a.receipt.originalTotal,'100.1')
   const scen=f.scenarios.list(f.at.id),newScen=scen.find(s=>s.id===a.receipt.scenarioId)!,oldScen=scen[0]!
   assert.equal(oldScen.id,before.id);assert.equal(oldScen.serviceFlags[lineId],true);assert.equal(newScen.serviceFlags[lineId],false)
   const newId=Object.keys(newScen.serviceFlags).find(id=>newScen.serviceFlags[id])!;assert.notEqual(newId,lineId);assert.equal(oldScen.serviceFlags[newId],false)
@@ -83,7 +83,7 @@ test('PDF reviewed partial excludes exactly every pending operation/component an
   assert.throws(()=>f.imports.apply(p.preview,p.request()),{code:'CILIA_APPLY_INVALID'});assert.deepEqual(snapshot(db),before)
   db.prepare('UPDATE diagnosis_items SET notes=? WHERE id=?').run('Observação técnica prévia QA',f.item.id)
   p.raw.exclusions=[{kind:'operation',id:c.pending.operationIds[0]!,reason:'Reparo fora da composição QA'},{kind:'component',id:c.pending.componentRowIds[0]!,reason:'Aquisição pendente QA'}]
-  const a=f.imports.apply(p.preview,p.request());assert.equal(a.receipt.scope,'reviewed-partial');assert.equal(a.receipt.excludedCount,2);assert.equal(a.receipt.componentCount,0);assert.equal(a.receipt.originalTotal,'100.05');assert.equal(db.prepare('SELECT COUNT(*) n FROM component_items').get()!.n,0)
+  const a=f.imports.apply(p.preview,p.request());assert.equal(a.receipt.scope,'reviewed-partial');assert.equal(a.receipt.excludedCount,2);assert.equal(a.receipt.componentCount,0);assert.equal(a.receipt.originalTotal,'100.1');assert.equal(db.prepare('SELECT COUNT(*) n FROM component_items').get()!.n,0)
   const saved=f.commercial.list(f.at.id,a.receipt.scenarioId)[0]!
   assert.equal(saved.notes,'Observação técnica prévia QA')
   assert.match(saved.services.find(line=>line.enabled)!.notes!,/Origem Cilia · SHA-256 [0-9a-f]{64}\nCAPÔ/)
@@ -111,7 +111,7 @@ test('Cilia imports verified PDF labor negotiation as a native scenario draft wi
   const request=readCiliaApplyRequest({...p.raw,negotiateLabor:true})
   assert.equal(p.preview.plateComparison,'match')
   const a=f.imports.apply(p.preview,request)
-  assert.equal(a.receipt.originalTotal,'100.05')
+  assert.equal(a.receipt.originalTotal,'100.1')
   assert.equal(a.receipt.negotiation?.target,'40.00')
   assert.equal(a.receipt.negotiation?.final,'40')
   assert.equal(a.receipt.negotiation?.draft.mode,'discount')

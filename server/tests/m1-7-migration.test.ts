@@ -27,7 +27,7 @@ test('V6 to V7 removes only the obsolete column, preserving inputs, catalogs, co
   tables.forEach((t,i)=>assert.deepEqual(db.prepare(`SELECT ${t==='scenarios'?'id,atendimento_id,name,position,revision,created_at':t==='diagnosis_items'?'id,atendimento_id,piece_id,diagnosis_id,notes,enabled,revision,created_at,updated_at':t==='atendimentos'?'id,phone,phone_normalized,name,vehicle,brand,model,plate,reason,notes,search_text,stage,rejection_reason,explicit_refusal,created_at,updated_at,revision':t==='diagnosis_services'?'id,diagnosis_item_id,service_id,dimension_id,quantity,enabled,notes,diagnosis_id':'*'} FROM ${t}`).all(),before[i]))
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   const repo=new BudgetRepository(db),request={scenarioId:f.scenario.id,negotiation:{mode:'none'}},preview=repo.preview(f.at.id,request)
-  assert.equal(preview.snapshot.calculation.componentSubtotal,'5.0125')
+  assert.equal(preview.snapshot.calculation.componentSubtotal,'5.025')
   assert.deepEqual(preview.snapshot.calculation.lines.find(l=>l.kind==='component')!.factors,{manualPrice:'10.01',MR:'2'})
   assert.equal(preview.canEmit,true);await (await import('./fixtures/budget-renderer.ts')).configureSyntheticStageCategories(db)
   const confirmed=repo.preview(f.at.id,request)

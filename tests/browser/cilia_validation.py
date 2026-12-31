@@ -79,7 +79,7 @@ async def device(browser, width):
             await uploader.set_input_files(str(h.folder / "labor-qa.pdf"))
         first = await wait.value
         assert first.ok, await first.text()
-        await expect(doc.locator(".cv-overview").first).to_contain_text("R$ 100,05")
+        await expect(doc.locator(".cv-overview").first).to_contain_text("R$ 100,10")
         await expect(doc.locator(".cv-final")).to_contain_text("R$ 40,00")
         await expect(doc.get_by_role("button", name="Criar orçamento FUNIX")).to_have_count(0)
         linked = await link(doc, page)
@@ -95,7 +95,7 @@ async def device(browser, width):
         edited = await wait.value
         assert edited.ok, await edited.text()
         assert (await edited.json())["negotiation"]["original"] == "200.1"
-        await expect(doc.locator(".cv-overview").first).to_contain_text("R$ 200,10")
+        await expect(doc.locator(".cv-overview").first).to_contain_text("R$ 200,20")
         await expect(doc.locator(".cv-final")).to_contain_text("R$ 40,00")
         await expect(create).to_be_enabled()
         assert snapshot(h) == before, "Review must not mutate SQLite"

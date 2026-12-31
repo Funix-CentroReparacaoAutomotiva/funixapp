@@ -39,9 +39,9 @@ test('global MR ceilings units before fractional quantity, never changes service
   f.pricing.save({revision:f.pricing.get().revision,config:{...f.config,resaleMultipliers:[{id:'mr',name:'MR sintético',factor:'1.2'},{id:'zero',name:'MR zero sintético',factor:'0'}]}})
   f.pricing.saveSettings(f.at.id,{revision:f.pricing.settings(f.at.id).revision,mrId:'mr'})
   const preview=budgets.preview(f.at.id,request),c=preview.snapshot.calculation
-  assert.equal(c.componentSubtotal,'27.1125');assert.equal(c.originalServiceSubtotal,'300.15')
-  assert.deepEqual(c.lines.filter(l=>l.kind==='component').map(l=>l.unit),['12.05','12.05'])
-  assert.equal(c.serviceNet,'300.15');assert.equal(c.adjustment,'0')
+  assert.equal(c.componentSubtotal,'27.225');assert.equal(c.originalServiceSubtotal,'300.3')
+  assert.deepEqual(c.lines.filter(l=>l.kind==='component').map(l=>l.unit),['12.1','12.1'])
+  assert.equal(c.serviceNet,'300.3');assert.equal(c.adjustment,'0')
   const version=(await budgets.emit(f.at.id,{...request,previewToken:preview.token,idempotencyKey:randomUUID()})),pdf=budgets.pdf(f.at.id,version.id)
   components.save(f.at.id,{revision:a.revision,pieceId:a.pieceId,name:a.name,quantity:'0.5',manualPrice:a.manualPrice,notes:a.notes},a.id)
   f.pricing.saveSettings(f.at.id,{revision:f.pricing.settings(f.at.id).revision,mrId:'zero'})

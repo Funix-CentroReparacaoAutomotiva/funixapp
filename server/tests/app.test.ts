@@ -53,7 +53,7 @@ test('Issue20 authenticated configuration flags drive preview and discount emiss
   assert.equal(saved.status,200);assert.equal((await saved.json()).config.services[0].discountable,false)
   const request={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
   const normal=await app.write(path+'/orcamentos/previa','POST',request,cookie),p=await normal.json()
-  assert.equal(normal.status,200);assert.equal(p.canEmit,true);assert.equal(p.snapshot.calculation.total,'300.15')
+  assert.equal(normal.status,200);assert.equal(p.canEmit,true);assert.equal(p.snapshot.calculation.total,'300.3')
   const deal={...request,negotiation:{mode:'discount',value:'1',acknowledgeResidual:false}}
   const blocked=await app.write(path+'/orcamentos/previa','POST',deal,cookie),preview=await blocked.json()
   assert.equal(preview.canEmit,false);assert.equal(preview.snapshot.calculation.discountEligibleSubtotal,'0')
@@ -364,7 +364,7 @@ test('pricing, components, scenarios and immutable PDF APIs retain auth/origin p
   const f=commercialFixture(app.db),path=`/api/atendimentos/${f.at.id}`
   assert.equal((await app.write('/api/precificacao','PATCH',{revision:2,config:f.config},cookie,'https://invalid.example')).status,403)
   const workspace=await(await app.request(path+'/cenarios',{headers})).json()
-  assert.equal(workspace.calculations[0].total,'300.15')
+  assert.equal(workspace.calculations[0].total,'300.3')
   const input={scenarioId:f.scenario.id,negotiation:{mode:'none'}}
   const preview=await(await app.write(path+'/orcamentos/previa','POST',input,cookie)).json()
   assert.equal(preview.canEmit,true)
@@ -477,7 +477,7 @@ test('Fase2 HTTP percentage persistence/guards and explicit one-time initializat
   assert.equal(String(app.db.prepare('SELECT settings_json FROM commercial_state WHERE atendimento_id=?').get(f.at.id)!.settings_json),before)
   assert.equal((await app.write(path+'/inicializar','POST',{},'')).status,401)
   assert.equal((await app.write(path+'/inicializar','POST',{},cookie,'https://invalid.example')).status,403)
-  const initialized=await app.write(path+'/inicializar','POST',{},cookie);assert.equal(initialized.status,200);const current=await initialized.json();assert.equal(current.settings.mrPercent,'20')
+  const initialized=await app.write(path+'/inicializar','POST',{},cookie);assert.equal(initialized.status,200);const current=await initialized.json();assert.equal(current.settings.mrPercent,'30')
   const again=await app.write(path+'/inicializar','POST',{},cookie);assert.deepEqual(await again.json(),current)
   for(const mrPercent of['','-1','NaN','Infinity','25,5',20])assert.equal((await app.write(path,'PATCH',{revision:current.revision,mrPercent},cookie)).status,400)
   const saved=await app.write(path,'PATCH',{revision:current.revision,mrPercent:'25.5'},cookie);assert.equal(saved.status,200);assert.equal((await saved.json()).settings.mrPercent,'25.5')

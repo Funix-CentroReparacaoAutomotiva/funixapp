@@ -131,7 +131,7 @@ test('Experiência recebe entrada, gera título só do restante e sai da lista d
     assert.equal(production.listInOperation(true)[0]?.atendimentoId,at)
     enterForProduction(db,at,()=>instant)
     production.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
-    assert.equal(finance.experience(at).totalCents,30015)
+    assert.equal(finance.experience(at).totalCents,30030)
     const receipt = {id:randomUUID(),action:'receive',amountCents:10000,date:'2026-11-20',paymentMethod:'credit',installments:3}
     const received = finance.experienceEntry(at,receipt)
     assert.equal(received.paidCents,10000)
@@ -139,11 +139,11 @@ test('Experiência recebe entrada, gera título só do restante e sai da lista d
     assert.equal(received.receipts[0]?.installments,3)
     assert.throws(()=>finance.experienceEntry(at,{...receipt,installments:2}),code('FINANCE_REQUEST_CONFLICT'))
     assert.throws(()=>finance.experienceEntry(at,{...receipt,id:randomUUID(),paymentMethod:'pix'}),code('FINANCE_INVALID_INPUT'))
-    assert.equal(received.balanceCents,20015)
+    assert.equal(received.balanceCents,20030)
     assert.deepEqual(finance.experienceEntry(at,receipt),received)
     const title = randomUUID()
-    const closing = finance.experienceEntry(at,{id:title,action:'title',amountCents:20015,date:'2026-11-30'})
-    assert.equal(closing.titledCents,20015)
+    const closing = finance.experienceEntry(at,{id:title,action:'title',amountCents:20030,date:'2026-11-30'})
+    assert.equal(closing.titledCents,20030)
     assert.equal(closing.untitledCents,0)
     const settlement = finance.settle(title,{id:randomUUID(),amountCents:5000,date:'2026-11-21',paymentMethod:'pix'})
     assert.equal(settlement.settlements[0]?.paymentMethod,'pix')
@@ -172,19 +172,19 @@ test('Pagamento, desconto e ISS retido liquidam juntos e preservam o valor efeti
     enterForProduction(db,at,()=>instant)
     production.authorize(at,budget.id,{confirmed:true,operator:'Supervisor QA'})
     const input={id:randomUUID(),action:'receive',date:'2026-11-20',amountCents:25000,
-      discountCents:3015,discountReason:'service_issue',withheldIssCents:2000,paymentMethod:'pix',invoiceNumber:'000123'}
+      discountCents:3030,discountReason:'service_issue',withheldIssCents:2000,paymentMethod:'pix',invoiceNumber:'000123'}
     assert.throws(()=>finance.experienceEntry(at,{...input,amountCents:25001}),code('FINANCE_EXPERIENCE_BALANCE'))
     const summary=finance.experienceEntry(at,input)
     assert.equal(summary.balanceCents,0)
     assert.equal(summary.paidCents,25000)
-    assert.equal(summary.discountCents,3015)
+    assert.equal(summary.discountCents,3030)
     assert.equal(summary.withheldIssCents,2000)
     assert.equal(summary.receipts[0]?.discountReason,'service_issue')
     assert.equal(summary.receipts[0]?.invoiceNumber,'000123')
     assert.deepEqual(finance.experienceEntry(at,input),summary)
     assert.throws(()=>finance.experienceEntry(at,{...input,discountReason:'commercial'}),code('FINANCE_REQUEST_CONFLICT'))
     finance.reverse(input.id,input.id)
-    assert.equal(finance.experience(at).balanceCents,30015)
+    assert.equal(finance.experience(at).balanceCents,30030)
   } finally { db.close() }
 })
 

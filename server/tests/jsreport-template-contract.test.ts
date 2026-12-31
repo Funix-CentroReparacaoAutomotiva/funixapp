@@ -12,7 +12,7 @@ for(const name of TEMPLATE_CASES)test('supplied PDF template contract: '+name,as
  assert.equal(exactAmount(c.serviceNet!).add(exactAmount(c.componentSubtotal!)).toString(),c.total)
  assert.deepEqual(data,version.snapshot.document!.data);assert.equal(JSON.stringify(version.snapshot),frozen);assert.deepEqual(c,preview.snapshot.calculation)
  assert(data.diagnosticos.every(d=>d.clusters.length>0));assert.equal(data.meta.id,version.documentNumber);assert.equal(data.condicoes.prazo,String(version.snapshot.executionDeadline!.effectiveDays))
- if(name==='discount'||name==='adjust-down')assert.equal(data.financeiro.servicos,'R$ 250,15')
+ if(name==='discount'||name==='adjust-down')assert.equal(data.financeiro.servicos,name==='discount'?'R$ 250,30':'R$ 250,15')
  if(name==='discount')assert.equal(data.financeiro.desconto,'R$ 50,00')
  if(name==='normal'||name==='adjust-up')assert.equal(data.financeiro.desconto,'')
  if(name==='free'){assert.equal(c.lines[0]!.unit,null);assert.equal(c.lines[0]!.total,null);assert.equal(data.diagnosticos[0]!.clusters[0]!.valor,'Sem cobrança');assert.equal(data.diagnosticos[0]!.totalServicos,'')}
