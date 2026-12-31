@@ -786,5 +786,19 @@
       "priceR1": 197.7,
       "riskFactorEnabled": true
     }
+  ],
+  "retiredServices": [
+    "coda:2zsjI-nqWr:grid-lhdFxol6x-:i-SW0n7TLbtf",
+    "coda:2zsjI-nqWr:grid-lhdFxol6x-:i-JPNGbPVOdw",
+    "coda:2zsjI-nqWr:grid-lhdFxol6x-:i-qCp1gLfJn4",
+    "coda:2zsjI-nqWr:grid-lhdFxol6x-:i-odnULcJj8z"
+  ],
+  "retiredDimensions": [
+    "coda:2zsjI-nqWr:grid-7521QzZOVd:i-sU9Flq1OMQ",
+    "coda:2zsjI-nqWr:grid-7521QzZOVd:i-JabLrQBqld",
+    "coda:2zsjI-nqWr:grid-7521QzZOVd:i-qXrjZRNxc6",
+    "coda:2zsjI-nqWr:grid-7521QzZOVd:i-9YEXLaHwuH",
+    "coda:2zsjI-nqWr:grid-7521QzZOVd:i-XAWXTYWQIa",
+    "coda:2zsjI-nqWr:grid-7521QzZOVd:i-vQoeD4Gr94"
   ]
 }
