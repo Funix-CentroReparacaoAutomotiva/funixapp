@@ -26,10 +26,10 @@ test('Fase4 automatic atomic batch preserves optional rows, provenance, priority
  const db=openDatabase(':memory:')
  try{
   const f=fase4Fixture(db);ready(f);const before=f.scenarios.list(f.at.id),req=request(f),r=applySuggestedServices(db,f.at.id,f.item.id,req)
-  assert.equal(r.created.length,6);assert.equal(r.skipped.filter(x=>x.reason==='CURATION_BLOCKED').length,3);assert(!r.notEmpty);assert.deepEqual(r.item.services.map(l=>l.serviceId),f.entries.slice(0,6).map(s=>s.serviceId));assert(r.item.services.every(l=>l.quantity==='1'&&l.recommendationRuleId));assert.deepEqual(r.item.services.map(l=>l.enabled),[true,true,true,false,false,true]);assert.equal(r.item.services.at(-1)!.executionConfirmed,false)
+  assert.equal(r.created.length,6);assert.equal(r.skipped.filter(x=>x.reason==='CURATION_BLOCKED').length,4);assert(!r.notEmpty);assert.deepEqual(r.item.services.map(l=>l.serviceId),f.entries.slice(0,6).map(s=>s.serviceId));assert(r.item.services.every(l=>l.quantity==='1'&&l.recommendationRuleId));assert.deepEqual(r.item.services.map(l=>l.enabled),[true,true,true,false,false,true]);assert.equal(r.item.services.at(-1)!.executionConfirmed,false)
   const after=f.scenarios.list(f.at.id);assert.deepEqual(after.map(s=>s.pieceFlags),before.map(s=>s.pieceFlags));assert.deepEqual(after.map(s=>s.componentFlags),before.map(s=>s.componentFlags));assert(Object.values(after[1]!.serviceFlags).every(v=>!v));assert(r.item.services.every(l=>!l.recommendationRuleId!.includes('pending')))
   assert.deepEqual(applySuggestedServices(db,f.at.id,f.item.id,req),r);assert.equal(f.commercial.list(f.at.id)[0]!.services.length,6);assert.equal(db.prepare('SELECT COUNT(*)n FROM recommendation_applications').get()!.n,1)
-  const sorted=[...recommendations(db,f.diagnosis.id,'leve')].sort(compareRecommendations);assert.deepEqual(sorted.slice(0,5).map(r=>r.serviceId),f.entries.slice(0,5).map(s=>s.serviceId))
+  const sorted=[...recommendations(db,f.diagnosis.id,'leve')].sort(compareRecommendations);assert.deepEqual(sorted.filter(rule=>rule.serviceId!==f.entries[9]!.serviceId).slice(0,5).map(r=>r.serviceId),f.entries.slice(0,5).map(s=>s.serviceId))
  }finally{db.close()}
 })
 test('Fase4 automatic guard preserves manual rows/components; assisted inclusion never overwrites dimensions, quantities, repeated lines, order or masks',()=>{

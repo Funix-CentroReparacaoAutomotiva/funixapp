@@ -3,7 +3,7 @@ import{randomUUID}from'node:crypto'
 import{openDatabase}from'../../database.ts'
 import{BudgetRepository}from'../../budgets.ts'
 import{ComponentRepository}from'../../components.ts'
-import{curationFixture}from'./curation.ts'
+import{curationFixture,legacyTechnicalLine}from'./curation.ts'
 export const TEMPLATE_CASES=['normal','discount','adjust-down','adjust-up','free','mixed','components','empty-details','long','fractional']as const
 export type TemplateCase=typeof TEMPLATE_CASES[number]
 export async function templateCase(name:TemplateCase){
@@ -16,7 +16,7 @@ export async function templateCase(name:TemplateCase){
   f.atendimentos.update(f.at.id,{revision:f.at.revision,name:name==='empty-details'?'':name==='normal'?'Pessoa QA <script>alert(1)</script> & ação':'Cliente sintético QA',phone:'123456',plate:name==='empty-details'?'':'QA00000',vehicle:name==='empty-details'?'':'Veículo sintético'})
   const diagnosis=f.commercial.saveCatalog({kind:'diagnostico',name:'Quebrado QA'})
   let item=f.commercial.updateDiagnosis(f.at.id,f.item.id,{revision:f.item.revision,diagnosisId:diagnosis.id,intensity:'moderado'})
-  if(name==='free'||name==='mixed')item=f.commercial.updateDiagnosis(f.at.id,item.id,{revision:item.revision,services:[...(name==='mixed'?item.services:[]),{serviceId:f.ids.free,dimensionId:f.dimensions.free,quantity:'1'}]})
+  if(name==='free'||name==='mixed')item=legacyTechnicalLine(db,f,item,name==='mixed','1')
   if(name==='components'){
    item=f.commercial.updateDiagnosis(f.at.id,item.id,{revision:item.revision,services:[]})
    const scene=f.scenarios.list(f.at.id)[0]!;f.scenarios.update(f.at.id,scene.id,{revision:scene.revision,deadline:{mode:'manual',manualDays:2}})

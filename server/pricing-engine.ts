@@ -1,5 +1,5 @@
 import{resolveMR}from'../shared/mr.ts'
-import{serviceDisplayName,servicePolicy,TECHNICAL_ACTIVITY}from'../shared/commercial-curation.ts'
+import{commercialRiskEnabled,serviceDisplayName,servicePolicy,TECHNICAL_ACTIVITY}from'../shared/commercial-curation.ts'
 import type { CatalogItem, DiagnosisItem, Scenario } from '../shared/commercial.ts'
 import { catalogItemUsable, scenarioLabel } from '../shared/commercial.ts'
 import type { Calculation, ComponentItem, Negotiation, PricedLine, PricingConfig, PricingSettings } from '../shared/pricing.ts'
@@ -49,7 +49,7 @@ export function calculate(items:DiagnosisItem[],components:ComponentItem[],catal
     if(special.length){unit=Q.from(special[0]!.unit).ceilUnit();line.path='special';line.factors={specialUnit:special[0]!.unit}}
     else {
      if(pricing?.colorFactorEnabled===null)throw new Error('Habilitação de FC do serviço pendente.')
-     const base=required(pricing?.base,'Preço base'),fd=required(dim?.fd,'FD'),fv=required(table?.factor,'FV'),fc=pricing?.colorFactorEnabled===false?Q.from('1'):required(color?.factor,'FC'),fr=pricing?.riskFactorEnabled===false?Q.from('1'):required(risk?.factor,'FR')
+     const base=required(pricing?.base,'Preço base'),fd=required(dim?.fd,'FD'),fv=required(table?.factor,'FV'),fc=pricing?.colorFactorEnabled===false?Q.from('1'):required(color?.factor,'FC'),fr=commercialRiskEnabled(service.serviceId,pricing?.riskFactorEnabled)?required(risk?.factor,'FR'):Q.from('1')
      unit=base.mul(fd).mul(fv).mul(fc).mul(fr).ceilUnit();line.path='normal';line.factors={base:base.toString(),FD:fd.toString(),FV:fv.toString(),FC:fc.toString(),FR:fr.toString()}
     }
     line.unit=unit.toString();line.finalUnit=line.unit;line.total=unit.mul(Q.from(service.quantity)).toString()

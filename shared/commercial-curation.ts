@@ -1,11 +1,13 @@
 // Direction Issue #31: 6559947927 / 6560532482. IDs only; no commercial prices.
-export const CURATION_VERSION='funix-commercial-2026-11-01-v1'
+export const CURATION_VERSION='funix-commercial-2027-v1'
+// External-service confirmation rules did not change. Keep old confirmations readable.
+const EXECUTION_SCOPE_VERSION='funix-commercial-2026-11-01-v1'
 const prefix='coda:2zsjI-nqWr:grid-lhdFxol6x-:'
 export const codaServiceId=(row:string)=>prefix+row
 export const TECHNICAL_ACTIVITY='technical-assessment'
 const known=['i-GsuErCDZgL','i-5zkNjBv-Zg','i-q8IL0mnuIJ','i-SW0n7TLbtf','i-qCp1gLfJn4','i-6FW6UIOr8H','i-6v-u7Wk73b','i-kNfje5jSDQ','i-RoaRcVLUCo','i-JPNGbPVOdw','i-AlsNigbGqx','i-vmJ3Org23i','i-ZBJbRcSeSQ','i-XDTMBmueos','i-NG0WMuMSy1','i-MC_Z0KK6Hn','i-qErkcLJo2u','i-lMM5GA_1uz','i-CRzSKxZBUr','i-SZ64QNvn0M','i-MMsEFTPdow','i-6tWzUWof8c','i-dMshyG5NMo','i-NzZMurcx8O','i-odnULcJj8z','i-mdMBxgFQJC','i-VQqzDP1-v2','i-CGNms9jzj3']
-const hidden=new Set(['i-qCp1gLfJn4','i-JPNGbPVOdw'])
-const free=new Set(['i-GsuErCDZgL','i-dMshyG5NMo','i-lMM5GA_1uz','i-odnULcJj8z'])
+const hidden=new Set(['i-qCp1gLfJn4','i-JPNGbPVOdw','i-SW0n7TLbtf','i-odnULcJj8z','i-NzZMurcx8O'])
+const free=new Set(['i-GsuErCDZgL','i-dMshyG5NMo','i-odnULcJj8z'])
 const external=new Set(['i-6FW6UIOr8H','i-6v-u7Wk73b','i-kNfje5jSDQ','i-RoaRcVLUCo','i-qErkcLJo2u'])
 const technical=new Set(['i-GsuErCDZgL','i-dMshyG5NMo'])
 export interface ServicePolicy {visible:boolean;billing:'billable'|'not_billed';execution:'internal'|'external_confirmation';group?:string;canonicalBlocked?:boolean;displayName?:string;unit?:string}
@@ -26,6 +28,12 @@ export function serviceDisplayName(id:string,fallback:string){
  if(id===codaServiceId('i-MMsEFTPdow'))return 'Restauração óptica'
  return servicePolicy(id)?.displayName??fallback
 }
+const riskExempt=new Set(['i-AlsNigbGqx','i-NzZMurcx8O'].map(codaServiceId))
+export function commercialRiskEnabled(serviceId:string,configured?:boolean):boolean {
+ if(riskExempt.has(serviceId))return false
+ if(servicePolicy(serviceId)?.billing==='billable')return true
+ return configured!==false
+}
 export const isCodaCommercialService=(id:string)=>id.startsWith(prefix)
 export function newServiceSelectionIssue(id:string):string|null {
  const p=servicePolicy(id)
@@ -36,7 +44,7 @@ export function newServiceSelectionIssue(id:string):string|null {
 }
 export function executionScope(line:{serviceId:string;dimensionId:string|null;quantity:string}){
  const quantity=line.quantity.includes('.')?line.quantity.replace(/0+$/,'').replace(/\.$/,''):line.quantity
- return JSON.stringify([CURATION_VERSION,servicePolicy(line.serviceId),line.serviceId,line.dimensionId,quantity])
+ return JSON.stringify([EXECUTION_SCOPE_VERSION,servicePolicy(line.serviceId),line.serviceId,line.dimensionId,quantity])
 }
 
 // Fase 4 approved operational order; stable catalog identities, never names/factors.

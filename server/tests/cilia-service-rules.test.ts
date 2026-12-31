@@ -19,7 +19,9 @@ test('Cilia services preserve operation identity, exact values and partner part 
  assert.equal(ri.componentReview,false);assert.equal(ri.operations[0]!.kind,'RI')
 })
 test('Cilia services distinguish blend, plastic repairs and structural work',()=>{
- assert.equal(suggest({name:'ABERTURA DE TINTA NA PORTA TRASEIRA ESQUERDA',operations:[op('P')]}).operations[0]!.candidates[0]!.serviceId,prefix+'i-SW0n7TLbtf')
+ const blend=suggest({name:'ABERTURA DE TINTA NA PORTA TRASEIRA ESQUERDA',operations:[op('P')]}).operations[0]!
+ assert.equal(blend.candidates[0]!.serviceId,prefix+'i-XDTMBmueos')
+ assert.ok(blend.issues.includes('PAINT_SCOPE_REVIEW'))
  const p=suggest({name:'PARACHOQUE TRASEIRO',operations:[op('R')]})
  assert.equal(p.operations[0]!.state,'review');assert.equal(p.operations[0]!.candidates.length,2)
  assert.ok(suggest({name:'LONGARINA DIANTEIRA ESQ',operations:[op('R')]}).operations[0]!.issues.includes('STRUCTURAL_METHOD_REVIEW'))
