@@ -94,7 +94,7 @@ async def device(browser, width):
             await quantity.press("Tab")
         edited = await wait.value
         assert edited.ok, await edited.text()
-        assert (await edited.json())["negotiation"]["original"] == "200.1"
+        assert (await edited.json())["negotiation"]["original"] == "200.2"
         await expect(doc.locator(".cv-overview").first).to_contain_text("R$ 200,20")
         await expect(doc.locator(".cv-final")).to_contain_text("R$ 40,00")
         await expect(create).to_be_enabled()
@@ -111,7 +111,7 @@ async def device(browser, width):
         assert created.status == 201, await created.text()
         applied = await created.json()
         receipt = applied["receipt"]
-        assert applied["created"] and receipt["negotiation"]["original"] == "200.1"
+        assert applied["created"] and receipt["negotiation"]["original"] == "200.2"
         assert receipt["negotiation"]["final"] == "40"
         await expect(doc.get_by_text("Cenário criado:", exact=False)).to_be_visible()
         await expect(doc.get_by_role("link", name="Abrir Atendimento")).to_have_attribute(
